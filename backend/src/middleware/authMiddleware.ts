@@ -4,6 +4,7 @@
 // ──────────────────────────────────────────────────
 
 import { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
 
 export interface AuthenticatedUser {
   uid: string;
@@ -17,13 +18,22 @@ export interface AuthenticatedRequest extends Request {
 }
 
 /**
- * Validates JWT Bearer token and attaches user payload.
+ * Validates the signed (HS256) JWT Bearer token and attaches the user payload.
+ * Refuses every request while JWT_SECRET is not configured.
  */
 export function authenticateToken(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.length < 32) {
+    res.status(503).json({
+      success: false,
+      error: '503 Service Unavailable: Authentication is not configured on this server.',
+    });
+    return;
+  }
 
-  if (!token) {
+  const [scheme, token] = (req.headers['authorization'] || '').split(' ');
+
+  if (scheme !== 'Bearer' || !token) {
     res.status(401).json({
       success: false,
       error: '401 Unauthorized: Authorization token is required.',
@@ -32,20 +42,18 @@ export function authenticateToken(req: AuthenticatedRequest, res: Response, next
   }
 
   try {
-    // In production with jsonwebtoken:
-    // const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as AuthenticatedUser;
-    // req.user = decoded;
-    
-    // Header mock/decoding fallback for development
-    const userRole = (req.headers['x-user-role'] as string) || 'admin';
-    const userId = (req.headers['x-user-id'] as string) || 'admin-root';
+    const decoded = jwt.verify(token, secret, { algorithms: ['HS256'], maxAge: '12h' });
+    if (typeof decoded === 'string' || !decoded.uid || !decoded.role) {
+      throw new Error('Token is missing required claims.');
+    }
     req.user = {
-      uid: userId,
-      email: `${userRole}@goldenleaf.finance`,
-      role: userRole as any,
+      uid: decoded.uid,
+      email: decoded.email,
+      role: decoded.role,
+      branchId: decoded.branchId,
     };
     next();
-  } catch (err) {
+  } catch {
     res.status(403).json({
       success: false,
       error: '403 Forbidden: Invalid or expired access token.',
