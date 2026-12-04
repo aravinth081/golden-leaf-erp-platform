@@ -18,38 +18,42 @@ A modern financial management and loan tracking web application built with React
 - **State & Data**: Zustand, TanStack React Query
 - **Utilities**: Lucide Icons, date-fns, jsPDF, Recharts
 
+## Project Layout
+
+| Folder | What it is | Deploys as |
+| :--- | :--- | :--- |
+| `frontend/` | React + Vite web app. Reads and writes Supabase directly and uploads files to Cloudinary. | Its own Vercel project |
+| `backend/` | Express API (staff management) and the database SQL in `backend/database/`. | Its own Vercel project |
+
+The frontend does not call the backend yet. The backend's staff routes keep data in memory only.
+
 ## Getting Started
 
-### 1. Install Dependencies
+### Frontend
 ```bash
+cd frontend
 npm install
-```
-
-### 2. Environment Configuration
-Create a `.env` file from `.env.example` and set your Firebase and Cloudinary credentials:
-```env
-VITE_FIREBASE_API_KEY=your_api_key
-VITE_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=your_project_id
-VITE_FIREBASE_STORAGE_BUCKET=your_storage_bucket
-VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
-VITE_FIREBASE_APP_ID=your_app_id
-```
-
-### 3. Run Development Server
-```bash
-npm run dev
-```
-
-### 4. Run Automated Security & RBAC Tests
-```bash
+cp .env.example .env   # Supabase and Cloudinary values
+npm run dev            # http://localhost:3000
 npm test
-```
-
-### 5. Build for Production
-```bash
 npm run build
 ```
+
+### Backend
+```bash
+cd backend
+npm install
+npm run dev            # http://localhost:4000/api/health
+npm run typecheck
+```
+
+Environment variables are listed in `backend/.env.example`. Export them in your shell, or set them in Vercel.
+`/api/admin/*` answers 503 until `JWT_SECRET` is set.
+
+## Deploying to Vercel
+
+Create two projects from this repository and set each one's **Root Directory** to `frontend` or `backend`.
+An existing project that built from the repository root needs its Root Directory changed to `frontend`.
 
 ## Role Hierarchy & RBAC Architecture
 
