@@ -53,6 +53,18 @@ export function getLocalFDs(): FixedDeposit[] {
   }
 }
 
+/**
+ * Quiet local cache write used by READ paths: no event, no cloud write.
+ * (Announcing a change from a read makes listening pages reload forever.)
+ */
+function cacheLocalFDs(list: FixedDeposit[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_FDS, JSON.stringify(list));
+  } catch (e) {
+    console.warn('LocalStorage cache write failed', e);
+  }
+}
+
 function saveLocalFDs(list: FixedDeposit[]): void {
   try {
     localStorage.setItem(STORAGE_KEY_FDS, JSON.stringify(list));
@@ -120,7 +132,8 @@ export async function getFixedDeposits(branchId?: string): Promise<FixedDeposit[
     const filters = branchId ? [{ field: 'branchId', operator: '==' as const, value: branchId }] : undefined;
     const remote = await queryDocuments<FixedDeposit>(FD_COLLECTION, { filters });
     if (remote && remote.length > 0) {
-      saveLocalFDs(remote);
+      // Don't overwrite the all-branches cache with a branch-scoped subset.
+      if (!branchId) cacheLocalFDs(remote);
       return remote;
     }
   } catch (err) {

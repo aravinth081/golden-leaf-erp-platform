@@ -5,7 +5,7 @@ export interface Row { collection: string; id: string; data: any; is_deleted: bo
 
 export const state = {
   rows: [] as Row[],
-  requests: [] as { filters: [string, string, any][]; order: [string, boolean][]; range?: [number, number]; limit?: number }[],
+  requests: [] as { op: string; filters: [string, string, any][]; order: [string, boolean][]; range?: [number, number]; limit?: number }[],
   listeners: [] as ((payload: any) => void)[],
   removedChannels: 0,
   channelsCreated: 0,
@@ -72,11 +72,12 @@ class Query {
   }
   maybeSingle() { return Promise.resolve({ data: this.run().find(Boolean) ?? null, error: null }); }
   then(resolve: any, reject?: any) {
-    state.requests.push({ filters: this.filters, order: this.orders, range: this.rangeV, limit: this.limitV });
+    state.requests.push({ op: this.op, filters: this.filters, order: this.orders, range: this.rangeV, limit: this.limitV });
     if (this.op === 'upsert') {
-      const p = this.payload;
-      const i = state.rows.findIndex((r) => r.collection === p.collection && r.id === p.id);
-      if (i >= 0) state.rows[i] = { ...state.rows[i], ...p }; else state.rows.push(p);
+      for (const p of Array.isArray(this.payload) ? this.payload : [this.payload]) {
+        const i = state.rows.findIndex((r) => r.collection === p.collection && r.id === p.id);
+        if (i >= 0) state.rows[i] = { ...state.rows[i], ...p }; else state.rows.push(p);
+      }
       return Promise.resolve({ data: null, error: null }).then(resolve, reject);
     }
     if (this.op === 'update' || this.op === 'delete') {

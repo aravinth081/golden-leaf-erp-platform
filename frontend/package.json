@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "npx jiti tests/hrPayrollSecurity.test.ts && npx jiti tests/staffProfileSecurity.test.ts && npx jiti tests/compensationAndPayslip.test.ts && npx jiti tests/aravinthAdminAuth.test.ts",
+    "test:perf": "node tests/run-firestore-test.cjs && node tests/run-firestore-test.cjs readPathPurity",
     "preview": "vite preview"
   },
   "dependencies": {
