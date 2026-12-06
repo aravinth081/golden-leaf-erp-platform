@@ -12,6 +12,7 @@ import {
   listenToCollection,
 } from './firestore';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { getFixedDeposits } from './fdService';
 
 const COLLECTION = 'investors';
 const STORAGE_KEY = 'glf_investors_cache_v1';
@@ -124,6 +125,45 @@ export function saveLocalInvestors(list: Investor[]): void {
 }
 
 /**
+ * Quiet local cache write used by READ paths.
+ * Must never dispatch events or write to the cloud: pages reload on `glf_investor_updated`,
+ * so announcing a change from inside a read creates an endless refresh loop.
+ */
+function cacheLocalInvestors(list: Investor[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch (e) {
+    console.warn('LocalStorage cache write failed', e);
+  }
+}
+
+/**
+ * Push only the investors whose derived FD metrics actually changed to the cloud.
+ * (Previously every read re-upserted every investor row.)
+ */
+function syncChangedInvestorsToCloud(before: Investor[], after: Investor[]): void {
+  if (!isSupabaseConfigured() || !supabase) return;
+  const beforeById = new Map(before.map((i) => [i.id, JSON.stringify(i)]));
+  const changed = after.filter((i) => beforeById.get(i.id) !== JSON.stringify(i));
+  if (changed.length === 0) return;
+  const now = new Date().toISOString();
+  supabase
+    .from('documents')
+    .upsert(
+      changed.map((inv) => ({
+        collection: COLLECTION,
+        id: inv.id,
+        data: inv,
+        is_deleted: false,
+        updated_at: now,
+      }))
+    )
+    .then(({ error }) => {
+      if (error) console.warn('[Supabase] Investor sync error:', error);
+    }, (e: unknown) => console.warn('[Supabase] Investor sync failed:', e));
+}
+
+/**
  * Get all investors with optional branch scoping
  */
 export async function getInvestors(branchId?: string): Promise<Investor[]> {
@@ -142,8 +182,27 @@ export async function getInvestors(branchId?: string): Promise<Investor[]> {
     list = getLocalInvestors();
   }
 
-  const synced = list.map((i) => syncInvestorWithFDs(i));
-  saveLocalInvestors(synced);
+  // Derive FD metrics from the *current* FD list (not whatever happens to be cached), loaded once
+  // for all investors. Same query as the page's own getFixedDeposits() call, so it is coalesced
+  // into a single request. Previously this was only correct because the read<->event loop
+  // re-ran everything until the cache caught up.
+  let fds: any[] = [];
+  try {
+    fds = await getFixedDeposits();
+  } catch {
+    try {
+      const raw = localStorage.getItem('glf_fixed_deposits_cache_v1');
+      fds = raw ? JSON.parse(raw) : [];
+    } catch {
+      fds = [];
+    }
+  }
+  const synced = list.map((i) => syncInvestorWithFDs(i, fds));
+
+  // A read refreshes the quiet cache and heals changed rows only; it never announces a change.
+  // Don't overwrite the all-branches cache with a branch-scoped subset.
+  if (!branchId) cacheLocalInvestors(synced);
+  syncChangedInvestorsToCloud(list, synced);
 
   if (branchId) {
     return synced.filter((i) => i.branchId === branchId);

@@ -6,4 +6,5 @@ const et = new EventTarget();
 globalThis.window = Object.assign(globalThis, { dispatchEvent: (e) => et.dispatchEvent(e), addEventListener: (...a) => et.addEventListener(...a), removeEventListener: (...a) => et.removeEventListener(...a) });
 globalThis.sessionStorage = globalThis.localStorage;
 const jiti = require('jiti')(__filename, { interopDefault: true, cache: false, requireCache: false, alias: { '../lib/supabase': path.join(__dirname, 'fakes/supabase.ts') } });
-jiti('./firestoreQueryPushdown.test.ts');
+const which = process.argv[2] || 'firestoreQueryPushdown';
+jiti('./' + which + '.test.ts');
