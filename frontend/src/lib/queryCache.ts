@@ -15,6 +15,7 @@ const inFlightRequests = new Map<string, Promise<any>>();
 
 // In-memory TTL cache map
 const responseCache = new Map<string, CacheEntry<any>>();
+const MAX_CACHE_ENTRIES = 40;
 
 /**
  * Executes a function with in-flight deduplication (Single-Flight pattern).
@@ -56,6 +57,17 @@ export async function cachedQuery<T>(
 
   const result = await singleFlight(key, fetcher);
   if (result !== undefined && result !== null) {
+    // Keys now include the query shape, so bound the cache: result sets hold real memory.
+    if (responseCache.size >= MAX_CACHE_ENTRIES) {
+      for (const [k, v] of responseCache) {
+        if (Date.now() - v.timestamp >= v.ttl) responseCache.delete(k);
+      }
+      while (responseCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = responseCache.keys().next().value;
+        if (oldest === undefined) break;
+        responseCache.delete(oldest);
+      }
+    }
     responseCache.set(key, {
       data: result,
       timestamp: now,

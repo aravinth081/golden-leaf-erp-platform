@@ -57,16 +57,79 @@ function getCollectionItems<T = DocumentData>(collectionName: string): T[] {
   return [];
 }
 
+// The local copy is only an offline fallback / write-through buffer, NOT a mirror of
+// the whole database. It is capped so a write never has to (de)serialize megabytes.
+const LOCAL_CACHE_MAX_ITEMS = 300;
+
 function saveCollectionItems<T = DocumentData>(collectionName: string, items: T[], notify: boolean = true): void {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(`${STORAGE_PREFIX}${collectionName}`, JSON.stringify(items));
-    if (notify) {
-      notifyCollectionChange(collectionName);
-    }
+    const capped = items.length > LOCAL_CACHE_MAX_ITEMS ? items.slice(0, LOCAL_CACHE_MAX_ITEMS) : items;
+    localStorage.setItem(`${STORAGE_PREFIX}${collectionName}`, JSON.stringify(capped));
   } catch (e) {
     console.warn(`Failed to save collection ${collectionName} to localStorage:`, e);
   }
+  // Always notify listeners, even if the (optional) local cache write failed.
+  if (notify) {
+    notifyCollectionChange(collectionName);
+  }
+}
+
+// ── Server-side query push-down ──
+// Filters / sort / limit are translated to PostgREST so the browser only downloads
+// the rows it needs instead of the entire collection.
+const PAGE_SIZE = 1000; // Supabase's default max rows per request
+const MAX_PAGES = 20; // hard ceiling: 20k rows per unbounded query
+const SAFE_FIELD = /^[A-Za-z0-9_]+$/;
+const DATE_LIKE = /^\d{4}-\d{2}(-\d{2})?/;
+const SORTABLE_AS_TEXT = /(At|Date|date|Time|time)$/; // ISO strings sort correctly as text
+
+function applyPushdown(
+  query: any,
+  options: FirestoreQueryOptions
+): { query: any; limitPushed: boolean; sortPushed: boolean } {
+  let allFiltersPushed = true;
+
+  for (const f of options.filters ?? []) {
+    if (!SAFE_FIELD.test(f.field)) {
+      allFiltersPushed = false;
+      continue;
+    }
+    const col = `data->>${f.field}`;
+    const v = f.value;
+    const isPrimitive = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+
+    if (f.operator === '==' && isPrimitive) {
+      query = query.eq(col, String(v));
+    } else if (
+      f.operator === 'in' &&
+      Array.isArray(v) &&
+      v.every((x) => typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean')
+    ) {
+      query = query.in(col, v.map(String));
+    } else if (
+      (f.operator === '>=' || f.operator === '<=' || f.operator === '>' || f.operator === '<') &&
+      typeof v === 'string' &&
+      DATE_LIKE.test(v)
+    ) {
+      const op = { '>=': 'gte', '<=': 'lte', '>': 'gt', '<': 'lt' }[f.operator] as 'gte' | 'lte' | 'gt' | 'lt';
+      query = query[op](col, v);
+    } else {
+      // '!=', 'array-contains', non-date comparisons: evaluated client-side
+      allFiltersPushed = false;
+    }
+  }
+
+  let sortPushed = false;
+  if (options.sort && SAFE_FIELD.test(options.sort.field) && SORTABLE_AS_TEXT.test(options.sort.field)) {
+    query = query.order(`data->>${options.sort.field}`, { ascending: options.sort.direction === 'asc' });
+    sortPushed = true;
+  }
+
+  const limitPushed =
+    !!options.limitCount && options.limitCount > 0 && allFiltersPushed && (!options.sort || sortPushed);
+
+  return { query, limitPushed, sortPushed };
 }
 
 // ── In-Memory Query & Filter Processor ──
@@ -316,15 +379,7 @@ export async function getDocument<T>(
         );
 
         if (!error && row?.data) {
-          // Update local cache with Supabase data
-          const items = getCollectionItems<any>(collectionName);
-          const idx = items.findIndex((item: any) => item.id === docId);
-          if (idx >= 0) {
-            items[idx] = row.data;
-          } else {
-            items.unshift(row.data);
-          }
-          saveCollectionItems(collectionName, items, false);
+          // No local mirror write here: reading one doc must not re-serialize a whole collection.
           return row.data as T;
         }
         return null;
@@ -411,11 +466,16 @@ export async function updateDocument(
       if (error) {
         console.warn(`[Supabase] Update error (${collectionName}/${docId}):`, error.message);
       } else {
-        // Sync cloud-merged version back to local cache
-        if (index >= 0) {
-          items[index] = cloudMerged;
-          saveCollectionItems(collectionName, items, false);
+        // Replace the optimistic local copy with the authoritative cloud-merged version.
+        // (The local cache is no longer a full mirror, so the doc may not have been there before.)
+        const latest = getCollectionItems<any>(collectionName);
+        const latestIdx = latest.findIndex((item) => item.id === docId);
+        if (latestIdx >= 0) {
+          latest[latestIdx] = cloudMerged;
+        } else {
+          latest.unshift(cloudMerged);
         }
+        saveCollectionItems(collectionName, latest, false);
       }
     } catch (err) {
       console.warn(`[Supabase] Update network error:`, err);
@@ -511,28 +571,58 @@ export async function queryDocuments<T>(
   // If Supabase is active, fetch from cloud (source of truth)
   if (isSupabaseConfigured() && supabase) {
     try {
-      const cacheKey = `col:${collectionName}:${excludeDeleted}`;
+      // The cache key must include the query shape: results are now filtered server-side.
+      const cacheKey = `col:${collectionName}:${excludeDeleted}:${JSON.stringify([
+        options.filters ?? null,
+        options.sort ?? null,
+        options.limitCount ?? null,
+      ])}`;
       const cloudItems = await cachedQuery(cacheKey, async () => {
         const client = supabase!;
-        let query = client
-          .from('documents')
-          .select('data')
-          .eq('collection', collectionName);
 
-        if (excludeDeleted) {
-          query = query.eq('is_deleted', false);
-        }
-
-        const { data: rows, error } = await withRetry(async () => query, 2, 200, 8000);
-        if (!error && Array.isArray(rows)) {
-          const items = rows.map((r: any) => r.data).filter(Boolean);
-          if (items.length > 0) {
-            // Update local cache with Supabase data
-            saveCollectionItems(collectionName, items, false);
+        const buildQuery = () => {
+          let q: any = client.from('documents').select('data').eq('collection', collectionName);
+          if (excludeDeleted) {
+            q = q.eq('is_deleted', false);
           }
-          return items;
+          return applyPushdown(q, options);
+        };
+
+        const { limitPushed, sortPushed } = buildQuery();
+
+        // Bounded query: one request, only the rows asked for.
+        if (limitPushed) {
+          const { query } = buildQuery();
+          const { data: rows, error } = await withRetry(
+            async () => query.limit(options.limitCount as number),
+            2,
+            200,
+            8000
+          );
+          if (error || !Array.isArray(rows)) return null;
+          return rows.map((r: any) => r.data).filter(Boolean);
         }
-        return null;
+
+        // Unbounded query: page through results (Supabase silently truncates at 1000 rows).
+        const items: any[] = [];
+        for (let page = 0; page < MAX_PAGES; page++) {
+          const { query } = buildQuery();
+          // Deterministic order is required for stable pagination.
+          const ordered = (sortPushed ? query : query.order('updated_at', { ascending: false })).order('id');
+          const from = page * PAGE_SIZE;
+          const { data: rows, error } = await withRetry(
+            async () => ordered.range(from, from + PAGE_SIZE - 1),
+            2,
+            200,
+            8000
+          );
+          if (error || !Array.isArray(rows)) return page === 0 ? null : items;
+          for (const r of rows) {
+            if (r?.data) items.push(r.data);
+          }
+          if (rows.length < PAGE_SIZE) break;
+        }
+        return items;
       }, 3000);
 
       if (cloudItems) {
@@ -569,8 +659,65 @@ export function listenToDocument<T>(
   };
 }
 
+// ── Shared realtime channels (one per collection, ref-counted) ──
+interface SharedRealtime {
+  channel: any;
+  handlers: Set<(payload: any) => void>;
+}
+const sharedChannels = new Map<string, SharedRealtime>();
+let channelSeq = 0;
+
+function subscribeRealtime(collectionName: string, handler: (payload: any) => void): () => void {
+  if (!isSupabaseConfigured() || !supabase) return () => {};
+  const client = supabase;
+
+  let entry = sharedChannels.get(collectionName);
+  if (!entry) {
+    const handlers = new Set<(payload: any) => void>();
+    try {
+      const channel = client
+        .channel(`realtime:${collectionName}:${++channelSeq}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'documents', filter: `collection=eq.${collectionName}` },
+          (payload: any) => {
+            handlers.forEach((h) => {
+              try {
+                h(payload);
+              } catch (e) {
+                console.warn('[Supabase] Realtime handler error:', e);
+              }
+            });
+          }
+        )
+        .subscribe();
+      entry = { channel, handlers };
+      sharedChannels.set(collectionName, entry);
+    } catch (e) {
+      console.warn(`[Supabase] Realtime subscription error:`, e);
+      return () => {};
+    }
+  }
+
+  entry.handlers.add(handler);
+  const owned = entry;
+  return () => {
+    owned.handlers.delete(handler);
+    if (owned.handlers.size === 0 && sharedChannels.get(collectionName) === owned) {
+      sharedChannels.delete(collectionName);
+      try {
+        void client.removeChannel(owned.channel);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  };
+}
+
 /**
  * Listen to a collection query in real-time.
+ * Loads the (server-filtered) result once, then applies realtime row changes
+ * incrementally instead of re-downloading the whole collection on every event.
  */
 export function listenToCollection<T>(
   collectionName: string,
@@ -579,44 +726,82 @@ export function listenToCollection<T>(
   excludeDeleted: boolean = true,
   _onError?: (error: Error) => void
 ): Unsubscribe {
-  const handler = () => {
-    queryDocuments<T>(collectionName, options, excludeDeleted).then(callback);
+  let disposed = false;
+  let rows: any[] | null = null; // current snapshot (raw documents)
+  let emitTimer: ReturnType<typeof setTimeout> | null = null;
+  let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let reloadSeq = 0;
+
+  const emit = () => {
+    emitTimer = null;
+    if (disposed || rows === null) return;
+    callback(applyFiltersAndSort<T>(rows, options, excludeDeleted));
+  };
+  const scheduleEmit = () => {
+    if (emitTimer === null) emitTimer = setTimeout(emit, 50);
   };
 
-  handler();
-  eventBus.addEventListener(`col:${collectionName}`, handler);
+  const reload = () => {
+    reloadTimer = null;
+    const seq = ++reloadSeq;
+    queryDocuments<any>(collectionName, options, excludeDeleted)
+      .then((items) => {
+        if (disposed || seq !== reloadSeq) return; // a newer reload supersedes this one
+        rows = items;
+        callback(applyFiltersAndSort<T>(rows, options, excludeDeleted));
+      })
+      .catch((e) => console.warn(`[Firestore] listen reload failed (${collectionName}):`, e));
+  };
+  const scheduleReload = (delay = 150) => {
+    if (reloadTimer === null) reloadTimer = setTimeout(reload, delay);
+  };
 
-  // If Supabase is configured, also subscribe to Postgres Realtime changes
-  let supabaseChannel: any = null;
-  if (isSupabaseConfigured() && supabase) {
-    try {
-      const client = supabase;
-      const channelId = `realtime:${collectionName}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
-      supabaseChannel = client
-        .channel(channelId)
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'documents',
-            filter: `collection=eq.${collectionName}`,
-          },
-          () => {
-            handler();
-          }
-        )
-        .subscribe();
-    } catch (e) {
-      console.warn(`[Supabase] Realtime subscription error:`, e);
+  // Local writes (this client) → refresh, debounced so bursts collapse into one fetch
+  const localHandler = () => scheduleReload();
+  eventBus.addEventListener(`col:${collectionName}`, localHandler);
+
+  // Remote changes → patch the snapshot in place
+  const onRemoteChange = (payload: any) => {
+    invalidateQueryCache(`col:${collectionName}`);
+    if (rows === null) return; // initial load still in flight; it will see the latest data
+
+    const row = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+    const id = row?.id ?? payload?.old?.id;
+    const removed = payload?.eventType === 'DELETE' || (row?.is_deleted === true && excludeDeleted);
+
+    if (removed) {
+      if (id === undefined) return scheduleReload();
+      rows = rows.filter((item) => item?.id !== id);
+      // With a limit, removing one row leaves a gap only a fresh query can fill.
+      if (options.limitCount) scheduleReload();
+      else scheduleEmit();
+      return;
     }
-  }
+
+    if (row?.data) {
+      const docId = row.data.id ?? row.id;
+      const idx = rows.findIndex((item) => item?.id === docId);
+      if (idx >= 0) {
+        rows = [...rows.slice(0, idx), row.data, ...rows.slice(idx + 1)];
+      } else {
+        rows = [row.data, ...rows];
+      }
+      scheduleEmit();
+      return;
+    }
+
+    scheduleReload(); // payload had no usable data (e.g. oversized row) → fall back to a fetch
+  };
+  const unsubscribeRealtime = subscribeRealtime(collectionName, onRemoteChange);
+
+  reload();
 
   return () => {
-    eventBus.removeEventListener(`col:${collectionName}`, handler);
-    if (supabaseChannel && supabase) {
-      supabase.removeChannel(supabaseChannel);
-    }
+    disposed = true;
+    if (emitTimer) clearTimeout(emitTimer);
+    if (reloadTimer) clearTimeout(reloadTimer);
+    eventBus.removeEventListener(`col:${collectionName}`, localHandler);
+    unsubscribeRealtime();
   };
 }
 

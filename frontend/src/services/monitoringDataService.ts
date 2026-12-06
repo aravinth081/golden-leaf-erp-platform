@@ -96,22 +96,29 @@ export function getBranchCollectionGroups(branchId?: string | null): BranchColle
     isMonitoringCloudSynced = true;
     void (async () => {
       try {
-        const { data: rows, error } = await supabase!
-          .from('documents')
-          .select('collection, data')
-          .in('collection', ['collection_groups', 'customers', 'loans', 'collections'])
-          .eq('is_deleted', false);
-        if (!error && Array.isArray(rows)) {
-          const cloudGroups = rows.filter((r: any) => r.collection === 'collection_groups').map((r: any) => r.data).filter(Boolean);
-          const cloudCusts = rows.filter((r: any) => r.collection === 'customers').map((r: any) => r.data).filter(Boolean);
-          const cloudLoans = rows.filter((r: any) => r.collection === 'loans').map((r: any) => r.data).filter(Boolean);
-          const cloudCols = rows.filter((r: any) => r.collection === 'collections').map((r: any) => r.data).filter(Boolean);
-
-          if (cloudGroups.length > 0) localStorage.setItem(GROUPS_STORAGE_KEY, JSON.stringify(cloudGroups));
-          if (cloudCusts.length > 0) localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(cloudCusts));
-          if (cloudLoans.length > 0) localStorage.setItem(LOAN_STORAGE_KEY, JSON.stringify(cloudLoans));
-          if (cloudCols.length > 0) localStorage.setItem(COLLECTION_STORAGE_KEY, JSON.stringify(cloudCols));
-        }
+        // One bounded query per collection, run one after another. A single combined query was
+        // silently truncated at 1000 rows total and held every collection in memory at once.
+        const syncOne = async (collectionName: string, storageKey: string, maxRows: number) => {
+          const { data: rows, error } = await supabase!
+            .from('documents')
+            .select('data')
+            .eq('collection', collectionName)
+            .eq('is_deleted', false)
+            .order('updated_at', { ascending: false })
+            .limit(maxRows);
+          if (error || !Array.isArray(rows)) return;
+          const items = rows.map((r: any) => r.data).filter(Boolean);
+          if (items.length === 0) return;
+          try {
+            localStorage.setItem(storageKey, JSON.stringify(items));
+          } catch (quotaErr) {
+            console.warn(`[Monitoring] Skipped local cache for ${collectionName} (storage full):`, quotaErr);
+          }
+        };
+        await syncOne('collection_groups', GROUPS_STORAGE_KEY, 500);
+        await syncOne('customers', CUSTOMER_STORAGE_KEY, 1000);
+        await syncOne('loans', LOAN_STORAGE_KEY, 1000);
+        await syncOne('collections', COLLECTION_STORAGE_KEY, 1000);
       } catch (e: unknown) {
         console.warn('[Supabase] Monitoring cloud sync error:', e);
       }
