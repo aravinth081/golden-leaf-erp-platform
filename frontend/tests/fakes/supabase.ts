@@ -30,7 +30,7 @@ class Query {
   private limitV?: number;
   private op: 'select' | 'upsert' | 'update' | 'delete' = 'select';
   private payload: any;
-  constructor(private table: string) {}
+  constructor(_table: string) {}
   select() { return this; }
   eq(c: string, v: any) { this.filters.push([c, 'eq', v]); return this; }
   in(c: string, v: any[]) { this.filters.push([c, 'in', v]); return this; }
