@@ -155,28 +155,18 @@ export default defineConfig({
     },
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (/[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@remix-run|react-is)[\\/]/.test(id)) {
-              return 'vendor-react';
-            }
-            if (/[\\/]node_modules[\\/](jspdf|jspdf-autotable|html2canvas)[\\/]/.test(id)) {
-              return 'vendor-pdf';
-            }
-            if (/[\\/]node_modules[\\/](recharts|d3-|victory-vendor)[\\/]/.test(id)) {
-              return 'vendor-charts';
-            }
-            if (/[\\/]node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/.test(id)) {
-              return 'vendor-animation';
-            }
-            if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) {
-              return 'vendor-icons';
-            }
-            if (/[\\/]node_modules[\\/](@supabase|firebase|@firebase)[\\/]/.test(id)) {
-              return 'vendor-backend';
-            }
-            return 'vendor-libs';
-          }
+        // The preload helper gets its own chunk; otherwise it lands in vendor-pdf and every page downloads it.
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-runtime', test: /preload-helper|rolldown[\/]runtime/, priority: 100 },
+            { name: 'vendor-react', test: /[\/]node_modules[\/](react|react-dom|scheduler|react-router|react-router-dom|@remix-run|react-is)[\/]/, priority: 90 },
+            { name: 'vendor-charts', test: /[\/]node_modules[\/](recharts|d3-[^\/]+|victory-vendor)[\/]/, priority: 88 },
+            { name: 'vendor-animation', test: /[\/]node_modules[\/](framer-motion|motion-dom|motion-utils)[\/]/, priority: 87 },
+            { name: 'vendor-icons', test: /[\/]node_modules[\/](lucide-react)[\/]/, priority: 86 },
+            { name: 'vendor-backend', test: /[\/]node_modules[\/](@supabase|firebase|@firebase)[\/]/, priority: 85 },
+            // PDF libraries are left out on purpose so they split along the dynamic import.
+            { name: 'vendor-libs', test: /[\/]node_modules[\/](?!(jspdf|jspdf-autotable|html2canvas|canvg|dompurify|fflate|fast-png)[\/])/, priority: 1 },
+          ],
         },
       },
     },

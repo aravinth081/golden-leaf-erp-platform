@@ -10,7 +10,7 @@ import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import {
   generateGoldLoanPawnTicketPDF,
   generateGoldLoanPawnTicketPDFBlobUrl,
-} from '../../../../utils/pdfGenerator';
+} from '../../../../utils/pdfLazy';
 
 interface GoldLoanPawnTicketModalProps {
   isOpen: boolean;

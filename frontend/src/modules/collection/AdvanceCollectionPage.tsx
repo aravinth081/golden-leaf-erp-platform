@@ -50,7 +50,7 @@ import {
   generateBillPDFBlobUrl,
   generateReportPDF,
   type PDFBillOptions,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 
 export interface AdvanceRecordItem {
   id: string;

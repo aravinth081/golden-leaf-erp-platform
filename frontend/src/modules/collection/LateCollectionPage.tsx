@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { DataTable, Badge } from '../../components/ui';
 import type { Column } from '../../components/ui';
-import { generateReportPDF } from '../../utils/pdfGenerator';
+import { generateReportPDF } from '../../utils/pdfLazy';
 import { useUIStore } from '../../store';
 import { getMonitoredCollections, type MonitoredCollection } from '../../services/monitoringDataService';
 

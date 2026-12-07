@@ -48,7 +48,7 @@ import {
   generateBillPDFBlobUrl,
   generateReportPDF,
   type PDFBillOptions,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 
 export interface HistoryRecordItem {
   id: string; // e.g. 'COL-9011' or 'ADV-1001'

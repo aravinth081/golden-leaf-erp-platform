@@ -67,10 +67,10 @@ export const MyPayslipsPage: React.FC = () => {
     }
   }, [isAdmin, user, userRole]);
 
-  const handleDownload = (slip: PayslipDownloadData) => {
+  const handleDownload = async (slip: PayslipDownloadData) => {
     try {
       setIsDownloading(slip.id);
-      buildPayslipPDF(slip, true);
+      await buildPayslipPDF(slip, true);
       addToast({
         type: 'success',
         title: 'Payslip Downloaded',

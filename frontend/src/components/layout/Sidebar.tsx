@@ -3,6 +3,7 @@
 // Supports Mobile Drawer (Slide-in) & Desktop Responsive Sidebar
 // ──────────────────────────────────────────────────
 
+import { scrollBehaviorFor } from '../../utils/scrollBehavior';
 import React from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { clsx } from 'clsx';
@@ -414,7 +415,7 @@ export const Sidebar: React.FC = () => {
   const navRef = React.useRef<HTMLElement | null>(null);
 
   // Instantly align nav container to the active element
-  const scrollToActiveElement = React.useCallback((node: HTMLElement | null) => {
+  const scrollToActiveElement = React.useCallback((node: HTMLElement | null, behavior: ScrollBehavior = 'auto') => {
     if (!node) return;
     const activeEl = node.querySelector<HTMLElement>('[data-nav-active="true"]');
     if (activeEl) {
@@ -429,28 +430,28 @@ export const Sidebar: React.FC = () => {
       // Position active item right in the comfortable center reading area
       const targetScroll = Math.max(0, elOffsetFromNavTop - (navVisibleHeight / 2) + (elHeight / 2));
       
-      node.scrollTop = targetScroll;
+      node.scrollTo({ top: targetScroll, behavior });
       savedSidebarScrollTop = targetScroll;
     } else if (savedSidebarScrollTop > 0) {
       node.scrollTop = savedSidebarScrollTop;
     }
   }, []);
 
-  // Multi-frame alignment guarantee (Frame 0 instant + next frame + transition completion)
+  // Glide to the active item once layout has settled
   const syncNavigationPosition = React.useCallback((node: HTMLElement | null) => {
     if (!node) return;
-    scrollToActiveElement(node);
-    requestAnimationFrame(() => scrollToActiveElement(node));
-    setTimeout(() => scrollToActiveElement(node), 30);
-    setTimeout(() => scrollToActiveElement(node), 100);
-    setTimeout(() => scrollToActiveElement(node), 280);
+    requestAnimationFrame(() => {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      scrollToActiveElement(node, scrollBehaviorFor(false, reduced));
+    });
   }, [scrollToActiveElement]);
 
-  // Frame 0 instant position initialization on mount (runs before browser paint)
+  // Restore the last position on mount (before paint), so the glide starts from there
   const setNavRef = React.useCallback(
     (node: HTMLElement | null) => {
       navRef.current = node;
       if (node) {
+        node.scrollTop = savedSidebarScrollTop;
         syncNavigationPosition(node);
       }
     },

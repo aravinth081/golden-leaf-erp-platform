@@ -136,17 +136,17 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // ─── Synchronous Initial State (0ms loading freeze) ───
-  const [stats, setStats] = useState<DashboardStats>(getInitialDashboardStats());
-  const [collectionToday, setCollectionToday] = useState<TodayCollectionStats>(getInitialTodayCollectionStats());
+  const [stats, setStats] = useState<DashboardStats>(() => getInitialDashboardStats());
+  const [collectionToday, setCollectionToday] = useState<TodayCollectionStats>(() => getInitialTodayCollectionStats());
   const [trendDays, setTrendDays] = useState<number>(7);
   const [activeCollectionMetric, setActiveCollectionMetric] = useState<CollectionMetricType>('today');
-  const [trendData, setTrendData] = useState<CollectionTrendPoint[]>(getInitialCollectionTrend(7, 'today'));
-  const [loanPortfolio, setLoanPortfolio] = useState<LoanPortfolioItem[]>(getInitialLoanPortfolio());
-  const [branchPerformance, setBranchPerformance] = useState<BranchPerformanceRow[]>(getBranchPerformanceData());
+  const [trendData, setTrendData] = useState<CollectionTrendPoint[]>(() => getInitialCollectionTrend(7, 'today'));
+  const [loanPortfolio, setLoanPortfolio] = useState<LoanPortfolioItem[]>(() => getInitialLoanPortfolio());
+  const [branchPerformance, setBranchPerformance] = useState<BranchPerformanceRow[]>(() => getBranchPerformanceData());
   const [attendanceData, setAttendanceData] = useState<{
     rows: EmployeeAttendanceRow[];
     counts: EmployeeStatusCounts;
-  }>(getInitialEmployeeAttendance());
+  }>(() => getInitialEmployeeAttendance());
 
   const [isRefreshing, setIsRefreshing] = useState(false);
 

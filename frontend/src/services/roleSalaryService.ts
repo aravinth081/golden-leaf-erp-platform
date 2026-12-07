@@ -3,12 +3,9 @@
 // Admin Compensation Fixation, Employee Overrides & Institutional Payslip PDF Generator
 // ──────────────────────────────────────────────────
 
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type jsPDF from 'jspdf';
 import type { AuthUser, UserRole } from '../types/auth.types';
 
-const jsPDFClass: any = typeof jsPDF === 'function' ? jsPDF : (jsPDF as any)?.jsPDF || (jsPDF as any)?.default || jsPDF;
-const autoTableFn: any = typeof autoTable === 'function' ? autoTable : (autoTable as any)?.default || autoTable;
 import type {
   RoleSalaryConfig,
   EmployeeSalaryConfig,
@@ -573,7 +570,10 @@ function convertNumberToWords(amount: number): string {
  * Builds a clean, professional A4 institutional Payslip PDF.
  * Uses jsPDF and autoTable.
  */
-export function buildPayslipPDF(slip: PayslipDownloadData, downloadNow = true): jsPDF {
+export async function buildPayslipPDF(slip: PayslipDownloadData, downloadNow = true): Promise<jsPDF> {
+  const [pdfModule, tableModule]: any[] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+  const jsPDFClass = pdfModule.jsPDF || pdfModule.default;
+  const autoTableFn = typeof tableModule.default === 'function' ? tableModule.default : tableModule.default?.default;
   const doc = new jsPDFClass({
     orientation: 'portrait',
     unit: 'mm',

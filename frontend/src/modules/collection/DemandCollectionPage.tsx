@@ -51,7 +51,7 @@ import {
   type MonitoredCollectionCategory,
   type BranchCollectionGroup,
 } from '../../services/monitoringDataService';
-import { generateCollectionSheetPDF } from '../../utils/pdfGenerator';
+import { generateCollectionSheetPDF } from '../../utils/pdfLazy';
 
 const getTodayDateStr = (): string => {
   const d = new Date();
