@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import { goldLoanService } from '../../../../services/goldLoanService';
-import { generateGoldLoanPawnTicketPDF } from '../../../../utils/pdfGenerator';
+import { generateGoldLoanPawnTicketPDF } from '../../../../utils/pdfLazy';
 import { useUIStore } from '../../../../store';
 
 interface GoldLoanCustomerDetailsModalProps {

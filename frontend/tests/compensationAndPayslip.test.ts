@@ -234,7 +234,7 @@ async function runTests() {
   console.log('\n6. Institutional Payslip PDF Generator Integrity:');
 
   const targetSlip = croSlips[0];
-  const pdfDoc = buildPayslipPDF(targetSlip, false);
+  const pdfDoc = await buildPayslipPDF(targetSlip, false);
   assert(pdfDoc !== null && typeof pdfDoc === 'object', 'buildPayslipPDF returns valid jsPDF instance');
 
   const pdfOutput = pdfDoc.output('arraybuffer');

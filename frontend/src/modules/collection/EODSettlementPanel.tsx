@@ -55,7 +55,7 @@ import {
   generateEODSettlementPDF,
   generateEODSettlementPDFBlobUrl,
   generateConsolidatedEODPDF,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 import { getMonitoredCollections } from '../../services/monitoringDataService';
 
 const EMPTY_DENOMINATIONS: DenominationBreakdown = {

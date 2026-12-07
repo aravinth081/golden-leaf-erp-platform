@@ -49,7 +49,7 @@ import {
   generateReportPDF,
   generateReportPDFBlobUrl,
   type PDFReportOptions,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 import {
   getCustomerReport,
   getCollectionReport,

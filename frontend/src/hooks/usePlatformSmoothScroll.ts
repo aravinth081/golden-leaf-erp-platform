@@ -5,6 +5,7 @@
 // ──────────────────────────────────────────────────
 
 import { useEffect } from 'react';
+import { scrollBehaviorFor } from '../utils/scrollBehavior';
 
 export function usePlatformSmoothScroll() {
   useEffect(() => {
@@ -80,9 +81,7 @@ export function usePlatformSmoothScroll() {
       if (e.defaultPrevented) return;
 
       const key = e.key;
-      // Use 'auto' instead of 'smooth' for keyboard scrolling to prevent animation frame queuing
-      // which causes Chrome main-thread lockups and "Page Unresponsive" freezing during fast interaction.
-      const behavior: ScrollBehavior = 'auto';
+      const behavior = scrollBehaviorFor(e.repeat, prefersReducedMotion());
 
       // ── Vertical Navigation: ArrowDown, ArrowUp
       if (key === 'ArrowDown') {

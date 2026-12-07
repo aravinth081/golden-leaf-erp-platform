@@ -51,7 +51,7 @@ import {
   generateMonthlyAttendancePDF,
   type PDFAttendanceDayRow,
   type PDFAttendanceOptions,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 import { LeaveODPanel } from './LeaveODPanel';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { ResignationExitPanel } from './ResignationExitPanel';

@@ -56,7 +56,7 @@ import {
   generateReportPDF,
   generateReportPDFBlobUrl,
   type PDFReportOptions,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 
 export interface WeeklyBorrowerRecord {
   id: string;

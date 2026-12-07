@@ -25,7 +25,7 @@ import {
   generateCollectionSheetPDF,
   generateCollectionSheetPDFBlobUrl,
   type PDFCollectionSheetOptions,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 import { SanctionLetterPage } from '../loan/SanctionLetterPage';
 
 export interface CollectionSheetRow {

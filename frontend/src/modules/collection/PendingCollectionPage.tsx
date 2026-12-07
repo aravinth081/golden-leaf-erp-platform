@@ -52,7 +52,7 @@ import {
   generateBillPDFBlobUrl,
   generateReportPDF,
   type PDFBillOptions,
-} from '../../utils/pdfGenerator';
+} from '../../utils/pdfLazy';
 
 export interface PendingRecordItem {
   id: string; // e.g. 'COL-9027'

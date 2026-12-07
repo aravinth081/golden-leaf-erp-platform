@@ -76,18 +76,25 @@ export const SEED_COLLECTION_GROUPS: BranchCollectionGroup[] = [];
 
 let isMonitoringCloudSynced = false;
 
+// Parsed lists, keyed by the stored string so a write from anywhere invalidates the entry.
+const parsedCache = new Map<string, { raw: string; list: any[] }>();
+
+function readList<T>(key: string): T[] {
+  const raw = localStorage.getItem(key);
+  if (!raw) return [];
+  let entry = parsedCache.get(key);
+  if (!entry || entry.raw !== raw) {
+    const parsed = JSON.parse(raw);
+    entry = { raw, list: Array.isArray(parsed) ? parsed.filter(Boolean) : [] };
+    parsedCache.set(key, entry);
+  }
+  return entry.list.slice() as T[]; // callers push/replace items in the returned array
+}
+
 export function getBranchCollectionGroups(branchId?: string | null): BranchCollectionGroup[] {
   let list: BranchCollectionGroup[] = [];
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const stored = localStorage.getItem(GROUPS_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          list = parsed;
-        }
-      }
-    }
+    if (typeof window !== 'undefined' && window.localStorage) list = readList<BranchCollectionGroup>(GROUPS_STORAGE_KEY);
   } catch (e) {
     console.warn('Error reading collection groups', e);
   }
@@ -313,13 +320,7 @@ export function getBranchAgents(branchId?: string | null): string[] {
 export function getMonitoredCustomers(branchId?: string | null): MonitoredCustomer[] {
   let list: MonitoredCustomer[] = [];
   try {
-    const stored = localStorage.getItem(CUSTOMER_STORAGE_KEY);
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed)) {
-        list = parsed;
-      }
-    }
+    list = readList<MonitoredCustomer>(CUSTOMER_STORAGE_KEY);
   } catch (e) {
     console.warn('Error reading customer records', e);
   }
@@ -417,13 +418,7 @@ const LOAN_STORAGE_KEY = 'glf_monitored_loans_master';
 export function getMonitoredLoans(branchId?: string | null): MonitoredLoan[] {
   let list: MonitoredLoan[] = [];
   try {
-    const stored = localStorage.getItem(LOAN_STORAGE_KEY);
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed)) {
-        list = parsed.filter(Boolean);
-      }
-    }
+    list = readList<MonitoredLoan>(LOAN_STORAGE_KEY);
   } catch (e) {
     console.warn('Error reading loan records', e);
   }
@@ -535,15 +530,7 @@ export function getMonitoredCollections(
 ): MonitoredCollection[] {
   let list: MonitoredCollection[] = [];
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const stored = localStorage.getItem(COLLECTION_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          list = parsed.filter(Boolean);
-        }
-      }
-    }
+    if (typeof window !== 'undefined' && window.localStorage) list = readList<MonitoredCollection>(COLLECTION_STORAGE_KEY);
   } catch (e) {
     console.warn('Error reading collection records', e);
   }
