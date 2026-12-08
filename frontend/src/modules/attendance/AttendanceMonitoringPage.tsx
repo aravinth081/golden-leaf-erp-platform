@@ -44,6 +44,13 @@ import {
   getMonitoredAttendance,
   type MonitoredAttendance,
 } from '../../services/monitoringDataService';
+import {
+  fetchGPSAttendanceFromSupabase,
+  subscribeToLiveAttendanceUpdates,
+} from '../../services/gpsAttendanceService';
+import { fetchAttendanceCheckInsFromSupabase } from '../../services/attendanceGateService';
+import { fetchStaffUsersFromSupabase } from '../../services/staffService';
+import { fetchBranchesFromSupabase } from '../../services/branchService';
 import { LeaveODPanel } from './LeaveODPanel';
 import { getStoredLeaveRequests } from '../../services/leaveService';
 
@@ -55,10 +62,11 @@ export const AttendanceMonitoringPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<MonitoredAttendance | null>(null);
   const [roleFilter, setRoleFilter] = useState<'all' | 'collection_agent' | 'branch_manager' | 'credit_officer'>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'Present' | 'Late' | 'Absent'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'Present' | 'Absent' | 'late_absent'>('all');
   const [viewMode, setViewMode] = useState<'table' | 'map'>('table');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const isSyncingCloudRef = useRef(false);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number>(0);
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -98,25 +106,70 @@ export const AttendanceMonitoringPage: React.FC = () => {
     setRecords(list);
   }, [selectedBranchId, dateFilterMode, customDateVal]);
 
+  const syncFromCloud = useCallback(
+    async (force: boolean = false) => {
+      if (isSyncingCloudRef.current && !force) return;
+      isSyncingCloudRef.current = true;
+      try {
+        await Promise.all([
+          fetchGPSAttendanceFromSupabase(force),
+          fetchAttendanceCheckInsFromSupabase(force),
+          fetchStaffUsersFromSupabase(),
+          fetchBranchesFromSupabase(),
+        ]);
+        loadData();
+      } catch (err) {
+        console.warn('Attendance cloud sync warning:', err);
+      } finally {
+        isSyncingCloudRef.current = false;
+      }
+    },
+    [loadData]
+  );
+
   useEffect(() => {
     loadData();
+    void syncFromCloud(true);
 
-    // Listen for live attendance events across the application
-    const handleUpdate = () => loadData();
-    window.addEventListener('glf-attendance-updated', handleUpdate);
-    window.addEventListener('glf-attendance-checked-in', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
+    // Subscribe to sub-second Supabase Realtime attendance changes + local cross-module events
+    const unsubscribeRealtime = subscribeToLiveAttendanceUpdates(() => {
+      loadData();
+    });
 
-    // Auto-poll every 60 seconds (reduced from 15s to prevent CPU overload causing page unresponsiveness)
-    const interval = setInterval(loadData, 60000);
+    const handleLocalUpdate = () => loadData();
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void syncFromCloud(false);
+      }
+    };
+
+    window.addEventListener('glf-attendance-updated', handleLocalUpdate);
+    window.addEventListener('glf-attendance-checked-in', handleLocalUpdate);
+    window.addEventListener('glf-attendance-synced', handleLocalUpdate);
+    window.addEventListener('glf-staff-updated', handleLocalUpdate);
+    window.addEventListener('storage', handleLocalUpdate);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    // Fast 10-second visibility-gated safety refresh (never 5 minutes)
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void syncFromCloud(false);
+      }
+    }, 10000);
 
     return () => {
-      window.removeEventListener('glf-attendance-updated', handleUpdate);
-      window.removeEventListener('glf-attendance-checked-in', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
+      unsubscribeRealtime();
+      window.removeEventListener('glf-attendance-updated', handleLocalUpdate);
+      window.removeEventListener('glf-attendance-checked-in', handleLocalUpdate);
+      window.removeEventListener('glf-attendance-synced', handleLocalUpdate);
+      window.removeEventListener('glf-staff-updated', handleLocalUpdate);
+      window.removeEventListener('storage', handleLocalUpdate);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       clearInterval(interval);
     };
-  }, [loadData]);
+  }, [loadData, syncFromCloud]);
 
   // Keep focusedRowIndex within bounds
   useEffect(() => {
@@ -126,17 +179,18 @@ export const AttendanceMonitoringPage: React.FC = () => {
     });
   }, [records.length]);
 
-  const handleManualRefresh = () => {
+  const handleManualRefresh = async () => {
     setIsRefreshing(true);
-    loadData();
-    setTimeout(() => {
-      setIsRefreshing(false);
+    try {
+      await syncFromCloud(true);
       addToast({
         type: 'success',
         title: 'Attendance Synced',
         message: 'Loaded latest live GPS coordinates and staff punch logs.',
       });
-    }, 400);
+    } finally {
+      setIsRefreshing(false);
+    }
   };
 
   const handleCopy = (text: string) => {
@@ -145,33 +199,34 @@ export const AttendanceMonitoringPage: React.FC = () => {
     setTimeout(() => setCopiedText(null), 2000);
   };
 
-  // KPI Calculations
+  // KPI Calculations (late punches count as Absent with isLatePunch indicator)
   const stats = useMemo(() => {
     const totalStaff = records.length;
     const presentCount = records.filter((r) => r.status === 'Present').length;
-    const lateCount = records.filter((r) => r.status === 'Late').length;
     const absentCount = records.filter((r) => r.status === 'Absent').length;
-    const collectionAgents = records.filter((r) =>
-      r.role.toLowerCase().includes('collection') || r.role.toLowerCase().includes('agent') || r.role.toLowerCase().includes('cro') || r.role.toLowerCase().includes('relationship')
+    const latePunchCount = records.filter((r) => Boolean(r.isLatePunch)).length;
+    const collectionAgents = records.filter(
+      (r) =>
+        r.role.toLowerCase().includes('collection') ||
+        r.role.toLowerCase().includes('agent') ||
+        r.role.toLowerCase().includes('cro') ||
+        r.role.toLowerCase().includes('relationship')
     );
-    const activeAgents = collectionAgents.filter((r) => r.status === 'Present' || r.status === 'Late');
+    const activeAgents = collectionAgents.filter((r) => r.status === 'Present');
     const geoVerifiedCount = records.filter(
-      (r) => r.lat && r.lng && r.lat !== 0 && r.status !== 'Absent'
+      (r) => Boolean(r.lat && r.lng && r.lat !== 0 && r.loginTime !== '—')
     ).length;
 
-    const latestAgent = records.find(
-      (r) =>
-        (r.role.toLowerCase().includes('collection') || r.role.toLowerCase().includes('agent') || r.role.toLowerCase().includes('cro') || r.role.toLowerCase().includes('relationship')) &&
-        r.status === 'Present' &&
-        r.loginTime &&
-        r.loginTime !== '—'
-    );
+    const punchedSorted = records
+      .filter((r) => Boolean(r.loginTime && r.loginTime !== '—'))
+      .sort((a, b) => (b.punchTimeISO || '').localeCompare(a.punchTimeISO || ''));
+    const latestAgent = punchedSorted[0];
 
     return {
       totalStaff,
       presentCount,
-      lateCount,
       absentCount,
+      latePunchCount,
       collectionAgentTotal: collectionAgents.length,
       activeAgentsTotal: activeAgents.length,
       geoVerifiedCount,
@@ -224,7 +279,12 @@ export const AttendanceMonitoringPage: React.FC = () => {
       }
 
       // Status Filter
-      const matchStatus = statusFilter === 'all' || r.status === statusFilter;
+      const matchStatus =
+        statusFilter === 'all'
+          ? true
+          : statusFilter === 'late_absent'
+          ? Boolean(r.isLatePunch)
+          : r.status === statusFilter;
 
       return matchSearch && matchRole && matchStaff && matchStatus;
     });
@@ -419,14 +479,17 @@ export const AttendanceMonitoringPage: React.FC = () => {
           <div className="my-2.5 flex items-center">
             <div className="flex items-baseline gap-1.5">
               <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums">
-                {stats.presentCount + stats.lateCount}
+                {stats.presentCount}
               </span>
               <span className="text-xs font-semibold text-slate-400">/ {stats.totalStaff} Staff</span>
             </div>
           </div>
           <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-            <span className="truncate">{stats.absentCount} absent or off duty</span>
+            <span className="truncate">
+              {stats.absentCount} absent
+              {stats.latePunchCount > 0 ? ` (${stats.latePunchCount} late punch)` : ''}
+            </span>
           </div>
         </div>
 
@@ -697,8 +760,8 @@ export const AttendanceMonitoringPage: React.FC = () => {
             >
               <option value="all">All Status</option>
               <option value="Present">Present Only</option>
-              <option value="Late">Late Only</option>
-              <option value="Absent">Absent Only</option>
+              <option value="Absent">Absent Only (Includes Late)</option>
+              <option value="late_absent">Late Punch (Absent)</option>
             </select>
 
             {/* Reset Button */}
@@ -861,10 +924,18 @@ export const AttendanceMonitoringPage: React.FC = () => {
                             <span className="font-bold text-[#0B1F3A] text-xs font-mono tabular-nums">
                               {att.loginTime}
                             </span>
-                            {att.status === 'Present' && att.loginTime !== '—' && (
-                              <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-emerald-700 mt-0.5">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                <span>Punched</span>
+                            {att.loginTime !== '—' && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[9.5px] font-semibold mt-0.5 ${
+                                  att.isLatePunch ? 'text-rose-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    att.isLatePunch ? 'bg-rose-500' : 'bg-emerald-500 animate-pulse'
+                                  }`}
+                                />
+                                <span>{att.isLatePunch ? 'Late Punch' : 'Punched'}</span>
                               </span>
                             )}
                           </div>
@@ -926,33 +997,34 @@ export const AttendanceMonitoringPage: React.FC = () => {
                           ) : (
                             <div className="flex items-center gap-1.5 text-slate-400 text-xs italic whitespace-nowrap">
                               <MapPin size={13} className="text-slate-300 shrink-0" />
-                              <span>{att.status === 'Absent' ? 'No attendance punch' : 'Location capture pending'}</span>
+                              <span>{att.loginTime === '—' ? 'No attendance punch' : 'Location capture pending'}</span>
                             </div>
                           )}
                         </td>
 
                         {/* 7. STATUS */}
                         <td className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                              att.status === 'Present'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : att.status === 'Late'
-                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                : 'bg-rose-50 text-rose-700 border border-rose-200'
-                            }`}
-                          >
+                          <div className="inline-flex flex-col items-center gap-1">
                             <span
-                              className={`w-1.5 h-1.5 rounded-full ${
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
                                 att.status === 'Present'
-                                  ? 'bg-emerald-600'
-                                  : att.status === 'Late'
-                                  ? 'bg-amber-600'
-                                  : 'bg-rose-600'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
                               }`}
-                            />
-                            <span>{att.status}</span>
-                          </span>
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  att.status === 'Present' ? 'bg-emerald-600' : 'bg-rose-600'
+                                }`}
+                              />
+                              <span>{att.status}</span>
+                            </span>
+                            {att.isLatePunch && (
+                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9.5px] font-bold">
+                                Late Punch (&gt;9:30 AM)
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* 8. ACTION */}
@@ -1013,6 +1085,7 @@ export const AttendanceMonitoringPage: React.FC = () => {
                         }`}
                       >
                         {att.status}
+                        {att.isLatePunch ? ' • Late Punch' : ''}
                       </span>
                       <span className="text-[10.5px] font-mono text-slate-500 flex items-center gap-1">
                         <Calendar size={10} className="text-[#D4AF37]" />
@@ -1204,6 +1277,7 @@ export const AttendanceMonitoringPage: React.FC = () => {
                       }`}
                     >
                       {selectedRecord.status}
+                      {selectedRecord.isLatePunch ? ' (Late Punch)' : ''}
                     </span>
                   </div>
 
@@ -1356,7 +1430,13 @@ export const AttendanceMonitoringPage: React.FC = () => {
                               <td className="py-2 px-3 font-semibold text-[#0B1F3A]">{h.date}</td>
                               <td className="py-2 px-3 font-mono">{h.loginTime}</td>
                               <td className="py-2 px-3">
-                                <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-[10px]">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                                    h.status === 'Present'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-rose-50 text-rose-700'
+                                  }`}
+                                >
                                   {h.status}
                                 </span>
                               </td>

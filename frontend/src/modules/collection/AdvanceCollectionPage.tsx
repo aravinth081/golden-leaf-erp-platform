@@ -45,6 +45,8 @@ import {
   type MonitoredLoan,
   type MonitoredCollection,
 } from '../../services/monitoringDataService';
+import { getTodayStr } from '../../services/gpsAttendanceService';
+import { saveDailyBranchEODSnapshot } from '../../services/dailyBranchEodService';
 import {
   generateBillPDF,
   generateBillPDFBlobUrl,
@@ -458,13 +460,13 @@ export const AdvanceCollectionPage: React.FC = () => {
     try {
       const generatedReceipt = `RCP-ADV-${Date.now().toString().slice(-4)}`;
       const generatedAdvId = `ADV-${Date.now().toString().slice(-4)}`;
-      const todayISO = new Date().toISOString().slice(0, 10);
+      const todayISO = getTodayStr();
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 
       // 1. Create MonitoredCollection record in central repository
       const allCollections = getMonitoredCollections(null);
       const newCollectionRecord: MonitoredCollection = {
-        id: `COL-${generatedAdvId}`,
+        id: `COL-${todayISO}-${generatedAdvId}`,
         customerId: selectedCustomer.id,
         customerName: selectedCustomer.name,
         customerPhone: selectedCustomer.phone,
@@ -473,7 +475,7 @@ export const AdvanceCollectionPage: React.FC = () => {
         areaRoute: selectedCustomer.centerName,
         area: selectedCustomer.centerName,
         groupId: selectedCustomer.groupId || 'GRP-001',
-        groupName: selectedCustomer.groupName,
+        groupName: selectedCustomer.groupName || 'General Group',
         loanId: activeLoanForCustomer.id,
         installment: 'Advance Collection',
         expectedAmount: activeLoanForCustomer.weeklyAmount || 2500,
@@ -481,8 +483,8 @@ export const AdvanceCollectionPage: React.FC = () => {
         collectedAmount: amtNum,
         pendingAmount: 0,
         agentName: currentUser?.displayName || 'Customer Relationship Officer (CRO)',
-        agentId: 'EMP-004',
-        date: 'Today',
+        agentId: currentUser?.employeeId || currentUser?.uid || 'EMP-004',
+        date: todayISO,
         time: nowTime,
         status: 'advance',
         paymentMode: `${selectedPaymentMode} (Advance Collection)`,
@@ -492,6 +494,9 @@ export const AdvanceCollectionPage: React.FC = () => {
 
       const updatedCollections = [newCollectionRecord, ...allCollections];
       saveMonitoredCollections(updatedCollections);
+      try {
+        saveDailyBranchEODSnapshot(todayISO);
+      } catch {}
 
       // 2. Add to Customer History (Section 12, 31)
       const allCustomers = getMonitoredCustomers(null);

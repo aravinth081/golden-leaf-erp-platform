@@ -19,6 +19,7 @@ import {
   getMonitoredCollections,
   type MonitoredCollection,
 } from '../../services/monitoringDataService';
+import { saveDailyBranchEODSnapshot } from '../../services/dailyBranchEodService';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 
 // ─── Local Storage Keys ───
@@ -105,6 +106,9 @@ function saveDailyClosingRecord(record: DailyClosingRecord): void {
     filtered.unshift(record);
     localStorage.setItem(DAILY_CLOSING_STORAGE_KEY, JSON.stringify(filtered));
     window.dispatchEvent(new CustomEvent('glf-daily-closing-updated', { detail: record }));
+    try {
+      saveDailyBranchEODSnapshot(record.closingDate);
+    } catch {}
   } catch (e) {
     console.error('Failed to save daily closing record:', e);
   }

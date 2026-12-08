@@ -282,7 +282,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     addToast({
       type: 'success',
       title: 'Repeat Customer Profile Loaded',
-      message: `Populated Box 1 & Box 2 for ${customer.customerName} (${customer.businessName}).`,
+      message: `Populated Borrower & Business profile for ${customer.customerName} (${customer.businessName}).`,
     });
   };
 
@@ -516,7 +516,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                 <div className="flex items-center justify-between border-b border-gray-100 pb-2">
                   <h3 className="font-extrabold text-[#0B1F3A] uppercase tracking-wider text-xs flex items-center gap-2">
                     <User size={15} className="text-[#D4AF37]" />
-                    Box 1: Applicant & Co-Applicant
+                    Borrower &amp; Co-Borrower
                   </h3>
                   <span className="text-[10px] font-mono bg-blue-50 text-blue-800 px-2 py-0.5 rounded font-bold">
                     Age 21–60
@@ -729,7 +729,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                 <div className="flex items-center justify-between border-b border-gray-100 pb-2">
                   <h3 className="font-extrabold text-[#0B1F3A] uppercase tracking-wider text-xs flex items-center gap-2">
                     <Store size={15} className="text-[#D4AF37]" />
-                    Box 2: Business & Shop Profile
+                    Shop &amp; Business Profile
                   </h3>
                   <span className="text-[10px] font-mono text-gray-500 font-bold">
                     GPS Geotagged
@@ -862,7 +862,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                 <div className="flex items-center justify-between border-b border-gray-100 pb-2">
                   <h3 className="font-extrabold text-[#0B1F3A] uppercase tracking-wider text-xs flex items-center gap-2">
                     <Calculator size={15} className="text-[#D4AF37]" />
-                    Box 3: Loan Terms & Auto-Calculator
+                    Loan Terms &amp; EMI Calculator
                   </h3>
                   <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
                     {amountInWords}
@@ -1031,7 +1031,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                 <div className="flex items-center justify-between border-b border-gray-100 pb-2">
                   <h3 className="font-extrabold text-[#0B1F3A] uppercase tracking-wider text-xs flex items-center gap-2">
                     <Upload size={15} className="text-[#D4AF37]" />
-                    Box 4: Clean 5-Document Checklist
+                    Document Verification Checklist
                   </h3>
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
                     Object.values(docUrls).filter(Boolean).length === 5

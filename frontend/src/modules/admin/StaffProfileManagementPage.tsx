@@ -312,6 +312,7 @@ export const StaffProfileManagementPage: React.FC = () => {
       setCreateForm(initialCreateForm);
       setCreateErrors({});
       loadProfiles();
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'staff_profile_page' } }));
 
       // Trigger One-time Credentials Modal
       setRevealedCredentials({
@@ -362,6 +363,7 @@ export const StaffProfileManagementPage: React.FC = () => {
       setShowEditModal(false);
       setSelectedProfile(null);
       loadProfiles();
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'staff_profile_page' } }));
       addToast({
         type: 'success',
         title: 'Profile Updated',
@@ -383,6 +385,7 @@ export const StaffProfileManagementPage: React.FC = () => {
     try {
       await updateStaffStatus(profile.id, nextStatus, currentUser);
       loadProfiles();
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'staff_profile_page' } }));
       addToast({
         type: 'success',
         title: nextStatus === 'active' ? 'Account Activated' : 'Account Deactivated',
@@ -456,6 +459,7 @@ export const StaffProfileManagementPage: React.FC = () => {
       setShowDeleteModal(false);
       setSelectedProfile(null);
       loadProfiles();
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'staff_profile_page' } }));
       addToast({
         type: 'success',
         title: 'Profile Deleted',

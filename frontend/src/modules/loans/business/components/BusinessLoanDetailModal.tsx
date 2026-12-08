@@ -3,27 +3,40 @@
 // Role-Based Actions • Credit Verification • Pre-Closure 3-Step Lifecycle
 // ──────────────────────────────────────────────────
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, CheckCircle2, AlertTriangle, Printer, RotateCcw,
   CheckSquare, ArrowRight, ShieldCheck, DollarSign,
   FileText, Store, User, Building, MapPin, Receipt, Award,
-  RefreshCw, Clock
+  RefreshCw, Clock, CalendarDays, Scale, Search
 } from 'lucide-react';
 import {
   type BusinessLoanRecord,
   type BusinessLoanStatus,
 } from '../../../../types/businessLoan.types';
 import { businessLoanService } from '../../../../services/businessLoanService';
+import { saveDailyBranchEODSnapshot } from '../../../../services/dailyBranchEodService';
+import { getTodayStr } from '../../../../services/gpsAttendanceService';
 import { useAuthStore, useUIStore } from '../../../../store';
+import {
+  generateBusinessLoanSchedule,
+  type BusinessInstallmentStatus,
+  type BusinessLoanDocLanguage,
+  type BusinessLoanDocumentSection,
+} from '../../../../utils/businessLoanSchedule';
+import {
+  LOAN_TERMS_28_CLAUSES,
+  ELECTRONIC_RECORD_DECLARATIONS,
+  DELINQUENT_HANDLING_CHARGES,
+} from '../../../../data/loanTermsData';
 
 interface BusinessLoanDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   loan: BusinessLoanRecord | null;
   onLoanUpdated: (updatedLoan: BusinessLoanRecord) => void;
-  onOpenSanctionLetter: (loan: BusinessLoanRecord) => void;
+  onOpenSanctionLetter: (loan: BusinessLoanRecord, section?: BusinessLoanDocumentSection) => void;
   onOpenReceipt: (loan: BusinessLoanRecord, receipt: any) => void;
   onOpenNOC: (loan: BusinessLoanRecord) => void;
 }
@@ -65,7 +78,74 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
   const [preClosureRemarks, setPreClosureRemarks] = useState('');
   const [isPreClosureOpen, setIsPreClosureOpen] = useState(false);
 
-  if (!isOpen || !loan) return null;
+  // Detail modal tabs: Overview, Repayment Schedule, Terms & Conditions
+  const [activeTab, setActiveTab] = useState<'overview' | 'schedule' | 'terms'>('overview');
+  const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'PAID' | 'OVERDUE' | 'UPCOMING'>('ALL');
+  const [termsLang, setTermsLang] = useState<BusinessLoanDocLanguage>('en');
+  const [termsQuery, setTermsQuery] = useState('');
+
+  useEffect(() => {
+    setActiveTab('overview');
+    setScheduleFilter('ALL');
+    setTermsQuery('');
+    setCollectionAmount(loan?.exactEmiPerPeriod || 1800);
+    setInstallmentsCovered(1);
+  }, [loan?.id]);
+
+  const schedule = useMemo(() => (loan ? generateBusinessLoanSchedule(loan) : null), [loan]);
+
+  const filteredScheduleRows = useMemo(() => {
+    if (!schedule) return [];
+    if (scheduleFilter === 'ALL') return schedule.rows;
+    if (scheduleFilter === 'UPCOMING') {
+      return schedule.rows.filter((r) => r.status === 'UPCOMING' || r.status === 'DUE_TODAY');
+    }
+    return schedule.rows.filter((r) => r.status === scheduleFilter);
+  }, [schedule, scheduleFilter]);
+
+  const filteredClauses = useMemo(() => {
+    const q = termsQuery.trim().toLowerCase();
+    if (!q) return LOAN_TERMS_28_CLAUSES;
+    return LOAN_TERMS_28_CLAUSES.filter(
+      (c) =>
+        c.titleEn.toLowerCase().includes(q) ||
+        c.titleTa.toLowerCase().includes(q) ||
+        c.textEn.toLowerCase().includes(q) ||
+        c.textTa.toLowerCase().includes(q) ||
+        String(c.number) === q
+    );
+  }, [termsQuery]);
+
+  if (!isOpen || !loan || !schedule) return null;
+
+  const renderInstallmentStatusBadge = (status: BusinessInstallmentStatus) => {
+    switch (status) {
+      case 'PAID':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+            Paid
+          </span>
+        );
+      case 'OVERDUE':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800">
+            Overdue
+          </span>
+        );
+      case 'DUE_TODAY':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+            Due Today
+          </span>
+        );
+      default:
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
+            Upcoming
+          </span>
+        );
+    }
+  };
 
   // Status Badge Component
   const renderStatusBadge = (status: BusinessLoanStatus) => {
@@ -181,6 +261,9 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
       currentUser?.displayName || loan.originatingCroName,
       'Installment collected on-site.'
     );
+    try {
+      saveDailyBranchEODSnapshot(getTodayStr());
+    } catch {}
     addToast({ type: 'success', title: 'Collection Receipt Generated', message: `Collected ₹${collectionAmount.toLocaleString('en-IN')}.` });
     onLoanUpdated(updated);
     setIsCollectionOpen(false);
@@ -246,11 +329,11 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
             <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
               <button
                 type="button"
-                onClick={() => onOpenSanctionLetter(loan)}
+                onClick={() => onOpenSanctionLetter(loan, 'all')}
                 className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs transition-all min-h-[36px]"
               >
                 <FileText size={14} />
-                <span>Sanction Letter & KFS</span>
+                <span>Sanction, Schedule &amp; T&amp;C</span>
               </button>
               {loan.status === 'CLOSED_NOC_ISSUED' && (
                 <button
@@ -285,138 +368,598 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
             </div>
           )}
 
+          {/* Sleek Tab Bar */}
+          <div className="px-4 sm:px-6 bg-[#F8FAFC] border-b border-gray-200 flex items-center gap-1 overflow-x-auto shrink-0">
+            {[
+              { id: 'overview' as const, label: 'Loan Overview', icon: Store, badge: null },
+              {
+                id: 'schedule' as const,
+                label: 'Repayment Schedule',
+                icon: CalendarDays,
+                badge: String(schedule.rows.length),
+              },
+              {
+                id: 'terms' as const,
+                label: 'Terms & Conditions',
+                icon: Scale,
+                badge: '28 Clauses',
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3.5 py-2.5 border-b-2 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer ${
+                    isActive
+                      ? 'border-[#D4AF37] text-[#0B1F3A] bg-white'
+                      : 'border-transparent text-gray-500 hover:text-[#0B1F3A]'
+                  }`}
+                >
+                  <Icon size={14} className={isActive ? 'text-[#D4AF37]' : 'text-gray-400'} />
+                  <span>{tab.label}</span>
+                  {tab.badge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        isActive
+                          ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]'
+                          : 'bg-gray-200/70 text-gray-600'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
           {/* Modal Body */}
-          <div className="p-6 overflow-y-auto space-y-5 grow">
-            {/* Quick Metrics Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-3.5 rounded-2xl border border-gray-200">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-gray-500 block">Sanctioned Amount</span>
-                <strong className="text-emerald-800 text-sm font-bold">₹{loan.sanctionedAmount.toLocaleString('en-IN')}</strong>
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-gray-500 block">Net Disbursal</span>
-                <strong className="text-gray-900 font-mono">₹{loan.netDisbursementAmount.toLocaleString('en-IN')}</strong>
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-gray-500 block">Installment (EMI)</span>
-                <strong className="text-[#0B1F3A] font-bold">
-                  ₹{loan.exactEmiPerPeriod.toLocaleString('en-IN')} / {loan.collectionFrequency === 'Daily' ? 'Day' : loan.collectionFrequency === 'Weekly' ? 'Wk' : 'Mo'}
-                </strong>
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-gray-500 block">Balance Pending</span>
-                <strong className="text-red-700 font-bold">₹{loan.pendingOutstandingBalance.toLocaleString('en-IN')}</strong>
-              </div>
-            </div>
-
-            {/* 4-Box Overview Display */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Box 1 View */}
-              <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2">
-                <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1 border-b border-gray-100 flex items-center gap-1.5">
-                  <User size={13} className="text-[#D4AF37]" /> Box 1: Borrower & Co-Borrower
-                </span>
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div><span className="text-gray-500">Phone:</span> <strong>{loan.primaryMobile}</strong></div>
-                  <div><span className="text-gray-500">DOB / Age:</span> <strong>{loan.dob} ({loan.age} yrs)</strong></div>
-                  <div><span className="text-gray-500">Aadhaar:</span> <span className="font-mono">{loan.aadhaarNumber}</span></div>
-                  <div><span className="text-gray-500">PAN:</span> <span className="font-mono">{loan.panNumber}</span></div>
-                  <div className="col-span-2"><span className="text-gray-500">Address:</span> {loan.residentialAddress}</div>
-                  <div className="col-span-2 pt-1 border-t border-gray-100">
-                    <span className="text-gray-500">Guarantor:</span> <strong>{loan.coApplicant.fullName}</strong> ({loan.coApplicant.relationship}) • {loan.coApplicant.mobileNo}
+          <div className="p-5 sm:p-6 overflow-y-auto space-y-5 grow">
+            {activeTab === 'overview' && (
+              <>
+                {/* Quick Metrics Bar */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-3.5 rounded-2xl border border-gray-200">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Sanctioned Amount</span>
+                    <strong className="text-emerald-800 text-sm font-bold">₹{loan.sanctionedAmount.toLocaleString('en-IN')}</strong>
                   </div>
-                </div>
-              </div>
-
-              {/* Box 2 View */}
-              <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2">
-                <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1 border-b border-gray-100 flex items-center gap-1.5">
-                  <Store size={13} className="text-[#D4AF37]" /> Box 2: Shop & Business Profile
-                </span>
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div><span className="text-gray-500">Category:</span> <strong>{loan.businessCategory}</strong></div>
-                  <div><span className="text-gray-500">Premises:</span> <strong>{loan.premisesType}</strong></div>
-                  <div><span className="text-gray-500">Vintage:</span> <strong>{loan.businessVintageYears} Years</strong></div>
-                  <div><span className="text-gray-500">Daily Sales:</span> <strong className="text-emerald-700">₹{loan.estimatedDailySales.toLocaleString('en-IN')}</strong></div>
-                  <div className="col-span-2"><span className="text-gray-500">Shop Address:</span> {loan.shopAddress}</div>
-                  <div className="col-span-2 text-[10px] text-gray-500">GPS: {loan.gpsLocationTag}</div>
-                </div>
-              </div>
-
-              {/* Box 3 View */}
-              <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2">
-                <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1 border-b border-gray-100 flex items-center gap-1.5">
-                  <DollarSign size={13} className="text-[#D4AF37]" /> Box 3: Terms & Banking
-                </span>
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div><span className="text-gray-500">Frequency:</span> <strong>{loan.collectionFrequency}</strong></div>
-                  <div><span className="text-gray-500">Tenure:</span> <strong>{loan.tenureUnits} {loan.collectionFrequency === 'Daily' ? 'Days' : loan.collectionFrequency === 'Weekly' ? 'Wks' : 'Mos'}</strong></div>
-                  <div><span className="text-gray-500">Bank:</span> <strong>{loan.customerBankName}</strong></div>
-                  <div><span className="text-gray-500">Account:</span> <span className="font-mono">{loan.customerBankAccountNo}</span></div>
-                  <div><span className="text-gray-500">IFSC:</span> <span className="font-mono">{loan.customerBankIfsc}</span></div>
-                  <div><span className="text-gray-500">Bank UTR:</span> <span className="font-mono font-bold text-blue-900">{loan.adminDisbursementUtr || 'Not Disbursed'}</span></div>
-                </div>
-              </div>
-
-              {/* Box 4 View: 5-Document Checklist */}
-              <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2">
-                <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1 border-b border-gray-100 flex items-center gap-1.5">
-                  <ShieldCheck size={13} className="text-[#D4AF37]" /> Box 4: 5-Document Verification
-                </span>
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex justify-between">
-                    <span>1. Applicant & Guarantor Photos:</span>
-                    <strong className="text-emerald-700">✓ Verified</strong>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Net Disbursal</span>
+                    <strong className="text-gray-900 font-mono">₹{loan.netDisbursementAmount.toLocaleString('en-IN')}</strong>
                   </div>
-                  <div className="flex justify-between">
-                    <span>2. Personal KYC (Aadhaar & PAN):</span>
-                    <strong className={loan.documents.personalKycProofs.status === 'REJECTED' ? 'text-red-700' : 'text-emerald-700'}>
-                      {loan.documents.personalKycProofs.status}
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Installment (EMI)</span>
+                    <strong className="text-[#0B1F3A] font-bold">
+                      ₹{loan.exactEmiPerPeriod.toLocaleString('en-IN')} / {loan.collectionFrequency === 'Daily' ? 'Day' : loan.collectionFrequency === 'Weekly' ? 'Wk' : 'Mo'}
                     </strong>
                   </div>
-                  <div className="flex justify-between">
-                    <span>3. Live Shop Photo with Nameboard:</span>
-                    <strong className={loan.documents.liveShopPhoto.status === 'REJECTED' ? 'text-red-700' : 'text-emerald-700'}>
-                      {loan.documents.liveShopPhoto.status}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>4. Business Proof (MSME/GST/License):</span>
-                    <strong className="text-emerald-700">✓ Verified</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>5. Banking Proof (Statement/Passbook):</span>
-                    <strong className="text-emerald-700">✓ Verified</strong>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Balance Pending</span>
+                    <strong className="text-red-700 font-bold">₹{loan.pendingOutstandingBalance.toLocaleString('en-IN')}</strong>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {/* Collection Ledger (if active) */}
-            {loan.collections && loan.collections.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-gray-200">
-                <span className="font-bold text-[#0B1F3A] uppercase tracking-wider block text-[11px]">
-                  Recent Collection Receipts:
-                </span>
-                <div className="border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100">
-                  {loan.collections.slice(0, 5).map((col) => (
-                    <div key={col.id} className="p-2.5 flex items-center justify-between text-xs hover:bg-gray-50">
+                {/* Overview Profile Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Borrower & Co-Borrower Card */}
+                  <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2.5">
+                    <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1.5 border-b border-gray-100 flex items-center gap-1.5">
+                      <User size={13} className="text-[#D4AF37]" /> Borrower &amp; Co-Borrower
+                    </span>
+
+                    <div className="bg-[#F8FAFC] border border-gray-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                       <div>
-                        <strong className="text-[#0B1F3A]">{col.receiptNo}</strong>
-                        <span className="text-gray-500 text-[10px] ml-2">
-                          {col.collectionDate} • {col.collectionType}
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">
+                          Borrower Name
+                        </span>
+                        <strong className="text-xs font-extrabold text-[#0B1F3A]">
+                          {loan.customerName || '—'}
+                        </strong>
+                      </div>
+                      {loan.fatherOrSpouseName && (
+                        <div className="text-right">
+                          <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                            S/O / W/O
+                          </span>
+                          <strong className="text-[11px] font-bold text-gray-700">
+                            {loan.fatherOrSpouseName}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div><span className="text-gray-500">Phone:</span> <strong>{loan.primaryMobile || '—'}</strong></div>
+                      <div><span className="text-gray-500">DOB / Age:</span> <strong>{loan.dob} ({loan.age} yrs)</strong></div>
+                      <div><span className="text-gray-500">Aadhaar:</span> <span className="font-mono">{loan.aadhaarNumber || '—'}</span></div>
+                      <div><span className="text-gray-500">PAN:</span> <span className="font-mono">{loan.panNumber || '—'}</span></div>
+                      <div className="col-span-2">
+                        <span className="text-gray-500">Address:</span>{' '}
+                        {loan.pinCode && !String(loan.residentialAddress || '').includes(loan.pinCode)
+                          ? `${loan.residentialAddress ? `${loan.residentialAddress}, ` : ''}PIN: ${loan.pinCode}`
+                          : loan.residentialAddress || loan.pinCode || '—'}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-[#FAF7F0] border border-[#D4AF37]/30 space-y-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[11px]">
+                          <span className="text-gray-600 font-semibold">Co-Borrower / Guarantor:</span>{' '}
+                          <strong className="font-extrabold text-[#0B1F3A]">
+                            {loan.coApplicant?.fullName || '—'}
+                          </strong>
+                        </span>
+                        {loan.coApplicant?.relationship && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-[#8C6808] border border-[#D4AF37]/40">
+                            {loan.coApplicant.relationship}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-gray-600">
+                        <span>Mobile: <strong className="font-mono text-gray-800">{loan.coApplicant?.mobileNo || '—'}</strong></span>
+                        {loan.coApplicant?.panNo && (
+                          <span>PAN: <strong className="font-mono text-gray-800">{loan.coApplicant.panNo}</strong></span>
+                        )}
+                        {loan.coApplicant?.aadhaarNo && (
+                          <span>Aadhaar: <strong className="font-mono text-gray-800">{loan.coApplicant.aadhaarNo}</strong></span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Shop & Business Profile Card */}
+                  <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2.5">
+                    <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1.5 border-b border-gray-100 flex items-center gap-1.5">
+                      <Store size={13} className="text-[#D4AF37]" /> Shop &amp; Business Profile
+                    </span>
+
+                    <div className="bg-[#F8FAFC] border border-gray-200/80 rounded-xl px-3 py-2">
+                      <span className="text-[10px] uppercase font-bold text-gray-500 block">
+                        Business / Shop Name
+                      </span>
+                      <strong className="text-xs font-extrabold text-[#0B1F3A]">
+                        {loan.businessName || '—'}
+                      </strong>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div><span className="text-gray-500">Category:</span> <strong>{loan.businessCategory}</strong></div>
+                      <div><span className="text-gray-500">Premises:</span> <strong>{loan.premisesType}</strong></div>
+                      <div><span className="text-gray-500">Vintage:</span> <strong>{loan.businessVintageYears} Years</strong></div>
+                      <div><span className="text-gray-500">Daily Sales:</span> <strong className="text-emerald-700">₹{loan.estimatedDailySales.toLocaleString('en-IN')}</strong></div>
+                      <div className="col-span-2"><span className="text-gray-500">Shop Address:</span> {loan.shopAddress || '—'}</div>
+                      {loan.gpsLocationTag && (
+                        <div className="col-span-2 text-[10px] text-gray-500">GPS: {loan.gpsLocationTag}</div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Loan Terms & Banking Card */}
+                  <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2.5">
+                    <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1.5 border-b border-gray-100 flex items-center gap-1.5">
+                      <DollarSign size={13} className="text-[#D4AF37]" /> Loan Terms &amp; Banking
+                    </span>
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div><span className="text-gray-500">Frequency:</span> <strong>{loan.collectionFrequency}</strong></div>
+                      <div><span className="text-gray-500">Tenure:</span> <strong>{loan.tenureUnits} {loan.collectionFrequency === 'Daily' ? 'Days' : loan.collectionFrequency === 'Weekly' ? 'Wks' : 'Mos'}</strong></div>
+                      <div><span className="text-gray-500">Interest Rate:</span> <strong>{loan.interestRateAnnual}% p.a. ({loan.interestType})</strong></div>
+                      <div><span className="text-gray-500">Total Repayable:</span> <strong className="font-mono text-[#0B1F3A]">₹{schedule.totalPayable.toLocaleString('en-IN')}</strong></div>
+                      <div><span className="text-gray-500">Bank:</span> <strong>{loan.customerBankName || '—'}</strong></div>
+                      <div><span className="text-gray-500">Account:</span> <span className="font-mono">{loan.customerBankAccountNo || '—'}</span></div>
+                      <div><span className="text-gray-500">IFSC:</span> <span className="font-mono">{loan.customerBankIfsc || '—'}</span></div>
+                      <div><span className="text-gray-500">Bank UTR:</span> <span className="font-mono font-bold text-blue-900">{loan.adminDisbursementUtr || 'Not Disbursed'}</span></div>
+                    </div>
+                  </div>
+
+                  {/* Document Verification Card */}
+                  <div className="p-4 rounded-2xl border border-gray-200 bg-white space-y-2.5">
+                    <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-[11px] pb-1.5 border-b border-gray-100 flex items-center gap-1.5">
+                      <ShieldCheck size={13} className="text-[#D4AF37]" /> Document Verification
+                    </span>
+                    <div className="space-y-1.5 text-[11px]">
+                      {[
+                        { label: '1. Applicant & Guarantor Photos', status: loan.documents?.applicantAndGuarantorPhotos?.status || 'VERIFIED' },
+                        { label: '2. Personal KYC (Aadhaar & PAN)', status: loan.documents?.personalKycProofs?.status || 'VERIFIED' },
+                        { label: '3. Live Shop Photo with Nameboard', status: loan.documents?.liveShopPhoto?.status || 'VERIFIED' },
+                        { label: '4. Business Proof (MSME/GST/License)', status: loan.documents?.businessProof?.status || 'VERIFIED' },
+                        { label: '5. Banking Proof (Statement/Passbook)', status: loan.documents?.bankingProof?.status || 'VERIFIED' },
+                      ].map((doc) => (
+                        <div key={doc.label} className="flex justify-between items-center gap-2">
+                          <span className="text-gray-700">{doc.label}:</span>
+                          {doc.status === 'REJECTED' ? (
+                            <strong className="text-red-700 shrink-0">✕ Rejected</strong>
+                          ) : doc.status === 'PENDING' ? (
+                            <strong className="text-amber-700 shrink-0">⧗ Pending</strong>
+                          ) : (
+                            <strong className="text-emerald-700 shrink-0">✓ Verified</strong>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Collection Ledger (if active) */}
+                {loan.collections && loan.collections.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-gray-200">
+                    <span className="font-bold text-[#0B1F3A] uppercase tracking-wider block text-[11px]">
+                      Recent Collection Receipts:
+                    </span>
+                    <div className="border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100">
+                      {loan.collections.slice(0, 5).map((col) => (
+                        <div key={col.id} className="p-2.5 flex items-center justify-between text-xs hover:bg-gray-50">
+                          <div>
+                            <strong className="text-[#0B1F3A]">{col.receiptNo}</strong>
+                            <span className="text-gray-500 text-[10px] ml-2">
+                              {col.collectionDate} • {col.collectionType}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <strong className="text-emerald-800 font-mono">₹{col.amountPaid.toLocaleString('en-IN')}</strong>
+                            <button
+                              type="button"
+                              onClick={() => onOpenReceipt(loan, col)}
+                              className="px-2 py-1 rounded bg-gray-100 hover:bg-gray-200 text-[#0B1F3A] text-[10px] font-bold"
+                            >
+                              Receipt
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ─── TAB 2: REPAYMENT SCHEDULE ─── */}
+            {activeTab === 'schedule' && (
+              <div className="space-y-4">
+                {/* Summary Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Principal</span>
+                    <strong className="text-sm font-mono font-bold text-[#0B1F3A]">
+                      ₹{schedule.totalPrincipal.toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Total Interest</span>
+                    <strong className="text-sm font-mono font-bold text-amber-700">
+                      ₹{schedule.totalInterest.toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Total Payable</span>
+                    <strong className="text-sm font-mono font-bold text-[#0B1F3A]">
+                      ₹{schedule.totalPayable.toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                    <span className="text-[10px] uppercase font-bold text-emerald-700 block">Paid Installments</span>
+                    <strong className="text-sm font-mono font-bold text-emerald-900">
+                      {schedule.paidCount} / {schedule.rows.length}
+                    </strong>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200">
+                    <span className="text-[10px] uppercase font-bold text-blue-700 block">Next Due Date</span>
+                    <strong className="text-sm font-mono font-bold text-[#0B1F3A]">
+                      {schedule.nextDueDate || 'Settled'}
+                    </strong>
+                  </div>
+                </div>
+
+                {/* Progress Bar */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-gray-600">
+                    <span>Repayment Completion Progress</span>
+                    <span className="font-mono font-bold text-[#0B1F3A]">
+                      {schedule.rows.length > 0
+                        ? Math.round((schedule.paidCount / schedule.rows.length) * 100)
+                        : 0}
+                      % ({schedule.overdueCount} Overdue • {schedule.upcomingCount} Upcoming)
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-gray-100 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 transition-all"
+                      style={{
+                        width: `${
+                          schedule.rows.length > 0
+                            ? Math.round((schedule.paidCount / schedule.rows.length) * 100)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Filter Pills & Print Button */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: 'ALL' as const, label: `All (${schedule.rows.length})` },
+                      { id: 'PAID' as const, label: `Paid (${schedule.paidCount})` },
+                      { id: 'OVERDUE' as const, label: `Overdue (${schedule.overdueCount})` },
+                      { id: 'UPCOMING' as const, label: `Upcoming (${schedule.upcomingCount})` },
+                    ].map((pill) => (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => setScheduleFilter(pill.id)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                          scheduleFilter === pill.id
+                            ? 'bg-[#0B1F3A] text-white'
+                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                        }`}
+                      >
+                        {pill.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenSanctionLetter(loan, 'schedule')}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#132c4e] text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Printer size={13} />
+                    <span>Print Official Schedule</span>
+                  </button>
+                </div>
+
+                {/* Schedule Table */}
+                <div className="border border-gray-200 rounded-2xl overflow-hidden">
+                  <div className="overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar">
+                    <table className="w-full text-left text-[11px] border-collapse min-w-[660px]">
+                      <thead className="bg-[#0B1F3A] text-white sticky top-0 z-10 text-[10px] uppercase tracking-wider">
+                        <tr>
+                          <th className="py-2.5 px-3 text-center">#</th>
+                          <th className="py-2.5 px-3 text-center">Due Date</th>
+                          <th className="py-2.5 px-3 text-right">Opening Bal</th>
+                          <th className="py-2.5 px-3 text-right">Principal</th>
+                          <th className="py-2.5 px-3 text-right">Interest</th>
+                          <th className="py-2.5 px-3 text-right">EMI Amount</th>
+                          <th className="py-2.5 px-3 text-right">Closing Bal</th>
+                          <th className="py-2.5 px-3 text-center">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {filteredScheduleRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-8 text-center text-gray-400">
+                              No installments match the selected filter.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredScheduleRows.map((row) => (
+                            <tr key={row.installmentNo} className="hover:bg-gray-50">
+                              <td className="py-2 px-3 text-center font-mono font-bold text-gray-500">
+                                {row.installmentNo}
+                              </td>
+                              <td className="py-2 px-3 text-center font-mono text-gray-800">
+                                {row.dueDate}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-gray-600">
+                                ₹{row.openingPrincipal.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-gray-800">
+                                ₹{row.principalComponent.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-gray-800">
+                                ₹{row.interestComponent.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono font-bold text-[#0B1F3A]">
+                                ₹{row.emiAmount.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-gray-600">
+                                ₹{row.closingPrincipal.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                {renderInstallmentStatusBadge(row.status)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      <tfoot className="bg-[#FFFBEB] border-t-2 border-[#0B1F3A] sticky bottom-0 font-bold text-[#0B1F3A]">
+                        <tr>
+                          <td colSpan={3} className="py-2.5 px-3">
+                            TOTAL SCHEDULE ({schedule.rows.length} EMIs)
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">
+                            ₹{schedule.totalPrincipal.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">
+                            ₹{schedule.totalInterest.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">
+                            ₹{schedule.totalPayable.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">₹0</td>
+                          <td className="py-2.5 px-3 text-center">
+                            {schedule.paidCount} Paid
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ─── TAB 3: TERMS & CONDITIONS (28 CLAUSES) ─── */}
+            {activeTab === 'terms' && (
+              <div className="space-y-4">
+                {/* Controls Bar: Language + Clause Search + Print */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-gray-200">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="inline-flex items-center rounded-xl bg-gray-100 p-0.5 text-[11px] font-bold">
+                      {[
+                        { id: 'en' as const, label: 'EN' },
+                        { id: 'ta' as const, label: 'தமிழ்' },
+                        { id: 'bilingual' as const, label: 'EN + தமிழ்' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTermsLang(opt.id)}
+                          className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                            termsLang === opt.id
+                              ? 'bg-[#0B1F3A] text-white shadow-xs'
+                              : 'text-gray-600 hover:text-[#0B1F3A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative">
+                      <Search
+                        size={13}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"
+                      />
+                      <input
+                        type="text"
+                        value={termsQuery}
+                        onChange={(e) => setTermsQuery(e.target.value)}
+                        placeholder="Search 28 clauses..."
+                        className="pl-8 pr-3 py-1.5 rounded-xl border border-gray-200 text-xs bg-white focus:outline-none focus:border-[#D4AF37] w-48 sm:w-56"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenSanctionLetter(loan, 'terms')}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#132c4e] text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shadow-xs self-start sm:self-auto"
+                  >
+                    <Printer size={13} />
+                    <span>Print Official T&amp;C</span>
+                  </button>
+                </div>
+
+                {/* Mandatory Business Loan Regulatory Rules */}
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-[11px] space-y-1.5 text-gray-800">
+                  <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wide block">
+                    Mandatory Business Loan Regulatory Covenants:
+                  </span>
+                  <p>
+                    <strong>1. Official Printed Receipts Only:</strong> Borrowers must obtain a
+                    printed Goldenleaf Collection Receipt or Advance Receipt from the CRO for every
+                    installment paid.
+                  </p>
+                  <p>
+                    <strong>2. 3-Step Pre-Closure Rule:</strong> Early loan closure requires CRO
+                    initiation, Branch Manager zero-dues verification, and Admin final approval &amp;
+                    NOC issuance.
+                  </p>
+                  <p>
+                    <strong>3. Direct Bank UTR Disbursement:</strong> Net sanctioned proceeds are
+                    credited solely to the borrower's verified bank account via NEFT / IMPS / RTGS.
+                  </p>
+                </div>
+
+                {/* Key Charges & Delinquent Handling Charges */}
+                <div className="border border-gray-200 rounded-2xl overflow-hidden">
+                  <div className="px-3.5 py-2 bg-gray-50 border-b border-gray-200 font-bold text-[11px] text-[#0B1F3A]">
+                    {termsLang === 'ta'
+                      ? 'தவணை தவறுதல் மற்றும் கையாளுதல் கட்டண அட்டவணை'
+                      : 'Key Delinquent & Legal Notice Handling Charges'}
+                  </div>
+                  <div className="divide-y divide-gray-100">
+                    {(termsLang === 'ta'
+                      ? DELINQUENT_HANDLING_CHARGES.ta
+                      : DELINQUENT_HANDLING_CHARGES.en
+                    ).map((item) => (
+                      <div
+                        key={item.rule}
+                        className="px-3.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px]"
+                      >
+                        <span className="text-gray-700">
+                          <strong className="text-[#0B1F3A]">Rule {item.rule}:</strong>{' '}
+                          {item.description}
+                        </span>
+                        <span className="font-mono font-bold text-[#0B1F3A] shrink-0">
+                          {item.fee}
                         </span>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <strong className="text-emerald-800 font-mono">₹{col.amountPaid.toLocaleString('en-IN')}</strong>
-                        <button
-                          type="button"
-                          onClick={() => onOpenReceipt(loan, col)}
-                          className="px-2 py-1 rounded bg-gray-100 hover:bg-gray-200 text-[#0B1F3A] text-[10px] font-bold"
-                        >
-                          Receipt
-                        </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Searchable 28 Official Clauses */}
+                <div className="space-y-2.5">
+                  {filteredClauses.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-2xl">
+                      No clauses matched &ldquo;{termsQuery}&rdquo;.
+                    </div>
+                  ) : (
+                    filteredClauses.map((clause) => (
+                      <div
+                        key={clause.number}
+                        className="border border-gray-200 rounded-xl p-3 bg-white space-y-1.5"
+                      >
+                        <div className="flex items-start gap-2">
+                          <span className="w-5 h-5 rounded-full bg-[#0B1F3A] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
+                            {clause.number}
+                          </span>
+                          <div>
+                            <h4 className="font-bold text-[#0B1F3A] text-xs">
+                              {termsLang === 'ta' ? clause.titleTa : clause.titleEn}
+                            </h4>
+                            {termsLang === 'bilingual' && (
+                              <p className="text-[10px] font-semibold text-gray-500">
+                                {clause.titleTa}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="pl-7 text-[11px] leading-relaxed text-gray-700">
+                          {termsLang === 'en' && <p>{clause.textEn}</p>}
+                          {termsLang === 'ta' && <p>{clause.textTa}</p>}
+                          {termsLang === 'bilingual' && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                              <div className="md:border-r md:border-gray-200 md:pr-3">
+                                <span className="text-[9px] uppercase font-bold text-gray-400 block mb-0.5">
+                                  English
+                                </span>
+                                <p>{clause.textEn}</p>
+                              </div>
+                              <div>
+                                <span className="text-[9px] uppercase font-bold text-gray-400 block mb-0.5">
+                                  தமிழ்
+                                </span>
+                                <p>{clause.textTa}</p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </div>
+                    ))
+                  )}
+                </div>
+
+                {/* IT Act 2000 Electronic Record Declarations */}
+                <div className="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-2.5">
+                  <span className="font-bold text-[#0B1F3A] text-xs block pb-1 border-b border-gray-200">
+                    {termsLang === 'ta'
+                      ? 'தகவல் தொழில்நுட்பச் சட்டம் 2000 - மின்னணு பதிவு உறுதிமொழிகள்'
+                      : 'Information Technology Act, 2000 Electronic Record Declarations'}
+                  </span>
+                  {(termsLang === 'ta'
+                    ? ELECTRONIC_RECORD_DECLARATIONS.ta
+                    : ELECTRONIC_RECORD_DECLARATIONS.en
+                  ).map((dec) => (
+                    <div key={dec.clauseNo} className="flex items-start gap-2 text-[11px] text-gray-700">
+                      <span className="w-4 h-4 rounded-full bg-gray-300 text-gray-800 flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">
+                        {dec.clauseNo}
+                      </span>
+                      <p>{dec.text}</p>
                     </div>
                   ))}
                 </div>

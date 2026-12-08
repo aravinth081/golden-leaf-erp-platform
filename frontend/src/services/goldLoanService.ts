@@ -276,6 +276,34 @@ class GoldLoanService {
   }
 
   // ─── Gold Loans Core Operations ───
+  public async syncFromSupabase(): Promise<GoldLoanRecord[]> {
+    if (!isSupabaseConfigured() || !supabase) return this.loans;
+    try {
+      const { data: rows, error } = await supabase
+        .from('documents')
+        .select('data')
+        .eq('collection', 'gold_loans')
+        .eq('is_deleted', false);
+      if (!error && Array.isArray(rows) && rows.length > 0) {
+        const cloudLoans = rows.map((r: any) => r.data).filter(Boolean);
+        const prevSerialized = JSON.stringify(this.loans);
+        const nextSerialized = JSON.stringify(cloudLoans);
+        this.loans = cloudLoans;
+        if (prevSerialized !== nextSerialized) {
+          try {
+            localStorage.setItem(LOANS_STORAGE_KEY, nextSerialized);
+          } catch {}
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+          }
+        }
+      }
+    } catch (e: unknown) {
+      console.warn('[Supabase] Failed to sync gold loans:', e);
+    }
+    return this.loans;
+  }
+
   public getLoans(): GoldLoanRecord[] {
     return [...this.loans];
   }
@@ -486,10 +514,14 @@ class GoldLoanService {
       paymentMode: mode,
     };
 
-    return this.updateLoan(loanId, {
+    const updated = this.updateLoan(loanId, {
       interestPayments: [receipt, ...loan.interestPayments],
       totalInterestCollected: loan.totalInterestCollected + amount,
     });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+    }
+    return updated;
   }
 
   // Overdue Notices Generation
@@ -548,10 +580,14 @@ class GoldLoanService {
       nocCertificateNo: `GLF-NOC-GL-${Date.now().toString().slice(-6)}`,
     };
 
-    return this.updateLoan(loanId, {
+    const updated = this.updateLoan(loanId, {
       status: 'REDEEMED_PACKET_RELEASED',
       redemption,
     });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+    }
+    return updated;
   }
 
   private updateLoan(id: string, updates: Partial<GoldLoanRecord>): GoldLoanRecord {

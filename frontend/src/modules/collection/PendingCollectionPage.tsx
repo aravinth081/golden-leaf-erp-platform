@@ -47,6 +47,8 @@ import {
   type MonitoredLoan,
   type MonitoredCollection,
 } from '../../services/monitoringDataService';
+import { getTodayStr } from '../../services/gpsAttendanceService';
+import { saveDailyBranchEODSnapshot } from '../../services/dailyBranchEodService';
 import {
   generateBillPDF,
   generateBillPDFBlobUrl,
@@ -384,9 +386,17 @@ export const PendingCollectionPage: React.FC = () => {
         status: isFullyCollected ? 'collected' : 'partial',
         paymentMode: `${selectedPaymentMode} (Pending Clearance)`,
         receiptNumber: generatedReceipt,
-        date: 'Today',
+        date: getTodayStr(),
         time: nowTime,
-        agentName: currentUser?.displayName || 'Customer Relationship Officer (CRO)',
+        agentId:
+          currentUser?.employeeId ||
+          currentUser?.uid ||
+          selectedRecord.rawCollection.agentId ||
+          'EMP-004',
+        agentName:
+          currentUser?.displayName ||
+          selectedRecord.rawCollection.agentName ||
+          'Customer Relationship Officer (CRO)',
         ncRemarks: collectionRemarks || (isFullyCollected ? 'Full pending cleared' : 'Partial pending clearance'),
       };
 
@@ -396,6 +406,9 @@ export const PendingCollectionPage: React.FC = () => {
         allCollections.unshift(updatedRecord);
       }
       saveMonitoredCollections(allCollections);
+      try {
+        saveDailyBranchEODSnapshot(getTodayStr());
+      } catch {}
 
       // 2. Update Loan record in master (glf_monitored_loans_master)
       const allLoans = getMonitoredLoans(null);

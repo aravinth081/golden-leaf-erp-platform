@@ -29,12 +29,20 @@ import {
   Check,
   ArrowLeft,
   CheckCircle2,
+  MapPin,
+  Navigation,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
 import { type AuthUser, type UserRole, getRoleLandingPath } from '../../types';
 import { authenticateStaffCredentials, getStoredStaffProfiles } from '../../services/staffService';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { markUserOnline } from '../../services/presenceService';
+import {
+  acquireExactDeviceLocation,
+  saveVerifiedLocation,
+  type ExactLocationData,
+} from '../../utils/exactLocation';
 
 export interface RoleLoginProfile {
   role: UserRole;
@@ -121,7 +129,7 @@ export const getRoleBadgeLabel = (role?: string): string => {
   return 'Staff Member';
 };
 
-type AuthStep = 'CREDENTIALS' | 'MFA_SETUP' | 'MFA_VERIFY';
+type AuthStep = 'CREDENTIALS' | 'MFA_SETUP' | 'MFA_VERIFY' | 'LOCATION_VERIFY';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -137,6 +145,14 @@ export const LoginPage: React.FC = () => {
     profile: any;
     landingPath: string;
   } | null>(null);
+
+  // Exact GPS Location Verification States
+  const [isFetchingLoginLocation, setIsFetchingLoginLocation] = useState(false);
+  const [locationStatusText, setLocationStatusText] = useState('Requesting high-accuracy GPS signal...');
+  const [locationError, setLocationError] = useState('');
+  const [verifiedLoginLocation, setVerifiedLoginLocation] = useState<ExactLocationData | null>(null);
+  const locationRedirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const locationReqCounterRef = useRef(0);
 
   // MFA Setup & Verification States
   const [pendingSecret, setPendingSecret] = useState<string>('');
@@ -180,6 +196,15 @@ export const LoginPage: React.FC = () => {
 
   const isLoggingInRef = useRef(false);
 
+  // Cleanup any pending post-GPS login redirect timer on unmount
+  useEffect(() => {
+    return () => {
+      if (locationRedirectTimerRef.current) {
+        clearTimeout(locationRedirectTimerRef.current);
+      }
+    };
+  }, []);
+
   // If already authenticated upon initial mount, redirect to authorized landing dashboard
   useEffect(() => {
     if (isAuthenticated && user && !isLoggingInRef.current) {
@@ -206,6 +231,66 @@ export const LoginPage: React.FC = () => {
     });
     const target = result.landingPath || getRoleLandingPath(result.authUser.customClaims?.role);
     navigate(target, { replace: true });
+  };
+
+  // Operational staff roles require verified exact GPS location before portal access (Admin exempt)
+  const requiresPreLoginLocationGate = (role?: UserRole): boolean => {
+    return role !== 'admin' && role !== 'area_manager' && role !== 'auditor';
+  };
+
+  const runExactLocationFetchForLogin = async (result: {
+    authUser: AuthUser;
+    profile: any;
+    landingPath: string;
+  }) => {
+    const reqId = ++locationReqCounterRef.current;
+    setIsFetchingLoginLocation(true);
+    setLocationError('');
+    setVerifiedLoginLocation(null);
+    setLocationStatusText('Requesting high-accuracy GPS signal...');
+
+    try {
+      const exactLoc = await acquireExactDeviceLocation({
+        onProgress: ({ phase }) => {
+          if (locationReqCounterRef.current === reqId) {
+            setLocationStatusText(phase);
+          }
+        },
+        targetAccuracyMeters: 50,
+        refineWindowMs: 3000,
+        timeoutMs: 15000,
+      });
+
+      if (locationReqCounterRef.current !== reqId) return;
+
+      saveVerifiedLocation(exactLoc);
+      setVerifiedLoginLocation(exactLoc);
+      setIsFetchingLoginLocation(false);
+      setLocationStatusText('Exact location verified');
+
+      locationRedirectTimerRef.current = setTimeout(() => {
+        if (locationReqCounterRef.current === reqId) {
+          completeLogin(result);
+        }
+      }, 450);
+    } catch (err: any) {
+      if (locationReqCounterRef.current !== reqId) return;
+      setIsFetchingLoginLocation(false);
+      setLocationError(
+        err?.message ||
+          'Exact GPS location is required before completing sign-in. Please allow Location access and retry.'
+      );
+    }
+  };
+
+  const proceedAfterAuth = (result: { authUser: AuthUser; profile: any; landingPath: string }) => {
+    if (!requiresPreLoginLocationGate(result.authUser.customClaims?.role)) {
+      completeLogin(result);
+      return;
+    }
+    setPendingAuthResult(result);
+    setAuthStep('LOCATION_VERIFY');
+    void runExactLocationFetchForLogin(result);
   };
 
   // Step 1: Handle Staff Username & Password Submission
@@ -289,9 +374,9 @@ export const LoginPage: React.FC = () => {
         isMfaRequired,
       });
 
-      // HR, Credit Manager, CRO: Direct access to dashboard without QR code or OTP
+      // HR, Credit Manager, CRO: proceed to exact GPS location gate before dashboard login
       if (!isMfaRequired) {
-        completeLogin(result);
+        proceedAfterAuth(result);
         return;
       }
 
@@ -479,7 +564,7 @@ export const LoginPage: React.FC = () => {
         duration: 3000,
       });
 
-      completeLogin(pendingAuthResult);
+      proceedAfterAuth(pendingAuthResult);
     } catch (err: any) {
       setOtpError(err.message || 'Verification failed. Please try again.');
     } finally {
@@ -549,7 +634,7 @@ export const LoginPage: React.FC = () => {
       }
 
       if (isValid) {
-        completeLogin(pendingAuthResult);
+        proceedAfterAuth(pendingAuthResult);
       } else {
         setOtpError('Invalid or expired 6-digit code. Please verify the code on your Google Authenticator app.');
       }
@@ -561,12 +646,20 @@ export const LoginPage: React.FC = () => {
   };
 
   const resetToCredentials = () => {
+    locationReqCounterRef.current++;
+    if (locationRedirectTimerRef.current) {
+      clearTimeout(locationRedirectTimerRef.current);
+      locationRedirectTimerRef.current = null;
+    }
     setAuthStep('CREDENTIALS');
     setPendingAuthResult(null);
     setPendingSecret('');
     setQrCodeUrl('');
     setOtpCode('');
     setOtpError('');
+    setLocationError('');
+    setVerifiedLoginLocation(null);
+    setIsFetchingLoginLocation(false);
   };
 
   return (
@@ -917,6 +1010,98 @@ export const LoginPage: React.FC = () => {
                 <ArrowLeft size={14} /> Back to Sign In
               </button>
             </form>
+          </motion.div>
+        )}
+
+        {/* VIEW 4: Mandatory Exact GPS Verification Gate Before Login */}
+        {authStep === 'LOCATION_VERIFY' && (
+          <motion.div
+            key="location-verify-view"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.15 }}
+            className="w-full flex flex-col items-center space-y-4"
+          >
+            <div
+              className={`w-14 h-14 rounded-2xl border flex items-center justify-center shadow-sm ${
+                verifiedLoginLocation
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : locationError
+                  ? 'bg-rose-50 border-rose-200 text-rose-600'
+                  : 'bg-amber-500/10 border-[#D4AF37]/40 text-[#0B1F3A]'
+              }`}
+            >
+              {verifiedLoginLocation ? (
+                <CheckCircle2 size={28} />
+              ) : (
+                <Navigation size={26} className={isFetchingLoginLocation ? 'animate-pulse text-[#D4AF37]' : ''} />
+              )}
+            </div>
+
+            <div className="text-center space-y-1">
+              <h2 className="text-xl font-black text-[#0B1F3A] tracking-[0.04em] uppercase font-serif">
+                Exact Location Check
+              </h2>
+              <p className="text-xs text-slate-600 max-w-xs">
+                Fetching &amp; verifying your exact live GPS coordinates before completing login for{' '}
+                <strong className="text-[#0B1F3A]">{pendingAuthResult?.profile?.fullName}</strong>.
+              </p>
+            </div>
+
+            {verifiedLoginLocation ? (
+              <div className="w-full p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-left space-y-2 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                    <MapPin size={14} />
+                    <span>Exact GPS Verified</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white text-emerald-700 border border-emerald-200 font-mono text-[10.5px] font-bold">
+                    ±{verifiedLoginLocation.accuracy}m
+                  </span>
+                </div>
+                <p className="text-xs font-semibold text-emerald-950 leading-snug">
+                  {verifiedLoginLocation.address}
+                </p>
+                <div className="text-[11px] font-mono text-emerald-700">
+                  {verifiedLoginLocation.lat.toFixed(5)}° N, {verifiedLoginLocation.lng.toFixed(5)}° E • Signing in...
+                </div>
+              </div>
+            ) : locationError ? (
+              <div className="w-full space-y-3">
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-start gap-2 shadow-xs">
+                  <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600" />
+                  <span>{locationError}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => pendingAuthResult && void runExactLocationFetchForLogin(pendingAuthResult)}
+                  className="w-full py-3 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#122A4E] text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                >
+                  <RefreshCw size={15} className="text-[#D4AF37]" />
+                  <span>Retry Exact Location</span>
+                </button>
+              </div>
+            ) : (
+              <div className="w-full p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center gap-3 shadow-xs">
+                <span className="w-5 h-5 border-2 border-[#0B1F3A]/20 border-t-[#D4AF37] rounded-full animate-spin shrink-0" />
+                <div className="text-left">
+                  <div className="text-xs font-bold text-[#0B1F3A]">{locationStatusText}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Locking satellite/Wi-Fi coordinates before dashboard entry...
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={resetToCredentials}
+              className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-[#0B1F3A] transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Back to Sign In
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

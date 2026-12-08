@@ -9,8 +9,20 @@
 // ──────────────────────────────────────────────────
 
 import { getStoredBranches, type DetailedBranch } from './branchService';
-import { getAllGPSRecords, formatTime, type GPSAttendanceRecord } from './gpsAttendanceService';
+import {
+  getAllGPSRecords,
+  getTodayStr,
+  formatTime,
+  type GPSAttendanceRecord,
+} from './gpsAttendanceService';
 import { getAttendanceRecords } from './attendanceGateService';
+import { getStoredStaffProfiles } from './staffService';
+import {
+  mergeEmployeeDirectory,
+  doesEmployeeMatchBranch,
+  PDF_ROLE_LABELS,
+} from '../utils/employeeDirectoryMerge';
+import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 // ══════════════════════════════════════════════════════════
@@ -375,6 +387,106 @@ export function updateMonitoredCustomer(customerId: string, patch: Partial<Monit
   return updatedCust;
 }
 
+let lastCustomerSyncAt = 0;
+let inFlightCustomerFetch: Promise<MonitoredCustomer[]> | null = null;
+
+function readLocalMonitoredCustomers(): MonitoredCustomer[] {
+  try {
+    return readList<MonitoredCustomer>(CUSTOMER_STORAGE_KEY);
+  } catch (e) {
+    console.warn('Error reading customer records', e);
+    return [];
+  }
+}
+
+function writeLocalMonitoredCustomersIfChanged(customers: MonitoredCustomer[]): boolean {
+  try {
+    const storageObj =
+      typeof window !== 'undefined' ? window.localStorage : (globalThis as any).localStorage;
+    if (!storageObj) return false;
+    const serialized = JSON.stringify(customers);
+    const prev = storageObj.getItem(CUSTOMER_STORAGE_KEY);
+    if (prev !== serialized) {
+      storageObj.setItem(CUSTOMER_STORAGE_KEY, serialized);
+      return true;
+    }
+  } catch (e) {
+    console.warn('[Monitoring] Failed caching customers locally:', e);
+  }
+  return false;
+}
+
+/**
+ * Fetches monitored customers from Supabase read-only, merges by id,
+ * and dispatches `glf-customers-updated` when new/updated rows arrive.
+ */
+export async function fetchMonitoredCustomersFromSupabase(
+  force: boolean = false
+): Promise<MonitoredCustomer[]> {
+  const localCustomers = readLocalMonitoredCustomers();
+  if (!isSupabaseConfigured() || !supabase) {
+    return localCustomers;
+  }
+
+  if (!force && inFlightCustomerFetch) {
+    return inFlightCustomerFetch;
+  }
+  if (!force && Date.now() - lastCustomerSyncAt < 2000) {
+    return localCustomers;
+  }
+
+  const fetchPromise = (async (): Promise<MonitoredCustomer[]> => {
+    try {
+      const { data: rows, error } = await supabase!
+        .from('documents')
+        .select('data')
+        .eq('collection', 'customers')
+        .eq('is_deleted', false)
+        .order('updated_at', { ascending: false })
+        .limit(1000);
+
+      lastCustomerSyncAt = Date.now();
+
+      if (error || !Array.isArray(rows)) {
+        return readLocalMonitoredCustomers();
+      }
+
+      const byId = new Map<string, MonitoredCustomer>();
+      for (const c of readLocalMonitoredCustomers()) {
+        if (c?.id) byId.set(c.id, c);
+      }
+      for (const row of rows) {
+        const cloudCustomer = row?.data as MonitoredCustomer | undefined;
+        if (!cloudCustomer || !cloudCustomer.id) continue;
+        const existing = byId.get(cloudCustomer.id);
+        byId.set(cloudCustomer.id, existing ? { ...existing, ...cloudCustomer } : cloudCustomer);
+      }
+
+      const merged = Array.from(byId.values());
+      const changed = writeLocalMonitoredCustomersIfChanged(merged);
+      if (changed && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('glf-customers-updated'));
+      }
+      return merged;
+    } catch (e) {
+      console.warn('[Supabase] Customers cloud fetch warning:', e);
+      return readLocalMonitoredCustomers();
+    }
+  })();
+
+  fetchPromise.finally(() => {
+    if (inFlightCustomerFetch === fetchPromise) {
+      inFlightCustomerFetch = null;
+    }
+  });
+
+  if (!force) {
+    inFlightCustomerFetch = fetchPromise;
+  }
+
+  return fetchPromise;
+}
+
 // ══════════════════════════════════════════════════════════
 // 2. LOAN MONITORING DATA TYPES & METHODS
 // ══════════════════════════════════════════════════════════
@@ -451,6 +563,103 @@ export function saveMonitoredLoans(loans: MonitoredLoan[]): void {
   }
 }
 
+let lastLoanSyncAt = 0;
+let inFlightLoanFetch: Promise<MonitoredLoan[]> | null = null;
+
+function readLocalMonitoredLoans(): MonitoredLoan[] {
+  try {
+    return readList<MonitoredLoan>(LOAN_STORAGE_KEY);
+  } catch (e) {
+    console.warn('Error reading loan records', e);
+    return [];
+  }
+}
+
+function writeLocalMonitoredLoansIfChanged(loans: MonitoredLoan[]): boolean {
+  try {
+    const serialized = JSON.stringify(loans);
+    const prev = localStorage.getItem(LOAN_STORAGE_KEY);
+    if (prev !== serialized) {
+      localStorage.setItem(LOAN_STORAGE_KEY, serialized);
+      return true;
+    }
+  } catch (e) {
+    console.warn('[Monitoring] Failed caching loans locally:', e);
+  }
+  return false;
+}
+
+/**
+ * Fetches monitored Group Loans from Supabase read-only, merges by id,
+ * and dispatches `glf-loans-updated` when new/updated rows arrive.
+ */
+export async function fetchMonitoredLoansFromSupabase(
+  force: boolean = false
+): Promise<MonitoredLoan[]> {
+  const localLoans = readLocalMonitoredLoans();
+  if (!isSupabaseConfigured() || !supabase) {
+    return localLoans;
+  }
+
+  if (!force && inFlightLoanFetch) {
+    return inFlightLoanFetch;
+  }
+  if (!force && Date.now() - lastLoanSyncAt < 2000) {
+    return localLoans;
+  }
+
+  const fetchPromise = (async (): Promise<MonitoredLoan[]> => {
+    try {
+      const { data: rows, error } = await supabase!
+        .from('documents')
+        .select('data')
+        .eq('collection', 'loans')
+        .eq('is_deleted', false)
+        .order('updated_at', { ascending: false })
+        .limit(1000);
+
+      lastLoanSyncAt = Date.now();
+
+      if (error || !Array.isArray(rows)) {
+        return readLocalMonitoredLoans();
+      }
+
+      const byId = new Map<string, MonitoredLoan>();
+      for (const l of readLocalMonitoredLoans()) {
+        if (l?.id) byId.set(l.id, l);
+      }
+      for (const row of rows) {
+        const cloudLoan = row?.data as MonitoredLoan | undefined;
+        if (!cloudLoan || !cloudLoan.id) continue;
+        const existing = byId.get(cloudLoan.id);
+        byId.set(cloudLoan.id, existing ? { ...existing, ...cloudLoan } : cloudLoan);
+      }
+
+      const merged = Array.from(byId.values());
+      const changed = writeLocalMonitoredLoansIfChanged(merged);
+      if (changed && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('glf-loans-updated'));
+      }
+      return merged;
+    } catch (e) {
+      console.warn('[Supabase] Loans cloud fetch warning:', e);
+      return readLocalMonitoredLoans();
+    }
+  })();
+
+  fetchPromise.finally(() => {
+    if (inFlightLoanFetch === fetchPromise) {
+      inFlightLoanFetch = null;
+    }
+  });
+
+  if (!force) {
+    inFlightLoanFetch = fetchPromise;
+  }
+
+  return fetchPromise;
+}
+
 // ══════════════════════════════════════════════════════════
 // 3. COLLECTION MONITORING DATA TYPES & METHODS
 // ══════════════════════════════════════════════════════════
@@ -523,17 +732,311 @@ export function saveMonitoredCollections(collections: MonitoredCollection[]): vo
   }
 }
 
+function getLocalTomorrowStr(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+let lastCollectionSyncAt = 0;
+let inFlightCollectionFetch: Promise<MonitoredCollection[]> | null = null;
+let collectionRealtimeSeq = 0;
+
+function readLocalMonitoredCollections(): MonitoredCollection[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return readList<MonitoredCollection>(COLLECTION_STORAGE_KEY);
+    }
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(COLLECTION_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+    }
+  } catch (e) {
+    console.warn('Error reading collection records', e);
+  }
+  return [];
+}
+
+function writeLocalMonitoredCollectionsIfChanged(collections: MonitoredCollection[]): boolean {
+  try {
+    const serialized = JSON.stringify(collections);
+    const prev = localStorage.getItem(COLLECTION_STORAGE_KEY);
+    if (prev !== serialized) {
+      localStorage.setItem(COLLECTION_STORAGE_KEY, serialized);
+      return true;
+    }
+  } catch (e) {
+    console.warn('[Monitoring] Failed caching collections locally:', e);
+  }
+  return false;
+}
+
+/**
+ * Fetches collection records from Supabase read-only and merges by id
+ * without clobbering historical date entries.
+ */
+export async function fetchMonitoredCollectionsFromSupabase(
+  force: boolean = false
+): Promise<MonitoredCollection[]> {
+  const localCols = readLocalMonitoredCollections();
+  if (!isSupabaseConfigured() || !supabase) {
+    return localCols;
+  }
+
+  if (!force && inFlightCollectionFetch) {
+    return inFlightCollectionFetch;
+  }
+  if (!force && Date.now() - lastCollectionSyncAt < 2000) {
+    return localCols;
+  }
+
+  const fetchPromise = (async (): Promise<MonitoredCollection[]> => {
+    try {
+      const { data: rows, error } = await supabase!
+        .from('documents')
+        .select('data')
+        .eq('collection', 'collections')
+        .eq('is_deleted', false)
+        .order('updated_at', { ascending: false })
+        .limit(1000);
+
+      lastCollectionSyncAt = Date.now();
+
+      if (error || !Array.isArray(rows)) {
+        return readLocalMonitoredCollections();
+      }
+
+      const byId = new Map<string, MonitoredCollection>();
+      for (const c of readLocalMonitoredCollections()) {
+        if (c?.id) byId.set(c.id, c);
+      }
+      for (const row of rows) {
+        const cloudCol = row?.data as MonitoredCollection | undefined;
+        if (!cloudCol || !cloudCol.id) continue;
+        const existing = byId.get(cloudCol.id);
+        byId.set(cloudCol.id, existing ? { ...existing, ...cloudCol } : cloudCol);
+      }
+
+      const merged = Array.from(byId.values());
+      const changed = writeLocalMonitoredCollectionsIfChanged(merged);
+      if (changed && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+      }
+      return merged;
+    } catch (e) {
+      console.warn('[Supabase] Collections cloud fetch warning:', e);
+      return readLocalMonitoredCollections();
+    }
+  })();
+
+  fetchPromise.finally(() => {
+    if (inFlightCollectionFetch === fetchPromise) {
+      inFlightCollectionFetch = null;
+    }
+  });
+
+  if (!force) {
+    inFlightCollectionFetch = fetchPromise;
+  }
+
+  return fetchPromise;
+}
+
+/**
+ * Subscribes to Supabase Realtime updates across collections, business_loans, and gold_loans.
+ */
+export function subscribeToLiveCollectionUpdates(onUpdate: () => void): () => void {
+  if (
+    !isSupabaseConfigured() ||
+    !supabase ||
+    typeof (supabase as any).channel !== 'function'
+  ) {
+    return () => {};
+  }
+
+  const channelName = `realtime:collections:${++collectionRealtimeSeq}`;
+  const channel = supabase.channel(channelName);
+
+  channel
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.collections',
+      },
+      (payload: any) => {
+        const incoming = payload?.new?.data as MonitoredCollection | undefined;
+        if (incoming?.id) {
+          const current = readLocalMonitoredCollections();
+          const idx = current.findIndex((c) => c.id === incoming.id);
+          if (idx >= 0) {
+            current[idx] = { ...current[idx], ...incoming };
+          } else {
+            current.unshift(incoming);
+          }
+          const changed = writeLocalMonitoredCollectionsIfChanged(current);
+          if (changed && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+          }
+        }
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.business_loans',
+      },
+      () => {
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.gold_loans',
+      },
+      () => {
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.loans',
+      },
+      (payload: any) => {
+        const incoming = payload?.new?.data as MonitoredLoan | undefined;
+        if (incoming?.id) {
+          const current = readLocalMonitoredLoans();
+          const idx = current.findIndex((l) => l.id === incoming.id);
+          if (idx >= 0) {
+            current[idx] = { ...current[idx], ...incoming };
+          } else {
+            current.unshift(incoming);
+          }
+          const changed = writeLocalMonitoredLoansIfChanged(current);
+          if (changed && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-loans-updated'));
+          }
+        }
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.customers',
+      },
+      (payload: any) => {
+        const incoming = payload?.new?.data as MonitoredCustomer | undefined;
+        if (incoming?.id) {
+          const current = readLocalMonitoredCustomers();
+          const idx = current.findIndex((c) => c.id === incoming.id);
+          if (idx >= 0) {
+            current[idx] = { ...current[idx], ...incoming };
+          } else {
+            current.unshift(incoming);
+          }
+          const changed = writeLocalMonitoredCustomersIfChanged(current);
+          if (changed && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-customers-updated'));
+          }
+        }
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.fixed_deposits',
+      },
+      () => {
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.eod_settlements',
+      },
+      () => {
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.branches',
+      },
+      () => {
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.daily_closings',
+      },
+      () => {
+        onUpdate();
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'documents',
+        filter: 'collection=eq.daily_branch_eod_reports',
+      },
+      () => {
+        onUpdate();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    try {
+      void supabase?.removeChannel?.(channel);
+    } catch {}
+  };
+}
+
 export function getMonitoredCollections(
   branchId?: string | null,
   category: MonitoredCollectionCategory = 'all',
   targetDate?: string | null
 ): MonitoredCollection[] {
-  let list: MonitoredCollection[] = [];
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) list = readList<MonitoredCollection>(COLLECTION_STORAGE_KEY);
-  } catch (e) {
-    console.warn('Error reading collection records', e);
-  }
+  let list: MonitoredCollection[] = readLocalMonitoredCollections();
 
   // Filter by branch (STRICT branch isolation)
   if (branchId && branchId !== 'all') {
@@ -547,13 +1050,11 @@ export function getMonitoredCollections(
     );
   }
 
+  const todayStr = getTodayStr();
+  const tomorrowStr = getLocalTomorrowStr();
+
   // If a specific targetDate is provided (e.g. YYYY-MM-DD)
   if (targetDate) {
-    const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
-    const tomorrow = new Date(now.getTime() + 86400000);
-    const tomorrowStr = tomorrow.toISOString().slice(0, 10);
-
     list = list.filter((c) => {
       if (targetDate === todayStr) {
         return c.date === 'Today' || c.date === todayStr;
@@ -568,9 +1069,9 @@ export function getMonitoredCollections(
   // Filter by category
   switch (category) {
     case 'today':
-      return list.filter((c) => c.date === 'Today');
+      return list.filter((c) => c.date === 'Today' || c.date === todayStr);
     case 'tomorrow':
-      return list.filter((c) => c.date === 'Tomorrow');
+      return list.filter((c) => c.date === 'Tomorrow' || c.date === tomorrowStr);
     case 'advance':
       return list.filter((c) => c.status === 'advance');
     case 'pending_nc':
@@ -578,7 +1079,13 @@ export function getMonitoredCollections(
     case 'delay_tracking':
       return list.filter((c) => c.status === 'delayed' || (c.delayedDays !== undefined && c.delayedDays > 0));
     case 'history':
-      return list.filter((c) => c.date !== 'Tomorrow' && c.date !== 'Today');
+      return list.filter(
+        (c) =>
+          c.date !== 'Tomorrow' &&
+          c.date !== 'Today' &&
+          c.date !== todayStr &&
+          c.date !== tomorrowStr
+      );
     case 'area_route':
       return list; // All route-indexed items
     default:
@@ -602,6 +1109,7 @@ export interface MonitoredAttendance {
   loginTime: string;
   logoutTime: string;
   status: 'Present' | 'Late' | 'Absent';
+  isLatePunch?: boolean;
   gpsLocation: string;
   lat?: number;
   lng?: number;
@@ -620,6 +1128,81 @@ export interface MonitoredAttendance {
   }[];
 }
 
+function formatMonitoringRoleLabel(role?: string | null): string {
+  if (!role) return 'Staff Member';
+  const key = role.trim().toLowerCase();
+  if (PDF_ROLE_LABELS[key]) return PDF_ROLE_LABELS[key];
+  if (key.includes('collection') || key.includes('agent') || key === 'cro') {
+    return 'Customer Relationship Officer (CRO)';
+  }
+  if (key.includes('branch')) return 'Branch Manager';
+  if (key.includes('credit')) return 'Credit Manager';
+  if (key.includes('hr') || key.includes('payroll')) return 'HR & Payroll Finance Manager';
+  if (key.includes('admin')) return 'Admin';
+  return role;
+}
+
+function resolveBranchForRecord(
+  branchIdOrName: string | null | undefined,
+  fallbackBranchName: string | null | undefined,
+  branches: DetailedBranch[]
+): { branchId: string; branchName: string } {
+  const tokens = [branchIdOrName, fallbackBranchName]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .map((v) => v.trim().toLowerCase());
+
+  for (const token of tokens) {
+    const matched = branches.find(
+      (b) =>
+        b.id.trim().toLowerCase() === token ||
+        b.name.trim().toLowerCase() === token ||
+        b.code.trim().toLowerCase() === token
+    );
+    if (matched) {
+      return { branchId: matched.id, branchName: matched.name };
+    }
+  }
+
+  const rawId = (branchIdOrName || '').trim();
+  const rawName = (fallbackBranchName || '').trim();
+  return {
+    branchId: rawId || 'BR-01',
+    branchName: rawName || rawId || 'Main Branch',
+  };
+}
+
+function matchesRequestedBranch(
+  recBranchId: string,
+  recBranchName: string,
+  filterBranchId: string,
+  branches: DetailedBranch[]
+): boolean {
+  const filterNorm = filterBranchId.trim().toLowerCase();
+  if (!filterNorm) return true;
+  const matchedFilterBranch = branches.find(
+    (b) =>
+      b.id.trim().toLowerCase() === filterNorm ||
+      b.name.trim().toLowerCase() === filterNorm ||
+      b.code.trim().toLowerCase() === filterNorm
+  );
+  const recIdNorm = (recBranchId || '').trim().toLowerCase();
+  const recNameNorm = (recBranchName || '').trim().toLowerCase();
+
+  if (recIdNorm === filterNorm || recNameNorm === filterNorm) return true;
+  if (matchedFilterBranch) {
+    const fId = matchedFilterBranch.id.trim().toLowerCase();
+    const fName = matchedFilterBranch.name.trim().toLowerCase();
+    const fCode = matchedFilterBranch.code.trim().toLowerCase();
+    return (
+      recIdNorm === fId ||
+      recIdNorm === fCode ||
+      recNameNorm === fName ||
+      recNameNorm.includes(fName)
+    );
+  }
+  return recNameNorm.includes(filterNorm);
+}
+
 export function getMonitoredAttendance(
   branchId?: string | null,
   selectedDate?: string | null
@@ -629,9 +1212,8 @@ export function getMonitoredAttendance(
   const gateRecords = getAttendanceRecords();
 
   const results: MonitoredAttendance[] = [];
-  const processedEmployeeKeys = new Set<string>();
+  const processedKeys = new Set<string>();
 
-  // Determine today string
   const d = new Date();
   const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -647,12 +1229,15 @@ export function getMonitoredAttendance(
     }
   }
 
-  // Helper to format date string nicely
   const formatDateDisplay = (dateVal: string) => {
     try {
       const dt = new Date(dateVal.includes('T') ? dateVal : `${dateVal}T00:00:00`);
       if (!isNaN(dt.getTime())) {
-        const formatted = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        const formatted = dt.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        });
         if (dateVal === todayStr) return `Today (${formatted})`;
         return formatted;
       }
@@ -663,27 +1248,47 @@ export function getMonitoredAttendance(
   // 1. IF 'all': Show all historical attendance records across all dates
   if (isAllDates) {
     gpsRecords.forEach((g) => {
-      const branchMatch = !branchId || g.branchId === branchId || (g.branchName && g.branchName.toLowerCase().includes(branchId.toLowerCase()));
-      if (!branchMatch) return;
+      const resolvedBranch = resolveBranchForRecord(g.branchId, g.branchName, branches);
+      if (
+        branchId &&
+        !matchesRequestedBranch(resolvedBranch.branchId, resolvedBranch.branchName, branchId, branches)
+      ) {
+        return;
+      }
+
+      const evalRes = resolveAttendanceStatusForPunch({
+        punchTimeISO: g.punchInTime,
+        customTimeStr: g.customTime,
+        withinGeofence: g.punchInWithinGeofence,
+        existingStatus: g.status,
+        isLatePunch: g.isLatePunch,
+      });
 
       const lat = g.punchInGPS?.lat ?? 0;
       const lng = g.punchInGPS?.lng ?? 0;
-      const address = g.punchInGPS?.address || (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : 'Field Location (GPS Verification Pending)');
-      const punchTimeFormatted = g.punchInTime ? formatTime(g.punchInTime) : '09:00 AM';
-      const punchOutFormatted = g.punchOutTime ? formatTime(g.punchOutTime) : (g.date === todayStr ? 'In Progress' : '05:00 PM');
+      const address =
+        g.punchInGPS?.address ||
+        (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : 'Field Location (GPS Verified)');
+      const punchTimeFormatted = g.customTime || (g.punchInTime ? formatTime(g.punchInTime) : '09:00 AM');
+      const punchOutFormatted = g.punchOutTime
+        ? formatTime(g.punchOutTime)
+        : g.date === todayStr
+        ? 'In Progress'
+        : '05:00 PM';
 
       results.push({
         id: g.id,
         employeeId: g.employeeId,
         employeeName: g.employeeName,
-        role: g.role === 'collection_agent' ? 'Customer Relationship Officer (CRO)' : g.role,
-        branchId: g.branchId || 'BR-01',
-        branchName: g.branchName || 'Main Branch',
+        role: formatMonitoringRoleLabel(g.role),
+        branchId: resolvedBranch.branchId,
+        branchName: resolvedBranch.branchName,
         date: formatDateDisplay(g.date),
         rawDate: g.date,
         loginTime: punchTimeFormatted,
         logoutTime: punchOutFormatted,
-        status: g.status === 'late' ? 'Late' : g.status === 'present' ? 'Present' : 'Absent',
+        status: evalRes.displayStatus,
+        isLatePunch: evalRes.isLatePunch,
         gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
         lat,
         lng,
@@ -695,178 +1300,205 @@ export function getMonitoredAttendance(
       });
     });
 
+    gateRecords.forEach((gr) => {
+      const hasMatchingGps = results.some(
+        (r) =>
+          r.rawDate === gr.date &&
+          (r.employeeId.toLowerCase() === gr.user_id.toLowerCase() ||
+            (gr.userName && r.employeeName.toLowerCase() === gr.userName.toLowerCase()))
+      );
+      if (hasMatchingGps) return;
+
+      const resolvedBranch = resolveBranchForRecord(gr.branchId, gr.branchName, branches);
+      if (
+        branchId &&
+        !matchesRequestedBranch(resolvedBranch.branchId, resolvedBranch.branchName, branchId, branches)
+      ) {
+        return;
+      }
+
+      const evalRes = resolveAttendanceStatusForPunch({
+        customTimeStr: gr.check_in_time,
+        withinGeofence: true,
+        existingStatus: gr.status,
+        isLatePunch: gr.isLatePunch,
+      });
+
+      const lat = gr.lat ?? 0;
+      const lng = gr.lng ?? 0;
+      const address =
+        gr.address ||
+        (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : 'Gate Punch • Live Field Location');
+
+      results.push({
+        id: `GATE-${gr.user_id}-${gr.date}`,
+        employeeId: gr.user_id,
+        employeeName: gr.userName,
+        role: formatMonitoringRoleLabel(gr.role),
+        branchId: resolvedBranch.branchId,
+        branchName: resolvedBranch.branchName,
+        date: formatDateDisplay(gr.date),
+        rawDate: gr.date,
+        loginTime: gr.check_in_time,
+        logoutTime: gr.date === todayStr ? 'In Progress' : '05:00 PM',
+        status: evalRes.displayStatus,
+        isLatePunch: evalRes.isLatePunch,
+        gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
+        lat,
+        lng,
+        address,
+        accuracy: 15,
+        punchTimeISO: gr.timestamp ? new Date(gr.timestamp).toISOString() : undefined,
+        selfieVerified: true,
+        historyReport: [],
+      });
+    });
+
+    results.sort((a, b) => {
+      const dateCmp = (b.rawDate || '').localeCompare(a.rawDate || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (b.punchTimeISO || '').localeCompare(a.punchTimeISO || '');
+    });
     return results;
   }
 
-  // 2. FOR SPECIFIC DATE (e.g. targetDate):
-  // First, gather all actual punches on targetDate from GPS records
-  gpsRecords.forEach((g) => {
-    if (g.date === targetDate) {
-      const branchMatch = !branchId || g.branchId === branchId || (g.branchName && g.branchName.toLowerCase().includes(branchId.toLowerCase()));
-      if (!branchMatch) return;
-
-      const key = g.employeeId.toLowerCase();
-      processedEmployeeKeys.add(key);
-      if (g.employeeName) processedEmployeeKeys.add(g.employeeName.toLowerCase());
-
-      const lat = g.punchInGPS?.lat ?? 0;
-      const lng = g.punchInGPS?.lng ?? 0;
-      const address = g.punchInGPS?.address || (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : 'Field Location (GPS Verification Pending)');
-      const punchTimeFormatted = g.punchInTime ? formatTime(g.punchInTime) : '09:00 AM';
-      const punchOutFormatted = g.punchOutTime ? formatTime(g.punchOutTime) : (targetDate === todayStr ? 'In Progress' : '05:00 PM');
-
-      results.push({
-        id: g.id,
-        employeeId: g.employeeId,
-        employeeName: g.employeeName,
-        role: g.role === 'collection_agent' ? 'Customer Relationship Officer (CRO)' : g.role,
-        branchId: g.branchId || 'BR-01',
-        branchName: g.branchName || 'Main Branch',
-        date: formatDateDisplay(targetDate),
-        rawDate: targetDate,
-        loginTime: punchTimeFormatted,
-        logoutTime: punchOutFormatted,
-        status: g.status === 'late' ? 'Late' : 'Present',
-        gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
-        lat,
-        lng,
-        address,
-        accuracy: g.punchInGPS?.accuracy || 15,
-        punchTimeISO: g.punchInTime,
-        selfieVerified: true,
-        historyReport: [],
-      });
-    }
-  });
-
-  // Also check gate check-ins on targetDate
-  gateRecords.forEach((gr) => {
-    if (gr.date === targetDate) {
-      const key = gr.user_id.toLowerCase();
-      if (!processedEmployeeKeys.has(key) && (!gr.userName || !processedEmployeeKeys.has(gr.userName.toLowerCase()))) {
-        processedEmployeeKeys.add(key);
-        if (gr.userName) processedEmployeeKeys.add(gr.userName.toLowerCase());
-
-        results.unshift({
-          id: `GATE-${gr.user_id}-${targetDate}`,
-          employeeId: gr.user_id,
-          employeeName: gr.userName,
-          role: gr.role === 'collection_agent' ? 'Customer Relationship Officer (CRO)' : gr.role,
-          branchId: 'BR-01',
-          branchName: 'Main Branch',
-          date: formatDateDisplay(targetDate),
-          rawDate: targetDate,
-          loginTime: gr.check_in_time,
-          logoutTime: targetDate === todayStr ? 'In Progress' : '05:00 PM',
-          status: 'Present',
-          gpsLocation: 'Gate Punch • Live Field Location',
-          lat: 0,
-          lng: 0,
-          address: 'Gate Punch • Live Field Location',
-          accuracy: 15,
-          selfieVerified: true,
-          historyReport: [],
-        });
-      }
-    }
-  });
-
-  // Now process real staff candidates
-  const allStaffCandidates: Array<{ id: string; name: string; role: string; branchId: string; status: string }> = [];
+  // 2. SPECIFIC DATE: Build authoritative staff roster from staff_users + employees master
+  let storedEmployeeDocs: any[] = [];
   try {
-    const storageObj = typeof window !== 'undefined' ? window.localStorage : (globalThis as any).localStorage;
+    const storageObj =
+      typeof window !== 'undefined' ? window.localStorage : (globalThis as any).localStorage;
     if (storageObj) {
-      const stored = storageObj.getItem('glf_pdf_strict_employees_master') || storageObj.getItem('glf_employees_cache');
+      const stored =
+        storageObj.getItem('glf_pdf_strict_employees_master') ||
+        storageObj.getItem('glf_employees_cache');
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((emp: any) => {
-            if (emp && emp.id && emp.name && emp.status !== 'suspended' && emp.status !== 'resigned') {
-              allStaffCandidates.push({
-                id: emp.id,
-                name: emp.name,
-                role: emp.role || 'employee',
-                branchId: emp.branchId || 'BR-01',
-                status: emp.status || 'active',
-              });
-            }
-          });
-        }
+        if (Array.isArray(parsed)) storedEmployeeDocs = parsed;
       }
     }
   } catch (e) {
-    console.warn('Could not read real employees for attendance', e);
+    console.warn('Could not read stored employees for attendance monitoring', e);
   }
 
-  branches.forEach((b) => {
-    (b.attendanceRecords || []).forEach((att) => {
-      if (!allStaffCandidates.some((c) => c.id === att.employeeId)) {
-        allStaffCandidates.push({
-          id: att.employeeId,
-          name: att.employeeName,
-          role: att.role,
-          branchId: b.id,
-          status: 'active',
-        });
-      }
-    });
-  });
+  const unifiedRoster = mergeEmployeeDirectory(
+    getStoredStaffProfiles(),
+    storedEmployeeDocs,
+    branches
+  ).filter(
+    (emp) =>
+      emp.role !== 'admin' &&
+      emp.status !== 'suspended' &&
+      emp.status !== 'RELIEVED (INACTIVE)'
+  );
 
-  allStaffCandidates.forEach((emp) => {
-    const key = emp.id.toLowerCase();
-    const nameKey = emp.name ? emp.name.toLowerCase() : '';
-    if (processedEmployeeKeys.has(key) || (nameKey && processedEmployeeKeys.has(nameKey))) {
+  const markProcessed = (...keys: Array<string | undefined | null>) => {
+    keys.forEach((k) => {
+      const clean = (k || '').trim().toLowerCase();
+      if (clean) processedKeys.add(clean);
+    });
+  };
+
+  // Match each enrolled staff member (covering BOTH id, staffProfileId, employeeDocId & fullName)
+  unifiedRoster.forEach((emp) => {
+    const candidateIds = new Set(
+      [emp.id, emp.staffProfileId, emp.employeeDocId]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .map((v) => v.trim().toLowerCase())
+    );
+    const nameKey = emp.name.trim().toLowerCase();
+
+    const matchedBranch = branches.find((b) => doesEmployeeMatchBranch(emp, b));
+    const resolvedBranch = matchedBranch
+      ? { branchId: matchedBranch.id, branchName: matchedBranch.name }
+      : resolveBranchForRecord(emp.branchId, emp.branchName, branches);
+
+    if (
+      branchId &&
+      !matchesRequestedBranch(resolvedBranch.branchId, resolvedBranch.branchName, branchId, branches)
+    ) {
       return;
     }
-    processedEmployeeKeys.add(key);
-    if (nameKey) processedEmployeeKeys.add(nameKey);
 
-    const branchMatch = !branchId || emp.branchId === branchId;
-    if (!branchMatch) return;
-
-    // Find if employee had any punch on targetDate in GPS records
-    const empGps = gpsRecords.filter(
-      (g) => g.employeeId.toLowerCase() === key || (nameKey && g.employeeName && g.employeeName.toLowerCase() === nameKey)
-    );
+    const empGps = gpsRecords.filter((g) => {
+      const gId = (g.employeeId || '').trim().toLowerCase();
+      const gName = (g.employeeName || '').trim().toLowerCase();
+      return (gId && candidateIds.has(gId)) || (nameKey && gName === nameKey);
+    });
     const datePunch = empGps.find((g) => g.date === targetDate);
 
-    const historyReport = empGps.map((g) => ({
-      date: g.date,
-      loginTime: g.punchInTime ? formatTime(g.punchInTime) : '—',
-      logoutTime: g.punchOutTime ? formatTime(g.punchOutTime) : '05:00 PM',
-      status: g.status === 'present' ? 'Present' : g.status === 'late' ? 'Late' : g.status,
-      gpsLocation: g.punchInGPS ? `${g.punchInGPS.lat.toFixed(4)}° N, ${g.punchInGPS.lng.toFixed(4)}° E • ${g.punchInGPS.address}` : '—',
-      lat: g.punchInGPS?.lat,
-      lng: g.punchInGPS?.lng,
-    }));
+    const gatePunch = gateRecords.find((gr) => {
+      if (gr.date !== targetDate) return false;
+      const uId = (gr.user_id || '').trim().toLowerCase();
+      const uName = (gr.userName || '').trim().toLowerCase();
+      return (uId && candidateIds.has(uId)) || (nameKey && uName === nameKey);
+    });
 
-    const roleName = emp.role === 'collection_agent'
-      ? 'Customer Relationship Officer (CRO)'
-      : emp.role === 'branch_manager'
-      ? 'Branch Manager'
-      : emp.role === 'credit_manager'
-      ? 'Credit Manager'
-      : emp.role;
+    markProcessed(
+      emp.id,
+      emp.staffProfileId,
+      emp.employeeDocId,
+      emp.name,
+      datePunch?.employeeId,
+      gatePunch?.user_id
+    );
 
-    const branchObj = branches.find((b) => b.id === emp.branchId);
-    const branchName = branchObj ? branchObj.name : 'Main Branch';
+    const historyReport = empGps.map((g) => {
+      const hEval = resolveAttendanceStatusForPunch({
+        punchTimeISO: g.punchInTime,
+        customTimeStr: g.customTime,
+        withinGeofence: g.punchInWithinGeofence,
+        existingStatus: g.status,
+        isLatePunch: g.isLatePunch,
+      });
+      return {
+        date: g.date,
+        loginTime: g.customTime || (g.punchInTime ? formatTime(g.punchInTime) : '—'),
+        logoutTime: g.punchOutTime ? formatTime(g.punchOutTime) : '05:00 PM',
+        status: hEval.isLatePunch ? 'Absent (Late Punch)' : hEval.displayStatus,
+        gpsLocation: g.punchInGPS
+          ? `${g.punchInGPS.lat.toFixed(4)}° N, ${g.punchInGPS.lng.toFixed(4)}° E • ${g.punchInGPS.address}`
+          : '—',
+        lat: g.punchInGPS?.lat,
+        lng: g.punchInGPS?.lng,
+      };
+    });
+
+    const roleName = formatMonitoringRoleLabel(emp.role);
 
     if (datePunch) {
+      const punchEval = resolveAttendanceStatusForPunch({
+        punchTimeISO: datePunch.punchInTime,
+        customTimeStr: datePunch.customTime,
+        withinGeofence: datePunch.punchInWithinGeofence,
+        existingStatus: datePunch.status,
+        isLatePunch: datePunch.isLatePunch,
+      });
+
       const lat = datePunch.punchInGPS?.lat ?? 0;
       const lng = datePunch.punchInGPS?.lng ?? 0;
-      const address = datePunch.punchInGPS?.address || (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : `${branchName} Field Location`);
+      const address =
+        datePunch.punchInGPS?.address ||
+        (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : `${resolvedBranch.branchName} Field Location`);
+
       results.push({
         id: datePunch.id,
         employeeId: emp.id,
         employeeName: emp.name,
         role: roleName,
-        branchId: emp.branchId,
-        branchName: branchName,
+        branchId: resolvedBranch.branchId,
+        branchName: resolvedBranch.branchName,
         date: formatDateDisplay(targetDate),
         rawDate: targetDate,
-        loginTime: datePunch.punchInTime ? formatTime(datePunch.punchInTime) : '09:00 AM',
-        logoutTime: datePunch.punchOutTime ? formatTime(datePunch.punchOutTime) : (targetDate === todayStr ? 'In Progress' : '05:00 PM'),
-        status: datePunch.status === 'late' ? 'Late' : 'Present',
+        loginTime:
+          datePunch.customTime ||
+          (datePunch.punchInTime ? formatTime(datePunch.punchInTime) : '09:00 AM'),
+        logoutTime: datePunch.punchOutTime
+          ? formatTime(datePunch.punchOutTime)
+          : targetDate === todayStr
+          ? 'In Progress'
+          : '05:00 PM',
+        status: punchEval.displayStatus,
+        isLatePunch: punchEval.isLatePunch,
         gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
         lat,
         lng,
@@ -876,27 +1508,232 @@ export function getMonitoredAttendance(
         selfieVerified: true,
         historyReport,
       });
-    } else {
-      // Unpunched on this date
+    } else if (gatePunch) {
+      const gateEval = resolveAttendanceStatusForPunch({
+        customTimeStr: gatePunch.check_in_time,
+        withinGeofence: true,
+        existingStatus: gatePunch.status,
+        isLatePunch: gatePunch.isLatePunch,
+      });
+
+      const lat = gatePunch.lat ?? 0;
+      const lng = gatePunch.lng ?? 0;
+      const address =
+        gatePunch.address ||
+        (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : 'Gate Punch • Live Field Location');
+
       results.push({
-        id: `ATT-${emp.id}-${targetDate}`,
+        id: `GATE-${emp.id}-${targetDate}`,
         employeeId: emp.id,
         employeeName: emp.name,
         role: roleName,
-        branchId: emp.branchId,
-        branchName: branchName,
+        branchId: resolvedBranch.branchId,
+        branchName: resolvedBranch.branchName,
         date: formatDateDisplay(targetDate),
         rawDate: targetDate,
-        loginTime: '—',
-        logoutTime: '—',
-        status: 'Absent',
-        gpsLocation: 'Location pending punch',
-        selfieVerified: false,
+        loginTime: gatePunch.check_in_time,
+        logoutTime: targetDate === todayStr ? 'In Progress' : '05:00 PM',
+        status: gateEval.displayStatus,
+        isLatePunch: gateEval.isLatePunch,
+        gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
+        lat,
+        lng,
+        address,
+        accuracy: 15,
+        punchTimeISO: gatePunch.timestamp ? new Date(gatePunch.timestamp).toISOString() : undefined,
+        selfieVerified: true,
         historyReport,
       });
+    } else {
+      // Check legacy branch attendanceRecords for today only
+      let legacyBranchAtt: any = null;
+      if (targetDate === todayStr) {
+        for (const b of branches) {
+          const found = (b.attendanceRecords || []).find((att) => {
+            const aId = (att.employeeId || '').trim().toLowerCase();
+            const aName = (att.employeeName || '').trim().toLowerCase();
+            return (aId && candidateIds.has(aId)) || (nameKey && aName === nameKey);
+          });
+          if (found) {
+            legacyBranchAtt = found;
+            break;
+          }
+        }
+      }
+
+      if (legacyBranchAtt && legacyBranchAtt.loginTime && legacyBranchAtt.loginTime !== '—') {
+        const legacyEval = resolveAttendanceStatusForPunch({
+          customTimeStr: legacyBranchAtt.loginTime,
+          withinGeofence: legacyBranchAtt.gpsLocation?.withinGeofence ?? true,
+          existingStatus: legacyBranchAtt.status,
+        });
+        const lat = legacyBranchAtt.gpsLocation?.lat ?? 0;
+        const lng = legacyBranchAtt.gpsLocation?.lng ?? 0;
+        const address = legacyBranchAtt.gpsLocation?.address || 'Live Branch Punch';
+
+        results.push({
+          id: legacyBranchAtt.id || `BRATT-${emp.id}-${targetDate}`,
+          employeeId: emp.id,
+          employeeName: emp.name,
+          role: roleName,
+          branchId: resolvedBranch.branchId,
+          branchName: resolvedBranch.branchName,
+          date: formatDateDisplay(targetDate),
+          rawDate: targetDate,
+          loginTime: legacyBranchAtt.loginTime,
+          logoutTime: legacyBranchAtt.logoutTime || 'In Progress',
+          status: legacyEval.displayStatus,
+          isLatePunch: legacyEval.isLatePunch,
+          gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
+          lat,
+          lng,
+          address,
+          accuracy: 15,
+          selfieVerified: Boolean(legacyBranchAtt.selfieVerified),
+          historyReport,
+        });
+      } else {
+        results.push({
+          id: `ATT-${emp.id}-${targetDate}`,
+          employeeId: emp.id,
+          employeeName: emp.name,
+          role: roleName,
+          branchId: resolvedBranch.branchId,
+          branchName: resolvedBranch.branchName,
+          date: formatDateDisplay(targetDate),
+          rawDate: targetDate,
+          loginTime: '—',
+          logoutTime: '—',
+          status: 'Absent',
+          isLatePunch: false,
+          gpsLocation: 'Location pending punch',
+          selfieVerified: false,
+          historyReport,
+        });
+      }
     }
   });
 
-  if (!branchId) return results;
-  return results.filter((a) => a.branchId === branchId || a.branchName === branchId);
+  // Include any cloud GPS punches whose staff profile hasn't synced locally yet
+  gpsRecords.forEach((g) => {
+    if (g.date !== targetDate) return;
+    const key = (g.employeeId || '').trim().toLowerCase();
+    const nameKey = (g.employeeName || '').trim().toLowerCase();
+    if ((key && processedKeys.has(key)) || (nameKey && processedKeys.has(nameKey))) return;
+
+    const resolvedBranch = resolveBranchForRecord(g.branchId, g.branchName, branches);
+    if (
+      branchId &&
+      !matchesRequestedBranch(resolvedBranch.branchId, resolvedBranch.branchName, branchId, branches)
+    ) {
+      return;
+    }
+
+    markProcessed(g.employeeId, g.employeeName);
+    const evalRes = resolveAttendanceStatusForPunch({
+      punchTimeISO: g.punchInTime,
+      customTimeStr: g.customTime,
+      withinGeofence: g.punchInWithinGeofence,
+      existingStatus: g.status,
+      isLatePunch: g.isLatePunch,
+    });
+    const lat = g.punchInGPS?.lat ?? 0;
+    const lng = g.punchInGPS?.lng ?? 0;
+    const address =
+      g.punchInGPS?.address ||
+      (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : 'Field Location (GPS Verified)');
+
+    results.push({
+      id: g.id,
+      employeeId: g.employeeId,
+      employeeName: g.employeeName,
+      role: formatMonitoringRoleLabel(g.role),
+      branchId: resolvedBranch.branchId,
+      branchName: resolvedBranch.branchName,
+      date: formatDateDisplay(targetDate),
+      rawDate: targetDate,
+      loginTime: g.customTime || (g.punchInTime ? formatTime(g.punchInTime) : '09:00 AM'),
+      logoutTime: g.punchOutTime
+        ? formatTime(g.punchOutTime)
+        : targetDate === todayStr
+        ? 'In Progress'
+        : '05:00 PM',
+      status: evalRes.displayStatus,
+      isLatePunch: evalRes.isLatePunch,
+      gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
+      lat,
+      lng,
+      address,
+      accuracy: g.punchInGPS?.accuracy || 15,
+      punchTimeISO: g.punchInTime,
+      selfieVerified: true,
+      historyReport: [],
+    });
+  });
+
+  // Include any remaining cloud gate check-ins whose staff profile hasn't synced locally yet
+  gateRecords.forEach((gr) => {
+    if (gr.date !== targetDate) return;
+    const key = (gr.user_id || '').trim().toLowerCase();
+    const nameKey = (gr.userName || '').trim().toLowerCase();
+    if ((key && processedKeys.has(key)) || (nameKey && processedKeys.has(nameKey))) return;
+
+    const resolvedBranch = resolveBranchForRecord(gr.branchId, gr.branchName, branches);
+    if (
+      branchId &&
+      !matchesRequestedBranch(resolvedBranch.branchId, resolvedBranch.branchName, branchId, branches)
+    ) {
+      return;
+    }
+
+    markProcessed(gr.user_id, gr.userName);
+    const evalRes = resolveAttendanceStatusForPunch({
+      customTimeStr: gr.check_in_time,
+      withinGeofence: true,
+      existingStatus: gr.status,
+      isLatePunch: gr.isLatePunch,
+    });
+    const lat = gr.lat ?? 0;
+    const lng = gr.lng ?? 0;
+    const address =
+      gr.address ||
+      (lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E` : 'Gate Punch • Live Field Location');
+
+    results.push({
+      id: `GATE-${gr.user_id}-${targetDate}`,
+      employeeId: gr.user_id,
+      employeeName: gr.userName,
+      role: formatMonitoringRoleLabel(gr.role),
+      branchId: resolvedBranch.branchId,
+      branchName: resolvedBranch.branchName,
+      date: formatDateDisplay(targetDate),
+      rawDate: targetDate,
+      loginTime: gr.check_in_time,
+      logoutTime: targetDate === todayStr ? 'In Progress' : '05:00 PM',
+      status: evalRes.displayStatus,
+      isLatePunch: evalRes.isLatePunch,
+      gpsLocation: lat !== 0 ? `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E • ${address}` : address,
+      lat,
+      lng,
+      address,
+      accuracy: 15,
+      punchTimeISO: gr.timestamp ? new Date(gr.timestamp).toISOString() : undefined,
+      selfieVerified: true,
+      historyReport: [],
+    });
+  });
+
+  // Sort live punched staff first (newest punch at top), then unpunched alphabetically
+  results.sort((a, b) => {
+    const aPunched = a.loginTime !== '—';
+    const bPunched = b.loginTime !== '—';
+    if (aPunched !== bPunched) return aPunched ? -1 : 1;
+    if (aPunched && bPunched) {
+      const timeCmp = (b.punchTimeISO || '').localeCompare(a.punchTimeISO || '');
+      if (timeCmp !== 0) return timeCmp;
+    }
+    return a.employeeName.localeCompare(b.employeeName, 'en', { sensitivity: 'base' });
+  });
+
+  return results;
 }

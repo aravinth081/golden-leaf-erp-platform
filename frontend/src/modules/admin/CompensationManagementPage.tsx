@@ -42,6 +42,58 @@ import { STAFF_ROLE_META } from '../../types/staff.types';
 import type { UserRole } from '../../types/auth.types';
 import type { RoleSalaryConfig, EmployeeSalaryConfig } from '../../types/roleSalary.types';
 import type { CostCenter, EmploymentType } from '../../types/hrPayroll.types';
+import {
+  sanitizeSalaryInput,
+  toSalaryStringFields,
+  toSalaryNumericFields,
+  type SalaryAmountFieldKey,
+} from '../../utils/salaryInput';
+
+const EARNING_INPUT_FIELDS: { key: SalaryAmountFieldKey; roleLabel: string; empLabel: string }[] = [
+  { key: 'baseMonthly', roleLabel: 'Basic Salary (₹)', empLabel: 'Basic Pay (₹)' },
+  { key: 'hraMonthly', roleLabel: 'HRA (₹)', empLabel: 'HRA (₹)' },
+  { key: 'specialAllowance', roleLabel: 'Special Allowance (₹)', empLabel: 'Special Allowance (₹)' },
+  { key: 'variablePayMonthly', roleLabel: 'Variable Pay / Incentive (₹)', empLabel: 'Variable Pay (₹)' },
+];
+
+const DEDUCTION_INPUT_FIELDS: { key: SalaryAmountFieldKey; roleLabel: string; empLabel: string }[] = [
+  { key: 'pfEmployeeMonthly', roleLabel: 'PF Employee (₹)', empLabel: 'PF Deduction (₹)' },
+  { key: 'esiEmployeeMonthly', roleLabel: 'ESI Employee (₹)', empLabel: 'ESI Deduction (₹)' },
+  { key: 'ptMonthly', roleLabel: 'Professional Tax (PT ₹)', empLabel: 'Professional Tax (₹)' },
+  { key: 'tdsMonthly', roleLabel: 'Estimated TDS (₹)', empLabel: 'TDS (₹)' },
+];
+
+const SalaryAmountInput: React.FC<{
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  bold?: boolean;
+}> = ({ label, value, onChange, bold = false }) => (
+  <div>
+    <label className="block font-bold text-slate-700 mb-1">{label}</label>
+    <div className="relative">
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+        ₹
+      </span>
+      <input
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        value={value}
+        placeholder="0"
+        onFocus={(e) => {
+          if (e.currentTarget.value === '0') {
+            e.currentTarget.select();
+          }
+        }}
+        onChange={(e) => onChange(sanitizeSalaryInput(e.target.value))}
+        className={`w-full pl-7 pr-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-300 focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 focus:outline-none font-mono tabular-nums transition-all ${
+          bold ? 'font-bold text-slate-900' : 'font-semibold text-slate-800'
+        }`}
+      />
+    </div>
+  </div>
+);
 
 export const CompensationManagementPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
@@ -68,14 +120,16 @@ export const CompensationManagementPage: React.FC = () => {
 
   // Form State for Role Fixation
   const [roleForm, setRoleForm] = useState({
-    baseMonthly: 0,
-    hraMonthly: 0,
-    specialAllowance: 0,
-    variablePayMonthly: 0,
-    pfEmployeeMonthly: 0,
-    esiEmployeeMonthly: 0,
-    ptMonthly: 200,
-    tdsMonthly: 0,
+    ...toSalaryStringFields({
+      baseMonthly: 0,
+      hraMonthly: 0,
+      specialAllowance: 0,
+      variablePayMonthly: 0,
+      pfEmployeeMonthly: 0,
+      esiEmployeeMonthly: 0,
+      ptMonthly: 200,
+      tdsMonthly: 0,
+    }),
     costCenter: 'Operations' as CostCenter,
     employmentType: 'full_time' as EmploymentType,
   });
@@ -86,14 +140,16 @@ export const CompensationManagementPage: React.FC = () => {
     employeeName: '',
     role: 'collection_agent' as UserRole,
     branchId: 'BR-01',
-    baseMonthly: 0,
-    hraMonthly: 0,
-    specialAllowance: 0,
-    variablePayMonthly: 0,
-    pfEmployeeMonthly: 0,
-    esiEmployeeMonthly: 0,
-    ptMonthly: 200,
-    tdsMonthly: 0,
+    ...toSalaryStringFields({
+      baseMonthly: 0,
+      hraMonthly: 0,
+      specialAllowance: 0,
+      variablePayMonthly: 0,
+      pfEmployeeMonthly: 0,
+      esiEmployeeMonthly: 0,
+      ptMonthly: 200,
+      tdsMonthly: 0,
+    }),
     costCenter: 'Operations' as CostCenter,
     employmentType: 'full_time' as EmploymentType,
     bankAccountNumber: '10984523098',
@@ -115,18 +171,22 @@ export const CompensationManagementPage: React.FC = () => {
     loadData();
   }, []);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditingRole(null);
+        setEditingEmployee(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   // Open Edit Role Pay Modal
   const handleOpenEditRole = (cfg: RoleSalaryConfig) => {
     setEditingRole(cfg);
     setRoleForm({
-      baseMonthly: cfg.baseMonthly,
-      hraMonthly: cfg.hraMonthly,
-      specialAllowance: cfg.specialAllowance,
-      variablePayMonthly: cfg.variablePayMonthly,
-      pfEmployeeMonthly: cfg.pfEmployeeMonthly,
-      esiEmployeeMonthly: cfg.esiEmployeeMonthly,
-      ptMonthly: cfg.ptMonthly,
-      tdsMonthly: cfg.tdsMonthly,
+      ...toSalaryStringFields(cfg),
       costCenter: cfg.costCenter,
       employmentType: cfg.employmentType,
     });
@@ -138,7 +198,14 @@ export const CompensationManagementPage: React.FC = () => {
     if (!currentUser || !editingRole) return;
 
     try {
-      fixRoleSalary(editingRole.role, roleForm, currentUser);
+      fixRoleSalary(
+        editingRole.role,
+        {
+          ...roleForm,
+          ...toSalaryNumericFields(roleForm),
+        },
+        currentUser
+      );
       loadData();
       setEditingRole(null);
       addToast({
@@ -163,14 +230,7 @@ export const CompensationManagementPage: React.FC = () => {
       employeeName: empCfg.employeeName,
       role: empCfg.role,
       branchId: empCfg.branchId || 'BR-01',
-      baseMonthly: empCfg.baseMonthly,
-      hraMonthly: empCfg.hraMonthly,
-      specialAllowance: empCfg.specialAllowance,
-      variablePayMonthly: empCfg.variablePayMonthly,
-      pfEmployeeMonthly: empCfg.pfEmployeeMonthly,
-      esiEmployeeMonthly: empCfg.esiEmployeeMonthly,
-      ptMonthly: empCfg.ptMonthly,
-      tdsMonthly: empCfg.tdsMonthly,
+      ...toSalaryStringFields(empCfg),
       costCenter: empCfg.costCenter,
       employmentType: empCfg.employmentType,
       bankAccountNumber: empCfg.bankAccountNumber || '10984523098',
@@ -184,14 +244,7 @@ export const CompensationManagementPage: React.FC = () => {
     const roleCfg = getRoleSalary(employeeForm.role);
     setEmployeeForm((prev) => ({
       ...prev,
-      baseMonthly: roleCfg.baseMonthly,
-      hraMonthly: roleCfg.hraMonthly,
-      specialAllowance: roleCfg.specialAllowance,
-      variablePayMonthly: roleCfg.variablePayMonthly,
-      pfEmployeeMonthly: roleCfg.pfEmployeeMonthly,
-      esiEmployeeMonthly: roleCfg.esiEmployeeMonthly,
-      ptMonthly: roleCfg.ptMonthly,
-      tdsMonthly: roleCfg.tdsMonthly,
+      ...toSalaryStringFields(roleCfg),
       costCenter: roleCfg.costCenter,
       employmentType: roleCfg.employmentType,
     }));
@@ -214,14 +267,16 @@ export const CompensationManagementPage: React.FC = () => {
       employeeName: first ? first.fullName : '',
       role,
       branchId: first?.branchId || 'BR-01',
-      baseMonthly: roleCfg?.baseMonthly || 0,
-      hraMonthly: roleCfg?.hraMonthly || 0,
-      specialAllowance: roleCfg?.specialAllowance || 0,
-      variablePayMonthly: roleCfg?.variablePayMonthly || 0,
-      pfEmployeeMonthly: roleCfg?.pfEmployeeMonthly || 0,
-      esiEmployeeMonthly: roleCfg?.esiEmployeeMonthly || 0,
-      ptMonthly: roleCfg?.ptMonthly || 200,
-      tdsMonthly: roleCfg?.tdsMonthly || 0,
+      ...toSalaryStringFields({
+        baseMonthly: roleCfg?.baseMonthly ?? 0,
+        hraMonthly: roleCfg?.hraMonthly ?? 0,
+        specialAllowance: roleCfg?.specialAllowance ?? 0,
+        variablePayMonthly: roleCfg?.variablePayMonthly ?? 0,
+        pfEmployeeMonthly: roleCfg?.pfEmployeeMonthly ?? 0,
+        esiEmployeeMonthly: roleCfg?.esiEmployeeMonthly ?? 0,
+        ptMonthly: roleCfg?.ptMonthly ?? 200,
+        tdsMonthly: roleCfg?.tdsMonthly ?? 0,
+      }),
       costCenter: roleCfg?.costCenter || 'Operations',
       employmentType: 'full_time',
       bankAccountNumber: '',
@@ -241,7 +296,14 @@ export const CompensationManagementPage: React.FC = () => {
     }
 
     try {
-      fixEmployeeSalary(employeeForm.employeeId, employeeForm, currentUser);
+      fixEmployeeSalary(
+        employeeForm.employeeId,
+        {
+          ...employeeForm,
+          ...toSalaryNumericFields(employeeForm),
+        },
+        currentUser
+      );
       loadData();
       setEditingEmployee(null);
       addToast({
@@ -259,10 +321,10 @@ export const CompensationManagementPage: React.FC = () => {
   };
 
   // Live Calculations for Role Form
-  const roleBreakdown = calculateSalaryBreakdown(roleForm);
+  const roleBreakdown = calculateSalaryBreakdown(toSalaryNumericFields(roleForm));
 
   // Live Calculations for Employee Form
-  const employeeBreakdown = calculateSalaryBreakdown(employeeForm);
+  const employeeBreakdown = calculateSalaryBreakdown(toSalaryNumericFields(employeeForm));
 
   if (!isAdmin) {
     return (
@@ -438,7 +500,7 @@ export const CompensationManagementPage: React.FC = () => {
                   </div>
                   <h4 className="text-sm font-bold text-slate-900">No custom employee overrides</h4>
                   <p className="text-xs text-slate-500 max-w-sm mt-1 mb-4">
-                    All employees currently inherit their role-level fixed baseline pay. Click "+ Fix Individual Employee Pay"
+                    All employees currently inherit their role-level fixed baseline pay. Click &ldquo;Fix Individual Employee Pay&rdquo;
                     to set custom compensation for an employee.
                   </p>
                   <button
@@ -446,7 +508,7 @@ export const CompensationManagementPage: React.FC = () => {
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white text-xs font-bold transition-all shadow-sm border border-[#D4AF37]/50 cursor-pointer"
                   >
                     <Plus size={14} className="text-[#D4AF37]" />
-                    <span>+ Fix Individual Employee Pay</span>
+                    <span>Fix Individual Employee Pay</span>
                   </button>
                 </div>
               ) : (
@@ -514,12 +576,16 @@ export const CompensationManagementPage: React.FC = () => {
       {/* ──────────────────────────────────────────────────────────── */}
       <AnimatePresence>
         {editingRole && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div
+            onClick={() => setEditingRole(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs cursor-pointer"
+          >
             <motion.div
+              onClick={(e) => e.stopPropagation()}
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden"
+              className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden cursor-default"
             >
               <div className="bg-[#0B1F3A] px-6 py-4.5 text-white flex items-center justify-between border-b border-[#D4AF37]/30">
                 <div className="flex items-center gap-2">
@@ -527,8 +593,9 @@ export const CompensationManagementPage: React.FC = () => {
                   <h3 className="font-bold text-sm">Fix Salary for {editingRole.roleTitle}</h3>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setEditingRole(null)}
-                  className="p-1 rounded-lg text-slate-300 hover:text-white"
+                  className="p-1 rounded-lg text-slate-300 hover:text-white cursor-pointer"
                 >
                   <X size={18} />
                 </button>
@@ -539,64 +606,34 @@ export const CompensationManagementPage: React.FC = () => {
                 <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 grid grid-cols-3 gap-2 text-center">
                   <div>
                     <div className="text-[10px] text-emerald-800 font-bold uppercase">Monthly Gross</div>
-                    <div className="text-base font-black text-emerald-950 mt-0.5">
+                    <div className="text-base font-black text-emerald-950 mt-0.5 tabular-nums">
                       ₹{roleBreakdown.grossMonthly.toLocaleString('en-IN')}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] text-emerald-800 font-bold uppercase">Net Take-Home</div>
-                    <div className="text-base font-black text-emerald-700 mt-0.5">
+                    <div className="text-base font-black text-emerald-700 mt-0.5 tabular-nums">
                       ₹{roleBreakdown.netSalary.toLocaleString('en-IN')}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] text-amber-800 font-bold uppercase">Annual CTC</div>
-                    <div className="text-base font-black text-amber-900 mt-0.5">
+                    <div className="text-base font-black text-amber-900 mt-0.5 tabular-nums">
                       ₹{roleBreakdown.annualCtc.toLocaleString('en-IN')}
                     </div>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Basic Salary (₹)</label>
-                    <input
-                      type="number"
-                      value={roleForm.baseMonthly}
-                      onChange={(e) => setRoleForm((p) => ({ ...p, baseMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
+                  {EARNING_INPUT_FIELDS.map(({ key, roleLabel }) => (
+                    <SalaryAmountInput
+                      key={key}
+                      label={roleLabel}
+                      value={roleForm[key]}
+                      bold
+                      onChange={(next) => setRoleForm((p) => ({ ...p, [key]: next }))}
                     />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">HRA (₹)</label>
-                    <input
-                      type="number"
-                      value={roleForm.hraMonthly}
-                      onChange={(e) => setRoleForm((p) => ({ ...p, hraMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Special Allowance (₹)</label>
-                    <input
-                      type="number"
-                      value={roleForm.specialAllowance}
-                      onChange={(e) => setRoleForm((p) => ({ ...p, specialAllowance: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Variable Pay / Incentive (₹)</label>
-                    <input
-                      type="number"
-                      value={roleForm.variablePayMonthly}
-                      onChange={(e) => setRoleForm((p) => ({ ...p, variablePayMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
-                    />
-                  </div>
+                  ))}
                 </div>
 
                 <div className="border-t border-slate-200 pt-3">
@@ -604,45 +641,14 @@ export const CompensationManagementPage: React.FC = () => {
                     Monthly Deductions
                   </h4>
                   <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">PF Employee (₹)</label>
-                      <input
-                        type="number"
-                        value={roleForm.pfEmployeeMonthly}
-                        onChange={(e) => setRoleForm((p) => ({ ...p, pfEmployeeMonthly: Number(e.target.value) }))}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
+                    {DEDUCTION_INPUT_FIELDS.map(({ key, roleLabel }) => (
+                      <SalaryAmountInput
+                        key={key}
+                        label={roleLabel}
+                        value={roleForm[key]}
+                        onChange={(next) => setRoleForm((p) => ({ ...p, [key]: next }))}
                       />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">ESI Employee (₹)</label>
-                      <input
-                        type="number"
-                        value={roleForm.esiEmployeeMonthly}
-                        onChange={(e) => setRoleForm((p) => ({ ...p, esiEmployeeMonthly: Number(e.target.value) }))}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Professional Tax (PT ₹)</label>
-                      <input
-                        type="number"
-                        value={roleForm.ptMonthly}
-                        onChange={(e) => setRoleForm((p) => ({ ...p, ptMonthly: Number(e.target.value) }))}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Estimated TDS (₹)</label>
-                      <input
-                        type="number"
-                        value={roleForm.tdsMonthly}
-                        onChange={(e) => setRoleForm((p) => ({ ...p, tdsMonthly: Number(e.target.value) }))}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
-                      />
-                    </div>
+                    ))}
                   </div>
                 </div>
 
@@ -650,7 +656,7 @@ export const CompensationManagementPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setEditingRole(null)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -672,12 +678,16 @@ export const CompensationManagementPage: React.FC = () => {
       {/* ──────────────────────────────────────────────────────────── */}
       <AnimatePresence>
         {editingEmployee && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div
+            onClick={() => setEditingEmployee(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs cursor-pointer"
+          >
             <motion.div
+              onClick={(e) => e.stopPropagation()}
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden"
+              className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden cursor-default"
             >
               <div className="bg-[#0B1F3A] px-6 py-4.5 text-white flex items-center justify-between border-b border-[#D4AF37]/30">
                 <div className="flex items-center gap-2">
@@ -687,8 +697,9 @@ export const CompensationManagementPage: React.FC = () => {
                   </h3>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setEditingEmployee(null)}
-                  className="p-1 rounded-lg text-slate-300 hover:text-white"
+                  className="p-1 rounded-lg text-slate-300 hover:text-white cursor-pointer"
                 >
                   <X size={18} />
                 </button>
@@ -713,19 +724,19 @@ export const CompensationManagementPage: React.FC = () => {
                 <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 grid grid-cols-3 gap-2 text-center">
                   <div>
                     <div className="text-[10px] text-emerald-800 font-bold uppercase">Monthly Gross</div>
-                    <div className="text-base font-black text-emerald-950 mt-0.5">
+                    <div className="text-base font-black text-emerald-950 mt-0.5 tabular-nums">
                       ₹{employeeBreakdown.grossMonthly.toLocaleString('en-IN')}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] text-emerald-800 font-bold uppercase">Net Take-Home</div>
-                    <div className="text-base font-black text-emerald-700 mt-0.5">
+                    <div className="text-base font-black text-emerald-700 mt-0.5 tabular-nums">
                       ₹{employeeBreakdown.netSalary.toLocaleString('en-IN')}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] text-amber-800 font-bold uppercase">Annual CTC</div>
-                    <div className="text-base font-black text-amber-900 mt-0.5">
+                    <div className="text-base font-black text-amber-900 mt-0.5 tabular-nums">
                       ₹{employeeBreakdown.annualCtc.toLocaleString('en-IN')}
                     </div>
                   </div>
@@ -754,16 +765,16 @@ export const CompensationManagementPage: React.FC = () => {
                             employeeName: found.fullName,
                             role: internalRole,
                             branchId: found.branchId || p.branchId,
-                            baseMonthly: rCfg?.baseMonthly || p.baseMonthly,
-                            hraMonthly: rCfg?.hraMonthly || p.hraMonthly,
-                            specialAllowance: rCfg?.specialAllowance || p.specialAllowance,
+                            baseMonthly: rCfg?.baseMonthly !== undefined ? String(rCfg.baseMonthly) : p.baseMonthly,
+                            hraMonthly: rCfg?.hraMonthly !== undefined ? String(rCfg.hraMonthly) : p.hraMonthly,
+                            specialAllowance: rCfg?.specialAllowance !== undefined ? String(rCfg.specialAllowance) : p.specialAllowance,
                           }));
                         } else {
                           setEmployeeForm((p) => ({ ...p, employeeId: val }));
                         }
                       }}
                       placeholder="e.g. GLF-EMP-001"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-300 focus:border-[#D4AF37] focus:outline-none font-mono font-bold"
                     />
                     <datalist id="active-staff-compensation-list">
                       {getActiveStaffProfiles().map((p) => (
@@ -781,7 +792,7 @@ export const CompensationManagementPage: React.FC = () => {
                       value={employeeForm.employeeName}
                       onChange={(e) => setEmployeeForm((p) => ({ ...p, employeeName: e.target.value }))}
                       placeholder="e.g. Full Legal Name"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-semibold"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-300 focus:border-[#D4AF37] focus:outline-none font-semibold"
                     />
                   </div>
 
@@ -790,7 +801,7 @@ export const CompensationManagementPage: React.FC = () => {
                     <select
                       value={employeeForm.role}
                       onChange={(e) => setEmployeeForm((p) => ({ ...p, role: e.target.value as UserRole }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-semibold cursor-pointer"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-300 focus:border-[#D4AF37] focus:outline-none font-semibold cursor-pointer"
                     >
                       <option value="hr_payroll_manager">HR & Payroll Manager</option>
                       <option value="branch_manager">Branch Manager</option>
@@ -801,94 +812,33 @@ export const CompensationManagementPage: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Basic Pay (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.baseMonthly}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, baseMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
+                  {EARNING_INPUT_FIELDS.map(({ key, empLabel }) => (
+                    <SalaryAmountInput
+                      key={key}
+                      label={empLabel}
+                      value={employeeForm[key]}
+                      bold
+                      onChange={(next) => setEmployeeForm((p) => ({ ...p, [key]: next }))}
                     />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">HRA (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.hraMonthly}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, hraMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Special Allowance (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.specialAllowance}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, specialAllowance: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Variable Pay (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.variablePayMonthly}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, variablePayMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold"
-                    />
-                  </div>
+                  ))}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">PF Deduction (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.pfEmployeeMonthly}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, pfEmployeeMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
+                  {DEDUCTION_INPUT_FIELDS.map(({ key, empLabel }) => (
+                    <SalaryAmountInput
+                      key={key}
+                      label={empLabel}
+                      value={employeeForm[key]}
+                      onChange={(next) => setEmployeeForm((p) => ({ ...p, [key]: next }))}
                     />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">ESI Deduction (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.esiEmployeeMonthly}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, esiEmployeeMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Professional Tax (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.ptMonthly}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, ptMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">TDS (₹)</label>
-                    <input
-                      type="number"
-                      value={employeeForm.tdsMonthly}
-                      onChange={(e) => setEmployeeForm((p) => ({ ...p, tdsMonthly: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 font-mono"
-                    />
-                  </div>
+                  ))}
                 </div>
 
                 <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setEditingEmployee(null)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
                   >
                     Cancel
                   </button>

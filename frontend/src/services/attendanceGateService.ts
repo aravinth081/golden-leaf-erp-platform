@@ -1,10 +1,12 @@
 // ──────────────────────────────────────────────────
 // Golden Leaf Finance — Attendance Gate & Check-In Service
 // Enforces mandatory daily attendance check-in for non-admin roles
+// with re-callable cloud sync and Late-as-Absent policy support.
 // ──────────────────────────────────────────────────
 
 import type { AuthUser } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
 
 export interface AttendanceCheckInRecord {
   user_id: string;
@@ -13,7 +15,13 @@ export interface AttendanceCheckInRecord {
   date: string; // YYYY-MM-DD
   check_in_time: string; // e.g. "09:05 AM"
   timestamp: number;
-  status: 'present';
+  status: 'present' | 'absent';
+  isLatePunch?: boolean;
+  branchId?: string;
+  branchName?: string;
+  lat?: number;
+  lng?: number;
+  address?: string;
 }
 
 const STORAGE_KEY = 'glf_attendance_records';
@@ -31,66 +39,166 @@ export const getNowTimeString = (): string => {
   return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 };
 
-let isAttendanceCloudSynced = false;
-
-/**
- * Retrieve all check-in attendance records from storage & Supabase
- */
-export const getAttendanceRecords = (): AttendanceCheckInRecord[] => {
-  if (!isAttendanceCloudSynced && isSupabaseConfigured() && supabase) {
-    isAttendanceCloudSynced = true;
-    void (async () => {
-      try {
-        const { data: rows, error } = await supabase!
-          .from('documents')
-          .select('data')
-          .eq('collection', 'attendance_checkins')
-          .eq('is_deleted', false);
-        if (!error && Array.isArray(rows) && rows.length > 0) {
-          const cloudRecords = rows.map((r: any) => r.data).filter(Boolean);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudRecords));
-          } catch {}
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('glf-attendance-synced'));
-          }
-        }
-      } catch (e) {
-        console.warn('[Supabase] Attendance cloud sync warning:', e);
-      }
-    })();
-  }
-
+function readLocalCheckIns(): AttendanceCheckInRecord[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch (err) {
     console.error('Failed to parse attendance records:', err);
+    return [];
   }
-  return [];
+}
+
+function writeLocalCheckIns(records: AttendanceCheckInRecord[]): boolean {
+  try {
+    const nextSerialized = JSON.stringify(records);
+    const prevSerialized = localStorage.getItem(STORAGE_KEY);
+    if (prevSerialized !== nextSerialized) {
+      localStorage.setItem(STORAGE_KEY, nextSerialized);
+      return true;
+    }
+    return false;
+  } catch (err) {
+    console.error('Failed to persist attendance check-ins:', err);
+    return false;
+  }
+}
+
+function waitUpTo(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    promise.then(finish, finish);
+  });
+}
+
+let lastGateSyncAt = 0;
+let inFlightGateFetch: Promise<AttendanceCheckInRecord[]> | null = null;
+
+/**
+ * Fetches check-in records from Supabase read-only, merges cleanly by `${user_id}_${date}`,
+ * and dispatches `glf-attendance-synced` if anything changed.
+ */
+export async function fetchAttendanceCheckInsFromSupabase(
+  force: boolean = false
+): Promise<AttendanceCheckInRecord[]> {
+  const localRecords = readLocalCheckIns();
+  if (!isSupabaseConfigured() || !supabase) {
+    return localRecords;
+  }
+
+  const nowMs = Date.now();
+  if (!force && inFlightGateFetch) {
+    return inFlightGateFetch;
+  }
+  if (!force && nowMs - lastGateSyncAt < 2000) {
+    return localRecords;
+  }
+
+  const fetchPromise = (async (): Promise<AttendanceCheckInRecord[]> => {
+    try {
+      const { data: rows, error } = await supabase!
+        .from('documents')
+        .select('data')
+        .eq('collection', 'attendance_checkins')
+        .eq('is_deleted', false);
+
+      lastGateSyncAt = Date.now();
+
+      if (error || !Array.isArray(rows)) {
+        return readLocalCheckIns();
+      }
+
+      const byKey = new Map<string, AttendanceCheckInRecord>();
+      for (const rec of readLocalCheckIns()) {
+        if (!rec?.user_id || !rec?.date) continue;
+        byKey.set(`${rec.user_id}_${rec.date}`, rec);
+      }
+
+      for (const row of rows) {
+        const cloudRec = row?.data as AttendanceCheckInRecord | undefined;
+        if (!cloudRec || !cloudRec.user_id || !cloudRec.date) continue;
+        const key = `${cloudRec.user_id}_${cloudRec.date}`;
+        const existing = byKey.get(key);
+        if (!existing || (cloudRec.timestamp || 0) >= (existing.timestamp || 0)) {
+          byKey.set(key, cloudRec);
+        }
+      }
+
+      const merged = Array.from(byKey.values()).sort(
+        (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
+      );
+
+      const changed = writeLocalCheckIns(merged);
+      if (changed && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('glf-attendance-synced'));
+      }
+      return merged;
+    } catch (e) {
+      console.warn('[Supabase] Attendance cloud sync warning:', e);
+      return readLocalCheckIns();
+    }
+  })();
+
+  fetchPromise.finally(() => {
+    if (inFlightGateFetch === fetchPromise) {
+      inFlightGateFetch = null;
+    }
+  });
+
+  if (!force) {
+    inFlightGateFetch = fetchPromise;
+  }
+
+  return fetchPromise;
+}
+
+/**
+ * Retrieve all check-in attendance records from storage & refresh from Supabase when stale.
+ */
+export const getAttendanceRecords = (): AttendanceCheckInRecord[] => {
+  if (
+    isSupabaseConfigured() &&
+    supabase &&
+    !inFlightGateFetch &&
+    Date.now() - lastGateSyncAt > 5000
+  ) {
+    void fetchAttendanceCheckInsFromSupabase(false);
+  }
+  return readLocalCheckIns();
 };
 
 /**
- * Checks if the given user has marked attendance / checked in for today.
- * Admin role is always exempt and returns true.
+ * Checks if the given user has marked attendance / checked in for today
+ * (includes both on-time Present and late-punch Absent check-ins so users aren't trapped).
+ * Admin, Area Manager, and Auditor roles remain exempt.
  */
 export const isAttendanceMarkedToday = (user?: AuthUser | null): boolean => {
   if (!user) return false;
-  
-  // Admin, Area Manager and Auditor roles are exempt from attendance gating
+
   const role = user.customClaims?.role;
   if (role === 'admin' || role === 'area_manager' || role === 'auditor') {
     return true;
   }
 
   const todayStr = getTodayDateString();
-
   const userDisplayName = user.displayName || '';
 
-  // 1. Check in dedicated attendance records table
+  // 1. Check in dedicated attendance check-in records
   const records = getAttendanceRecords();
   const hasDedicatedRecord = records.some(
-    (r) => (r.user_id === user.uid || (userDisplayName && r.userName.toLowerCase() === userDisplayName.toLowerCase())) && r.date === todayStr && r.status === 'present'
+    (r) =>
+      r.date === todayStr &&
+      (r.user_id === user.uid ||
+        (userDisplayName && r.userName?.toLowerCase() === userDisplayName.toLowerCase())) &&
+      (r.status === 'present' || Boolean(r.isLatePunch) || Boolean(r.check_in_time))
   );
   if (hasDedicatedRecord) return true;
 
@@ -99,11 +207,12 @@ export const isAttendanceMarkedToday = (user?: AuthUser | null): boolean => {
     const rawEmps = localStorage.getItem(EMPLOYEES_STORAGE_KEY);
     if (rawEmps) {
       const emps = JSON.parse(rawEmps);
-      const matchedEmp = emps.find((e: any) =>
-        e.id === user.uid ||
-        (userDisplayName && e.name?.toLowerCase() === userDisplayName.toLowerCase())
+      const matchedEmp = emps.find(
+        (e: any) =>
+          e.id === user.uid ||
+          (userDisplayName && e.name?.toLowerCase() === userDisplayName.toLowerCase())
       );
-      if (matchedEmp?.records?.[todayStr]?.status === 'present' && matchedEmp?.records?.[todayStr]?.checkIn) {
+      if (matchedEmp?.records?.[todayStr]?.checkIn) {
         return true;
       }
     }
@@ -115,7 +224,7 @@ export const isAttendanceMarkedToday = (user?: AuthUser | null): boolean => {
 };
 
 /**
- * Get today's check-in details for the user if available
+ * Get today's check-in details for the user if available.
  */
 export const getTodayCheckInRecord = (user?: AuthUser | null): AttendanceCheckInRecord | null => {
   if (!user) return null;
@@ -123,20 +232,30 @@ export const getTodayCheckInRecord = (user?: AuthUser | null): AttendanceCheckIn
   const records = getAttendanceRecords();
   const userDisplayName = user.displayName || '';
   const record = records.find(
-    (r) => (r.user_id === user.uid || (userDisplayName && r.userName.toLowerCase() === userDisplayName.toLowerCase())) && r.date === todayStr
+    (r) =>
+      (r.user_id === user.uid ||
+        (userDisplayName && r.userName?.toLowerCase() === userDisplayName.toLowerCase())) &&
+      r.date === todayStr
   );
   return record || null;
 };
 
-/**
- * Mark Attendance / Check In for today
- */
-export const markAttendanceToday = (
+function buildAndPersistCheckIn(
   user: AuthUser,
-  customTime?: string
-): AttendanceCheckInRecord => {
+  customTime?: string,
+  gps?: { lat?: number; lng?: number; address?: string }
+): { record: AttendanceCheckInRecord; syncPromise: Promise<void> } {
   const todayStr = getTodayDateString();
   const timeStr = customTime || getNowTimeString();
+  const nowIso = new Date().toISOString();
+
+  const evalRes = resolveAttendanceStatusForPunch({
+    punchTimeISO: nowIso,
+    customTimeStr: timeStr,
+    withinGeofence: true,
+  });
+
+  const recordStatus: 'present' | 'absent' = evalRes.isLatePunch ? 'absent' : 'present';
 
   const record: AttendanceCheckInRecord = {
     user_id: user.uid,
@@ -145,18 +264,20 @@ export const markAttendanceToday = (
     date: todayStr,
     check_in_time: timeStr,
     timestamp: Date.now(),
-    status: 'present',
+    status: recordStatus,
+    isLatePunch: evalRes.isLatePunch,
+    branchId: user.customClaims?.branchId,
+    branchName: user.customClaims?.branchName,
+    lat: gps?.lat,
+    lng: gps?.lng,
+    address: gps?.address,
   };
 
   // 1. Save to dedicated check-in table
-  try {
-    const existing = getAttendanceRecords().filter(
-      (r) => !(r.user_id === user.uid && r.date === todayStr)
-    );
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([record, ...existing]));
-  } catch (err) {
-    console.error('Failed to save check-in record:', err);
-  }
+  const existing = readLocalCheckIns().filter(
+    (r) => !(r.user_id === user.uid && r.date === todayStr)
+  );
+  writeLocalCheckIns([record, ...existing]);
 
   // 2. Sync to golden_leaf_attendance employee table
   try {
@@ -179,11 +300,13 @@ export const markAttendanceToday = (
               [todayStr]: {
                 dateStr: todayStr,
                 dayNumber: dayNum,
-                status: 'present',
+                status: recordStatus,
                 checkIn: currentRec.checkIn || timeStr,
                 checkOut: currentRec.checkOut,
                 workingHours: currentRec.checkOut ? 'Completed' : 'In Progress',
-                notes: currentRec.notes || 'Daily Morning Check-In',
+                notes:
+                  currentRec.notes ||
+                  (evalRes.isLatePunch ? 'Late Punch (Marked Absent)' : 'Daily Morning Check-In'),
               },
             },
           };
@@ -196,31 +319,62 @@ export const markAttendanceToday = (
     console.error('Failed to sync employee record:', err);
   }
 
-  // Fire event to notify listeners & reactive UI
-  window.dispatchEvent(new CustomEvent('glf-attendance-checked-in', { detail: record }));
-
-  if (isSupabaseConfigured() && supabase) {
-    supabase
-      .from('documents')
-      .upsert({
-        collection: 'attendance_checkins',
-        id: `att_${record.user_id}_${record.date}`,
-        data: record,
-        is_deleted: false,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .then(({ error }) => {
-        if (error) {
-          console.warn('[Supabase] Attendance check-in save error:', error.message);
-        }
-      }, (err: unknown) => {
-        console.warn('[Supabase] Attendance check-in network error:', err);
-      });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('glf-attendance-checked-in', { detail: record }));
   }
 
-  return record;
+  const syncPromise =
+    isSupabaseConfigured() && supabase
+      ? Promise.resolve(
+          supabase
+            .from('documents')
+            .upsert({
+              collection: 'attendance_checkins',
+              id: `att_${record.user_id}_${record.date}`,
+              data: record,
+              is_deleted: false,
+              created_at: nowIso,
+              updated_at: nowIso,
+            })
+            .then(
+              ({ error }) => {
+                if (error) {
+                  console.warn('[Supabase] Attendance check-in save error:', error.message);
+                }
+              },
+              (err: unknown) => {
+                console.warn('[Supabase] Attendance check-in network error:', err);
+              }
+            )
+        )
+      : Promise.resolve();
+
+  return { record, syncPromise };
+}
+
+/**
+ * Mark Attendance / Check In for today synchronously.
+ */
+export const markAttendanceToday = (
+  user: AuthUser,
+  customTime?: string,
+  gps?: { lat?: number; lng?: number; address?: string }
+): AttendanceCheckInRecord => {
+  return buildAndPersistCheckIn(user, customTime, gps).record;
 };
+
+/**
+ * Async check-in helper awaiting bounded cloud persistence before redirect.
+ */
+export async function markAttendanceTodayAsync(
+  user: AuthUser,
+  customTime?: string,
+  gps?: { lat?: number; lng?: number; address?: string }
+): Promise<AttendanceCheckInRecord> {
+  const { record, syncPromise } = buildAndPersistCheckIn(user, customTime, gps);
+  await waitUpTo(syncPromise, 1500);
+  return record;
+}
 
 /**
  * Service/API layer middleware check.
@@ -232,7 +386,7 @@ export const assertAttendanceMarked = (user?: AuthUser | null, operationName?: s
   }
   const role = user.customClaims?.role;
   if (role === 'admin' || role === 'area_manager' || role === 'auditor') {
-    return; // Administrative and oversight roles exempt
+    return;
   }
   if (!isAttendanceMarkedToday(user)) {
     throw new Error(

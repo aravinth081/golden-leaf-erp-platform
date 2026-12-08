@@ -523,10 +523,44 @@ export function checkUniqueness(
 
 // ── Branch Resolution Helper ──
 
+function normalizeBranchToken(val?: string | null): string {
+  return (val || '').trim().toLowerCase();
+}
+
+function isCorporateHQBranchValue(val?: string | null): boolean {
+  const norm = normalizeBranchToken(val);
+  return norm.includes('corporate hq') || norm.includes('all branches');
+}
+
+function isGenericBranchFallback(val?: string | null): boolean {
+  const norm = normalizeBranchToken(val);
+  return !norm || norm === 'main branch' || norm === 'main branch (chennai)' || norm === 'unassigned';
+}
+
+function resolveBranchId(branchIdOrName?: string | null): string | null {
+  const clean = (branchIdOrName || '').trim();
+  if (!clean || isCorporateHQBranchValue(clean)) return null;
+  const target = clean.toLowerCase();
+  const branches = getStoredBranches();
+  const found = branches.find(
+    (b) =>
+      b.id.trim().toLowerCase() === target ||
+      b.name.trim().toLowerCase() === target ||
+      b.code.trim().toLowerCase() === target
+  );
+  return found ? found.id : null;
+}
+
 function resolveBranchName(branchId?: string | null): string | null {
   if (!branchId) return null;
+  const target = branchId.trim().toLowerCase();
   const branches = getStoredBranches();
-  const found = branches.find((b) => b.id === branchId || b.name === branchId || b.code === branchId);
+  const found = branches.find(
+    (b) =>
+      b.id.trim().toLowerCase() === target ||
+      b.name.trim().toLowerCase() === target ||
+      b.code.trim().toLowerCase() === target
+  );
   return found ? found.name : branchId;
 }
 
@@ -1032,80 +1066,120 @@ export async function fetchStaffUsersFromSupabase(): Promise<StaffProfile[]> {
   mergedMap.set(ARAVINTH_ADMIN_PROFILE.id, ARAVINTH_ADMIN_PROFILE);
 
   if (isSupabaseConfigured() && supabase) {
-    // 1. Fetch from staff_users table with Single-Flight caching
-    try {
-      const { data: rows, error } = await cachedQuery('staff:staff_users_table', async () => {
-        return withRetry(
-          async () => supabase!
-            .from('staff_users')
-            .select('*')
-            .is('deleted_at', null)
-            .order('created_at', { ascending: false }),
-          2,
-          150,
-          8000
-        );
-      }, 3000);
-
-      if (!error && Array.isArray(rows)) {
-        rows.forEach((r: any) => {
-          const profile: StaffProfile = {
-            id: r.id,
-            fullName: r.full_name,
-            employeeId: r.employee_id,
-            email: r.email,
-            mobile: r.mobile,
-            role: normalizeStaffRole(r.role),
-            branchId: r.branch_id,
-            branchName: resolveBranchName(r.branch_id) || (r.role?.toUpperCase() === 'ADMIN' || r.role?.toUpperCase() === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)'),
-            username: normalizeStaffUsername(r.username),
-            passwordHash: r.password_hash,
-            status: r.status === 'inactive' ? 'inactive' : 'active',
-            mustChangePassword: !!r.must_change_password,
-            createdBy: r.created_by || 'Admin',
-            createdAt: r.created_at || new Date().toISOString(),
-            updatedAt: r.updated_at || new Date().toISOString(),
-            deletedAt: r.deleted_at || null,
-            totpSecret: r.totp_secret || null,
-            isMfaEnabled: !!r.is_mfa_enabled,
-          };
-          mergedMap.set(profile.id, profile);
-        });
+    const fetchStaffTable = async () => {
+      try {
+        return await cachedQuery('staff:staff_users_table', async () => {
+          return withRetry(
+            async () =>
+              supabase!
+                .from('staff_users')
+                .select('*')
+                .is('deleted_at', null)
+                .order('created_at', { ascending: false }),
+            2,
+            150,
+            8000
+          );
+        }, 3000);
+      } catch (e) {
+        console.warn('[Supabase] Failed to fetch staff_users:', e);
+        return null;
       }
-    } catch (e) {
-      console.warn('[Supabase] Failed to fetch staff_users:', e);
+    };
+
+    const fetchDocumentsTable = async () => {
+      try {
+        return await cachedQuery('staff:staff_documents_table', async () => {
+          return withRetry(
+            async () =>
+              supabase!
+                .from('documents')
+                .select('data')
+                .eq('collection', 'staff_users')
+                .eq('is_deleted', false),
+            2,
+            150,
+            8000
+          );
+        }, 3000);
+      } catch (e) {
+        console.warn('[Supabase] Failed to fetch documents staff_users:', e);
+        return null;
+      }
+    };
+
+    // Fetch staff_users and documents tables in parallel
+    const [staffRes, docRes] = await Promise.all([fetchStaffTable(), fetchDocumentsTable()]);
+
+    if (staffRes && !staffRes.error && Array.isArray(staffRes.data)) {
+      staffRes.data.forEach((r: any) => {
+        const profile: StaffProfile = {
+          id: r.id,
+          fullName: r.full_name,
+          employeeId: r.employee_id,
+          email: r.email,
+          mobile: r.mobile,
+          role: normalizeStaffRole(r.role),
+          branchId: r.branch_id,
+          branchName:
+            resolveBranchName(r.branch_id) ||
+            (r.role?.toUpperCase() === 'ADMIN' || r.role?.toUpperCase() === 'HR'
+              ? 'Corporate HQ (All Branches)'
+              : 'Main Branch (Chennai)'),
+          username: normalizeStaffUsername(r.username),
+          passwordHash: r.password_hash,
+          status: r.status === 'inactive' ? 'inactive' : 'active',
+          mustChangePassword: !!r.must_change_password,
+          createdBy: r.created_by || 'Admin',
+          createdAt: r.created_at || new Date().toISOString(),
+          updatedAt: r.updated_at || new Date().toISOString(),
+          deletedAt: r.deleted_at || null,
+          totpSecret: r.totp_secret || null,
+          isMfaEnabled: !!r.is_mfa_enabled,
+        };
+        mergedMap.set(profile.id, profile);
+      });
     }
 
-    // 2. Secondary fetch from documents table with Single-Flight caching
-    try {
-      const { data: docRows, error: docErr } = await cachedQuery('staff:staff_documents_table', async () => {
-        return withRetry(
-          async () => supabase!
-            .from('documents')
-            .select('data')
-            .eq('collection', 'staff_users')
-            .eq('is_deleted', false),
-          2,
-          150,
-          8000
-        );
-      }, 3000);
+    if (docRes && !docRes.error && Array.isArray(docRes.data)) {
+      docRes.data.forEach((r: any) => {
+        const p = r.data;
+        if (!p || !p.id) return;
+        const docBranchId = p.branchId || resolveBranchId(p.branchName);
+        const docBranchName =
+          resolveBranchName(p.branchId || p.branchName) ||
+          (p.branchName ? String(p.branchName).trim() : null);
 
-      if (!docErr && Array.isArray(docRows)) {
-        docRows.forEach((r: any) => {
-          const p = r.data;
-          if (p && p.id && !mergedMap.has(p.id)) {
-            mergedMap.set(p.id, {
-              ...p,
-              username: normalizeStaffUsername(p.username),
-              role: normalizeStaffRole(p.role),
-              status: p.status === 'inactive' ? 'inactive' : 'active',
-            });
+        if (!mergedMap.has(p.id)) {
+          mergedMap.set(p.id, {
+            ...p,
+            branchId: docBranchId || null,
+            branchName:
+              docBranchName ||
+              (normalizeStaffRole(p.role) === 'ADMIN' || normalizeStaffRole(p.role) === 'HR'
+                ? 'Corporate HQ (All Branches)'
+                : 'Main Branch (Chennai)'),
+            username: normalizeStaffUsername(p.username),
+            role: normalizeStaffRole(p.role),
+            status: p.status === 'inactive' ? 'inactive' : 'active',
+          });
+        } else {
+          // Enrich staff_users table row when its branch_id was null and documents holds the real branch
+          const existing = mergedMap.get(p.id)!;
+          const existingHasWeakBranch =
+            !existing.branchId || isGenericBranchFallback(existing.branchName);
+          const docHasRealBranch =
+            Boolean(docBranchId) || Boolean(docBranchName && !isGenericBranchFallback(docBranchName));
+
+          if (existingHasWeakBranch && docHasRealBranch) {
+            existing.branchId = existing.branchId || docBranchId || null;
+            existing.branchName = docBranchName || existing.branchName;
           }
-        });
-      }
-    } catch (e) {
-      console.warn('[Supabase] Failed to fetch documents staff_users:', e);
+          if (!existing.employeeId && p.employeeId) {
+            existing.employeeId = p.employeeId;
+          }
+        }
+      });
     }
   }
 
@@ -1185,8 +1259,78 @@ export interface StaffAccountInput {
 }
 
 /**
+ * Resolves once `promise` settles or after `ms` milliseconds, always clearing its timer
+ * so UI creation/edits stay responsive on slow networks without leaking Node timers.
+ */
+function waitUpTo(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    promise.then(done, done);
+  });
+}
+
+async function syncStaffAccountToSupabase(profile: StaffProfile, isUpdate: boolean): Promise<void> {
+  if (!isSupabaseConfigured() || !supabase) return;
+  try {
+    const ops: Array<PromiseLike<unknown>> = [
+      supabase.from('staff_users').upsert({
+        id: profile.id,
+        full_name: profile.fullName,
+        employee_id: profile.employeeId,
+        email: profile.email,
+        mobile: profile.mobile,
+        role: profile.role,
+        branch_id: profile.branchId,
+        username: profile.username,
+        password_hash: profile.passwordHash,
+        status: profile.status,
+        must_change_password: false,
+        created_by: profile.createdBy,
+        created_at: profile.createdAt,
+        updated_at: profile.updatedAt,
+        deleted_at: null,
+      }),
+      supabase.from('documents').upsert({
+        collection: 'staff_users',
+        id: profile.id,
+        data: profile,
+        is_deleted: false,
+        created_at: profile.createdAt,
+        updated_at: profile.updatedAt,
+      }),
+    ];
+
+    if (isUpdate) {
+      ops.push(
+        supabase
+          .from('staff_users')
+          .update({
+            deleted_at: profile.updatedAt,
+            updated_at: profile.updatedAt,
+          })
+          .or(`username.eq.${profile.username},username.eq.@${profile.username}`)
+          .neq('id', profile.id)
+      );
+    }
+
+    await Promise.allSettled(ops);
+  } catch (err) {
+    console.warn('[Supabase] Staff account sync error:', err);
+  } finally {
+    invalidateQueryCache('staff:');
+  }
+}
+
+/**
  * Creates or updates a staff user account from the Roles & Permissions console,
- * saving directly into Supabase PostgreSQL staff_users and documents.
+ * saving immediately locally and syncing in parallel to Supabase PostgreSQL.
  */
 export async function createOrUpdateStaffAccount(
   input: StaffAccountInput,
@@ -1198,176 +1342,111 @@ export async function createOrUpdateStaffAccount(
   const dbStatus = input.status === 'on_hold' ? 'inactive' : 'active';
   const cleanPhone = (input.phone || '9840100000').replace(/\D/g, '').slice(-10) || '9840100000';
   const cleanEmail = (input.email || `${cleanUsername}@goldenleaf.finance`).trim().toLowerCase();
-  const branchName = input.branchName || resolveBranchName(input.branchId) || (staffRole === 'ADMIN' || staffRole === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch');
 
-  const existingProfiles = getStoredStaffProfiles();
-
-  // Find target by ID or existing cleanUsername
+  const initialProfiles = getStoredStaffProfiles();
   let targetIndex = -1;
   if (input.id) {
-    targetIndex = existingProfiles.findIndex((p) => p.id === input.id && p.deletedAt === null);
+    targetIndex = initialProfiles.findIndex((p) => p.id === input.id && p.deletedAt === null);
   }
   if (targetIndex === -1 && cleanUsername) {
-    targetIndex = existingProfiles.findIndex(
+    targetIndex = initialProfiles.findIndex(
       (p) => normalizeStaffUsername(p.username) === cleanUsername && p.deletedAt === null
     );
   }
 
-  const existing = targetIndex >= 0 ? existingProfiles[targetIndex] : null;
+  const existing = targetIndex >= 0 ? initialProfiles[targetIndex] : null;
   const isUpdate = !!(input.id || existing);
 
-  if (isUpdate) {
-    // ── UPDATE EXISTING ACCOUNT ──
-    const targetId = input.id || existing?.id || `STF-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
-    let newPasswordHash = existing?.passwordHash || (await hashPassword('golden@123'));
-    if (input.password && input.password.trim()) {
-      newPasswordHash = await hashPassword(input.password.trim());
+  const plainOrDefaultPassword =
+    input.password && input.password.trim() ? input.password.trim() : isUpdate ? null : 'golden@123';
+  const passwordHash =
+    plainOrDefaultPassword !== null
+      ? await hashPassword(plainOrDefaultPassword)
+      : existing?.passwordHash || (await hashPassword('golden@123'));
+
+  // Re-read storage after async hash so concurrent submissions for the same username deduplicate cleanly
+  const latestProfiles = getStoredStaffProfiles();
+  const latestMatch = latestProfiles.find(
+    (p) =>
+      p.deletedAt === null &&
+      ((input.id && p.id === input.id) ||
+        (cleanUsername && normalizeStaffUsername(p.username) === cleanUsername))
+  );
+  const resolvedExisting = existing || latestMatch || null;
+  const resolvedIsUpdate = isUpdate || !!latestMatch;
+  const targetId =
+    input.id ||
+    resolvedExisting?.id ||
+    `STF-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
+
+  let resolvedBranchId: string | null = null;
+  let branchName: string;
+
+  if (input.branchId !== undefined) {
+    if (input.branchId === null || isCorporateHQBranchValue(input.branchName)) {
+      resolvedBranchId = null;
+    } else {
+      resolvedBranchId = resolveBranchId(input.branchId) || input.branchId;
     }
-
-    const updatedProfile: StaffProfile = {
-      id: targetId,
-      fullName: input.name.trim(),
-      employeeId: existing?.employeeId || `EMP-${Date.now().toString().slice(-4)}`,
-      email: cleanEmail,
-      mobile: cleanPhone,
-      role: staffRole,
-      branchId: input.branchId || existing?.branchId || null,
-      branchName: branchName,
-      username: cleanUsername,
-      passwordHash: newPasswordHash,
-      status: dbStatus as StaffStatus,
-      mustChangePassword: false,
-      createdBy: existing?.createdBy || actor.displayName || 'Admin',
-      createdAt: existing?.createdAt || now,
-      updatedAt: now,
-      deletedAt: null,
-      totpSecret: existing?.totpSecret || null,
-      isMfaEnabled: existing?.isMfaEnabled || false,
-    };
-
-    // Remove any older duplicate entry with the same ID or same username
-    const remainingProfiles = existingProfiles.filter(
-      (p) => p.id !== targetId && normalizeStaffUsername(p.username) !== cleanUsername
-    );
-    remainingProfiles.unshift(updatedProfile);
-    writeStorage(STORAGE_KEY_PROFILES, remainingProfiles);
-
-    if (isSupabaseConfigured() && supabase) {
-      try {
-        await supabase.from('staff_users').upsert({
-          id: updatedProfile.id,
-          full_name: updatedProfile.fullName,
-          employee_id: updatedProfile.employeeId,
-          email: updatedProfile.email,
-          mobile: updatedProfile.mobile,
-          role: updatedProfile.role,
-          branch_id: updatedProfile.branchId,
-          username: updatedProfile.username,
-          password_hash: updatedProfile.passwordHash,
-          status: updatedProfile.status,
-          must_change_password: false,
-          created_by: updatedProfile.createdBy,
-          created_at: updatedProfile.createdAt,
-          updated_at: updatedProfile.updatedAt,
-          deleted_at: null,
-        });
-
-        // Soft-delete any older duplicate in Supabase staff_users with the same username (with or without @)
-        await supabase
-          .from('staff_users')
-          .update({
-            deleted_at: now,
-            updated_at: now,
-          })
-          .or(`username.eq.${updatedProfile.username},username.eq.@${updatedProfile.username}`)
-          .neq('id', updatedProfile.id);
-
-        await supabase.from('documents').upsert({
-          collection: 'staff_users',
-          id: updatedProfile.id,
-          data: updatedProfile,
-          is_deleted: false,
-          updated_at: now,
-        });
-      } catch (err) {
-        console.warn('[Supabase] Staff account update error:', err);
-      }
+    branchName =
+      resolveBranchName(resolvedBranchId) ||
+      (input.branchName && input.branchName.trim()) ||
+      (staffRole === 'ADMIN' || staffRole === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)');
+  } else if (input.branchName && input.branchName.trim()) {
+    const requestedBranchName = input.branchName.trim();
+    if (isCorporateHQBranchValue(requestedBranchName)) {
+      resolvedBranchId = null;
+      branchName = requestedBranchName;
+    } else {
+      const matchedId = resolveBranchId(requestedBranchName);
+      resolvedBranchId =
+        matchedId ||
+        (resolvedExisting?.branchName &&
+        normalizeBranchToken(resolvedExisting.branchName) === normalizeBranchToken(requestedBranchName)
+          ? resolvedExisting.branchId
+          : null);
+      branchName = resolveBranchName(matchedId) || requestedBranchName;
     }
-
-    return updatedProfile;
   } else {
-    // ── CREATE NEW ACCOUNT ──
-    // Double check to prevent duplicate username creation
-    const duplicateIdx = existingProfiles.findIndex(
-      (p) => normalizeStaffUsername(p.username) === cleanUsername && p.deletedAt === null
-    );
-    if (duplicateIdx >= 0) {
-      return createOrUpdateStaffAccount({ ...input, id: existingProfiles[duplicateIdx].id }, actor);
-    }
-    const cleanPassword = input.password && input.password.trim() ? input.password.trim() : 'golden@123';
-    const passwordHash = await hashPassword(cleanPassword);
-    const newId = `STF-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
-    const employeeId = `EMP-${Date.now().toString().slice(-4)}`;
-
-    const newProfile: StaffProfile = {
-      id: newId,
-      fullName: input.name.trim(),
-      employeeId,
-      email: cleanEmail,
-      mobile: cleanPhone,
-      role: staffRole,
-      branchId: input.branchId || null,
-      branchName,
-      username: cleanUsername,
-      passwordHash,
-      status: dbStatus as StaffStatus,
-      mustChangePassword: false,
-      createdBy: actor.displayName || actor.email || 'Admin',
-      createdAt: now,
-      updatedAt: now,
-      deletedAt: null,
-      totpSecret: null,
-      isMfaEnabled: false,
-    };
-
-    existingProfiles.unshift(newProfile);
-    writeStorage(STORAGE_KEY_PROFILES, existingProfiles);
-
-    if (isSupabaseConfigured() && supabase) {
-      try {
-        await supabase.from('staff_users').insert({
-          id: newProfile.id,
-          full_name: newProfile.fullName,
-          employee_id: newProfile.employeeId,
-          email: newProfile.email,
-          mobile: newProfile.mobile,
-          role: newProfile.role,
-          branch_id: newProfile.branchId,
-          username: newProfile.username,
-          password_hash: newProfile.passwordHash,
-          status: newProfile.status,
-          must_change_password: false,
-          created_by: newProfile.createdBy,
-          created_at: newProfile.createdAt,
-          updated_at: newProfile.updatedAt,
-          deleted_at: null,
-        });
-
-        await supabase.from('documents').upsert({
-          collection: 'staff_users',
-          id: newProfile.id,
-          data: newProfile,
-          is_deleted: false,
-          created_at: now,
-          updated_at: now,
-        });
-      } catch (err) {
-        console.warn('[Supabase] Staff account insert error:', err);
-      }
-    }
-
-    return newProfile;
+    resolvedBranchId = resolvedExisting?.branchId || null;
+    branchName =
+      resolveBranchName(resolvedBranchId) ||
+      resolvedExisting?.branchName ||
+      (staffRole === 'ADMIN' || staffRole === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)');
   }
+
+  const profile: StaffProfile = {
+    id: targetId,
+    fullName: input.name.trim(),
+    employeeId: resolvedExisting?.employeeId || `EMP-${Date.now().toString().slice(-4)}`,
+    email: cleanEmail,
+    mobile: cleanPhone,
+    role: staffRole,
+    branchId: resolvedBranchId,
+    branchName,
+    username: cleanUsername,
+    passwordHash,
+    status: dbStatus as StaffStatus,
+    mustChangePassword: false,
+    createdBy: resolvedExisting?.createdBy || actor.displayName || actor.email || 'Admin',
+    createdAt: resolvedExisting?.createdAt || now,
+    updatedAt: now,
+    deletedAt: null,
+    totpSecret: resolvedExisting?.totpSecret || null,
+    isMfaEnabled: resolvedExisting?.isMfaEnabled || false,
+  };
+
+  const deduplicatedProfiles = latestProfiles.filter(
+    (p) => p.id !== targetId && normalizeStaffUsername(p.username) !== cleanUsername
+  );
+  deduplicatedProfiles.unshift(profile);
+  writeStorage(STORAGE_KEY_PROFILES, deduplicatedProfiles);
+  invalidateQueryCache('staff:');
+
+  const syncPromise = syncStaffAccountToSupabase(profile, resolvedIsUpdate);
+  await waitUpTo(syncPromise, 800);
+
+  return profile;
 }
 
 /**

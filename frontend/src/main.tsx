@@ -97,10 +97,6 @@ window.addEventListener('submit', (event) => {
           try {
             const list = JSON.parse(item);
             if (Array.isArray(list)) {
-              const mockIds = [
-                'EMP-001', 'EMP-002', 'EMP-003', 'EMP-004', 'EMP-005',
-                'EMP-006', 'EMP-007', 'EMP-008', 'EMP-009', 'EMP-010',
-              ];
               const mockNames = [
                 'Sundaram', 'Karthik Raja', 'Priya Dharshini', 'Suresh Kumar',
                 'Priya Sharma', 'Amit Das', 'Ramesh V.', 'Arun P.', 'K. Marimuthu',
@@ -108,8 +104,7 @@ window.addEventListener('submit', (event) => {
               ];
               const cleaned = list.filter(
                 (e: any) =>
-                  !mockIds.includes(e.id) &&
-                  !mockNames.some((n) => e.name?.includes(n))
+                  !mockNames.some((n) => e?.name?.toLowerCase().includes(n.toLowerCase()))
               );
               localStorage.setItem(k, JSON.stringify(cleaned));
             }

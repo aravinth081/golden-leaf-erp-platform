@@ -1,198 +1,534 @@
 // ──────────────────────────────────────────────────
 // GOLDEN LEAF FINANCE — EMPLOYEE MANAGEMENT
-// Complete Functional + PDF-Strict Implementation
+// Complete Functional + Unified Workforce Directory
 // Module 3 — Employee Management:
-// • Add Employee
-// • Branch Assignment (uses real branchId)
-// • Role Assignment (Admin, Branch Manager, Credit Manager, Customer Relationship Officer (CRO))
-// • Employee Status (Active / Suspended)
+// • Unified Directory syncing staff_users (Roles & User Accounts) + employees master
+// • Enrolled-Only Employee Assignment (Role, Branch & Operational Status)
+// • Branch Assignment (case-insensitive branchId / branchName / Corporate HQ support)
 // • Attendance (GPS Location, Selfie Capture, Login/Logout, Attendance Report)
 // ──────────────────────────────────────────────────
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Plus, X, Edit2, MapPin, Calendar, Clock,
-  ChevronDown, Filter, User,
-  Camera, ShieldCheck, FileText
+  X, MapPin, Calendar, Clock,
+  ChevronDown, Filter, User, Users,
+  Camera, ShieldCheck, FileText, Search,
+  Building2, DollarSign, FileCheck, Wallet,
+  Phone, Mail, RefreshCw, Loader2, RotateCcw,
+  UserCheck, PauseCircle, UserCog, UserPlus,
+  CheckCircle2, AlertCircle
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { useUIStore, useAuthStore } from '../../store';
-import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
-import { getEmployeeRecords, type GPSAttendanceRecord } from '../../services/gpsAttendanceService';
+import {
+  getStoredBranches,
+  fetchBranchesFromSupabase,
+  type DetailedBranch,
+} from '../../services/branchService';
+import {
+  getAllGPSRecords,
+  type GPSAttendanceRecord,
+} from '../../services/gpsAttendanceService';
+import {
+  getStoredStaffProfiles,
+  fetchStaffUsersFromSupabase,
+  createOrUpdateStaffAccount,
+  normalizeStaffUsername,
+} from '../../services/staffService';
 import { canManageUser, type UserRole } from '../../types/auth.types';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
+import {
+  PDF_ROLES,
+  PDF_ROLE_LABELS,
+  isLegacyMockEmployee,
+  doesEmployeeMatchBranch,
+  isCorporateHQEmployee,
+  isCorporateHQBranchName,
+  mergeEmployeeDirectory,
+  getAssignableEnrolledEmployees,
+  validateEnrolledAssignment,
+  type PDFRole,
+  type PDFEmployeeStatus,
+  type PDFEmployee,
+} from '../../utils/employeeDirectoryMerge';
 
-// PDF-Strict Role Definitions
-export type PDFRole = 'admin' | 'hr_payroll_manager' | 'branch_manager' | 'credit_manager' | 'collection_agent';
-
-export const PDF_ROLES: { value: PDFRole; label: string }[] = [
-  { value: 'admin', label: 'Admin' },
-  { value: 'hr_payroll_manager', label: 'HR & Payroll Finance Manager' },
-  { value: 'branch_manager', label: 'Branch Manager' },
-  { value: 'credit_manager', label: 'Credit Manager' },
-  { value: 'collection_agent', label: 'Customer Relationship Officer (CRO)' },
-];
-
-export const PDF_ROLE_LABELS: Record<string, string> = {
-  admin: 'Admin',
-  hr_payroll_manager: 'HR & Payroll Finance Manager',
-  branch_manager: 'Branch Manager',
-  credit_manager: 'Credit Manager',
-  collection_agent: 'Customer Relationship Officer (CRO)',
-};
-
-// PDF-Strict Employee Status
-export type PDFEmployeeStatus = 'active' | 'suspended' | 'RELIEVED (INACTIVE)';
-
-export interface PDFEmployee {
-  id: string;
-  name: string;
-  role: PDFRole;
-  branchId: string; // References real branch ID
-  status: PDFEmployeeStatus;
-  createdAt: string;
-  updatedAt: string;
-}
+export type { PDFRole, PDFEmployeeStatus, PDFEmployee };
+export { PDF_ROLES, PDF_ROLE_LABELS };
 
 const STORAGE_KEY = 'glf_pdf_strict_employees_master';
+const CORPORATE_HQ_FILTER = '__CORPORATE_HQ__';
 
-// Authoritative Initial Employee Dataset connected to actual branches
-const INITIAL_EMPLOYEES: PDFEmployee[] = [];
+const ROLE_BADGE_META: Record<
+  PDFRole,
+  { badgeClass: string; shortLabel: string }
+> = {
+  admin: {
+    badgeClass: 'bg-[#0B1F3A] text-[#D4AF37] border border-[#D4AF37]/40',
+    shortLabel: 'Admin',
+  },
+  hr_payroll_manager: {
+    badgeClass: 'bg-amber-50 text-amber-800 border border-amber-300',
+    shortLabel: 'HR & Payroll',
+  },
+  branch_manager: {
+    badgeClass: 'bg-blue-50 text-blue-700 border border-blue-200',
+    shortLabel: 'Branch Manager',
+  },
+  credit_manager: {
+    badgeClass: 'bg-purple-50 text-purple-700 border border-purple-200',
+    shortLabel: 'Credit Manager',
+  },
+  collection_agent: {
+    badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+    shortLabel: 'CRO',
+  },
+};
 
+const RoleBadgeIcon: React.FC<{ role: PDFRole; size?: number }> = ({ role, size = 13 }) => {
+  switch (role) {
+    case 'admin':
+      return <ShieldCheck size={size} className="text-[#D4AF37] shrink-0" />;
+    case 'hr_payroll_manager':
+      return <DollarSign size={size} className="text-amber-600 shrink-0" />;
+    case 'branch_manager':
+      return <Building2 size={size} className="text-blue-600 shrink-0" />;
+    case 'credit_manager':
+      return <FileCheck size={size} className="text-purple-600 shrink-0" />;
+    case 'collection_agent':
+    default:
+      return <Wallet size={size} className="text-emerald-600 shrink-0" />;
+  }
+};
+
+function readLocalEmployeeDocs(): Partial<PDFEmployee>[] {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e: any) =>
+        e &&
+        typeof e === 'object' &&
+        !isLegacyMockEmployee(e) &&
+        (e.source !== 'staff_users' || e.status === 'RELIEVED (INACTIVE)')
+    );
+  } catch (e) {
+    console.warn('Failed to parse stored employees', e);
+    return [];
+  }
+}
+
+function writeEmployeesCacheIfChanged(list: PDFEmployee[], sourceTag: string): void {
+  try {
+    const serialized = JSON.stringify(list);
+    const prev = localStorage.getItem(STORAGE_KEY);
+    if (prev !== serialized) {
+      localStorage.setItem(STORAGE_KEY, serialized);
+      window.dispatchEvent(new CustomEvent('glf-employees-updated', { detail: { source: sourceTag } }));
+      window.dispatchEvent(new CustomEvent('glf-storage-sync'));
+    }
+  } catch (e) {
+    console.error('Failed to persist employees cache', e);
+  }
+}
+
+function formatStatusLabel(status: PDFEmployeeStatus): string {
+  if (status === 'RELIEVED (INACTIVE)') return 'Relieved (Inactive)';
+  if (status === 'suspended') return 'Suspended';
+  return 'Active';
+}
+
+function getStatusBadgeClasses(status: PDFEmployeeStatus): { pill: string; dot: string } {
+  if (status === 'active') {
+    return {
+      pill: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+      dot: 'bg-emerald-600',
+    };
+  }
+  if (status === 'RELIEVED (INACTIVE)') {
+    return {
+      pill: 'bg-slate-100 text-slate-700 border border-slate-300 font-bold',
+      dot: 'bg-slate-500',
+    };
+  }
+  return {
+    pill: 'bg-amber-50 text-amber-700 border border-amber-200',
+    dot: 'bg-amber-600',
+  };
+}
+
+function getInitials(name: string): string {
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function waitUpTo(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let doneFlag = false;
+    const finish = () => {
+      if (doneFlag) return;
+      doneFlag = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    promise.then(finish, finish);
+  });
+}
+
+async function upsertSingleEmployeeDoc(emp: PDFEmployee): Promise<void> {
+  if (!isSupabaseConfigured() || !supabase) return;
+  const docId = emp.employeeDocId || emp.id;
+  try {
+    const { error } = await supabase.from('documents').upsert({
+      collection: 'employees',
+      id: docId,
+      data: {
+        ...emp,
+        id: docId,
+        employeeDocId: docId,
+      },
+      is_deleted: emp.status === 'RELIEVED (INACTIVE)',
+      created_at: emp.createdAt ? new Date(emp.createdAt).toISOString() : new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    if (error) {
+      console.warn('[Supabase] Employee document upsert warning:', error);
+    }
+  } catch (err) {
+    console.warn('[Supabase] Employee document upsert failed:', err);
+  }
+}
+
+interface AssignmentFormState {
+  role: PDFRole;
+  branchId: string;
+  status: PDFEmployeeStatus;
+}
+
+const VerifiedEnrolledCard: React.FC<{
+  employee: PDFEmployee;
+  currentBranchLabel: string;
+  onChangeEmployee?: () => void;
+}> = ({ employee, currentBranchLabel, onChangeEmployee }) => (
+  <div className="p-3.5 rounded-xl bg-gradient-to-br from-[#0B1F3A]/[0.04] to-[#D4AF37]/[0.06] border border-[#0B1F3A]/15 space-y-2.5">
+    <div className="flex items-start justify-between gap-2">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-10 h-10 rounded-xl bg-[#0B1F3A] text-[#D4AF37] font-bold text-xs flex items-center justify-center shrink-0 border border-[#D4AF37]/40 shadow-xs">
+          {getInitials(employee.name)}
+        </div>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-sm text-[#0B1F3A] truncate">{employee.name}</span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+              <CheckCircle2 size={10} />
+              Enrolled
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-[#64748B]">
+            <span className="font-mono font-semibold text-[#0B1F3A] bg-white px-1.5 py-0.5 rounded border border-slate-200">
+              {employee.id}
+            </span>
+            {employee.username && <span className="font-medium">@{employee.username}</span>}
+          </div>
+        </div>
+      </div>
+      {onChangeEmployee && (
+        <button
+          type="button"
+          onClick={onChangeEmployee}
+          className="text-[11px] font-semibold text-[#0B1F3A] hover:text-[#132F58] underline underline-offset-2 shrink-0 cursor-pointer"
+        >
+          Change
+        </button>
+      )}
+    </div>
+
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#0B1F3A]/10 text-[11px]">
+      <div className="flex items-center gap-1.5 text-[#475569] min-w-0">
+        <Phone size={11} className="text-[#64748B] shrink-0" />
+        <span className="truncate font-medium">{employee.phone || 'No mobile listed'}</span>
+      </div>
+      <div className="flex items-center gap-1.5 text-[#475569] min-w-0">
+        <Mail size={11} className="text-[#64748B] shrink-0" />
+        <span className="truncate font-medium">{employee.email || 'No email listed'}</span>
+      </div>
+      <div className="flex items-center gap-1.5 text-[#475569] min-w-0">
+        <Building2 size={11} className="text-[#64748B] shrink-0" />
+        <span className="truncate font-medium">{currentBranchLabel}</span>
+      </div>
+    </div>
+  </div>
+);
+
+const AssignmentControls: React.FC<{
+  form: AssignmentFormState;
+  onChange: (next: AssignmentFormState) => void;
+  targetEmployee: PDFEmployee;
+  currentActorRole: UserRole;
+  assignableRoles: { value: PDFRole; label: string }[];
+  branches: DetailedBranch[];
+  resolveBranchName: (id: string) => string;
+  locked?: boolean;
+}> = ({
+  form,
+  onChange,
+  targetEmployee,
+  currentActorRole,
+  assignableRoles,
+  branches,
+  resolveBranchName,
+  locked = false,
+}) => {
+  const canEditRole = !locked && canManageUser(currentActorRole, targetEmployee.role);
+  const showHQOption =
+    form.role === 'admin' ||
+    form.role === 'hr_payroll_manager' ||
+    form.branchId === CORPORATE_HQ_FILTER;
+  const hasKnownBranch =
+    form.branchId === CORPORATE_HQ_FILTER || branches.some((b) => b.id === form.branchId);
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
+          Role Assignment *
+        </label>
+        <select
+          value={form.role}
+          disabled={!canEditRole}
+          onChange={(e) => {
+            const nextRole = e.target.value as PDFRole;
+            const allowsHQ = nextRole === 'admin' || nextRole === 'hr_payroll_manager';
+            const firstActive = branches.find((b) => b.status === 'Active') || branches[0];
+            const nextBranchId =
+              !allowsHQ && form.branchId === CORPORATE_HQ_FILTER
+                ? firstActive?.id || ''
+                : form.branchId;
+            onChange({ ...form, role: nextRole, branchId: nextBranchId });
+          }}
+          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
+        >
+          {!assignableRoles.some((r) => r.value === targetEmployee.role) && (
+            <option value={targetEmployee.role}>
+              {PDF_ROLE_LABELS[targetEmployee.role] || targetEmployee.role}
+            </option>
+          )}
+          {assignableRoles.map((r) => (
+            <option key={r.value} value={r.value}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
+          Branch Assignment *
+        </label>
+        <select
+          value={form.branchId}
+          disabled={locked}
+          onChange={(e) => onChange({ ...form, branchId: e.target.value })}
+          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
+        >
+          {showHQOption && (
+            <option value={CORPORATE_HQ_FILTER}>Corporate HQ (All Branches)</option>
+          )}
+          {!hasKnownBranch && form.branchId && (
+            <option value={form.branchId}>{resolveBranchName(form.branchId)}</option>
+          )}
+          {branches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name} ({b.code}){b.status === 'Disabled' ? ' — Disabled' : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
+          Operational Status *
+        </label>
+        <select
+          value={form.status}
+          disabled={locked}
+          onChange={(e) =>
+            onChange({ ...form, status: e.target.value as PDFEmployeeStatus })
+          }
+          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
+        >
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+          {targetEmployee.status === 'RELIEVED (INACTIVE)' && (
+            <option value="RELIEVED (INACTIVE)">Relieved (Inactive)</option>
+          )}
+        </select>
+      </div>
+    </div>
+  );
+};
 
 export const EmployeeListPage: React.FC = () => {
+  const navigate = useNavigate();
   const { addToast } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
   const currentActorRole = (currentUser?.customClaims?.role || 'admin') as UserRole;
   const assignableRoles = PDF_ROLES.filter((r) => canManageUser(currentActorRole, r.value));
+  const isAdminActor = currentActorRole === 'admin';
 
-  // Global branch context
+  // Global branch context + local Corporate HQ override (keeps global store clean)
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const setSelectedBranchId = useUIStore((s) => s.setSelectedBranchId);
+  const [corporateHQOnly, setCorporateHQOnly] = useState(false);
 
-  // Dynamic branches from Branch Management source of truth
-  const [branches, setBranches] = useState<DetailedBranch[]>([]);
+  // Branches & Employees state (instant synchronous hydration from local sources)
+  const [branches, setBranches] = useState<DetailedBranch[]>(() => getStoredBranches());
+  const [employees, setEmployees] = useState<PDFEmployee[]>(() =>
+    mergeEmployeeDirectory(getStoredStaffProfiles(), readLocalEmployeeDocs(), getStoredBranches())
+  );
 
-  useEffect(() => {
-    const loaded = getStoredBranches();
-    setBranches(loaded);
-  }, []);
+  // Filter & Search States
+  const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | PDFRole>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'relieved'>('all');
 
-  // Employees state with localStorage persistence
-  const [employees, setEmployees] = useState<PDFEmployee[]>(() => {
-    const MOCK_IDS = [
-      'EMP-001', 'EMP-002', 'EMP-003', 'EMP-004', 'EMP-005',
-      'EMP-006', 'EMP-007', 'EMP-008', 'EMP-009', 'EMP-010',
-    ];
-    const MOCK_NAMES = [
-      'Sundaram', 'Karthik Raja', 'Priya Dharshini', 'Suresh Kumar',
-      'Priya Sharma', 'Amit Das', 'Ramesh V.', 'Arun P.', 'K. Marimuthu',
-    ];
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const cleaned = parsed.filter(
-            (e: any) =>
-              !MOCK_IDS.includes(e.id) &&
-              !MOCK_NAMES.some((n) => e.name?.includes(n))
-          );
-          // Persist cleaned list back immediately
-          if (cleaned.length !== parsed.length) {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
-          }
-          return cleaned;
-        }
-      }
-    } catch (e) {
-      console.error('Failed to parse stored employees', e);
-    }
-    return [];
+  // Sync & Action Locks
+  const [isSyncing, setIsSyncing] = useState(false);
+  const isSyncingRef = useRef(false);
+  const [isSavingAssign, setIsSavingAssign] = useState(false);
+  const isSavingAssignRef = useRef(false);
+
+  // Modals
+  const [showAssignModal, setShowAssignModal] = useState(false);
+  const [assignSearch, setAssignSearch] = useState('');
+  const [selectedAssignId, setSelectedAssignId] = useState('');
+  const [editingEmployee, setEditingEmployee] = useState<PDFEmployee | null>(null);
+  const [attendanceEmployee, setAttendanceEmployee] = useState<PDFEmployee | null>(null);
+
+  // Enrolled Assignment Form State (for Modal 1 & Modal 2)
+  const [assignForm, setAssignForm] = useState<AssignmentFormState>({
+    role: 'collection_agent',
+    branchId: '',
+    status: 'active',
   });
 
-  // Load employees from Supabase on mount
-  useEffect(() => {
-    if (isSupabaseConfigured() && supabase) {
-      void (async () => {
+  const [editForm, setEditForm] = useState<AssignmentFormState>({
+    role: 'collection_agent',
+    branchId: '',
+    status: 'active',
+  });
+
+  // Read-only cloud hydration + unified merge (never writes back to Supabase on read)
+  const syncDirectory = useCallback(async () => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    setIsSyncing(true);
+
+    try {
+      const fetchCloudEmployees = async () => {
+        if (!isSupabaseConfigured() || !supabase) return [] as Partial<PDFEmployee>[];
         try {
-          const { data: rows, error } = await supabase!
+          const { data: rows, error } = await supabase
             .from('documents')
             .select('data')
             .eq('collection', 'employees')
             .eq('is_deleted', false);
-          if (!error && Array.isArray(rows) && rows.length > 0) {
-            const cloudEmps = rows.map((r: any) => r.data).filter(Boolean);
-            setEmployees(cloudEmps);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudEmps));
+          if (!error && Array.isArray(rows)) {
+            return rows.map((r: any) => r.data).filter(Boolean) as Partial<PDFEmployee>[];
           }
-        } catch (e: unknown) {
-          console.warn('[Supabase] Failed to fetch employees:', e);
+        } catch (err) {
+          console.warn('[Supabase] Failed to fetch employees collection:', err);
         }
-      })();
+        return [] as Partial<PDFEmployee>[];
+      };
+
+      const [loadedBranches, staffProfiles, cloudEmployeeDocs] = await Promise.all([
+        fetchBranchesFromSupabase(),
+        fetchStaffUsersFromSupabase(),
+        fetchCloudEmployees(),
+      ]);
+
+      const resolvedBranches =
+        Array.isArray(loadedBranches) && loadedBranches.length > 0
+          ? loadedBranches
+          : getStoredBranches();
+
+      const localDocs = readLocalEmployeeDocs();
+      const docMap = new Map<string, Partial<PDFEmployee>>();
+      localDocs.forEach((d) => {
+        const key = (d.employeeDocId || d.id || '').trim().toUpperCase();
+        if (key) docMap.set(key, d);
+      });
+      cloudEmployeeDocs.forEach((d) => {
+        const key = (d.employeeDocId || d.id || '').trim().toUpperCase();
+        if (key) docMap.set(key, d);
+      });
+
+      const merged = mergeEmployeeDirectory(
+        staffProfiles,
+        Array.from(docMap.values()),
+        resolvedBranches
+      );
+
+      setBranches(resolvedBranches);
+      setEmployees(merged);
+      writeEmployeesCacheIfChanged(merged, 'employee_list_page');
+    } catch (err) {
+      console.warn('Directory sync warning:', err);
+    } finally {
+      isSyncingRef.current = false;
+      setIsSyncing(false);
     }
   }, []);
 
-  // Sync to localStorage & Supabase
+  // Mount & cross-module live event synchronization
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(employees));
-      window.dispatchEvent(new CustomEvent('glf-employees-updated'));
-      window.dispatchEvent(new CustomEvent('glf-storage-sync'));
-    } catch (e) {
-      console.error('Failed to save employees', e);
-    }
+    void syncDirectory();
 
-    if (isSupabaseConfigured() && supabase && employees.length > 0) {
-      const upsertRows = employees.map((emp) => ({
-        collection: 'employees',
-        id: emp.id,
-        data: emp,
-        is_deleted: emp.status === 'RELIEVED (INACTIVE)',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      }));
-      supabase.from('documents').upsert(upsertRows).then(({ error }) => {
-        if (error) console.warn('[Supabase] Employee sync error:', error);
-      }, (e: unknown) => console.warn('[Supabase] Employee sync failed:', e));
-    }
-  }, [employees]);
+    const handleStaffOrEmployeeEvent = (ev: Event) => {
+      const source = (ev as CustomEvent)?.detail?.source;
+      if (source === 'employee_list_page') return;
+      void syncDirectory();
+    };
 
-  // Modals
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [editingEmployee, setEditingEmployee] = useState<PDFEmployee | null>(null);
-  const [attendanceEmployee, setAttendanceEmployee] = useState<PDFEmployee | null>(null);
+    const handleBranchesUpdated = () => {
+      setBranches(getStoredBranches());
+      void syncDirectory();
+    };
 
-  // Form State for Add Employee
-  const [addForm, setAddForm] = useState({
-    name: '',
-    role: 'collection_agent' as PDFRole,
-    branchId: '',
-    status: 'active' as PDFEmployeeStatus,
-  });
+    const handleFocus = () => {
+      void syncDirectory();
+    };
 
-  // Form State for Edit Employee
-  const [editForm, setEditForm] = useState({
-    name: '',
-    role: 'collection_agent' as PDFRole,
-    branchId: '',
-    status: 'active' as PDFEmployeeStatus,
-  });
+    window.addEventListener('glf-staff-updated', handleStaffOrEmployeeEvent);
+    window.addEventListener('glf-employees-updated', handleStaffOrEmployeeEvent);
+    window.addEventListener('glf_employee_updated', handleStaffOrEmployeeEvent);
+    window.addEventListener('glf-branches-updated', handleBranchesUpdated);
+    window.addEventListener('focus', handleFocus);
 
-  // Set default branch when branches load
-  useEffect(() => {
-    if (branches.length > 0 && !addForm.branchId) {
-      setAddForm((prev) => ({ ...prev, branchId: branches[0].id }));
-    }
-  }, [branches]);
+    return () => {
+      window.removeEventListener('glf-staff-updated', handleStaffOrEmployeeEvent);
+      window.removeEventListener('glf-employees-updated', handleStaffOrEmployeeEvent);
+      window.removeEventListener('glf_employee_updated', handleStaffOrEmployeeEvent);
+      window.removeEventListener('glf-branches-updated', handleBranchesUpdated);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [syncDirectory]);
 
-  // Close modals on Escape key
+  // Escape key handling (ignored while saving so in-flight mutations are protected)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowAddModal(false);
-        setEditingEmployee(null);
+        if (!isSavingAssignRef.current) {
+          setShowAssignModal(false);
+          setEditingEmployee(null);
+        }
         setAttendanceEmployee(null);
       }
     };
@@ -200,159 +536,436 @@ export const EmployeeListPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Helper: Resolve branch display name from branchId
-  const resolveBranchName = (branchId: string): string => {
-    if (!branchId) return 'Unassigned';
-    const found = branches.find((b) => b.id === branchId || b.name === branchId || b.code === branchId);
-    return found ? found.name : branchId;
+  // Helper: Resolve branch display name cleanly
+  const resolveBranchName = useCallback(
+    (empOrBranchId: PDFEmployee | string): string => {
+      if (typeof empOrBranchId === 'string') {
+        if (!empOrBranchId) return 'Corporate HQ (All Branches)';
+        const lower = empOrBranchId.trim().toLowerCase();
+        const found = branches.find(
+          (b) =>
+            b.id.trim().toLowerCase() === lower ||
+            b.name.trim().toLowerCase() === lower ||
+            b.code.trim().toLowerCase() === lower
+        );
+        return found ? found.name : empOrBranchId;
+      }
+
+      if (empOrBranchId.branchName) {
+        const matched = branches.find((b) => doesEmployeeMatchBranch(empOrBranchId, b));
+        return matched ? matched.name : empOrBranchId.branchName;
+      }
+      if (!empOrBranchId.branchId) {
+        return empOrBranchId.role === 'admin' || empOrBranchId.role === 'hr_payroll_manager'
+          ? 'Corporate HQ (All Branches)'
+          : 'Unassigned';
+      }
+      return resolveBranchName(empOrBranchId.branchId);
+    },
+    [branches]
+  );
+
+  // Branch filter resolution
+  const activeBranchContext = useMemo(
+    () => (corporateHQOnly ? undefined : branches.find((b) => b.id === selectedBranchId)),
+    [branches, selectedBranchId, corporateHQOnly]
+  );
+  const isValidBranchContext = Boolean(!corporateHQOnly && selectedBranchId && activeBranchContext);
+
+  const branchDropdownValue = corporateHQOnly
+    ? CORPORATE_HQ_FILTER
+    : isValidBranchContext
+    ? selectedBranchId || ''
+    : '';
+
+  const handleBranchDropdownChange = (val: string) => {
+    if (val === CORPORATE_HQ_FILTER) {
+      setCorporateHQOnly(true);
+      setSelectedBranchId(null);
+    } else {
+      setCorporateHQOnly(false);
+      setSelectedBranchId(val ? val : null);
+    }
   };
 
-  // Branch context filtering (Section 34, 35, 36)
-  const activeBranchContext = branches.find((b) => b.id === selectedBranchId);
-  const isValidBranchContext = Boolean(selectedBranchId && activeBranchContext);
+  // Counts per branch & Corporate HQ
+  const corporateHQCount = useMemo(
+    () => employees.filter((e) => isCorporateHQEmployee(e, branches)).length,
+    [employees, branches]
+  );
 
-  const displayedEmployees = employees.filter((emp) => {
-    if (isValidBranchContext) {
-      const branchMatches = emp.branchId === selectedBranchId || emp.branchId === activeBranchContext?.name;
-      if (!branchMatches) return false;
-    }
-    return true;
-  });
-
-  // Open Edit Modal
-  const handleOpenEdit = (emp: PDFEmployee) => {
-    setEditingEmployee(emp);
-    setEditForm({
-      name: emp.name,
-      role: emp.role,
-      branchId: emp.branchId,
-      status: emp.status,
+  // Scoped employees after Branch Context filter (used for Status/Role pill counts and KPI strip)
+  const branchScopedEmployees = useMemo(() => {
+    return employees.filter((emp) => {
+      if (corporateHQOnly) {
+        return isCorporateHQEmployee(emp, branches);
+      }
+      if (isValidBranchContext && activeBranchContext) {
+        return doesEmployeeMatchBranch(emp, activeBranchContext);
+      }
+      return true;
     });
-  };
+  }, [employees, corporateHQOnly, isValidBranchContext, activeBranchContext, branches]);
 
-  // ── ADD EMPLOYEE FLOW (Section 6, 7) ──
-  const handleAddSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!addForm.name.trim()) {
-      addToast({ type: 'error', title: 'Validation Error', message: 'Employee name is required.' });
-      return;
-    }
+  // Final displayed employees after Search + Role + Status filters
+  const displayedEmployees = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
 
-    const assignedBranchId = addForm.branchId || (branches[0] ? branches[0].id : 'BR-01');
+    return branchScopedEmployees.filter((emp) => {
+      if (roleFilter !== 'all' && emp.role !== roleFilter) return false;
 
-    const newEmp: PDFEmployee = {
-      id: `EMP-${String(employees.length + 1).padStart(3, '0')}`,
-      name: addForm.name.trim(),
-      role: addForm.role,
-      branchId: assignedBranchId,
-      status: addForm.status,
-      createdAt: new Date().toISOString().split('T')[0],
-      updatedAt: new Date().toISOString().split('T')[0],
+      if (statusFilter === 'active' && emp.status !== 'active') return false;
+      if (statusFilter === 'suspended' && emp.status !== 'suspended') return false;
+      if (statusFilter === 'relieved' && emp.status !== 'RELIEVED (INACTIVE)') return false;
+
+      if (query) {
+        const cleanHandleQuery = query.replace(/^@+/, '');
+        const roleLabel = (PDF_ROLE_LABELS[emp.role] || emp.role).toLowerCase();
+        const branchLabel = resolveBranchName(emp).toLowerCase();
+        const matchesQuery =
+          emp.name.toLowerCase().includes(query) ||
+          emp.id.toLowerCase().includes(query) ||
+          (cleanHandleQuery.length > 0 &&
+            (emp.username || '').toLowerCase().includes(cleanHandleQuery)) ||
+          (emp.phone || '').toLowerCase().includes(query) ||
+          (emp.email || '').toLowerCase().includes(query) ||
+          roleLabel.includes(query) ||
+          branchLabel.includes(query);
+        if (!matchesQuery) return false;
+      }
+
+      return true;
+    });
+  }, [branchScopedEmployees, roleFilter, statusFilter, searchQuery, resolveBranchName]);
+
+  // KPI Metrics computed across branch-scoped directory
+  const kpiStats = useMemo(() => {
+    const total = branchScopedEmployees.length;
+    const active = branchScopedEmployees.filter((e) => e.status === 'active').length;
+    const suspended = branchScopedEmployees.filter((e) => e.status === 'suspended').length;
+    const relieved = branchScopedEmployees.filter((e) => e.status === 'RELIEVED (INACTIVE)').length;
+    const activeBranchesCount = branches.filter((b) =>
+      branchScopedEmployees.some((e) => doesEmployeeMatchBranch(e, b))
+    ).length;
+    const hqInScopeCount = branchScopedEmployees.filter((e) =>
+      isCorporateHQEmployee(e, branches)
+    ).length;
+
+    return { total, active, suspended, relieved, activeBranchesCount, hqInScopeCount };
+  }, [branchScopedEmployees, branches]);
+
+  const roleCounts = useMemo(() => {
+    const counts: Record<PDFRole, number> = {
+      admin: 0,
+      hr_payroll_manager: 0,
+      branch_manager: 0,
+      credit_manager: 0,
+      collection_agent: 0,
     };
-
-    setEmployees((prev) => [newEmp, ...prev]);
-    addToast({
-      type: 'success',
-      title: 'Employee Added',
-      message: `${newEmp.name} assigned as ${PDF_ROLE_LABELS[newEmp.role]} to ${resolveBranchName(assignedBranchId)}.`,
+    branchScopedEmployees.forEach((e) => {
+      if (counts[e.role] !== undefined) counts[e.role] += 1;
     });
+    return counts;
+  }, [branchScopedEmployees]);
 
-    setShowAddModal(false);
-    setAddForm({
-      name: '',
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+      roleFilter !== 'all' ||
+      statusFilter !== 'all' ||
+      corporateHQOnly ||
+      isValidBranchContext
+  );
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    setRoleFilter('all');
+    setStatusFilter('all');
+    setCorporateHQOnly(false);
+    setSelectedBranchId(null);
+  };
+
+  const buildInitialAssignmentForm = useCallback(
+    (emp: PDFEmployee): AssignmentFormState => {
+      const matchedBranch = branches.find((b) => doesEmployeeMatchBranch(emp, b));
+      const isHQ = isCorporateHQEmployee(emp, branches);
+      const firstActive = branches.find((b) => b.status === 'Active') || branches[0];
+      return {
+        role: emp.role,
+        branchId: matchedBranch
+          ? matchedBranch.id
+          : isHQ
+          ? CORPORATE_HQ_FILTER
+          : emp.branchId || firstActive?.id || '',
+        status: emp.status,
+      };
+    },
+    [branches]
+  );
+
+  // Eligible enrolled candidates for Modal 1 (newest enrolled first, plus all older enrolled)
+  const assignableCandidates = useMemo(
+    () => getAssignableEnrolledEmployees(employees, assignSearch),
+    [employees, assignSearch]
+  );
+
+  const selectedAssignEmployee = useMemo(
+    () =>
+      selectedAssignId
+        ? employees.find((e) => e.id === selectedAssignId) || null
+        : null,
+    [employees, selectedAssignId]
+  );
+
+  const handleOpenAssignModal = () => {
+    setAssignSearch('');
+    setSelectedAssignId('');
+    const firstActive = branches.find((b) => b.status === 'Active') || branches[0];
+    setAssignForm({
       role: 'collection_agent',
-      branchId: branches[0] ? branches[0].id : 'BR-01',
+      branchId: firstActive ? firstActive.id : '',
       status: 'active',
     });
+    setShowAssignModal(true);
+    void syncDirectory();
   };
 
-  // ── EDIT EMPLOYEE FLOW (Section 39, 40, 41, 42) ──
-  const handleSaveEdit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingEmployee) return;
-    if (!editForm.name.trim()) {
-      addToast({ type: 'error', title: 'Validation Error', message: 'Employee name is required.' });
-      return;
+  const handleSelectEnrolledCandidate = (emp: PDFEmployee) => {
+    setSelectedAssignId(emp.id);
+    setAssignForm(buildInitialAssignmentForm(emp));
+  };
+
+  // Open Row Assignment Modal (Modal 2)
+  const handleOpenRowAssign = (emp: PDFEmployee) => {
+    setEditingEmployee(emp);
+    setEditForm(buildInitialAssignmentForm(emp));
+  };
+
+  // ── UNIFIED ENROLLED ASSIGNMENT PERSISTENCE ──
+  const commitEmployeeAssignment = async (
+    targetId: string,
+    payload: AssignmentFormState
+  ): Promise<boolean> => {
+    if (isSavingAssignRef.current) return false;
+
+    const validation = validateEnrolledAssignment(targetId, employees);
+    if (!validation.valid || !validation.employee) {
+      addToast({
+        type: 'error',
+        title: 'Enrolled Employee Required',
+        message:
+          validation.error ||
+          'Only enrolled employees can be assigned. Please select an enrolled employee from the list.',
+      });
+      return false;
     }
 
-    setEmployees((prev) =>
-      prev.map((emp) =>
-        emp.id === editingEmployee.id
-          ? {
-              ...emp,
-              name: editForm.name.trim(),
-              role: editForm.role,
-              branchId: editForm.branchId,
-              status: editForm.status,
-              updatedAt: new Date().toISOString().split('T')[0],
-            }
-          : emp
-      )
-    );
+    const target = validation.employee;
+    const actor = currentUser || {
+      uid: 'admin',
+      email: 'admin@goldenleaf.finance',
+      displayName: 'Administrator',
+      photoURL: null,
+      phoneNumber: null,
+      emailVerified: true,
+      customClaims: { role: 'admin', companyId: 'default' },
+    };
 
-    addToast({
-      type: 'success',
-      title: 'Employee Updated',
-      message: `${editForm.name} updated with role ${PDF_ROLE_LABELS[editForm.role]} at ${resolveBranchName(editForm.branchId)}.`,
-    });
+    const effectiveRole = canManageUser(currentActorRole, target.role)
+      ? payload.role
+      : target.role;
 
-    setEditingEmployee(null);
-  };
+    const allowsHQ = effectiveRole === 'admin' || effectiveRole === 'hr_payroll_manager';
+    const isHQSelection =
+      payload.branchId === CORPORATE_HQ_FILTER ||
+      (allowsHQ && (!payload.branchId || isCorporateHQBranchName(payload.branchId)));
 
-  // ── ATTENDANCE DATA RESOLUTION (Section 20 - 26) ──
-  const getAttendanceForEmployee = (emp: PDFEmployee) => {
-    // 1. Check gpsAttendanceService records
-    const gpsRecords = getEmployeeRecords(emp.id);
+    const matchedBranch = !isHQSelection
+      ? branches.find((b) => b.id === payload.branchId || b.name === payload.branchId)
+      : undefined;
 
-    // 2. Check branchService attendance records
-    const branchRecords: {
-      id: string;
-      date: string;
-      loginTime: string;
-      logoutTime: string;
-      gpsLocation: string;
-      selfieAvailable: boolean;
-      status: string;
-    }[] = [];
+    const resolvedBranchId = isHQSelection
+      ? ''
+      : matchedBranch
+      ? matchedBranch.id
+      : payload.branchId;
+    const resolvedBranchName = isHQSelection
+      ? 'Corporate HQ (All Branches)'
+      : matchedBranch
+      ? matchedBranch.name
+      : resolveBranchName(payload.branchId);
 
-    branches.forEach((b) => {
-      (b.attendanceRecords || []).forEach((att) => {
-        if (att.employeeId === emp.id || att.employeeName.toLowerCase() === emp.name.toLowerCase()) {
-          branchRecords.push({
-            id: att.id,
-            date: 'Today',
-            loginTime: att.loginTime,
-            logoutTime: att.logoutTime,
-            gpsLocation: att.gpsLocation ? `${att.gpsLocation.lat.toFixed(4)}° N, ${att.gpsLocation.lng.toFixed(4)}° E • ${att.gpsLocation.address}` : 'Not available',
-            selfieAvailable: att.selfieVerified,
-            status: att.status,
-          });
-        }
+    isSavingAssignRef.current = true;
+    setIsSavingAssign(true);
+
+    try {
+      const nowISO = new Date().toISOString();
+
+      if (target.staffProfileId) {
+        await createOrUpdateStaffAccount(
+          {
+            id: target.staffProfileId,
+            name: target.name,
+            username: target.username || normalizeStaffUsername(target.name),
+            role: effectiveRole,
+            branchId: isHQSelection ? null : resolvedBranchId || null,
+            branchName: resolvedBranchName,
+            phone: target.phone,
+            email: target.email,
+            status: payload.status === 'active' ? 'active' : 'on_hold',
+          },
+          actor
+        );
+        window.dispatchEvent(
+          new CustomEvent('glf-staff-updated', { detail: { source: 'employee_list_page' } })
+        );
+      }
+
+      const updatedEmp: PDFEmployee = {
+        ...target,
+        role: effectiveRole,
+        branchId: resolvedBranchId,
+        branchName: resolvedBranchName,
+        status: payload.status,
+        updatedAt: nowISO,
+      };
+
+      if (target.employeeDocId || target.source === 'employees') {
+        await waitUpTo(upsertSingleEmployeeDoc(updatedEmp), 800);
+      }
+
+      const nextList = employees.map((emp) =>
+        emp.id === target.id ? updatedEmp : emp
+      );
+      setEmployees(nextList);
+      writeEmployeesCacheIfChanged(nextList, 'employee_list_page');
+
+      addToast({
+        type: 'success',
+        title: 'Assignment Updated',
+        message: `${target.name} (${target.id}) assigned as ${PDF_ROLE_LABELS[effectiveRole]} at ${resolvedBranchName}.`,
       });
-    });
 
-    // Merge actual records
-    const formattedGPS = gpsRecords.map((r: GPSAttendanceRecord) => ({
-      id: r.id,
-      date: r.date,
-      loginTime: r.punchInTime ? new Date(r.punchInTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Not available',
-      logoutTime: r.punchOutTime ? new Date(r.punchOutTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Not available',
-      gpsLocation: r.punchInGPS ? `${r.punchInGPS.lat.toFixed(4)}° N, ${r.punchInGPS.lng.toFixed(4)}° E • ${r.punchInGPS.address}` : 'Not available',
-      selfieAvailable: Boolean(r.punchInSelfie),
-      status: r.status === 'present' ? 'Present' : r.status === 'late' ? 'Late' : r.status,
-    }));
-
-    const combined = [...branchRecords, ...formattedGPS];
-
-    // Deduplicate by ID
-    const uniqueRecords = combined.filter(
-      (rec, index, self) => index === self.findIndex((t) => t.id === rec.id)
-    );
-
-    return uniqueRecords;
+      return true;
+    } catch (err: any) {
+      addToast({
+        type: 'error',
+        title: 'Assignment Failed',
+        message: err?.message || 'Could not save role & branch assignment.',
+      });
+      return false;
+    } finally {
+      isSavingAssignRef.current = false;
+      setIsSavingAssign(false);
+    }
   };
 
-  const selectedAttendanceRecords = attendanceEmployee ? getAttendanceForEmployee(attendanceEmployee) : [];
+  const handleAssignModalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await commitEmployeeAssignment(selectedAssignId, assignForm);
+    if (ok) {
+      setShowAssignModal(false);
+      setSelectedAssignId('');
+      setAssignSearch('');
+    }
+  };
+
+  const handleRowAssignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEmployee) return;
+    const ok = await commitEmployeeAssignment(editingEmployee.id, editForm);
+    if (ok) {
+      setEditingEmployee(null);
+    }
+  };
+
+  // ── ATTENDANCE DATA RESOLUTION (matches any of emp.id / staffProfileId / employeeDocId / name) ──
+  const getAttendanceForEmployee = useCallback(
+    (emp: PDFEmployee) => {
+      const candidateIds = new Set(
+        [emp.id, emp.staffProfileId, emp.employeeDocId]
+          .filter((v): v is string => Boolean(v && v.trim()))
+          .map((v) => v.trim().toLowerCase())
+      );
+      const nameLower = emp.name.trim().toLowerCase();
+
+      const matchesEmployee = (attId?: string, attName?: string) => {
+        if (attId && candidateIds.has(attId.trim().toLowerCase())) return true;
+        if (attName && attName.trim().toLowerCase() === nameLower) return true;
+        return false;
+      };
+
+      const branchRecords: {
+        id: string;
+        date: string;
+        loginTime: string;
+        logoutTime: string;
+        gpsLocation: string;
+        selfieAvailable: boolean;
+        status: string;
+      }[] = [];
+
+      branches.forEach((b) => {
+        (b.attendanceRecords || []).forEach((att) => {
+          if (matchesEmployee(att.employeeId, att.employeeName)) {
+            branchRecords.push({
+              id: att.id,
+              date: 'Today',
+              loginTime: att.loginTime,
+              logoutTime: att.logoutTime,
+              gpsLocation: att.gpsLocation
+                ? `${att.gpsLocation.lat.toFixed(4)}° N, ${att.gpsLocation.lng.toFixed(4)}° E • ${att.gpsLocation.address}`
+                : 'Not available',
+              selfieAvailable: att.selfieVerified,
+              status: att.status,
+            });
+          }
+        });
+      });
+
+      const allGps = getAllGPSRecords().filter((r: GPSAttendanceRecord) =>
+        matchesEmployee(r.employeeId, r.employeeName)
+      );
+
+      const formattedGPS = allGps.map((r: GPSAttendanceRecord) => ({
+        id: r.id,
+        date: r.date,
+        loginTime: r.punchInTime
+          ? new Date(r.punchInTime).toLocaleTimeString('en-IN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            })
+          : 'Not available',
+        logoutTime: r.punchOutTime
+          ? new Date(r.punchOutTime).toLocaleTimeString('en-IN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            })
+          : 'Not available',
+        gpsLocation: r.punchInGPS
+          ? `${r.punchInGPS.lat.toFixed(4)}° N, ${r.punchInGPS.lng.toFixed(4)}° E • ${r.punchInGPS.address}`
+          : 'Not available',
+        selfieAvailable: Boolean(r.punchInSelfie),
+        status:
+          r.status === 'present'
+            ? 'Present'
+            : r.isLatePunch || r.status === 'late'
+            ? 'Absent (Late Punch)'
+            : 'Absent',
+      }));
+
+      const combined = [...formattedGPS, ...branchRecords];
+      return combined.filter(
+        (rec, index, self) => index === self.findIndex((t) => t.id === rec.id)
+      );
+    },
+    [branches]
+  );
+
+  const selectedAttendanceRecords = attendanceEmployee
+    ? getAttendanceForEmployee(attendanceEmployee)
+    : [];
   const latestAttendance = selectedAttendanceRecords[0] || null;
 
   return (
@@ -361,84 +974,298 @@ export const EmployeeListPage: React.FC = () => {
       animate={{ opacity: 1 }}
       className="p-3 sm:p-5 lg:p-6 flex flex-col gap-5 pb-12 font-sans max-w-full text-[#0B1F3A]"
     >
-      {/* ── 4. PAGE TITLE (Strict PDF Requirement: Section 4) ── */}
+      {/* ── PAGE HEADER ── */}
       <PageHeader
         title="Employee Management"
-        subtitle="Manage employees, branch assignments, roles, status and attendance."
+        subtitle="Assign roles, branches, and operational status for enrolled employees, and track attendance."
         breadcrumbs={[
           { label: 'Admin', href: '/dashboard' },
           { label: 'Employee Management' },
         ]}
         actions={
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-semibold text-xs transition-all shadow-sm border border-[#D4AF37]/50 active:scale-95 cursor-pointer"
-          >
-            <Plus size={15} className="text-[#D4AF37]" />
-            <span>+ Add Employee</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void syncDirectory()}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] font-semibold text-xs transition-all border border-[#E2E8F0] shadow-xs cursor-pointer disabled:opacity-60"
+              title="Refresh Employee Directory"
+            >
+              <RefreshCw size={14} className={`text-[#0B1F3A] ${isSyncing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{isSyncing ? 'Syncing...' : 'Refresh'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenAssignModal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-semibold text-xs transition-all shadow-sm border border-[#D4AF37]/50 active:scale-95 cursor-pointer"
+            >
+              <UserCog size={15} className="text-[#D4AF37]" />
+              <span>Assign Employee</span>
+            </button>
+          </div>
         }
       />
 
-      {/* ── 5. BRANCH CONTEXT SWITCHER (Section 34, 35, 36) ── */}
-      <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Filter size={15} className="text-[#D4AF37]" />
-            <span className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider font-sans">
-              BRANCH CONTEXT:
+      {/* ── EXECUTIVE KPI SUMMARY RIBBON ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex items-start justify-between gap-3">
+          <div>
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+              Total Staff
             </span>
+            <div className="text-2xl font-bold text-[#0B1F3A] mt-1 tabular-nums font-manrope">
+              {kpiStats.total}
+            </div>
+            <p className="text-[11px] text-[#64748B] mt-0.5">
+              {branchScopedEmployees.length !== employees.length
+                ? `of ${employees.length} company-wide`
+                : 'Synced company roster'}
+            </p>
           </div>
-
-          <div className="relative min-w-[240px] sm:min-w-[280px]">
-            <select
-              value={selectedBranchId || ''}
-              onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
-              className="w-full appearance-none pl-3.5 pr-9 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
-            >
-              <option value="">All Branches ({employees.length} Total Employees)</option>
-              {branches.map((b) => {
-                const count = employees.filter((e) => e.branchId === b.id || e.branchId === b.name).length;
-                return (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({count} {count === 1 ? 'Employee' : 'Employees'})
-                  </option>
-                );
-              })}
-            </select>
-            <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] pointer-events-none" />
+          <div className="w-10 h-10 rounded-xl bg-[#0B1F3A]/5 border border-[#0B1F3A]/10 flex items-center justify-center shrink-0">
+            <Users size={18} className="text-[#0B1F3A]" />
           </div>
         </div>
 
-        {isValidBranchContext && activeBranchContext && (
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-            <span>
-              Filtered to: <strong>{activeBranchContext.name}</strong>
+        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex items-start justify-between gap-3">
+          <div>
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-700">
+              Active Staff
             </span>
-            <button
-              onClick={() => setSelectedBranchId(null)}
-              className="ml-1 p-0.5 rounded hover:bg-amber-200/60 text-amber-800 transition-colors cursor-pointer"
-              title="View All Branches"
-            >
-              <X size={13} />
-            </button>
+            <div className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums font-manrope">
+              {kpiStats.active}
+            </div>
+            <p className="text-[11px] text-[#64748B] mt-0.5">
+              {kpiStats.total > 0
+                ? `${Math.round((kpiStats.active / kpiStats.total) * 100)}% active deployment`
+                : 'No active staff'}
+            </p>
           </div>
-        )}
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+            <UserCheck size={18} className="text-emerald-700" />
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex items-start justify-between gap-3">
+          <div>
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-amber-700">
+              Suspended / On Hold
+            </span>
+            <div className="text-2xl font-bold text-amber-700 mt-1 tabular-nums font-manrope">
+              {kpiStats.suspended}
+            </div>
+            <p className="text-[11px] text-[#64748B] mt-0.5">
+              {kpiStats.relieved > 0
+                ? `${kpiStats.relieved} relieved archive`
+                : 'Access temporarily held'}
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+            <PauseCircle size={18} className="text-amber-600" />
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex items-start justify-between gap-3">
+          <div>
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-blue-700">
+              Assigned Branches
+            </span>
+            <div className="text-2xl font-bold text-blue-700 mt-1 tabular-nums font-manrope">
+              {kpiStats.activeBranchesCount}
+            </div>
+            <p className="text-[11px] text-[#64748B] mt-0.5">
+              {kpiStats.hqInScopeCount > 0
+                ? `+ ${kpiStats.hqInScopeCount} Corporate HQ`
+                : `Across ${branches.length} active branches`}
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+            <Building2 size={18} className="text-blue-600" />
+          </div>
+        </div>
       </div>
 
-      {/* ── 6. MAIN EMPLOYEE DIRECTORY (Section 15, 48, 50) ── */}
+      {/* ── UNIFIED SEARCH, BRANCH CONTEXT & ROLE/STATUS FILTERS ── */}
+      <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex flex-col gap-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1 min-w-[220px]">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748B]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by employee name, ID, @username, phone, role, or branch..."
+              className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-medium text-[#0B1F3A] placeholder:text-[#94A3B8] focus:outline-none transition-all"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
+                title="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          {/* Branch Context Selector + Status Pills */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <Filter size={14} className="text-[#D4AF37] shrink-0" />
+              <div className="relative min-w-[230px] sm:min-w-[260px]">
+                <select
+                  value={branchDropdownValue}
+                  onChange={(e) => handleBranchDropdownChange(e.target.value)}
+                  className="w-full appearance-none pl-3.5 pr-9 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
+                >
+                  <option value="">All Branches ({employees.length} Total Employees)</option>
+                  {branches.map((b) => {
+                    const count = employees.filter((e) => doesEmployeeMatchBranch(e, b)).length;
+                    return (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({count} {count === 1 ? 'Employee' : 'Employees'})
+                      </option>
+                    );
+                  })}
+                  {corporateHQCount > 0 && (
+                    <option value={CORPORATE_HQ_FILTER}>
+                      Corporate HQ / All Branches ({corporateHQCount} {corporateHQCount === 1 ? 'Employee' : 'Employees'})
+                    </option>
+                  )}
+                </select>
+                <ChevronDown
+                  size={14}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] pointer-events-none"
+                />
+              </div>
+            </div>
+
+            {/* Status Filter Pills */}
+            <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setStatusFilter('all')}
+                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  statusFilter === 'all'
+                    ? 'bg-white text-[#0B1F3A] shadow-xs font-bold'
+                    : 'text-[#64748B] hover:text-[#0B1F3A]'
+                }`}
+              >
+                All ({kpiStats.total})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('active')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  statusFilter === 'active'
+                    ? 'bg-white text-emerald-700 shadow-xs font-bold'
+                    : 'text-[#64748B] hover:text-emerald-700'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Active ({kpiStats.active})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('suspended')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  statusFilter === 'suspended'
+                    ? 'bg-white text-amber-700 shadow-xs font-bold'
+                    : 'text-[#64748B] hover:text-amber-700'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                Suspended ({kpiStats.suspended})
+              </button>
+              {kpiStats.relieved > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('relieved')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                    statusFilter === 'relieved'
+                      ? 'bg-white text-slate-800 shadow-xs font-bold'
+                      : 'text-[#64748B] hover:text-slate-800'
+                  }`}
+                >
+                  Relieved ({kpiStats.relieved})
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Role Filter Pills + Reset Action */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setRoleFilter('all')}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer border ${
+                roleFilter === 'all'
+                  ? 'bg-[#0B1F3A] text-white border-[#0B1F3A]'
+                  : 'bg-slate-50 text-[#475569] border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              All Roles ({branchScopedEmployees.length})
+            </button>
+            {PDF_ROLES.map((r) => {
+              const count = roleCounts[r.value] || 0;
+              const isSelected = roleFilter === r.value;
+              const badgeMeta = ROLE_BADGE_META[r.value];
+              return (
+                <button
+                  key={r.value}
+                  type="button"
+                  onClick={() => setRoleFilter(isSelected ? 'all' : r.value)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer border ${
+                    isSelected
+                      ? `${badgeMeta.badgeClass} ring-2 ring-[#D4AF37]/40 shadow-xs`
+                      : 'bg-white text-[#475569] border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <RoleBadgeIcon role={r.value} size={12} />
+                  <span>{badgeMeta.shortLabel}</span>
+                  <span className="text-[11px] opacity-80 tabular-nums">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <RotateCcw size={12} />
+              <span>Reset Filters</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ── MAIN EMPLOYEE DIRECTORY TABLE ── */}
       <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04),0_4px_12px_rgba(11,31,58,0.02)] overflow-hidden">
         {/* Table Header Bar */}
-        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 border-b border-[#E2E8F0]/10 flex items-center justify-between">
+        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 border-b border-[#E2E8F0]/10 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
             <h2 className="text-sm font-semibold text-[#FFFFFF] tracking-wide uppercase font-sans">
               EMPLOYEE DIRECTORY
             </h2>
+            {isSyncing && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] text-[#D4AF37] font-medium">
+                <Loader2 size={11} className="animate-spin" />
+                <span>Syncing</span>
+              </span>
+            )}
           </div>
           <span className="text-xs text-slate-300 font-manrope font-semibold tabular-nums">
-            {displayedEmployees.length} {displayedEmployees.length === 1 ? 'Employee' : 'Employees'}
+            {displayedEmployees.length === employees.length
+              ? `${employees.length} ${employees.length === 1 ? 'Employee' : 'Employees'}`
+              : `Showing ${displayedEmployees.length} of ${employees.length} Employees`}
           </span>
         </div>
 
@@ -450,98 +1277,143 @@ export const EmployeeListPage: React.FC = () => {
                 <User size={22} className="text-[#0B1F3A]" />
               </div>
               <h3 className="text-sm font-bold text-[#0B1F3A] font-sans">
-                No employees found
+                No matching employees found
               </h3>
               <p className="text-xs text-[#64748B] max-w-sm mt-1 mb-4 font-sans">
-                {isValidBranchContext
-                  ? `No employees are currently assigned to ${activeBranchContext?.name}.`
-                  : 'No employee records are available.'}
+                {hasActiveFilters
+                  ? 'No staff members match the active branch, role, status, or search filter.'
+                  : 'No employee records are currently registered in the directory.'}
               </p>
-              {isValidBranchContext ? (
+              {hasActiveFilters ? (
                 <button
-                  onClick={() => setSelectedBranchId(null)}
+                  type="button"
+                  onClick={resetAllFilters}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold text-xs transition-all border border-slate-200 cursor-pointer"
                 >
-                  <span>View All Branches</span>
+                  <RotateCcw size={13} />
+                  <span>Clear Filters</span>
                 </button>
-              ) : (
+              ) : isAdminActor ? (
                 <button
-                  onClick={() => setShowAddModal(true)}
+                  type="button"
+                  onClick={() => navigate('/admin/staff-profiles')}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-semibold text-xs transition-all shadow-sm border border-[#D4AF37]/50 cursor-pointer"
                 >
-                  <Plus size={14} className="text-[#D4AF37]" />
-                  <span>+ Add Employee</span>
+                  <UserPlus size={14} className="text-[#D4AF37]" />
+                  <span>Enroll Staff in Staff Profiles</span>
                 </button>
+              ) : (
+                <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span>Employees must be enrolled by an Admin before branch & role assignment.</span>
+                </div>
               )}
             </div>
           ) : (
-            <table className="w-full text-left text-xs border-collapse font-sans min-w-[700px]">
+            <table className="w-full text-left text-xs border-collapse font-sans min-w-[820px]">
               <thead>
                 <tr className="border-b border-[#E2E8F0] bg-slate-50/70 text-[#64748B] font-bold text-[11px] uppercase tracking-wider">
-                  <th className="py-3.5 px-6 text-left">EMPLOYEE</th>
-                  <th className="py-3.5 px-6 text-left">ROLE</th>
-                  <th className="py-3.5 px-6 text-left">BRANCH</th>
-                  <th className="py-3.5 px-6 text-center">STATUS</th>
-                  <th className="py-3.5 px-6 text-center">ATTENDANCE</th>
-                  <th className="py-3.5 px-6 text-center">ACTIONS</th>
+                  <th className="py-3.5 px-5 text-left">EMPLOYEE</th>
+                  <th className="py-3.5 px-4 text-left">ROLE</th>
+                  <th className="py-3.5 px-4 text-left">BRANCH</th>
+                  <th className="py-3.5 px-4 text-left">CONTACT</th>
+                  <th className="py-3.5 px-4 text-center">STATUS</th>
+                  <th className="py-3.5 px-4 text-center">ATTENDANCE</th>
+                  <th className="py-3.5 px-5 text-center">ACTIONS</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1F5F9]">
                 {displayedEmployees.map((emp) => {
                   const roleLabel = PDF_ROLE_LABELS[emp.role] || emp.role;
-                  const branchName = resolveBranchName(emp.branchId);
+                  const roleMeta = ROLE_BADGE_META[emp.role] || ROLE_BADGE_META.collection_agent;
+                  const branchName = resolveBranchName(emp);
+                  const isHQ = isCorporateHQBranchName(branchName);
+                  const statusStyle = getStatusBadgeClasses(emp.status);
 
                   return (
                     <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
-                      {/* 1. EMPLOYEE COLUMN (Section 16: LEFT aligned, Name + ID) */}
-                      <td className="py-4 px-6 text-left">
-                        <div className="font-bold text-[#0B1F3A] text-sm font-sans">{emp.name}</div>
-                        {emp.id && (
-                          <div className="text-[11.5px] text-[#64748B] font-mono mt-0.5">{emp.id}</div>
+                      {/* 1. EMPLOYEE (Avatar + Name + EMP ID + @username) */}
+                      <td className="py-3.5 px-5 text-left">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] text-[#D4AF37] font-bold text-xs flex items-center justify-center shrink-0 border border-[#D4AF37]/30 shadow-xs">
+                            {getInitials(emp.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#0B1F3A] text-sm font-sans truncate">
+                              {emp.name}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span className="text-[11px] text-[#64748B] font-mono bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200/80">
+                                {emp.id}
+                              </span>
+                              {emp.username && (
+                                <span className="text-[11px] text-[#64748B] font-medium truncate">
+                                  @{emp.username}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* 2. ROLE (Colored Institutional Badge) */}
+                      <td className="py-3.5 px-4 text-left">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold whitespace-nowrap ${roleMeta.badgeClass}`}
+                        >
+                          <RoleBadgeIcon role={emp.role} size={12} />
+                          <span>{roleLabel}</span>
+                        </span>
+                      </td>
+
+                      {/* 3. BRANCH */}
+                      <td className="py-3.5 px-4 text-left">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0B1F3A]">
+                          {isHQ ? (
+                            <Building2 size={13} className="text-[#D4AF37] shrink-0" />
+                          ) : (
+                            <MapPin size={13} className="text-[#64748B] shrink-0" />
+                          )}
+                          <span>{branchName}</span>
+                        </div>
+                      </td>
+
+                      {/* 4. CONTACT */}
+                      <td className="py-3.5 px-4 text-left">
+                        {emp.phone || emp.email ? (
+                          <div className="flex flex-col gap-0.5 text-[11.5px]">
+                            {emp.phone && (
+                              <span className="inline-flex items-center gap-1.5 text-[#0B1F3A] font-medium">
+                                <Phone size={11} className="text-[#64748B] shrink-0" />
+                                <span>{emp.phone}</span>
+                              </span>
+                            )}
+                            {emp.email && (
+                              <span className="inline-flex items-center gap-1.5 text-[#64748B] truncate max-w-[200px]">
+                                <Mail size={11} className="shrink-0" />
+                                <span className="truncate">{emp.email}</span>
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400 italic">Not listed</span>
                         )}
                       </td>
 
-                      {/* 2. ROLE COLUMN (Section 17: LEFT aligned, PDF Role names) */}
-                      <td className="py-4 px-6 text-left">
-                        <span className="font-semibold text-[#0B1F3A] text-xs">
-                          {roleLabel}
-                        </span>
-                      </td>
-
-                      {/* 3. BRANCH COLUMN (Section 18: LEFT aligned, Resolved from branchId) */}
-                      <td className="py-4 px-6 text-left">
-                        <span className="text-[#0B1F3A] text-xs font-medium">
-                          {branchName}
-                        </span>
-                      </td>
-
-                      {/* 4. STATUS COLUMN (Section 19: CENTER aligned, Subtle badge) */}
-                      <td className="py-4 px-6 text-center">
+                      {/* 5. STATUS */}
+                      <td className="py-3.5 px-4 text-center">
                         <span
-                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${
-                            emp.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : emp.status === 'RELIEVED (INACTIVE)'
-                              ? 'bg-slate-100 text-slate-700 border border-slate-300 font-bold'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${statusStyle.pill}`}
                         >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              emp.status === 'active'
-                                ? 'bg-emerald-600'
-                                : emp.status === 'RELIEVED (INACTIVE)'
-                                ? 'bg-slate-500'
-                                : 'bg-amber-600'
-                            }`}
-                          />
-                          <span>{emp.status === 'RELIEVED (INACTIVE)' ? 'Relieved (Inactive)' : emp.status}</span>
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
+                          <span>{formatStatusLabel(emp.status)}</span>
                         </span>
                       </td>
 
-                      {/* 5. ATTENDANCE COLUMN (Section 20: CENTER aligned, View action) */}
-                      <td className="py-4 px-6 text-center">
+                      {/* 6. ATTENDANCE */}
+                      <td className="py-3.5 px-4 text-center">
                         <button
+                          type="button"
                           onClick={() => setAttendanceEmployee(emp)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-semibold transition-all border border-slate-200 cursor-pointer active:scale-95"
                           title={`View Attendance details for ${emp.name}`}
@@ -551,15 +1423,16 @@ export const EmployeeListPage: React.FC = () => {
                         </button>
                       </td>
 
-                      {/* 6. ACTIONS COLUMN (Section 39: CENTER aligned, Edit action) */}
-                      <td className="py-4 px-6 text-center">
+                      {/* 7. ACTIONS */}
+                      <td className="py-3.5 px-5 text-center">
                         <button
-                          onClick={() => handleOpenEdit(emp)}
+                          type="button"
+                          onClick={() => handleOpenRowAssign(emp)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#132F58] text-white text-xs font-semibold transition-all shadow-xs border border-[#D4AF37]/40 cursor-pointer active:scale-95"
-                          title={`Edit ${emp.name}`}
+                          title={`Assign role & branch for ${emp.name}`}
                         >
-                          <Edit2 size={12} className="text-[#D4AF37]" />
-                          <span>Edit</span>
+                          <UserCog size={13} className="text-[#D4AF37]" />
+                          <span>Assign</span>
                         </button>
                       </td>
                     </tr>
@@ -572,12 +1445,14 @@ export const EmployeeListPage: React.FC = () => {
       </div>
 
       {/* ════════════════════════════════════════════════ */}
-      {/* MODAL 1: ADD EMPLOYEE (Section 6, 7)              */}
+      {/* MODAL 1: ASSIGN ENROLLED EMPLOYEE (NO DUMMY TEXT) */}
       {/* ════════════════════════════════════════════════ */}
       <AnimatePresence>
-        {showAddModal && (
+        {showAssignModal && (
           <div
-            onClick={() => setShowAddModal(false)}
+            onClick={() => {
+              if (!isSavingAssignRef.current) setShowAssignModal(false);
+            }}
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm cursor-pointer font-sans"
           >
             <motion.div
@@ -585,109 +1460,226 @@ export const EmployeeListPage: React.FC = () => {
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-[#E2E8F0] w-[min(94vw,520px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative font-sans cursor-default"
+              className="bg-white rounded-2xl border border-[#E2E8F0] w-[min(95vw,580px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative font-sans cursor-default"
             >
               {/* Header */}
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
-                  <h3 className="text-sm font-semibold uppercase tracking-wider font-sans">
-                    Add Employee
-                  </h3>
+                  <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
+                  <div>
+                    <h3 className="text-sm font-semibold uppercase tracking-wider font-sans">
+                      Assign Enrolled Employee
+                    </h3>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                      Select a verified enrolled employee to assign role, branch &amp; status.
+                    </p>
+                  </div>
                 </div>
                 <button
-                  onClick={() => setShowAddModal(false)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
+                  type="button"
+                  onClick={() => setShowAssignModal(false)}
+                  disabled={isSavingAssign}
+                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer disabled:opacity-40"
                 >
                   <X size={18} />
                 </button>
               </div>
 
               {/* Form */}
-              <form onSubmit={handleAddSubmit} className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs font-sans">
-                {/* Employee Name */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Employee Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={addForm.name}
-                    onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
-                    placeholder="e.g. Ramesh Kumar"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium"
-                  />
-                </div>
+              <form
+                onSubmit={handleAssignModalSubmit}
+                className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs font-sans"
+              >
+                {!selectedAssignEmployee ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-semibold text-[#0B1F3A] uppercase">
+                        1. Select Enrolled Employee *
+                      </label>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10.5px] font-bold text-[#0B1F3A] tabular-nums">
+                        {assignableCandidates.length} Enrolled
+                      </span>
+                    </div>
 
-                {/* Role Assignment (Section 10: PDF Roles) */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Role Assignment *
-                  </label>
-                  <select
-                    value={addForm.role}
-                    onChange={(e) => setAddForm({ ...addForm, role: e.target.value as PDFRole })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer"
-                  >
-                    {assignableRoles.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    {/* Picker Search */}
+                    <div className="relative">
+                      <Search
+                        size={14}
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748B]"
+                      />
+                      <input
+                        type="text"
+                        value={assignSearch}
+                        onChange={(e) => setAssignSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') e.preventDefault();
+                        }}
+                        placeholder="Search enrolled employees by name, ID, @username, or mobile..."
+                        className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-medium text-[#0B1F3A] focus:outline-none"
+                      />
+                      {assignSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setAssignSearch('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
 
-                {/* Branch Assignment (Section 8, 9: Real Branch IDs) */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Branch Assignment *
-                  </label>
-                  <select
-                    value={addForm.branchId}
-                    onChange={(e) => setAddForm({ ...addForm, branchId: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer"
-                  >
-                    {branches
-                      .filter((b) => b.status === 'Active')
-                      .map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name} ({b.code})
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                    {/* Scrollable Enrolled Directory Picker */}
+                    {assignableCandidates.length === 0 ? (
+                      <div className="p-5 rounded-xl bg-amber-50/70 border border-amber-200 text-center space-y-3">
+                        <div className="flex items-center justify-center gap-2 text-amber-800 font-bold text-xs">
+                          <AlertCircle size={16} />
+                          <span>No enrolled employee matches this search</span>
+                        </div>
+                        <p className="text-[11px] text-amber-900/80 max-w-md mx-auto">
+                          Only previously or newly enrolled employees can be assigned a role and
+                          branch here. Un-enrolled names cannot be added directly.
+                        </p>
+                        {isAdminActor && (
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAssignModal(false);
+                                navigate('/admin/staff-profiles');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#132F58] text-white font-semibold text-[11px] cursor-pointer"
+                            >
+                              <UserPlus size={12} className="text-[#D4AF37]" />
+                              <span>Staff Profile Management</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAssignModal(false);
+                                navigate('/admin/roles-permissions');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-300 font-semibold text-[11px] cursor-pointer"
+                            >
+                              <ShieldCheck size={12} className="text-[#D4AF37]" />
+                              <span>Roles &amp; Permissions</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto custom-scrollbar rounded-xl border border-[#E2E8F0] divide-y divide-slate-100 bg-white">
+                        {assignableCandidates.map((cand) => {
+                          const roleMeta =
+                            ROLE_BADGE_META[cand.role] || ROLE_BADGE_META.collection_agent;
+                          const candBranch = resolveBranchName(cand);
+                          return (
+                            <button
+                              key={cand.id}
+                              type="button"
+                              onClick={() => handleSelectEnrolledCandidate(cand)}
+                              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors cursor-pointer group"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] text-[#D4AF37] font-bold text-xs flex items-center justify-center shrink-0 border border-[#D4AF37]/30">
+                                  {getInitials(cand.name)}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-bold text-xs text-[#0B1F3A] truncate">
+                                      {cand.name}
+                                    </span>
+                                    {cand.isRecentlyEnrolled && (
+                                      <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9.5px] font-bold uppercase tracking-wide">
+                                        New
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#64748B] mt-0.5">
+                                    <span className="font-mono">{cand.id}</span>
+                                    {cand.username && <span>• @{cand.username}</span>}
+                                    <span>• {candBranch}</span>
+                                  </div>
+                                </div>
+                              </div>
 
-                {/* Employee Status (Section 13: Active / Suspended) */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Employee Status *
-                  </label>
-                  <select
-                    value={addForm.status}
-                    onChange={(e) => setAddForm({ ...addForm, status: e.target.value as PDFEmployeeStatus })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer"
-                  >
-                    <option value="active">Active</option>
-                    <option value="suspended">Suspended</option>
-                  </select>
-                </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span
+                                  className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${roleMeta.badgeClass}`}
+                                >
+                                  <RoleBadgeIcon role={cand.role} size={10} />
+                                  <span>{roleMeta.shortLabel}</span>
+                                </span>
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 group-hover:bg-[#0B1F3A] text-[#0B1F3A] group-hover:text-white text-[10.5px] font-semibold transition-colors">
+                                  Select
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div>
+                      <div className="text-[10.5px] font-bold text-[#64748B] uppercase tracking-wider mb-1.5">
+                        Verified Enrolled Employee
+                      </div>
+                      <VerifiedEnrolledCard
+                        employee={selectedAssignEmployee}
+                        currentBranchLabel={resolveBranchName(selectedAssignEmployee)}
+                        onChangeEmployee={() => setSelectedAssignId('')}
+                      />
+                    </div>
 
-                {/* Buttons */}
-                <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-4 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddModal(false)}
-                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="py-2.5 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px] active:scale-95"
-                  >
-                    Save Employee
-                  </button>
+                    <AssignmentControls
+                      form={assignForm}
+                      onChange={setAssignForm}
+                      targetEmployee={selectedAssignEmployee}
+                      currentActorRole={currentActorRole}
+                      assignableRoles={assignableRoles}
+                      branches={branches}
+                      resolveBranchName={resolveBranchName}
+                    />
+                  </div>
+                )}
+
+                {/* Footer */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100">
+                  <div>
+                    {isAdminActor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAssignModal(false);
+                          navigate('/admin/staff-profiles');
+                        }}
+                        className="text-[11px] font-semibold text-[#0B1F3A] hover:underline underline-offset-2 cursor-pointer"
+                      >
+                        Need to enroll a new employee? Open Staff Profiles →
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowAssignModal(false)}
+                      disabled={isSavingAssign}
+                      className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px] disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!selectedAssignEmployee || isSavingAssign}
+                      className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isSavingAssign && (
+                        <Loader2 size={14} className="animate-spin text-[#D4AF37]" />
+                      )}
+                      <span>{isSavingAssign ? 'Saving...' : 'Save Assignment'}</span>
+                    </button>
+                  </div>
                 </div>
               </form>
             </motion.div>
@@ -696,12 +1688,14 @@ export const EmployeeListPage: React.FC = () => {
       </AnimatePresence>
 
       {/* ════════════════════════════════════════════════ */}
-      {/* MODAL 2: EDIT EMPLOYEE (Section 39 - 42)          */}
+      {/* MODAL 2: ASSIGN / UPDATE ROLE & BRANCH FOR ROW   */}
       {/* ════════════════════════════════════════════════ */}
       <AnimatePresence>
         {editingEmployee && (
           <div
-            onClick={() => setEditingEmployee(null)}
+            onClick={() => {
+              if (!isSavingAssignRef.current) setEditingEmployee(null);
+            }}
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm cursor-pointer font-sans"
           >
             <motion.div
@@ -709,112 +1703,95 @@ export const EmployeeListPage: React.FC = () => {
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-[#E2E8F0] w-[min(94vw,520px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative font-sans cursor-default"
+              className="bg-white rounded-2xl border border-[#E2E8F0] w-[min(95vw,540px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative font-sans cursor-default"
             >
               {/* Header */}
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
                 <div className="flex items-center gap-2.5">
                   <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <h3 className="text-sm font-semibold uppercase tracking-wider font-sans">
-                    Edit Employee: {editingEmployee.name}
+                    Assign Role &amp; Branch: {editingEmployee.name}
                   </h3>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setEditingEmployee(null)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
+                  disabled={isSavingAssign}
+                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer disabled:opacity-40"
                 >
                   <X size={18} />
                 </button>
               </div>
 
               {/* Form */}
-              <form onSubmit={handleSaveEdit} className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs font-sans">
-                {/* Employee ID (Preserved) */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
-                  <span className="text-slate-500 font-medium">Employee ID:</span>
-                  <span className="font-mono font-bold text-[#0B1F3A]">{editingEmployee.id}</span>
-                </div>
+              <form
+                onSubmit={handleRowAssignSubmit}
+                className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs font-sans"
+              >
+                <VerifiedEnrolledCard
+                  employee={editingEmployee}
+                  currentBranchLabel={resolveBranchName(editingEmployee)}
+                />
 
-                {/* Employee Name */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Employee Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editForm.name}
-                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium"
-                  />
-                </div>
+                {editingEmployee.status === 'RELIEVED (INACTIVE)' && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-center gap-2">
+                    <AlertCircle size={14} className="shrink-0" />
+                    <span>
+                      Exit clearance finalized for this relieved employee. Role &amp; branch
+                      assignment is locked.
+                    </span>
+                  </div>
+                )}
 
-                {/* Role Assignment (Section 41) */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Role Assignment *
-                  </label>
-                  <select
-                    value={editForm.role}
-                    onChange={(e) => setEditForm({ ...editForm, role: e.target.value as PDFRole })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer"
-                  >
-                    {assignableRoles.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <AssignmentControls
+                  form={editForm}
+                  onChange={setEditForm}
+                  targetEmployee={editingEmployee}
+                  currentActorRole={currentActorRole}
+                  assignableRoles={assignableRoles}
+                  branches={branches}
+                  resolveBranchName={resolveBranchName}
+                  locked={editingEmployee.status === 'RELIEVED (INACTIVE)'}
+                />
 
-                {/* Branch Assignment (Section 40) */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Branch Assignment *
-                  </label>
-                  <select
-                    value={editForm.branchId}
-                    onChange={(e) => setEditForm({ ...editForm, branchId: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer"
-                  >
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} {b.status === 'Disabled' ? '(Disabled Branch)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Employee Status (Section 42) */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Employee Status *
-                  </label>
-                  <select
-                    value={editForm.status}
-                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value as PDFEmployeeStatus })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium cursor-pointer"
-                  >
-                    <option value="active">Active</option>
-                    <option value="suspended">Suspended</option>
-                  </select>
-                </div>
-
-                {/* Buttons */}
-                <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-4 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setEditingEmployee(null)}
-                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="py-2.5 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px] active:scale-95"
-                  >
-                    Save Changes
-                  </button>
+                {/* Footer */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100">
+                  <div>
+                    {isAdminActor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingEmployee(null);
+                          navigate('/admin/staff-profiles');
+                        }}
+                        className="text-[11px] font-semibold text-[#0B1F3A] hover:underline underline-offset-2 cursor-pointer"
+                      >
+                        Edit profile details in Staff Profiles →
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingEmployee(null)}
+                      disabled={isSavingAssign}
+                      className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px] disabled:opacity-50"
+                    >
+                      {editingEmployee.status === 'RELIEVED (INACTIVE)' ? 'Close' : 'Cancel'}
+                    </button>
+                    {editingEmployee.status !== 'RELIEVED (INACTIVE)' && (
+                      <button
+                        type="submit"
+                        disabled={isSavingAssign}
+                        className="inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px] active:scale-95 disabled:opacity-70"
+                      >
+                        {isSavingAssign && (
+                          <Loader2 size={14} className="animate-spin text-[#D4AF37]" />
+                        )}
+                        <span>{isSavingAssign ? 'Saving...' : 'Save Assignment'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </form>
             </motion.div>
@@ -823,7 +1800,7 @@ export const EmployeeListPage: React.FC = () => {
       </AnimatePresence>
 
       {/* ════════════════════════════════════════════════ */}
-      {/* MODAL 3: ATTENDANCE DETAILS (Section 20 - 26)     */}
+      {/* MODAL 3: ATTENDANCE DETAILS                      */}
       {/* ════════════════════════════════════════════════ */}
       <AnimatePresence>
         {attendanceEmployee && (
@@ -852,6 +1829,7 @@ export const EmployeeListPage: React.FC = () => {
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setAttendanceEmployee(null)}
                   className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
                 >
@@ -861,7 +1839,7 @@ export const EmployeeListPage: React.FC = () => {
 
               {/* Body */}
               <div className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs font-sans">
-                {/* Employee Identification Card (Section 22) */}
+                {/* Employee Identification Card */}
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
                     <span className="text-slate-500 font-medium block">Employee:</span>
@@ -869,25 +1847,36 @@ export const EmployeeListPage: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-slate-500 font-medium block">Branch:</span>
-                    <span className="font-bold text-[#0B1F3A]">{resolveBranchName(attendanceEmployee.branchId)}</span>
+                    <span className="font-bold text-[#0B1F3A]">
+                      {resolveBranchName(attendanceEmployee)}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-500 font-medium block">Role:</span>
-                    <span className="font-bold text-[#0B1F3A]">{PDF_ROLE_LABELS[attendanceEmployee.role]}</span>
+                    <span className="font-bold text-[#0B1F3A]">
+                      {PDF_ROLE_LABELS[attendanceEmployee.role]}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-500 font-medium block">Status:</span>
-                    <span className={`font-bold capitalize ${attendanceEmployee.status === 'active' ? 'text-emerald-700' : 'text-amber-700'}`}>
-                      {attendanceEmployee.status}
+                    <span
+                      className={`font-bold ${
+                        attendanceEmployee.status === 'active'
+                          ? 'text-emerald-700'
+                          : attendanceEmployee.status === 'RELIEVED (INACTIVE)'
+                          ? 'text-slate-700'
+                          : 'text-amber-700'
+                      }`}
+                    >
+                      {formatStatusLabel(attendanceEmployee.status)}
                     </span>
                   </div>
                 </div>
 
-                {/* Section 21: GPS Location, Selfie Capture, Login Time, Logout Time */}
+                {/* GPS Location, Selfie Capture, Login Time, Logout Time */}
                 {latestAttendance ? (
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {/* Login Time */}
                       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                         <div className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1">
                           <Clock size={13} className="text-[#D4AF37]" />
@@ -898,7 +1887,6 @@ export const EmployeeListPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Logout Time */}
                       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                         <div className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1">
                           <Clock size={13} className="text-[#D4AF37]" />
@@ -910,7 +1898,6 @@ export const EmployeeListPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* GPS Location (Section 23) */}
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                       <div className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1">
                         <MapPin size={13} className="text-[#D4AF37]" />
@@ -921,7 +1908,6 @@ export const EmployeeListPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Selfie Capture (Section 24) */}
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                       <div className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1">
                         <Camera size={13} className="text-[#D4AF37]" />
@@ -933,20 +1919,23 @@ export const EmployeeListPage: React.FC = () => {
                           <span>Selfie Verified with GPS Punch</span>
                         </div>
                       ) : (
-                        <div className="text-xs text-slate-500 font-medium">
-                          Selfie not available
-                        </div>
+                        <div className="text-xs text-slate-500 font-medium">Selfie not available</div>
                       )}
                     </div>
                   </div>
                 ) : (
                   <div className="p-5 text-center bg-slate-50 rounded-xl border border-slate-200 text-slate-500">
-                    <p className="font-semibold text-xs text-[#0B1F3A]">No attendance records available for this employee</p>
-                    <p className="text-[11px] mt-1 text-slate-400">GPS location, selfie, login time, and logout time will appear once attendance is logged.</p>
+                    <p className="font-semibold text-xs text-[#0B1F3A]">
+                      No attendance records available for this employee
+                    </p>
+                    <p className="text-[11px] mt-1 text-slate-400">
+                      GPS location, selfie, login time, and logout time will appear once attendance
+                      is logged.
+                    </p>
                   </div>
                 )}
 
-                {/* Section 26: Attendance Report */}
+                {/* Attendance Report */}
                 <div>
                   <h4 className="font-bold text-[#0B1F3A] text-xs uppercase tracking-wider mb-2 flex items-center gap-1.5">
                     <FileText size={13} className="text-[#D4AF37]" />
@@ -975,7 +1964,13 @@ export const EmployeeListPage: React.FC = () => {
                               <td className="py-2.5 px-3">{rec.loginTime}</td>
                               <td className="py-2.5 px-3">{rec.logoutTime}</td>
                               <td className="py-2.5 px-3">
-                                <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[10px]">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-full font-semibold text-[10px] ${
+                                    rec.status === 'Present'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-rose-50 text-rose-700'
+                                  }`}
+                                >
                                   {rec.status}
                                 </span>
                               </td>

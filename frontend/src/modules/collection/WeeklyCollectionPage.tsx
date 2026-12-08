@@ -49,6 +49,8 @@ import {
   type MonitoredLoan,
   type MonitoredCollection,
 } from '../../services/monitoringDataService';
+import { getTodayStr } from '../../services/gpsAttendanceService';
+import { saveDailyBranchEODSnapshot } from '../../services/dailyBranchEodService';
 import {
   generateBillPDF,
   generateBillPDFBlobUrl,
@@ -563,20 +565,25 @@ export const WeeklyCollectionPage: React.FC = () => {
       else newStatus = 'Advance';
 
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
-      const nowDate = 'Today';
+      const nowDate = getTodayStr();
       const generatedReceipt = `RCP-2026-${Date.now().toString().slice(-4)}`;
 
-      // 1. Update/Add in glf_monitored_collections_master
+      // 1. Update/Add same-day entry in glf_monitored_collections_master without overwriting prior days
       const allCollections = getMonitoredCollections(null);
       const updatedColList = [...allCollections];
       const existingIndex = updatedColList.findIndex(
         (c) =>
-          c.id === selectedBorrower.id ||
-          (c.customerId === selectedBorrower.customerId && c.loanId === selectedBorrower.loanId)
+          (c.id === selectedBorrower.id ||
+            (c.customerId === selectedBorrower.customerId && c.loanId === selectedBorrower.loanId)) &&
+          (c.date === nowDate || c.date === 'Today')
       );
+      const recordId =
+        existingIndex >= 0
+          ? updatedColList[existingIndex].id
+          : `COL-${nowDate}-${Date.now().toString().slice(-5)}`;
 
       const updatedColRecord: MonitoredCollection = {
-        id: existingIndex >= 0 ? updatedColList[existingIndex].id : selectedBorrower.id,
+        id: recordId,
         customerId: selectedBorrower.customerId,
         customerName: selectedBorrower.customerName,
         customerPhone: selectedBorrower.customerPhone,
@@ -585,7 +592,7 @@ export const WeeklyCollectionPage: React.FC = () => {
         areaRoute: selectedBorrower.centerName,
         area: selectedBorrower.centerName,
         groupId: 'GRP-001',
-        groupName: selectedBorrower.groupName,
+        groupName: selectedBorrower.groupName || 'General Group',
         loanId: selectedBorrower.loanId,
         installment: selectedBorrower.installmentNo,
         expectedAmount: dueAmt,
@@ -593,7 +600,7 @@ export const WeeklyCollectionPage: React.FC = () => {
         collectedAmount: newTotalCol,
         pendingAmount: newPending,
         agentName: currentUser?.displayName || selectedBorrower.agentName || 'Authorized CRO',
-        agentId: 'EMP-004',
+        agentId: currentUser?.employeeId || currentUser?.uid || 'EMP-004',
         date: nowDate,
         time: nowTime,
         status: (newStatus.toLowerCase() === 'collected' ? 'collected' : newStatus.toLowerCase()) as any,
@@ -608,6 +615,9 @@ export const WeeklyCollectionPage: React.FC = () => {
         updatedColList.unshift(updatedColRecord);
       }
       saveMonitoredCollections(updatedColList);
+      try {
+        saveDailyBranchEODSnapshot(nowDate);
+      } catch {}
 
       // 2. Update Loan record
       const allLoans = getMonitoredLoans(null);

@@ -4,11 +4,28 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Users, Wallet, Calendar, AlertTriangle, CreditCard,
   FileText, UserCheck, Clock, Building2, ArrowRight,
-  Filter, ChevronDown, X, Download, Eye, Search, ShieldCheck, Sparkles, RotateCcw
+  Filter, ChevronDown, X, Download, Eye, Search, ShieldCheck, Sparkles, RotateCcw, RefreshCw
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { useUIStore, useAuthStore } from '../../store';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
+import {
+  fetchGPSAttendanceFromSupabase,
+  getTodayStr,
+  subscribeToLiveAttendanceUpdates,
+} from '../../services/gpsAttendanceService';
+import { fetchAttendanceCheckInsFromSupabase } from '../../services/attendanceGateService';
+import { fetchStaffUsersFromSupabase } from '../../services/staffService';
+import {
+  fetchMonitoredCollectionsFromSupabase,
+  fetchMonitoredLoansFromSupabase,
+  fetchMonitoredCustomersFromSupabase,
+  subscribeToLiveCollectionUpdates,
+} from '../../services/monitoringDataService';
+import { getFixedDeposits } from '../../services/fdService';
+import { fetchDailyBranchEODSnapshotsFromSupabase } from '../../services/dailyBranchEodService';
+import { businessLoanService } from '../../services/businessLoanService';
+import { goldLoanService } from '../../services/goldLoanService';
 import {
   generateReportPDF,
   generateReportPDFBlobUrl,
@@ -17,13 +34,16 @@ import {
 import {
   getCustomerReport,
   getCollectionReport,
-  getDailyReport,
+  getDailyCollectionReport,
+  getDailyOverallReport,
+  getTodayLivePulse,
+  formatAttendanceDateDisplay,
+  getDailyAttendanceReport,
   getMonthlyReport,
   getPendingReport,
   getOutstandingReport,
   getLoanReport,
   getEmployeeReport,
-  getAttendanceReport,
   getBranchReport,
 } from '../../services/reportsDataService';
 
@@ -46,14 +66,14 @@ const PDF_REPORT_CARDS: ReportCardItem[] = [
   {
     id: 'collection',
     name: 'Collection Report',
-    description: 'Collection records and collection history.',
+    description: 'Date-wise daily collection totals, group breakdown, amounts and collector history.',
     icon: Wallet,
     path: '/reports/collection',
   },
   {
     id: 'daily',
-    name: 'Daily Report',
-    description: 'Daily operational records.',
+    name: 'Daily Overall Report',
+    description: 'All-branch combined & branch-wise daily collections, pending, new vs renewal, business & gold loans.',
     icon: Calendar,
     path: '/reports/daily',
   },
@@ -95,14 +115,14 @@ const PDF_REPORT_CARDS: ReportCardItem[] = [
   {
     id: 'attendance',
     name: 'Attendance Report',
-    description: 'Employee attendance records.',
+    description: 'Date-wise chronological staff attendance register from month start to month end.',
     icon: Clock,
     path: '/reports/attendance',
   },
   {
     id: 'branch',
     name: 'Branch Report',
-    description: 'Branch records and branch information.',
+    description: 'Branch overview, daily EOD calendar, collections, pending and multi-vertical loans.',
     icon: Building2,
     path: '/reports/branch',
   },
@@ -122,30 +142,118 @@ export const ReportsPage: React.FC = () => {
   const effectiveBranchId = isBranchScopedUser ? (userBranchId || selectedBranchId || 'BR-01') : selectedBranchId;
 
   const [branches, setBranches] = useState<DetailedBranch[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [isRefreshingLive, setIsRefreshingLive] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     setBranches(getStoredBranches());
+
+    const triggerBump = () => {
+      if (!cancelled) setRefreshTick((t) => t + 1);
+    };
+
+    void Promise.all([
+      fetchGPSAttendanceFromSupabase(false),
+      fetchAttendanceCheckInsFromSupabase(false),
+      fetchStaffUsersFromSupabase(),
+      fetchMonitoredCollectionsFromSupabase(false),
+      fetchMonitoredLoansFromSupabase(false),
+      fetchMonitoredCustomersFromSupabase(false),
+      businessLoanService.syncFromSupabase(),
+      goldLoanService.syncFromSupabase(),
+      getFixedDeposits(),
+      fetchDailyBranchEODSnapshotsFromSupabase(false),
+    ])
+      .then(() => triggerBump())
+      .catch(() => {});
+
+    const unsubCol = subscribeToLiveCollectionUpdates(triggerBump);
+    const unsubAtt = subscribeToLiveAttendanceUpdates(triggerBump);
+    window.addEventListener('glf-attendance-updated', triggerBump);
+    window.addEventListener('glf-attendance-synced', triggerBump);
+    window.addEventListener('glf-staff-updated', triggerBump);
+    window.addEventListener('glf-collections-updated', triggerBump);
+    window.addEventListener('glf-loans-updated', triggerBump);
+    window.addEventListener('glf-customers-updated', triggerBump);
+    window.addEventListener('glf_fd_updated', triggerBump);
+    window.addEventListener('glf_eod_updated', triggerBump);
+    window.addEventListener('glf-daily-closing-synced', triggerBump);
+    window.addEventListener('glf-branch-eod-updated', triggerBump);
+
+    return () => {
+      cancelled = true;
+      unsubCol();
+      unsubAtt();
+      window.removeEventListener('glf-attendance-updated', triggerBump);
+      window.removeEventListener('glf-attendance-synced', triggerBump);
+      window.removeEventListener('glf-staff-updated', triggerBump);
+      window.removeEventListener('glf-collections-updated', triggerBump);
+      window.removeEventListener('glf-loans-updated', triggerBump);
+      window.removeEventListener('glf-customers-updated', triggerBump);
+      window.removeEventListener('glf_fd_updated', triggerBump);
+      window.removeEventListener('glf_eod_updated', triggerBump);
+      window.removeEventListener('glf-daily-closing-synced', triggerBump);
+      window.removeEventListener('glf-branch-eod-updated', triggerBump);
+    };
   }, []);
+
+  const handleRefreshToday = async () => {
+    setIsRefreshingLive(true);
+    try {
+      await Promise.all([
+        fetchGPSAttendanceFromSupabase(true),
+        fetchAttendanceCheckInsFromSupabase(true),
+        fetchStaffUsersFromSupabase(),
+        fetchMonitoredCollectionsFromSupabase(true),
+        fetchMonitoredLoansFromSupabase(true),
+        fetchMonitoredCustomersFromSupabase(true),
+        businessLoanService.syncFromSupabase(),
+        goldLoanService.syncFromSupabase(),
+        getFixedDeposits(),
+        fetchDailyBranchEODSnapshotsFromSupabase(true),
+      ]);
+      setBranches(getStoredBranches());
+      setRefreshTick((t) => t + 1);
+    } finally {
+      setIsRefreshingLive(false);
+    }
+  };
 
   const activeBranch = branches.find((b) => b.id === effectiveBranchId) || (isBranchScopedUser ? branches[0] : undefined);
   const isBranchFiltered = Boolean(effectiveBranchId && activeBranch);
   const fmt = (num: number) => `₹${num.toLocaleString('en-IN')}`;
 
+  const todayPulse = React.useMemo(
+    () => getTodayLivePulse(effectiveBranchId),
+    [effectiveBranchId, refreshTick]
+  );
+
   // Dynamic record counts per report category for effectiveBranchId scope
   const reportCounts = React.useMemo(() => {
     const custCount = getCustomerReport(effectiveBranchId).length;
     const colCount = getCollectionReport(effectiveBranchId).length;
-    const dailyCount = getDailyReport('Today', effectiveBranchId).length;
+    const dailyOverall = getDailyOverallReport({
+      mode: 'today',
+      branchId: effectiveBranchId,
+    });
+    const dailyCount = Math.max(
+      dailyOverall.operationalReport.rows.length,
+      dailyOverall.branchRows.length
+    );
     const monthlyCount = getMonthlyReport(effectiveBranchId).length;
     const pendingCount = getPendingReport(effectiveBranchId).length;
     const outCount = getOutstandingReport(effectiveBranchId).length;
     const loanCount = getLoanReport(effectiveBranchId).length;
     const empCount = getEmployeeReport(effectiveBranchId).length;
-    const attCount = getAttendanceReport(effectiveBranchId).length;
+    const attCount = getDailyAttendanceReport({
+      mode: 'month',
+      branchId: effectiveBranchId,
+    }).rows.length;
     const branchCount = getBranchReport(effectiveBranchId).length;
 
     const totalRecords =
@@ -176,7 +284,7 @@ export const ReportsPage: React.FC = () => {
         branchCount,
       ].filter((c) => c > 0).length,
     };
-  }, [effectiveBranchId]);
+  }, [effectiveBranchId, refreshTick]);
 
   const buildPDFOptionsForReport = (reportId: string, reportName: string, description: string): PDFReportOptions => {
     const branchText = activeBranch ? activeBranch.name : 'All Branches';
@@ -193,22 +301,152 @@ export const ReportsPage: React.FC = () => {
         break;
       }
       case 'collection': {
-        const list = getCollectionReport(effectiveBranchId);
-        headers = ['Collection ID', 'Date', 'Receipt No', 'Customer Name', 'Loan ID', 'Amount', 'Status', 'Branch'];
-        rows = list.map((c) => [c.id, c.date, c.receiptNumber || '-', c.customerName, c.loanId, fmt(c.amount), c.status, c.branchName]);
-        const total = list.reduce((a, b) => a + b.amount, 0);
-        summaryItems = [
-          { label: 'Total Records', value: list.length.toString() },
-          { label: 'Total Amount Collected', value: fmt(total) }
+        let report = getDailyCollectionReport({
+          mode: 'month',
+          branchId: effectiveBranchId,
+          sortOrder: 'asc',
+        });
+        if (report.rows.length === 0) {
+          const allReport = getDailyCollectionReport({
+            mode: 'all',
+            branchId: effectiveBranchId,
+            sortOrder: 'asc',
+          });
+          if (allReport.rows.length > 0) report = allReport;
+        }
+        headers = [
+          'Date',
+          'Group / Vertical',
+          'Customer & Loan',
+          'Receipt No',
+          'Amount',
+          'Mode',
+          'Collected By',
+          'Branch',
+          'Status',
         ];
-        break;
+        rows = report.rows.map((c) => [
+          `${c.dateDisplay} (${c.dayOfWeek})`,
+          `${c.groupName} (${c.loanVertical})`,
+          `${c.customerName} • ${c.loanId}`,
+          c.receiptNumber || '-',
+          fmt(c.amount),
+          c.paymentMode,
+          c.collectedBy,
+          c.branchName,
+          c.status,
+        ]);
+        summaryItems = [
+          { label: 'Recorded Days', value: report.totals.recordedDays.toString() },
+          { label: 'Total Receipts', value: report.totals.totalReceipts.toString() },
+          { label: "Today's Collection", value: fmt(report.totals.todayCollected) },
+          { label: 'Total Collected', value: fmt(report.totals.totalCollected) },
+        ];
+        return {
+          title: reportName,
+          subtitle: `Date-wise collection register (${report.periodLabel})`,
+          startDate: report.startDateLabel,
+          endDate: report.endDateLabel,
+          branch: branchText,
+          headers,
+          rows,
+          summaryItems,
+          orientation: 'landscape',
+          columnStyles: {
+            0: { cellWidth: 28 },
+            1: { cellWidth: 40 },
+            2: { cellWidth: 44 },
+            3: { cellWidth: 28 },
+            4: { cellWidth: 24 },
+            5: { cellWidth: 26 },
+            6: { cellWidth: 32 },
+            7: { cellWidth: 28 },
+            8: { cellWidth: 18 },
+          },
+          fileName: `GLF_Collection_Report_${getTodayStr().slice(0, 7)}.pdf`,
+        };
       }
       case 'daily': {
-        const list = getDailyReport('Today', effectiveBranchId);
-        headers = ['Time', 'Activity Type', 'Reference / ID', 'Party / Customer', 'Amount', 'Branch', 'Status'];
-        rows = list.map((d) => [d.time, d.type, d.reference, d.party, (d.amount && d.amount > 0) ? fmt(d.amount) : '-', d.branchName, d.status]);
-        summaryItems = [{ label: 'Daily Events', value: list.length.toString() }];
-        break;
+        const overall = getDailyOverallReport({
+          mode: 'today',
+          branchId: effectiveBranchId,
+          sortOrder: 'asc',
+        });
+        const gt = overall.grandTotal;
+        headers = [
+          'Branch Code',
+          'Branch Name',
+          'Overall Collection',
+          'Pending Collection',
+          'New Loans (New Cust)',
+          'Renewal Loans (Old Cust)',
+          'Group Loans',
+          'Business Loans',
+          'Gold Loans',
+          'Total Disbursed',
+        ];
+        rows = [
+          ...overall.branchRows.map((b) => [
+            b.branchCode,
+            `${b.branchName} (${b.manager})`,
+            `${fmt(b.totalCollectionAmount)} (${b.totalCollectionCount})`,
+            `${fmt(b.pendingCollectionAmount)} (${b.pendingCollectionCount})`,
+            `${b.newCustomerLoansCount} (${fmt(b.newCustomerLoansAmount)})`,
+            `${b.renewalLoansCount} (${fmt(b.renewalLoansAmount)})`,
+            `${b.groupLoansCount} (${fmt(b.groupLoansAmount)})`,
+            `${b.businessLoansCount} (${fmt(b.businessLoansAmount)})`,
+            `${b.goldLoansCount} (${fmt(b.goldLoansAmount)})`,
+            `${b.totalDisbursedCount} (${fmt(b.totalDisbursedAmount)})`,
+          ]),
+          [
+            'ALL BRANCHES COMBINED',
+            `${gt.branchCount} Branches (${gt.activeBranchesCount} Active)`,
+            `${fmt(gt.totalCollectionAmount)} (${gt.totalCollectionCount})`,
+            `${fmt(gt.pendingCollectionAmount)} (${gt.pendingCollectionCount})`,
+            `${gt.newCustomerLoansCount} (${fmt(gt.newCustomerLoansAmount)})`,
+            `${gt.renewalLoansCount} (${fmt(gt.renewalLoansAmount)})`,
+            `${gt.groupLoansCount} (${fmt(gt.groupLoansAmount)})`,
+            `${gt.businessLoansCount} (${fmt(gt.businessLoansAmount)})`,
+            `${gt.goldLoansCount} (${fmt(gt.goldLoansAmount)})`,
+            `${gt.totalDisbursedCount} (${fmt(gt.totalDisbursedAmount)})`,
+          ],
+        ];
+        summaryItems = [
+          { label: 'Overall Collection', value: fmt(gt.totalCollectionAmount) },
+          { label: 'Pending Collection', value: fmt(gt.pendingCollectionAmount) },
+          {
+            label: 'New vs Renewal Loans',
+            value: `New ${gt.newCustomerLoansCount} • Renewal ${gt.renewalLoansCount}`,
+          },
+          {
+            label: 'Total Disbursed',
+            value: `${gt.totalDisbursedCount} (${fmt(gt.totalDisbursedAmount)})`,
+          },
+        ];
+        return {
+          title: 'DAILY OVERALL REPORT',
+          subtitle: `All-Branch Combined & Branch-Wise Operational Statement (${overall.periodLabel}) — Collections, Pending, New vs Renewal, Business & Gold Loans`,
+          startDate: overall.asOfDateDisplay,
+          endDate: overall.asOfDateDisplay,
+          branch: branchText,
+          headers,
+          rows,
+          summaryItems,
+          orientation: 'landscape',
+          columnStyles: {
+            0: { cellWidth: 18 },
+            1: { cellWidth: 32 },
+            2: { cellWidth: 28 },
+            3: { cellWidth: 26 },
+            4: { cellWidth: 28 },
+            5: { cellWidth: 28 },
+            6: { cellWidth: 26 },
+            7: { cellWidth: 26 },
+            8: { cellWidth: 26 },
+            9: { cellWidth: 30 },
+          },
+          fileName: `GLF_Daily_Overall_Report_${getTodayStr()}.pdf`,
+        };
       }
       case 'monthly': {
         const list = getMonthlyReport(effectiveBranchId);
@@ -265,31 +503,128 @@ export const ReportsPage: React.FC = () => {
         break;
       }
       case 'attendance': {
-        const list = getAttendanceReport(effectiveBranchId);
-        headers = ['Date', 'Employee Name', 'Login Time', 'Logout Time', 'GPS Location', 'Status', 'Branch'];
-        rows = list.map((a) => [a.date, a.employeeName, a.loginTime, a.logoutTime || '-', a.gpsLocation, a.status, a.branchName]);
-        summaryItems = [{ label: 'Total Attendance Logs', value: list.length.toString() }];
-        break;
+        const report = getDailyAttendanceReport({
+          mode: 'month',
+          branchId: effectiveBranchId,
+          sortOrder: 'asc',
+        });
+        headers = ['Date', 'Employee ID', 'Employee Name', 'Role', 'Branch', 'Punch In', 'Punch Out', 'Status'];
+        rows = report.rows.map((d) => [
+          `${d.dateDisplay} (${d.dayOfWeek})`,
+          d.employeeId,
+          d.employeeName,
+          d.role,
+          d.branchName,
+          d.loginTime,
+          d.logoutTime,
+          d.status,
+        ]);
+        summaryItems = [
+          { label: 'Recorded Days', value: report.totals.recordedDays.toString() },
+          { label: 'Present (On Time)', value: report.totals.presentCount.toString() },
+          { label: 'Late Punch (Absent)', value: report.totals.lateAbsentCount.toString() },
+          { label: 'Total Absent', value: report.totals.totalAbsentCount.toString() },
+        ];
+        return {
+          title: reportName,
+          subtitle: `Date-wise chronological staff attendance register (${report.periodLabel})`,
+          startDate: report.startDateLabel,
+          endDate: report.endDateLabel,
+          branch: branchText,
+          headers,
+          rows,
+          summaryItems,
+          orientation: 'landscape',
+          columnStyles: {
+            0: { cellWidth: 34 },
+            1: { cellWidth: 34 },
+            2: { cellWidth: 34 },
+            3: { cellWidth: 32 },
+            4: { cellWidth: 40 },
+            5: { cellWidth: 24 },
+            6: { cellWidth: 24 },
+            7: { cellWidth: 38 },
+          },
+          fileName: `GLF_Attendance_Report_${getTodayStr().slice(0, 7)}.pdf`,
+        };
       }
       case 'branch': {
+        const todayDisplay = formatAttendanceDateDisplay(getTodayStr()).dateDisplay;
         const list = getBranchReport(effectiveBranchId);
-        headers = ['Branch Code', 'Branch Name', 'City', 'Manager', 'Total Employees', 'Status'];
-        rows = list.map((b) => [b.code, b.name, b.city, b.manager, b.totalEmployees.toString(), b.status]);
-        summaryItems = [
-          { label: 'Total Branches', value: list.length.toString() }
-        ];
-        break;
+        const totalStaff = list.reduce((a, b) => a + b.totalEmployees, 0);
+        const totalCollections = list.reduce((a, b) => a + b.totalCollections, 0);
+        const totalCorpus = list.reduce((a, b) => a + b.totalDisbursedAmount, 0);
+        return {
+          title: reportName,
+          subtitle: description,
+          startDate: `As of Today (${todayDisplay})`,
+          endDate: `As of Today (${todayDisplay})`,
+          branch: branchText,
+          headers: [
+            'Code',
+            'Branch Name',
+            'Manager',
+            'Staff',
+            'Customers',
+            'Collections',
+            'Pending',
+            'Group Loans',
+            'Gold Loans',
+            'Business Loans',
+            'FD Value',
+            'Status',
+          ],
+          rows: list.map((b) => [
+            b.code,
+            b.name,
+            b.manager,
+            b.totalEmployees.toString(),
+            (b.totalCustomers || 0).toString(),
+            fmt(b.totalCollections),
+            fmt(b.pendingCollections),
+            `${b.groupLoansCount} (${fmt(b.groupLoansAmount)})`,
+            `${b.goldLoansCount} (${fmt(b.goldLoansAmount)})`,
+            `${b.businessLoansCount} (${fmt(b.businessLoansAmount)})`,
+            fmt(b.totalFDValue || 0),
+            b.status,
+          ]),
+          summaryItems: [
+            { label: 'Total Branches', value: list.length.toString() },
+            { label: 'Total Staff', value: totalStaff.toString() },
+            { label: 'Total Collections', value: fmt(totalCollections) },
+            { label: 'Total Loan Corpus', value: fmt(totalCorpus) },
+          ],
+          orientation: 'landscape',
+          columnStyles: {
+            0: { cellWidth: 16 },
+            1: { cellWidth: 28 },
+            2: { cellWidth: 22 },
+            3: { cellWidth: 12 },
+            4: { cellWidth: 16 },
+            5: { cellWidth: 24 },
+            6: { cellWidth: 22 },
+            7: { cellWidth: 26 },
+            8: { cellWidth: 26 },
+            9: { cellWidth: 28 },
+            10: { cellWidth: 24 },
+            11: { cellWidth: 16 },
+          },
+          fileName: `GLF_Branch_Report_${getTodayStr()}.pdf`,
+        };
       }
     }
 
+    const todayDisplay = formatAttendanceDateDisplay(getTodayStr()).dateDisplay;
     return {
       title: reportName,
       subtitle: description,
+      startDate: `As of Today (${todayDisplay})`,
+      endDate: `As of Today (${todayDisplay})`,
       branch: branchText,
       headers,
       rows,
       summaryItems,
-      fileName: `GLF_${reportName.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`,
+      fileName: `GLF_${reportName.replace(/\s+/g, '_')}_${getTodayStr()}.pdf`,
     };
   };
 
@@ -441,6 +776,47 @@ export const ReportsPage: React.FC = () => {
                 : 'Direct PDF statements & printouts'}
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* ── PRESENT DAY LIVE ACTIVITY STRIP ── */}
+      <div className="bg-white rounded-2xl border border-[#D4AF37]/40 px-4 py-3 shadow-[0_2px_8px_rgba(11,31,58,0.04)] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span>Present Day Live • {todayPulse.todayDisplay}</span>
+          </span>
+          <span className="text-[11px] font-bold text-slate-500">
+            {activeBranch ? activeBranch.name : 'All Branches Combined'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 tabular-nums">
+            Collection: {fmt(todayPulse.collectionsAmount)} ({todayPulse.collectionsCount})
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-800 tabular-nums">
+            New Loans: {todayPulse.newLoansCount} • Renewal: {todayPulse.renewalLoansCount}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 tabular-nums">
+            BL: {todayPulse.businessLoansCount} • GL: {todayPulse.goldLoansCount} • Grp: {todayPulse.groupLoansCount}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 tabular-nums">
+            Pending: {fmt(todayPulse.pendingAmount)} ({todayPulse.pendingCount})
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold text-[#0B1F3A] tabular-nums">
+            Customers Today: {todayPulse.customersAddedToday} • Staff Present: {todayPulse.staffPresentToday}/{todayPulse.staffTotalToday}
+          </span>
+          <button
+            type="button"
+            onClick={handleRefreshToday}
+            disabled={isRefreshingLive}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#163864] text-[#F5D061] text-[11px] font-bold transition-all cursor-pointer disabled:opacity-60"
+            title="Sync all live today data across branches"
+          >
+            <RefreshCw size={12} className={isRefreshingLive ? 'animate-spin' : ''} />
+            <span>{isRefreshingLive ? 'Refreshing...' : 'Refresh Live'}</span>
+          </button>
         </div>
       </div>
 

@@ -22,6 +22,7 @@ import { BusinessLoanSanctionLetterModal } from './components/BusinessLoanSancti
 import { BusinessLoanReceiptModal } from './components/BusinessLoanReceiptModal';
 import { BusinessLoanNOCModal } from './components/BusinessLoanNOCModal';
 import { useAuthStore, useUIStore } from '../../../store';
+import { type BusinessLoanDocumentSection } from '../../../utils/businessLoanSchedule';
 
 type BusinessQueueTab =
   | 'active'
@@ -65,7 +66,10 @@ export const BusinessLoanPage: React.FC = () => {
   // Modals state
   const [isNewApplicationOpen, setIsNewApplicationOpen] = useState(false);
   const [selectedLoan, setSelectedLoan] = useState<BusinessLoanRecord | null>(null);
-  const [sanctionModalLoan, setSanctionModalLoan] = useState<BusinessLoanRecord | null>(null);
+  const [sanctionModalState, setSanctionModalState] = useState<{
+    loan: BusinessLoanRecord;
+    section: BusinessLoanDocumentSection;
+  } | null>(null);
   const [receiptModalData, setReceiptModalData] = useState<{
     loan: BusinessLoanRecord;
     receipt: any;
@@ -339,11 +343,12 @@ export const BusinessLoanPage: React.FC = () => {
                 <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
                   <button
                     type="button"
-                    onClick={() => setSanctionModalLoan(loan)}
+                    onClick={() => setSanctionModalState({ loan, section: 'all' })}
+                    title="Open Sanction Letter, Repayment Schedule & Terms & Conditions"
                     className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[#0B1F3A] font-bold text-xs flex items-center gap-1 cursor-pointer transition-all"
                   >
                     <FileText size={13} className="text-[#D4AF37]" />
-                    <span>Sanction KFS</span>
+                    <span>Sanction &amp; Docs</span>
                   </button>
 
                   {/* Actions based on Role */}
@@ -451,15 +456,16 @@ export const BusinessLoanPage: React.FC = () => {
           setSelectedLoan(updated);
           setRefreshKey((k) => k + 1);
         }}
-        onOpenSanctionLetter={(l) => setSanctionModalLoan(l)}
+        onOpenSanctionLetter={(l, section = 'all') => setSanctionModalState({ loan: l, section })}
         onOpenReceipt={(l, r) => setReceiptModalData({ loan: l, receipt: r })}
         onOpenNOC={(l) => setNocModalLoan(l)}
       />
 
       <BusinessLoanSanctionLetterModal
-        isOpen={!!sanctionModalLoan}
-        onClose={() => setSanctionModalLoan(null)}
-        loan={sanctionModalLoan}
+        isOpen={!!sanctionModalState}
+        onClose={() => setSanctionModalState(null)}
+        loan={sanctionModalState?.loan || null}
+        initialSection={sanctionModalState?.section || 'all'}
       />
 
       <BusinessLoanReceiptModal

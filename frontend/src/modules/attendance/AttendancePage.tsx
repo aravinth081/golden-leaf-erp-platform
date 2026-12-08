@@ -3,7 +3,7 @@
 // Exact BambooHR Timesheet Architecture & Layout
 // ──────────────────────────────────────────────────
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Clock,
@@ -40,13 +40,25 @@ import {
 import { clsx } from 'clsx';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore, useUIStore } from '../../store';
-import { isAttendanceMarkedToday, markAttendanceToday, getAttendanceRecords } from '../../services/attendanceGateService';
+import {
+  isAttendanceMarkedToday,
+  markAttendanceTodayAsync,
+  getAttendanceRecords,
+} from '../../services/attendanceGateService';
 import {
   getAllGPSRecords,
   formatTime,
-  recordLiveGPSAttendance,
+  recordLiveGPSAttendanceAsync,
+  recordLiveGPSCheckoutAsync,
   type GPSLocation,
 } from '../../services/gpsAttendanceService';
+import {
+  acquireExactDeviceLocation,
+  reverseGeocodeCoords as reverseGeocodeExact,
+  saveVerifiedLocation,
+  getRecentVerifiedLocation,
+} from '../../utils/exactLocation';
+import { resolveAttendanceStatusForPunch } from '../../utils/attendanceRules';
 import {
   generateMonthlyAttendancePDF,
   type PDFAttendanceDayRow,
@@ -69,7 +81,7 @@ export interface TimesheetDayRecord {
   overtime?: string; // "2h Overtime"
   tagType?: 'vacation' | 'holiday' | 'regular' | 'weekend' | 'leave';
   tagLabel?: string; // "8 hours Vacation", "Golden Leaf Day", etc.
-  status: 'present' | 'late' | 'leave' | 'weekend' | 'unmarked';
+  status: 'present' | 'late' | 'absent' | 'leave' | 'weekend' | 'unmarked';
   locationIn?: { lat: number; lng: number; address?: string };
   locationOut?: { lat: number; lng: number; address?: string };
   locationAddress?: string;
@@ -112,177 +124,24 @@ export interface AutoLocationData {
 }
 
 export const reverseGeocodeCoords = async (lat: number, lng: number): Promise<string> => {
-  // 1. Primary: OpenStreetMap Nominatim with detailed address components
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-      { headers: { 'Accept-Language': 'en' } }
-    );
-    if (res.ok) {
-      const data = await res.json();
-      if (data.address) {
-        const addr = data.address;
-        const street = addr.road || addr.street || addr.pedestrian || addr.footway || '';
-        const area = addr.suburb || addr.neighbourhood || addr.residential || addr.subdivision || '';
-        const city = addr.city || addr.town || addr.village || addr.city_district || addr.county || '';
-        const state = addr.state || '';
-        const pincode = addr.postcode || '';
-
-        const parts = [street, area, city, state, pincode].filter((p) => Boolean(p && p.trim()));
-        if (parts.length > 0) return parts.join(', ');
-      }
-      if (data.display_name) {
-        const sliced = data.display_name.split(',').slice(0, 5).map((s: string) => s.trim()).join(', ');
-        return sliced;
-      }
-    }
-  } catch {
-    // try fallback
-  }
-
-  // 2. Secondary: BigDataCloud Reverse Geocode Client API
-  try {
-    const res = await fetch(
-      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
-    );
-    if (res.ok) {
-      const data = await res.json();
-      const parts: string[] = [];
-      if (data.localityInfo?.administrative) {
-        const admin = data.localityInfo.administrative;
-        const neighbourhood = admin.find((a: any) => a.adminLevel >= 8)?.name;
-        const locality = data.locality || data.city;
-        const district = admin.find((a: any) => a.adminLevel === 5 && a.name !== locality)?.name;
-        const state = data.principalSubdivision;
-
-        if (neighbourhood && neighbourhood !== locality) parts.push(neighbourhood);
-        if (locality) parts.push(locality);
-        if (district && district !== locality && district !== neighbourhood) parts.push(district);
-        if (state) parts.push(state);
-      } else {
-        if (data.locality) parts.push(data.locality);
-        if (data.city && data.city !== data.locality) parts.push(data.city);
-        if (data.principalSubdivision) parts.push(data.principalSubdivision);
-      }
-
-      if (parts.length > 0) {
-        return parts.join(', ');
-      }
-    }
-  } catch {
-    // continue to fallback
-  }
-
-  return `${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E (GPS Verified)`;
+  return reverseGeocodeExact(lat, lng);
 };
 
-export const fetchLiveDeviceLocation = (_strictGpsOnly: boolean = true): Promise<AutoLocationData> => {
-  return new Promise((resolve, reject) => {
-    const timestamp = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      return reject(new Error('Hardware Geolocation is not supported by your browser. Please use Chrome, Edge, or Safari on a mobile or GPS-enabled device.'));
-    }
-
-    let resolved = false;
-    let watchId: number | null = null;
-    let timeoutTimer: any = null;
-
-    const cleanup = () => {
-      if (watchId !== null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-      }
-      if (timeoutTimer) {
-        clearTimeout(timeoutTimer);
-        timeoutTimer = null;
-      }
-    };
-
-    const handleSuccess = async (pos: GeolocationPosition) => {
-      if (resolved) return;
-      resolved = true;
-      cleanup();
-
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      const accuracy = Math.round(pos.coords.accuracy || 10);
-      let address = '';
-      try {
-        address = await reverseGeocodeCoords(lat, lng);
-      } catch {
-        address = `${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E`;
-      }
-      resolve({
-        lat,
-        lng,
-        address,
-        accuracy,
-        timestamp,
-        source: 'gps',
-      });
-    };
-
-    const handleError = (error: GeolocationPositionError) => {
-      if (resolved) return;
-      cleanup();
-
-      let msg = 'Live device location is required to mark attendance.';
-      if (error.code === error.PERMISSION_DENIED) {
-        msg = 'Location permission was denied. Please allow location access in your device/browser settings to mark attendance.';
-      } else if (error.code === error.POSITION_UNAVAILABLE) {
-        msg = 'GPS signal unavailable. Please ensure your device Location / GPS service is turned ON and try again.';
-      } else if (error.code === error.TIMEOUT) {
-        msg = 'Location request timed out. Please ensure Location is enabled on your device and click "Refresh GPS".';
-      }
-      reject(new Error(msg));
-    };
-
-    try {
-      // 1. Initial quick fix with high accuracy
-      navigator.geolocation.getCurrentPosition(
-        handleSuccess,
-        (err) => {
-          if (err.code === err.PERMISSION_DENIED) {
-            handleError(err);
-          }
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 0,
-        }
-      );
-
-      // 2. watchPosition to get satellite lock with highest precision
-      watchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          if (pos.coords.accuracy && pos.coords.accuracy <= 100) {
-            handleSuccess(pos);
-          }
-        },
-        handleError,
-        {
-          enableHighAccuracy: true,
-          timeout: 15000,
-          maximumAge: 0,
-        }
-      );
-
-      // Hard safety timeout at 14s
-      timeoutTimer = setTimeout(() => {
-        if (!resolved) {
-          navigator.geolocation.getCurrentPosition(
-            handleSuccess,
-            handleError,
-            { enableHighAccuracy: true, timeout: 5000 }
-          );
-        }
-      }, 14000);
-    } catch (err: any) {
-      handleError({ code: 2, message: err?.message || 'GPS initialization failed' } as any);
-    }
+export const fetchLiveDeviceLocation = async (_strictGpsOnly: boolean = true): Promise<AutoLocationData> => {
+  const exactLoc = await acquireExactDeviceLocation({
+    targetAccuracyMeters: 50,
+    refineWindowMs: 3000,
+    timeoutMs: 15000,
   });
+  saveVerifiedLocation(exactLoc);
+  return {
+    lat: exactLoc.lat,
+    lng: exactLoc.lng,
+    address: exactLoc.address,
+    accuracy: exactLoc.accuracy,
+    timestamp: exactLoc.timestamp,
+    source: 'gps',
+  };
 };
 
 export const fetchRealCurrentLocation = async (): Promise<AutoLocationData> => {
@@ -408,10 +267,26 @@ export const AttendancePage: React.FC = () => {
   const [showOnlyMarkedDays, setShowOnlyMarkedDays] = useState(true);
   const [isGeneratingMonthlyPDF, setIsGeneratingMonthlyPDF] = useState(false);
 
-  // Auto-captured browser location state (detected on website open)
-  const [siteOpenLocation, setSiteOpenLocation] = useState<AutoLocationData | null>(null);
-  const [isCapturingSiteLocation, setIsCapturingSiteLocation] = useState(true);
+  // Auto-captured browser location state (pre-hydrated from verified login GPS when fresh)
+  const [siteOpenLocation, setSiteOpenLocation] = useState<AutoLocationData | null>(() => {
+    const recent = getRecentVerifiedLocation(2 * 60 * 1000);
+    return recent
+      ? {
+          lat: recent.lat,
+          lng: recent.lng,
+          address: recent.address,
+          accuracy: recent.accuracy,
+          timestamp: recent.timestamp,
+          source: 'gps',
+        }
+      : null;
+  });
+  const [isCapturingSiteLocation, setIsCapturingSiteLocation] = useState(
+    () => !getRecentVerifiedLocation(2 * 60 * 1000)
+  );
   const [siteLocationError, setSiteLocationError] = useState<string | null>(null);
+  const [isClockingIn, setIsClockingIn] = useState(false);
+  const isClockingInRef = useRef(false);
 
   // Modal editing state
   const [selectedDayDetail, setSelectedDayDetail] = useState<TimesheetDayRecord | null>(null);
@@ -422,9 +297,12 @@ export const AttendancePage: React.FC = () => {
   const [modalLocationData, setModalLocationData] = useState<AutoLocationData | null>(null);
   const [modalLocationLoading, setModalLocationLoading] = useState(false);
 
-  // Auto-detect real browser location immediately when the website/page is opened
+  // Refresh exact browser location immediately when page opens
   useEffect(() => {
-    setIsCapturingSiteLocation(true);
+    const hasFreshPreLoginLoc = Boolean(getRecentVerifiedLocation(2 * 60 * 1000));
+    if (!hasFreshPreLoginLoc) {
+      setIsCapturingSiteLocation(true);
+    }
     setSiteLocationError(null);
     fetchLiveDeviceLocation(true)
       .then((loc) => {
@@ -433,8 +311,10 @@ export const AttendancePage: React.FC = () => {
         setIsCapturingSiteLocation(false);
       })
       .catch((err: any) => {
-        const msg = err?.message || 'Device location is required to mark attendance.';
-        setSiteLocationError(msg);
+        if (!hasFreshPreLoginLoc) {
+          const msg = err?.message || 'Device location is required to mark attendance.';
+          setSiteLocationError(msg);
+        }
         setIsCapturingSiteLocation(false);
       });
   }, []);
@@ -720,7 +600,12 @@ export const AttendancePage: React.FC = () => {
             timeRange: g.punchOutTime ? `${formatTime(g.punchInTime)} - ${formatTime(g.punchOutTime)}` : `${formatTime(g.punchInTime)} - In Progress`,
             checkIn: formatTime(g.punchInTime),
             checkOut: g.punchOutTime ? formatTime(g.punchOutTime) : undefined,
-            status: g.status === 'late' ? 'late' : g.status === 'half_day' ? 'late' : 'present',
+            status:
+              g.status === 'absent' || g.status === 'late' || g.isLatePunch
+                ? 'absent'
+                : g.status === 'half_day'
+                ? 'late'
+                : 'present',
             locationAddress: g.punchInGPS?.address,
             locationIn: g.punchInGPS ? {
               lat: g.punchInGPS.lat,
@@ -762,7 +647,8 @@ export const AttendancePage: React.FC = () => {
             timeRange: `${gr.check_in_time} - Completed`,
             checkIn: gr.check_in_time,
             checkOut: '05:00 PM',
-            status: 'present',
+            status: gr.status === 'absent' || gr.isLatePunch ? 'absent' : 'present',
+            tagLabel: gr.isLatePunch ? 'Absent (Late Punch)' : undefined,
             locationAddress: siteOpenLocation?.address || 'Live GPS Verified Field Location',
             locationIn: siteOpenLocation ? {
               lat: siteOpenLocation.lat,
@@ -902,106 +788,155 @@ export const AttendancePage: React.FC = () => {
   const isClockedIn = Boolean(todayRecord?.checkIn && !todayRecord?.checkOut);
   const isClockedOut = Boolean(todayRecord?.checkIn && todayRecord?.checkOut);
 
-  // Clock in handler
+  // Clock in handler — strictly requires verified exact GPS and awaits immediate cloud sync
   const handleClockIn = async () => {
-    const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    if (isClockingInRef.current) return;
+    isClockingInRef.current = true;
+    setIsClockingIn(true);
 
-    let loc = siteOpenLocation;
-    if (!loc || loc.lat === 0) {
-      addToast({
-        type: 'info',
-        title: 'Acquiring Live GPS',
-        message: 'Live device GPS verification is strictly required to clock in. Requesting GPS signal...',
+    try {
+      const nowDate = new Date();
+      const nowTime = nowDate.toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
       });
-      try {
-        loc = await fetchLiveDeviceLocation(true);
-        setSiteOpenLocation(loc);
-        setSiteLocationError(null);
-      } catch (err: any) {
-        const msg = err?.message || 'Live device location verification is strictly required to clock in. Please enable location permissions in your browser/device.';
-        setSiteLocationError(msg);
+
+      let loc = siteOpenLocation;
+      if (!loc || loc.lat === 0) {
         addToast({
-          type: 'error',
-          title: 'Live GPS Required',
-          message: msg,
+          type: 'info',
+          title: 'Acquiring Exact GPS',
+          message: 'Exact device GPS verification is strictly required before clock-in...',
         });
-        return;
+        try {
+          loc = await fetchLiveDeviceLocation(true);
+          setSiteOpenLocation(loc);
+          setSiteLocationError(null);
+        } catch (err: any) {
+          const msg =
+            err?.message ||
+            'Exact device location is strictly required to clock in. Please enable GPS permissions.';
+          setSiteLocationError(msg);
+          addToast({
+            type: 'error',
+            title: 'Exact GPS Required',
+            message: msg,
+          });
+          return;
+        }
       }
-    }
 
-    if (currentUser) {
-      markAttendanceToday(currentUser, nowTime);
-    }
+      const evalRes = resolveAttendanceStatusForPunch({
+        punchTimeISO: nowDate.toISOString(),
+        customTimeStr: nowTime,
+        withinGeofence: true,
+      });
 
-    recordLiveGPSAttendance({
-      employeeId: currentUser?.uid || employee.id || 'EMP-004',
-      employeeName: employee.name || currentUser?.displayName || 'Staff Member',
-      role: currentUser?.customClaims?.role || 'collection_agent',
-      branchId: currentUser?.customClaims?.branchId || 'BR-01',
-      branchName: employee.branch || 'Main Branch',
-      gps: {
+      const liveGps: GPSLocation = {
         lat: loc.lat,
         lng: loc.lng,
         address: loc.address || `${loc.lat.toFixed(4)}° N, ${loc.lng.toFixed(4)}° E`,
         accuracy: loc.accuracy || 10,
-      },
-      customTime: nowTime,
-      hoursWorked: '8h 00m',
-      date: todayStr,
-      withinGeofence: true,
-    });
+      };
 
-    const currentRec = records[todayStr];
-    const monthShort = today.toLocaleString('en-US', { month: 'short' });
-    const dayName = today.toLocaleString('en-US', { weekday: 'short' });
+      const syncPromises: Array<Promise<unknown>> = [
+        recordLiveGPSAttendanceAsync({
+          employeeId: currentUser?.uid || employee.id || 'EMP-004',
+          employeeName: employee.name || currentUser?.displayName || 'Staff Member',
+          role: currentUser?.customClaims?.role || 'collection_agent',
+          branchId: currentUser?.customClaims?.branchId || 'BR-01',
+          branchName: employee.branch || 'Main Branch',
+          gps: liveGps,
+          customTime: nowTime,
+          hoursWorked: '8h 00m',
+          date: todayStr,
+          withinGeofence: true,
+        }),
+      ];
 
-    const updated = {
-      ...records,
-      [todayStr]: {
-        dateStr: todayStr,
-        dayName,
-        dateDisplay: `${monthShort} ${today.getDate()}`,
-        hoursWorked: currentRec?.hoursWorked || 8,
-        hoursFormatted: currentRec?.hoursFormatted || '8h 00m',
-        timeRange: `${nowTime} - In Progress`,
-        checkIn: nowTime,
-        checkOut: undefined,
-        status: 'present' as const,
-        locationIn: loc,
-        locationAddress: loc.address,
-        locationAccuracy: loc.accuracy,
-      },
-    };
+      if (currentUser) {
+        syncPromises.push(markAttendanceTodayAsync(currentUser, nowTime, liveGps));
+      }
 
-    persistRecords(updated);
-    setShowClockDropdown(false);
+      await Promise.all(syncPromises);
 
-    addToast({
-      type: 'success',
-      title: 'Clocked In Successfully with Live GPS',
-      message: `Clocked in for ${employee.name} at ${loc.address} (${nowTime})`,
-    });
+      const currentRec = records[todayStr];
+      const monthShort = today.toLocaleString('en-US', { month: 'short' });
+      const dayName = today.toLocaleString('en-US', { weekday: 'short' });
 
-    if (currentUser && currentUser.customClaims?.role !== 'admin') {
-      const fromPath = (location.state as any)?.from?.pathname || '/dashboard';
-      setTimeout(() => {
+      const updated: Record<string, TimesheetDayRecord> = {
+        ...records,
+        [todayStr]: {
+          dateStr: todayStr,
+          dayName,
+          dateDisplay: `${monthShort} ${today.getDate()}`,
+          hoursWorked: currentRec?.hoursWorked || 8,
+          hoursFormatted: currentRec?.hoursFormatted || '8h 00m',
+          timeRange: `${nowTime} - In Progress`,
+          checkIn: nowTime,
+          checkOut: undefined,
+          status: evalRes.isLatePunch ? 'absent' : 'present',
+          tagLabel: evalRes.isLatePunch ? 'Absent (Late Punch)' : undefined,
+          locationIn: loc,
+          locationAddress: loc.address,
+          locationAccuracy: loc.accuracy,
+        },
+      };
+
+      persistRecords(updated);
+      setShowClockDropdown(false);
+
+      addToast({
+        type: evalRes.isLatePunch ? 'warning' : 'success',
+        title: evalRes.isLatePunch
+          ? 'Clocked In — Marked Absent (Late Punch)'
+          : 'Clocked In Successfully with Exact GPS',
+        message: evalRes.isLatePunch
+          ? `Punch recorded at ${nowTime} (>9:30 AM cutoff) with verified GPS at ${loc.address}. Duty status set to Absent.`
+          : `Clocked in for ${employee.name} at ${loc.address} (${nowTime})`,
+      });
+
+      if (currentUser && currentUser.customClaims?.role !== 'admin') {
+        const fromPath = (location.state as any)?.from?.pathname || '/dashboard';
         navigate(fromPath, { replace: true });
-      }, 500);
+      }
+    } finally {
+      isClockingInRef.current = false;
+      setIsClockingIn(false);
     }
   };
 
-  // Clock out handler
+  // Clock out handler — updates local timesheet + syncs checkout immediately to cloud monitoring
   const handleClockOut = async () => {
-    const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const nowTime = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
     const checkInTime = todayRecord?.checkIn || getLiveLaptopTime();
 
     addToast({
       type: 'info',
       title: 'Fetching Location',
-      message: 'Securely capturing your location for checkout...',
+      message: 'Securely capturing your exact location for checkout...',
     });
 
     const loc = await getCurrentLocation();
+
+    await recordLiveGPSCheckoutAsync({
+      employeeId: currentUser?.uid || employee.id || 'EMP-004',
+      employeeName: employee.name || currentUser?.displayName || 'Staff Member',
+      date: todayStr,
+      gps: loc
+        ? {
+            lat: loc.lat,
+            lng: loc.lng,
+            address: loc.address || `${loc.lat.toFixed(4)}° N, ${loc.lng.toFixed(4)}° E`,
+            accuracy: 10,
+          }
+        : undefined,
+    });
 
     const updated = {
       ...records,
@@ -1328,7 +1263,12 @@ export const AttendancePage: React.FC = () => {
               const isFuture = day.dateStr > todayStr;
               const isTomorrow = day.dateStr === tomorrowStr;
               const isPast = day.dateStr < todayStr;
-              const isMarked = Boolean(day.checkIn || (day.hoursWorked && day.hoursWorked > 0) || day.status === 'present');
+              const isMarked = Boolean(
+                day.checkIn ||
+                  (day.hoursWorked && day.hoursWorked > 0) ||
+                  day.status === 'present' ||
+                  day.status === 'absent'
+              );
 
               return (
                 <div
@@ -1491,13 +1431,35 @@ export const AttendancePage: React.FC = () => {
             {/* Clock In / Out Action Pill Button */}
             <div className="mt-5 flex items-center justify-center gap-1 max-w-[260px] mx-auto relative">
               {!isClockedIn && !isClockedOut ? (
-                <button
-                  onClick={handleClockIn}
-                  className="flex-1 h-12 rounded-full bg-gradient-to-r from-[#166534] to-[#15803D] hover:brightness-105 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
-                >
-                  <Timer size={16} />
-                  <span>Clock In for Today</span>
-                </button>
+                isCapturingSiteLocation ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="flex-1 h-12 rounded-full bg-slate-200 text-slate-600 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed shadow-2xs"
+                  >
+                    <Navigation size={15} className="animate-spin text-[#0B1F3A]" />
+                    <span>Fetching Exact Location...</span>
+                  </button>
+                ) : !siteOpenLocation || siteLocationError ? (
+                  <button
+                    type="button"
+                    onClick={handleDetectRealLocation}
+                    className="flex-1 h-12 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
+                  >
+                    <RefreshCw size={15} />
+                    <span>Retry Exact GPS Location</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleClockIn}
+                    disabled={isClockingIn}
+                    className="flex-1 h-12 rounded-full bg-gradient-to-r from-[#166534] to-[#15803D] hover:brightness-105 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm disabled:opacity-60"
+                  >
+                    <Timer size={16} />
+                    <span>{isClockingIn ? 'Clocking In...' : 'Clock In for Today'}</span>
+                  </button>
+                )
               ) : isClockedIn && !isClockedOut ? (
                 <button
                   onClick={handleClockOut}
@@ -1631,8 +1593,9 @@ export const AttendancePage: React.FC = () => {
           const isToday = selectedDayDetail.dateStr === todayStr;
           const isAlreadyMarked = Boolean(
             selectedDayDetail.checkIn ||
-            (selectedDayDetail.hoursWorked && selectedDayDetail.hoursWorked > 0) ||
-            selectedDayDetail.status === 'present'
+              (selectedDayDetail.hoursWorked && selectedDayDetail.hoursWorked > 0) ||
+              selectedDayDetail.status === 'present' ||
+              selectedDayDetail.status === 'absent'
           );
           const isLocked = isFutureDay || isPastDay || (isToday && isAlreadyMarked);
 
@@ -2051,11 +2014,13 @@ export const AttendancePage: React.FC = () => {
                               }
                             }
 
-                            const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-                            if (currentUser) {
-                              markAttendanceToday(currentUser, modalCheckIn || nowTime);
-                            }
-
+                            const nowDate = new Date();
+                            const nowTime = nowDate.toLocaleTimeString('en-US', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              hour12: true,
+                            });
+                            const chosenCheckIn = modalCheckIn || nowTime;
                             const chosenAddress = currentGps.address;
                             const chosenLat = currentGps.lat;
                             const chosenLng = currentGps.lng;
@@ -2068,35 +2033,62 @@ export const AttendancePage: React.FC = () => {
                               accuracy: chosenAccuracy,
                             };
 
-                            // Persist to central GPS records and sync with Branch registry for Admin oversight
-                            recordLiveGPSAttendance({
-                              employeeId: currentUser?.uid || employee.id || 'EMP-004',
-                              employeeName: employee.name || currentUser?.displayName || 'Authorized Employee',
-                              role:
-                                currentUser?.customClaims?.role ||
-                                (employee.role.toLowerCase().includes('collection')
-                                  ? 'collection_agent'
-                                  : 'collection_agent'),
-                              branchId: currentUser?.customClaims?.branchId || 'BR-01',
-                              branchName: employee.branch || 'Main Branch',
-                              gps: liveGps,
-                              customTime: modalCheckIn || nowTime,
-                              hoursWorked: modalHoursWorked || '8h 00m',
-                              date: selectedDayDetail.dateStr,
+                            const evalRes = resolveAttendanceStatusForPunch({
+                              punchTimeISO: nowDate.toISOString(),
+                              customTimeStr: chosenCheckIn,
                               withinGeofence: true,
                             });
+
+                            const modalSyncPromises: Array<Promise<unknown>> = [
+                              recordLiveGPSAttendanceAsync({
+                                employeeId: currentUser?.uid || employee.id || 'EMP-004',
+                                employeeName:
+                                  employee.name || currentUser?.displayName || 'Authorized Employee',
+                                role:
+                                  currentUser?.customClaims?.role ||
+                                  (employee.role.toLowerCase().includes('collection')
+                                    ? 'collection_agent'
+                                    : 'collection_agent'),
+                                branchId: currentUser?.customClaims?.branchId || 'BR-01',
+                                branchName: employee.branch || 'Main Branch',
+                                gps: liveGps,
+                                customTime: chosenCheckIn,
+                                hoursWorked: modalHoursWorked || '8h 00m',
+                                date: selectedDayDetail.dateStr,
+                                withinGeofence: true,
+                              }),
+                            ];
+
+                            if (currentUser) {
+                              modalSyncPromises.push(
+                                markAttendanceTodayAsync(currentUser, chosenCheckIn, liveGps)
+                              );
+                            }
+
+                            await Promise.all(modalSyncPromises);
+
+                            const resolvedDayStatus: TimesheetDayRecord['status'] =
+                              modalEditStatus === 'absent'
+                                ? 'leave'
+                                : evalRes.isLatePunch
+                                ? 'absent'
+                                : 'present';
 
                             const updated: Record<string, TimesheetDayRecord> = {
                               ...records,
                               [selectedDayDetail.dateStr]: {
                                 ...selectedDayDetail,
                                 tagType: modalEditStatus === 'absent' ? 'leave' : 'regular',
-                                status: modalEditStatus === 'absent' ? 'leave' : 'present',
+                                tagLabel:
+                                  evalRes.isLatePunch && modalEditStatus !== 'absent'
+                                    ? 'Absent (Late Punch)'
+                                    : undefined,
+                                status: resolvedDayStatus,
                                 hoursFormatted: modalHoursWorked,
                                 hoursWorked: parseFloat(modalHoursWorked) || 8,
-                                checkIn: modalCheckIn || nowTime,
+                                checkIn: chosenCheckIn,
                                 checkOut: modalCheckOut,
-                                timeRange: `${modalCheckIn || nowTime} - ${modalCheckOut}`,
+                                timeRange: `${chosenCheckIn} - ${modalCheckOut}`,
                                 locationAddress: chosenAddress,
                                 locationIn: {
                                   lat: chosenLat,
@@ -2109,9 +2101,18 @@ export const AttendancePage: React.FC = () => {
                             };
                             persistRecords(updated);
                             addToast({
-                              type: 'success',
-                              title: 'Attendance Confirmed with Live GPS',
-                              message: `Attendance permanently recorded with live GPS for ${employee.name} at ${chosenAddress}`,
+                              type:
+                                evalRes.isLatePunch && modalEditStatus !== 'absent'
+                                  ? 'warning'
+                                  : 'success',
+                              title:
+                                evalRes.isLatePunch && modalEditStatus !== 'absent'
+                                  ? 'Attendance Logged — Marked Absent (Late Punch)'
+                                  : 'Attendance Confirmed with Exact GPS',
+                              message:
+                                evalRes.isLatePunch && modalEditStatus !== 'absent'
+                                  ? `Check-in at ${chosenCheckIn} (>9:30 AM cutoff) saved with verified GPS at ${chosenAddress} as Absent.`
+                                  : `Attendance permanently recorded with live GPS for ${employee.name} at ${chosenAddress}`,
                             });
                             setSelectedDayDetail(null);
                           }}

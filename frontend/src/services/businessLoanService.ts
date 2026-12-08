@@ -576,6 +576,10 @@ class BusinessLoanService {
       collections: [newCollection, ...(loan.collections || [])],
     });
 
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+    }
+
     return { loan: updated, receipt: newCollection };
   }
 
@@ -625,6 +629,36 @@ class BusinessLoanService {
         closureReason: reason || 'Full and final early settlement verified.',
       },
     });
+  }
+
+  // Read-only cloud sync for reports & live collection dashboard
+  public async syncFromSupabase(): Promise<BusinessLoanRecord[]> {
+    if (!isSupabaseConfigured() || !supabase) return this.loans;
+    try {
+      const { data: rows, error } = await supabase
+        .from('documents')
+        .select('data')
+        .eq('collection', 'business_loans')
+        .eq('is_deleted', false);
+      if (!error && Array.isArray(rows) && rows.length > 0) {
+        const cloudLoans = rows.map((r: any) => r.data).filter(Boolean);
+        const prevSerialized = JSON.stringify(this.loans);
+        const nextSerialized = JSON.stringify(cloudLoans);
+        this.loans = cloudLoans;
+        if (prevSerialized !== nextSerialized) {
+          try {
+            localStorage.setItem(STORAGE_KEY, nextSerialized);
+          } catch {}
+          this.syncAllToCreditManager();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+          }
+        }
+      }
+    } catch (e: unknown) {
+      console.warn('[Supabase] Failed to sync business loans:', e);
+    }
+    return this.loans;
   }
 
   // Live Admin Monitoring Sequence

@@ -433,9 +433,12 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(11, 31, 58);
-  const periodText = (options.startDate && options.endDate) 
-    ? `${options.startDate} to ${options.endDate}` 
-    : 'All-Time Records';
+  const periodText =
+    options.startDate && options.endDate
+      ? options.startDate === options.endDate
+        ? options.startDate
+        : `${options.startDate} to ${options.endDate}`
+      : 'All-Time Records';
   doc.text(periodText, metaX, currentY + 10.5);
   metaX += 58;
 
@@ -473,6 +476,9 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
 
   currentY += ribbonHeight + 6;
 
+  const sanitizePdfText = (value: string | number): string =>
+    String(value ?? '').replace(/₹\s*/g, 'Rs. ');
+
   // Summary Stat Cards
   if (options.summaryItems && options.summaryItems.length > 0) {
     const cardCount = options.summaryItems.length;
@@ -501,7 +507,7 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
       doc.setTextColor(11, 31, 58);
-      doc.text(item.value, cardX + 4.5, currentY + 11);
+      doc.text(sanitizePdfText(item.value), cardX + 4.5, currentY + 11);
     });
 
     currentY += cardHeight + 6;
@@ -511,7 +517,7 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
   autoTable(doc, {
     startY: currentY,
     head: [options.headers],
-    body: options.rows,
+    body: options.rows.map((row) => row.map((cell) => sanitizePdfText(cell))),
     theme: 'grid',
     styles: {
       font: 'helvetica',
@@ -536,6 +542,15 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
     },
     didParseCell: (data) => {
       if (data.section === 'body') {
+        const firstCellText = String(
+          data.row.raw && Array.isArray(data.row.raw) ? data.row.raw[0] : ''
+        ).toUpperCase();
+        if (firstCellText.startsWith('ALL BRANCHES') || firstCellText.startsWith('GRAND TOTAL')) {
+          data.cell.styles.fillColor = [11, 31, 58];
+          data.cell.styles.textColor = [245, 208, 97];
+          data.cell.styles.fontStyle = 'bold';
+          return;
+        }
         const text = String(data.cell.raw || '');
         if (text === 'Active' || text === 'Approved' || text === 'Collected' || text === 'Completed' || text === 'VERIFIED' || text === 'Passed' || text === 'Present' || text === 'Paid' || text === 'Advance') {
           data.cell.styles.textColor = [16, 185, 129];
@@ -543,7 +558,12 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
         } else if (text === 'Pending' || text === 'Late' || text === 'Under Review' || text === 'Due' || text === 'Partial') {
           data.cell.styles.textColor = [217, 119, 6];
           data.cell.styles.fontStyle = 'bold';
-        } else if (text === 'Rejected' || text === 'Failed' || text === 'Absent') {
+        } else if (
+          text === 'Rejected' ||
+          text === 'Failed' ||
+          text === 'Absent' ||
+          text.startsWith('Absent (')
+        ) {
           data.cell.styles.textColor = [225, 29, 72];
           data.cell.styles.fontStyle = 'bold';
         }

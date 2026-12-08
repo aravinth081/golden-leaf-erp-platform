@@ -10,14 +10,14 @@
 // • Live Online / Offline Presence Tracking
 // ──────────────────────────────────────────────────
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Users, UserPlus, Shield, Key, Lock, Eye, EyeOff, CheckCircle2,
   AlertTriangle, X, Edit2, Trash2, PauseCircle, PlayCircle, Clock,
   Calendar, Search, Filter, RotateCcw, Building2, MapPin, Check,
   ChevronDown, Activity, Phone, Mail, Sparkles, UserCheck, ShieldAlert,
-  PhoneCall, Copy, ShieldCheck, DollarSign, FileCheck, Wallet
+  PhoneCall, Copy, ShieldCheck, DollarSign, FileCheck, Wallet, Loader2
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { useUIStore, useAuthStore } from '../../store';
@@ -201,6 +201,17 @@ export const RolesPermissionsPage: React.FC = () => {
   // Available branches from branchService
   const [branches, setBranches] = useState<string[]>([]);
 
+  // Modal & Action Locks
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<UserAccount | null>(null);
+  const [accountToDelete, setAccountToDelete] = useState<UserAccount | null>(null);
+  const [accountToHold, setAccountToHold] = useState<UserAccount | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const isCreatingRef = useRef(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const isSavingEditRef = useRef(false);
+  const isSyncingRef = useRef(false);
+
   useEffect(() => {
     const unsubscribePresence = subscribeToPresenceUpdates((records, rtMap) => {
       setPresenceRecords(records);
@@ -221,48 +232,59 @@ export const RolesPermissionsPage: React.FC = () => {
     setBranches(list);
 
     const syncAccountsFromCloud = () => {
-      fetchStaffUsersFromSupabase().then((profiles) => {
-        if (profiles && profiles.length > 0) {
-          const mappedAccounts: UserAccount[] = profiles.map((p) => ({
-            id: p.id,
-            name: p.fullName,
-            username: (p.username || '').replace(/^@+|@+$/g, ''),
-            role: staffRoleToUserRole(p.role) as UserRoleType,
-            branchName: p.branchName || 'Main Branch (Chennai)',
-            status: (p.status === 'inactive' ? 'on_hold' : 'active') as 'active' | 'on_hold',
-            isOnline: false,
-            lastSeen: 'Offline',
-            createdAt: new Date(p.createdAt).toLocaleDateString('en-IN', {
-              day: '2-digit',
-              month: 'short',
-              year: 'numeric',
-            }),
-            phone: `+91 ${p.mobile}`,
-            email: p.email,
-          }));
+      if (isSyncingRef.current) return;
+      isSyncingRef.current = true;
+      fetchStaffUsersFromSupabase()
+        .then((profiles) => {
+          if (profiles && profiles.length > 0) {
+            const mappedAccounts: UserAccount[] = profiles.map((p) => ({
+              id: p.id,
+              name: p.fullName,
+              username: (p.username || '').replace(/^@+|@+$/g, ''),
+              role: staffRoleToUserRole(p.role) as UserRoleType,
+              branchName: p.branchName || 'Main Branch (Chennai)',
+              status: (p.status === 'inactive' ? 'on_hold' : 'active') as 'active' | 'on_hold',
+              isOnline: false,
+              lastSeen: 'Offline',
+              createdAt: new Date(p.createdAt).toLocaleDateString('en-IN', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+              }),
+              phone: `+91 ${p.mobile}`,
+              email: p.email,
+            }));
 
-          // Deduplicate by clean username to prevent duplicate cards
-          const uniqueAccounts: UserAccount[] = [];
-          const seen = new Set<string>();
-          mappedAccounts.forEach((acc) => {
-            const key = (acc.username || '').trim().toLowerCase().replace(/^@+|@+$/g, '');
-            if (!seen.has(key)) {
-              seen.add(key);
-              uniqueAccounts.push(acc);
-            }
-          });
+            // Deduplicate by clean username to prevent duplicate cards
+            const uniqueAccounts: UserAccount[] = [];
+            const seen = new Set<string>();
+            mappedAccounts.forEach((acc) => {
+              const key = (acc.username || '').trim().toLowerCase().replace(/^@+|@+$/g, '');
+              if (!seen.has(key)) {
+                seen.add(key);
+                uniqueAccounts.push(acc);
+              }
+            });
 
-          setAccounts(uniqueAccounts);
-        }
-      });
+            setAccounts(uniqueAccounts);
+          }
+        })
+        .finally(() => {
+          isSyncingRef.current = false;
+        });
+    };
+
+    const handleStaffUpdated = (ev: Event) => {
+      if ((ev as CustomEvent)?.detail?.source === 'roles_page') return;
+      syncAccountsFromCloud();
     };
 
     syncAccountsFromCloud();
     window.addEventListener('focus', syncAccountsFromCloud);
-    window.addEventListener('glf-staff-updated', syncAccountsFromCloud);
+    window.addEventListener('glf-staff-updated', handleStaffUpdated);
     return () => {
       window.removeEventListener('focus', syncAccountsFromCloud);
-      window.removeEventListener('glf-staff-updated', syncAccountsFromCloud);
+      window.removeEventListener('glf-staff-updated', handleStaffUpdated);
     };
   }, []);
 
@@ -279,12 +301,6 @@ export const RolesPermissionsPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRoleType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'active' | 'on_hold'>('all');
-
-  // Modal States
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [editingAccount, setEditingAccount] = useState<UserAccount | null>(null);
-  const [accountToDelete, setAccountToDelete] = useState<UserAccount | null>(null);
-  const [accountToHold, setAccountToHold] = useState<UserAccount | null>(null);
 
   // Form State for Create Account
   const [createForm, setCreateForm] = useState({
@@ -313,12 +329,12 @@ export const RolesPermissionsPage: React.FC = () => {
     email: '',
   });
 
-  // Close modals on Escape key
+  // Close modals on Escape key (unless an account save/create request is in-flight)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowCreateModal(false);
-        setEditingAccount(null);
+        if (!isCreatingRef.current) setShowCreateModal(false);
+        if (!isSavingEditRef.current) setEditingAccount(null);
         setAccountToDelete(null);
         setAccountToHold(null);
       }
@@ -380,6 +396,8 @@ export const RolesPermissionsPage: React.FC = () => {
   // Handle Create Account Submission
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCreatingRef.current) return;
+
     if (!createForm.name.trim() || !createForm.username.trim() || !createForm.password.trim()) {
       addToast({ type: 'error', title: 'Validation Error', message: 'Name, username, and password are required.' });
       return;
@@ -402,6 +420,8 @@ export const RolesPermissionsPage: React.FC = () => {
       return;
     }
 
+    isCreatingRef.current = true;
+    setIsCreating(true);
     try {
       const createdStaff = await createOrUpdateStaffAccount({
         name: createForm.name.trim(),
@@ -429,7 +449,7 @@ export const RolesPermissionsPage: React.FC = () => {
       };
 
       setAccounts((prev) => [newAccount, ...prev.filter(a => a.id !== newAccount.id && (a.username || '').toLowerCase().replace(/^@+|@+$/g, '') !== cleanUsername)]);
-      window.dispatchEvent(new CustomEvent('glf-staff-updated'));
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'roles_page' } }));
       addToast({
         type: 'success',
         title: 'Account Created in Supabase',
@@ -454,13 +474,16 @@ export const RolesPermissionsPage: React.FC = () => {
         title: 'Creation Failed',
         message: err.message || 'Failed to save account in Supabase.',
       });
+    } finally {
+      isCreatingRef.current = false;
+      setIsCreating(false);
     }
   };
 
   // Handle Save Edited Account
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingAccount) return;
+    if (isSavingEditRef.current || !editingAccount) return;
     if (!editForm.name.trim() || !editForm.username.trim()) {
       addToast({ type: 'error', title: 'Validation Error', message: 'Name and username cannot be empty.' });
       return;
@@ -487,6 +510,8 @@ export const RolesPermissionsPage: React.FC = () => {
       return;
     }
 
+    isSavingEditRef.current = true;
+    setIsSavingEdit(true);
     try {
       await createOrUpdateStaffAccount({
         id: editingAccount.id,
@@ -523,7 +548,7 @@ export const RolesPermissionsPage: React.FC = () => {
           return true;
         });
       });
-      window.dispatchEvent(new CustomEvent('glf-staff-updated'));
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'roles_page' } }));
 
       addToast({
         type: 'success',
@@ -537,6 +562,9 @@ export const RolesPermissionsPage: React.FC = () => {
         title: 'Update Failed',
         message: err.message || 'Failed to update account in Supabase.',
       });
+    } finally {
+      isSavingEditRef.current = false;
+      setIsSavingEdit(false);
     }
   };
 
@@ -585,7 +613,7 @@ export const RolesPermissionsPage: React.FC = () => {
           role: acc.role,
         });
       }
-      window.dispatchEvent(new CustomEvent('glf-staff-updated'));
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'roles_page' } }));
 
       addToast({
         type: newStatus === 'on_hold' ? 'warning' : 'success',
@@ -641,7 +669,7 @@ export const RolesPermissionsPage: React.FC = () => {
             a.username.toLowerCase() !== removedUsername.toLowerCase()
         )
       );
-      window.dispatchEvent(new CustomEvent('glf-staff-updated'));
+      window.dispatchEvent(new CustomEvent('glf-staff-updated', { detail: { source: 'roles_page' } }));
       addToast({
         type: 'info',
         title: 'Account Removed',
@@ -1196,7 +1224,9 @@ export const RolesPermissionsPage: React.FC = () => {
       <AnimatePresence>
         {showCreateModal && (
           <div
-            onClick={() => setShowCreateModal(false)}
+            onClick={() => {
+              if (!isCreating) setShowCreateModal(false);
+            }}
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm cursor-pointer"
           >
             <motion.div
@@ -1215,8 +1245,12 @@ export const RolesPermissionsPage: React.FC = () => {
                   </h3>
                 </div>
                 <button
-                  onClick={() => setShowCreateModal(false)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
+                  type="button"
+                  disabled={isCreating}
+                  onClick={() => {
+                    if (!isCreating) setShowCreateModal(false);
+                  }}
+                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <X size={18} />
                 </button>
@@ -1398,16 +1432,27 @@ export const RolesPermissionsPage: React.FC = () => {
                 <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-4 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setShowCreateModal(false)}
-                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px]"
+                    disabled={isCreating}
+                    onClick={() => {
+                      if (!isCreating) setShowCreateModal(false);
+                    }}
+                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#0B1F3A] to-[#15345E] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px] active:scale-95"
+                    disabled={isCreating}
+                    className="py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#0B1F3A] to-[#15345E] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px] active:scale-95 inline-flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
                   >
-                    Create User Account
+                    {isCreating ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" />
+                        <span>Creating Account...</span>
+                      </>
+                    ) : (
+                      <span>Create User Account</span>
+                    )}
                   </button>
                 </div>
               </form>
@@ -1422,7 +1467,9 @@ export const RolesPermissionsPage: React.FC = () => {
       <AnimatePresence>
         {editingAccount && (
           <div
-            onClick={() => setEditingAccount(null)}
+            onClick={() => {
+              if (!isSavingEdit) setEditingAccount(null);
+            }}
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm cursor-pointer"
           >
             <motion.div
@@ -1440,8 +1487,12 @@ export const RolesPermissionsPage: React.FC = () => {
                   </h3>
                 </div>
                 <button
-                  onClick={() => setEditingAccount(null)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
+                  type="button"
+                  disabled={isSavingEdit}
+                  onClick={() => {
+                    if (!isSavingEdit) setEditingAccount(null);
+                  }}
+                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <X size={18} />
                 </button>
@@ -1574,16 +1625,27 @@ export const RolesPermissionsPage: React.FC = () => {
                 <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-4 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setEditingAccount(null)}
-                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px]"
+                    disabled={isSavingEdit}
+                    onClick={() => {
+                      if (!isSavingEdit) setEditingAccount(null);
+                    }}
+                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="py-2.5 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px]"
+                    disabled={isSavingEdit}
+                    className="py-2.5 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px] inline-flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
                   >
-                    Save Changes
+                    {isSavingEdit ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" />
+                        <span>Saving Changes...</span>
+                      </>
+                    ) : (
+                      <span>Save Changes</span>
+                    )}
                   </button>
                 </div>
               </form>
