@@ -10,7 +10,7 @@ import {
   UserPlus, Search, Phone, Mail, MapPin, Landmark, CheckCircle
 } from 'lucide-react';
 import type { TaxDeclaration } from '../../../types/investor.types';
-import type { FixedDeposit, FDCustomer, FDHoldingPattern, FDSchemeType, FDPayoutFrequency, FDPayoutDate, FDFundingMode, FDMaturityInstruction } from '../../../types/fd.types';
+import type { FixedDeposit, FDCustomer, FDHoldingPattern, FDSchemeType, FDPayoutFrequency, FDPayoutDate, FDFundingMode, FDMaturityInstruction, FDBoosterRates } from '../../../types/fd.types';
 import {
   computeFDReturns,
   getBaseRateForDays,
@@ -20,7 +20,7 @@ import {
   isSeniorCitizen,
   calculateAge,
 } from '../../../utils/fdCalculations';
-import { bookFixedDeposit, createFDCustomer, getRateSlabs } from '../../../services/fdService';
+import { bookFixedDeposit, createFDCustomer, getRateSlabs, getBoosterRates, syncBoosterRatesFromCloud } from '../../../services/fdService';
 import { InstantCustomerSearch } from './InstantCustomerSearch';
 import { useAuthStore } from '../../../store';
 import { DobInput, LocationPincodeFields, type LocationPatch } from '../../../components/ui';
@@ -99,6 +99,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
   const [seniorBooster, setSeniorBooster] = useState(isAutoSenior);
   const [staffBooster, setStaffBooster] = useState(false);
   const [renewalBooster, setRenewalBooster] = useState(false);
+  const [boosterRates, setBoosterRates] = useState<FDBoosterRates>(() => getBoosterRates());
   const [valueDate, setValueDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
   // Sec 4
@@ -112,6 +113,20 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
   const [maturityInstruction, setMaturityInstruction] = useState<FDMaturityInstruction>(
     'Auto-Renew Principal + Interest'
   );
+
+  // Keep booster config synced with Admin Rate Slab settings & cloud
+  useEffect(() => {
+    let active = true;
+    const handleBoostersUpdated = () => setBoosterRates(getBoosterRates());
+    window.addEventListener('glf_fd_boosters_updated', handleBoostersUpdated);
+    syncBoosterRatesFromCloud().then((remote) => {
+      if (active) setBoosterRates(remote);
+    });
+    return () => {
+      active = false;
+      window.removeEventListener('glf_fd_boosters_updated', handleBoostersUpdated);
+    };
+  }, []);
 
   // Sync auto senior booster if investor changes or DOB changes
   useEffect(() => {
@@ -142,6 +157,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
     isSeniorCitizen: seniorBooster,
     isStaff: staffBooster,
     isRenewal: renewalBooster,
+    boosterRates,
     taxDeclaration: selectedInvestor?.taxDeclaration || 'Standard TDS',
     hasPAN: Boolean(selectedInvestor?.pan),
   });
@@ -457,7 +473,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                           <span className="text-[#64748B]">Age: <strong className="text-[#0B1F3A]">{custAge} Yrs</strong></span>
                           {custIsSenior && (
                             <span className="text-[10px] font-bold text-[#059669] bg-[#ECFDF5] px-1.5 py-0.5 rounded border border-[#A7F3D0]">
-                              👴 Senior (+1.00%)
+                              👴 Senior (+{boosterRates.seniorCitizen.toFixed(2)}%)
                             </span>
                           )}
                         </div>
@@ -1055,7 +1071,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-4 text-xs font-medium text-[#334155]">
+                <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-[#334155]">
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1063,7 +1079,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                       onChange={(e) => setSeniorBooster(e.target.checked)}
                       className="rounded text-[#D4AF37] focus:ring-0"
                     />
-                    <span>Senior Citizen (+1.00%)</span>
+                    <span>Senior Citizen (+{boosterRates.seniorCitizen.toFixed(2)}%)</span>
                     {isAutoSenior && (
                       <span className="text-[10px] text-[#059669] font-bold">Auto</span>
                     )}
@@ -1076,7 +1092,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                       onChange={(e) => setStaffBooster(e.target.checked)}
                       className="rounded text-[#D4AF37] focus:ring-0"
                     />
-                    <span>Staff / Employee (+1.00%)</span>
+                    <span>Staff / Employee (+{boosterRates.staff.toFixed(2)}%)</span>
                   </label>
 
                   <label className="flex items-center gap-1.5 cursor-pointer">
@@ -1086,8 +1102,14 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                       onChange={(e) => setRenewalBooster(e.target.checked)}
                       className="rounded text-[#D4AF37] focus:ring-0"
                     />
-                    <span>Renewal Loyalty (+0.25%)</span>
+                    <span>Renewal Loyalty (+{boosterRates.renewal.toFixed(2)}%)</span>
                   </label>
+
+                  {boosterRates.bulkDeposit > 0 && principal >= boosterRates.bulkDepositThreshold && (
+                    <span className="bg-[#FFFBEB] text-[#B45309] border border-[#FCD34D] px-2.5 py-0.5 rounded-full text-[11px] font-semibold">
+                      Bulk Deposit (+{boosterRates.bulkDeposit.toFixed(2)}%) Auto
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

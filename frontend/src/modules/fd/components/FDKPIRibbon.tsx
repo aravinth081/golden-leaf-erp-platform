@@ -72,9 +72,9 @@ export const FDKPIRibbon: React.FC<FDKPIRibbonProps> = ({ metrics, onCardClick }
           <span className="text-xs font-semibold text-[#047857]">Active Bonds</span>
         </div>
         <div className="mt-2 flex items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D1FAE5] text-[#065F46] border border-[#34D399]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-            EMERALD GREEN · VERIFIED
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+            Bonds Verified
           </span>
         </div>
       </div>
@@ -123,10 +123,17 @@ export const FDKPIRibbon: React.FC<FDKPIRibbonProps> = ({ metrics, onCardClick }
           <span className="text-xs font-semibold text-[#92400E]">Maturing Soon</span>
         </div>
         <div className="mt-2 flex items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
-            AMBER / GOLD · RENEWAL ALERT
-          </span>
+          {metrics.maturingCount > 0 ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFFBEB] text-[#B45309] border border-[#FCD34D]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+              Renewal Alert
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#94A3B8]" />
+              No Renewals Due
+            </span>
+          )}
         </div>
       </div>
     </div>

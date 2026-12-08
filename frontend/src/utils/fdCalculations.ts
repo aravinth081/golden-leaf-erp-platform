@@ -3,6 +3,8 @@
 // Compliant with RBI guidelines and Indian Financial Rules
 // ──────────────────────────────────────────────────
 
+import type { FDBoosterRates } from '../types/fd.types';
+
 export const DEFAULT_RATE_SLABS = [
   { id: 'slab-1', label: '180–364 Days', minDays: 180, maxDays: 364, baseRate: 8.5, isActive: true },
   { id: 'slab-2', label: '12–23 Months', minDays: 365, maxDays: 729, baseRate: 9.0, isActive: true },
@@ -10,6 +12,41 @@ export const DEFAULT_RATE_SLABS = [
   { id: 'slab-3', label: '24–36 Months', minDays: 730, maxDays: 1095, baseRate: 9.5, isActive: true },
   { id: 'slab-4', label: '36+ Months', minDays: 1096, maxDays: 99999, baseRate: 9.75, isActive: true },
 ];
+
+export const DEFAULT_BOOSTER_RATES: FDBoosterRates = {
+  seniorCitizen: 1.0,
+  staff: 1.0,
+  renewal: 0.25,
+  bulkDeposit: 0.25,
+  bulkDepositThreshold: 1500000,
+};
+
+function sanitizeBoosterPercent(val: unknown, fallback: number): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(10, Math.max(0, num));
+  return Math.round(clamped * 100) / 100;
+}
+
+function sanitizeThreshold(val: unknown, fallback: number): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.round(num);
+}
+
+/** Normalizes partial or persisted booster configuration into bounded, 2-decimal values. */
+export function normalizeBoosterRates(raw?: Partial<FDBoosterRates> | null): FDBoosterRates {
+  return {
+    seniorCitizen: sanitizeBoosterPercent(raw?.seniorCitizen, DEFAULT_BOOSTER_RATES.seniorCitizen),
+    staff: sanitizeBoosterPercent(raw?.staff, DEFAULT_BOOSTER_RATES.staff),
+    renewal: sanitizeBoosterPercent(raw?.renewal, DEFAULT_BOOSTER_RATES.renewal),
+    bulkDeposit: sanitizeBoosterPercent(raw?.bulkDeposit, DEFAULT_BOOSTER_RATES.bulkDeposit),
+    bulkDepositThreshold: sanitizeThreshold(
+      raw?.bulkDepositThreshold,
+      DEFAULT_BOOSTER_RATES.bulkDepositThreshold
+    ),
+  };
+}
 
 import { calculateAge, isSeniorCitizen } from './dateUtils';
 export { calculateAge, isSeniorCitizen };
@@ -90,6 +127,7 @@ export interface FDCalculationInput {
   isSeniorCitizen?: boolean;
   isStaff?: boolean;
   isRenewal?: boolean;
+  boosterRates?: Partial<FDBoosterRates>;
   taxDeclaration?: '15G' | '15H' | 'Standard TDS';
   hasPAN?: boolean;
 }
@@ -111,13 +149,17 @@ export function computeFDReturns(input: FDCalculationInput): FDCalculationResult
   const totalDays = years * 365 + months * 30 + days;
   const tYears = totalDays / 365;
 
+  const boosters = normalizeBoosterRates(input.boosterRates);
   let booster = 0;
-  if (input.isSeniorCitizen) booster += 1.0;
-  if (input.isStaff) booster += 1.0;
-  if (input.isRenewal) booster += 0.25;
-  if (input.principal >= 1500000) booster += 0.25; // High value bulk deposit booster
+  if (input.isSeniorCitizen) booster += boosters.seniorCitizen;
+  if (input.isStaff) booster += boosters.staff;
+  if (input.isRenewal) booster += boosters.renewal;
+  if (boosters.bulkDeposit > 0 && input.principal >= boosters.bulkDepositThreshold) {
+    booster += boosters.bulkDeposit;
+  }
+  booster = Math.round(booster * 100) / 100;
 
-  const effectiveRate = input.baseRate + booster;
+  const effectiveRate = Math.round((input.baseRate + booster) * 100) / 100;
   const rateDecimal = effectiveRate / 100;
 
   let totalGrossInterest = 0;

@@ -171,6 +171,14 @@ export interface FDRateSlab {
   isActive: boolean;
 }
 
+export interface FDBoosterRates {
+  seniorCitizen: number; // % p.a. (default 1.00)
+  staff: number; // % p.a. (default 1.00)
+  renewal: number; // % p.a. (default 0.25)
+  bulkDeposit: number; // % p.a. (default 0.25)
+  bulkDepositThreshold: number; // INR minimum principal (default 1500000 = Rs. 15 Lakhs)
+}
+
 export interface FDReferral {
   id: string;
   companyId: string;

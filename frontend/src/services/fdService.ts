@@ -9,6 +9,7 @@ import type {
   FDStatus,
   FDReferral,
   FDRateSlab,
+  FDBoosterRates,
   CertificateTitleOption,
   FDLienDetails,
   FDPrematureDetails,
@@ -18,11 +19,14 @@ import {
   computePrematureClosure,
   generateFDNumber,
   DEFAULT_RATE_SLABS,
+  DEFAULT_BOOSTER_RATES,
+  normalizeBoosterRates,
   isFDMaturingSoon,
 } from '../utils/fdCalculations';
 import {
   createDocumentWithId,
   updateDocument,
+  getDocument,
   queryDocuments,
 } from './firestore';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
@@ -36,6 +40,7 @@ const STORAGE_KEY_FDS = 'glf_fixed_deposits_cache_v1';
 const STORAGE_KEY_FD_CUSTOMERS = 'glf_fd_customers_cache_v1';
 const STORAGE_KEY_REFERRALS = 'glf_fd_referrals_cache_v1';
 const STORAGE_KEY_SLABS = 'glf_fd_rate_slabs_cache_v1';
+const STORAGE_KEY_BOOSTERS = 'glf_fd_booster_rates_cache_v1';
 const STORAGE_KEY_SETTINGS = 'glf_fd_settings_cache_v1';
 
 // Initial Seed Fixed Deposits
@@ -372,6 +377,7 @@ export async function rolloverFDRenewal(
     isSeniorCitizen: original.isSeniorCitizen,
     isStaff: original.isStaff,
     isRenewal: true, // Loyalty bonus
+    boosterRates: getBoosterRates(),
     taxDeclaration: original.tdsStatus,
   });
 
@@ -487,6 +493,58 @@ export function getRateSlabs(): FDRateSlab[] {
 export function updateRateSlabs(slabs: FDRateSlab[]): void {
   localStorage.setItem(STORAGE_KEY_SLABS, JSON.stringify(slabs));
   void createDocumentWithId(SETTINGS_COLLECTION, 'fd_rate_slabs', { slabs } as any);
+}
+
+/**
+ * Category Booster Rate Configuration (Read/Cache + Persistent Sync)
+ */
+export function getBoosterRates(): FDBoosterRates {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_BOOSTERS);
+    if (!raw) {
+      return { ...DEFAULT_BOOSTER_RATES };
+    }
+    return normalizeBoosterRates(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_BOOSTER_RATES };
+  }
+}
+
+export function updateBoosterRates(rates: Partial<FDBoosterRates>): FDBoosterRates {
+  const normalized = normalizeBoosterRates({ ...getBoosterRates(), ...rates });
+  try {
+    localStorage.setItem(STORAGE_KEY_BOOSTERS, JSON.stringify(normalized));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glf_fd_boosters_updated', { detail: normalized }));
+    }
+  } catch (e) {
+    console.warn('LocalStorage booster save failed', e);
+  }
+  void createDocumentWithId(SETTINGS_COLLECTION, 'fd_booster_rates', {
+    ...normalized,
+    updatedAt: new Date().toISOString(),
+  } as any);
+  return normalized;
+}
+
+export function resetBoosterRates(): FDBoosterRates {
+  return updateBoosterRates({ ...DEFAULT_BOOSTER_RATES });
+}
+
+export async function syncBoosterRatesFromCloud(): Promise<FDBoosterRates> {
+  try {
+    const doc = await getDocument<Partial<FDBoosterRates>>(SETTINGS_COLLECTION, 'fd_booster_rates');
+    if (doc) {
+      const normalized = normalizeBoosterRates(doc);
+      try {
+        localStorage.setItem(STORAGE_KEY_BOOSTERS, JSON.stringify(normalized));
+      } catch {}
+      return normalized;
+    }
+  } catch (err) {
+    console.warn('Booster rate sync skipped:', err);
+  }
+  return getBoosterRates();
 }
 
 /**
