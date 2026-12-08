@@ -45,44 +45,44 @@ export const Modal: React.FC<ModalProps> = ({
 }) => {
   const modalRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedElementRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-  // Focus trap & keyboard handler
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
+  // Focus trap & keyboard handler (stable identity so typing inside modal inputs never retriggers focus reset)
+  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onCloseRef.current();
+      return;
+    }
+
+    if (e.key === 'Tab' && modalRef.current) {
+      const focusables = Array.from(
+        modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      ).filter((el) => el.offsetParent !== null); // only visible elements
+
+      if (focusables.length === 0) {
+        e.preventDefault();
         return;
       }
 
-      if (e.key === 'Tab' && modalRef.current) {
-        const focusables = Array.from(
-          modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        ).filter((el) => el.offsetParent !== null); // only visible elements
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl = document.activeElement as HTMLElement | null;
+      const onContainerOrOutside =
+        activeEl === modalRef.current || !activeEl || !modalRef.current.contains(activeEl);
 
-        if (focusables.length === 0) {
+      if (e.shiftKey) {
+        if (activeEl === first || onContainerOrOutside) {
           e.preventDefault();
-          return;
+          last.focus();
         }
-
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-
-        if (e.shiftKey) {
-          if (document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else {
-          if (document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
+      } else if (activeEl === last || onContainerOrOutside) {
+        e.preventDefault();
+        first.focus();
       }
-    },
-    [onClose]
-  );
+    }
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -91,15 +91,10 @@ export const Modal: React.FC<ModalProps> = ({
       const originalOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
 
-      // Auto-focus first focusable element inside modal after mount
+      // Focus dialog container only if focus is not already inside the modal (never steal focus from inputs)
       const timer = setTimeout(() => {
-        if (modalRef.current) {
-          const focusables = modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-          if (focusables.length > 0) {
-            focusables[0].focus();
-          } else {
-            modalRef.current.focus();
-          }
+        if (modalRef.current && !modalRef.current.contains(document.activeElement)) {
+          modalRef.current.focus();
         }
       }, 50);
 

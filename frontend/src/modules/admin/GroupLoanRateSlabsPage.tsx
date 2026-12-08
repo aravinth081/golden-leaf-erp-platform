@@ -3,7 +3,7 @@
 // Admin, BM & CM Matrix for Interest, Insurance & Document Fees
 // ──────────────────────────────────────────────────
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   Settings, Plus, Edit2, Check, ShieldCheck, FileText,
   Percent, Save, RotateCcw, Trash2, CheckCircle2, Shield,
@@ -46,6 +46,7 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
   const [editingSlab, setEditingSlab] = useState<EditableSlab | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isNew, setIsNew] = useState(false);
+  const handleCloseModal = useCallback(() => setIsModalOpen(false), []);
 
   // Live Calculator Simulator State
   const [testPrincipal, setTestPrincipal] = useState<string>('10000');
@@ -428,7 +429,7 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
       {/* Edit / Add Modal */}
       <Modal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={handleCloseModal}
         title={isNew ? 'Create New Group Loan Slab' : 'Edit Rate Slab & Fees'}
       >
         {editingSlab && (
@@ -511,7 +512,7 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
                     step={editingSlab.insuranceFeeType === 'percentage' ? '0.1' : '10'}
                     value={editingSlab.insuranceFeeValue}
                     onChange={(e) => setEditingSlab({ ...editingSlab, insuranceFeeValue: sanitizeNumericInput(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs font-bold text-[#0B1F3A] bg-white"
+                    className="w-full px-2.5 pr-7 py-1.5 rounded-lg border border-gray-200 text-xs font-bold text-[#0B1F3A] bg-white focus:outline-none focus:border-[#D4AF37]"
                   />
                   <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-400">
                     {editingSlab.insuranceFeeType === 'percentage' ? '%' : '₹'}
@@ -541,7 +542,7 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
                     step={editingSlab.documentFeeType === 'percentage' ? '0.1' : '10'}
                     value={editingSlab.documentFeeValue}
                     onChange={(e) => setEditingSlab({ ...editingSlab, documentFeeValue: sanitizeNumericInput(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs font-bold text-[#0B1F3A] bg-white"
+                    className="w-full px-2.5 pr-7 py-1.5 rounded-lg border border-gray-200 text-xs font-bold text-[#0B1F3A] bg-white focus:outline-none focus:border-[#D4AF37]"
                   />
                   <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-400">
                     {editingSlab.documentFeeType === 'percentage' ? '%' : '₹'}
@@ -553,7 +554,7 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={handleCloseModal}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100"
               >
                 Cancel
