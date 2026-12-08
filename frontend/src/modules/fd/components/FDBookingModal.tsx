@@ -9,8 +9,8 @@ import {
   Shield, User, Upload, ArrowRight, ArrowLeft,
   UserPlus, Search, Phone, Mail, MapPin, Landmark, CheckCircle
 } from 'lucide-react';
-import type { Investor, TaxDeclaration } from '../../../types/investor.types';
-import type { FixedDeposit, FDHoldingPattern, FDSchemeType, FDPayoutFrequency, FDPayoutDate, FDFundingMode, FDMaturityInstruction } from '../../../types/fd.types';
+import type { TaxDeclaration } from '../../../types/investor.types';
+import type { FixedDeposit, FDCustomer, FDHoldingPattern, FDSchemeType, FDPayoutFrequency, FDPayoutDate, FDFundingMode, FDMaturityInstruction } from '../../../types/fd.types';
 import {
   computeFDReturns,
   getBaseRateForDays,
@@ -20,15 +20,13 @@ import {
   isSeniorCitizen,
   calculateAge,
 } from '../../../utils/fdCalculations';
-import { bookFixedDeposit, getRateSlabs } from '../../../services/fdService';
-import { lookupPincode } from '../../../services/pincodeService';
-import { getLocalInvestors, saveLocalInvestors } from '../../../services/investorService';
+import { bookFixedDeposit, createFDCustomer, getRateSlabs } from '../../../services/fdService';
 import { InstantCustomerSearch } from './InstantCustomerSearch';
 import { useAuthStore } from '../../../store';
-import { DobInput } from '../../../components/ui';
+import { DobInput, LocationPincodeFields, type LocationPatch } from '../../../components/ui';
 
 interface FDBookingModalProps {
-  initialInvestor?: Investor | null;
+  initialInvestor?: FDCustomer | null;
   onClose: () => void;
   onSuccess: (newFD: FixedDeposit) => void;
 }
@@ -43,8 +41,12 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
   const isAdmin = role === 'admin' || role === 'area_manager';
 
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
-  const [selectedInvestor, setSelectedInvestor] = useState<Investor | null>(initialInvestor || null);
-  const [customerMode, setCustomerMode] = useState<'new' | 'search'>(initialInvestor ? 'search' : 'new');
+  const [selectedInvestor, setSelectedInvestor] = useState<FDCustomer | null>(
+    initialInvestor && initialInvestor.id !== 'new' ? initialInvestor : null
+  );
+  const [customerMode, setCustomerMode] = useState<'new' | 'search'>(
+    initialInvestor && initialInvestor.id !== 'new' ? 'search' : 'new'
+  );
   const [loading, setLoading] = useState(false);
 
   // Direct FD Customer Inputs (Separate from Investor)
@@ -75,19 +77,6 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
 
   const custAge = calculateAge(custDob);
   const custIsSenior = isSeniorCitizen(custDob);
-
-  const handleCustPincodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const pin = e.target.value.replace(/\D/g, '').slice(0, 6);
-    setCustPinCode(pin);
-    if (pin.length === 6) {
-      const match = lookupPincode(pin);
-      if (match) {
-        setCustTown(match.city);
-        setCustDistrict(match.district || match.city);
-        setCustState(match.state);
-      }
-    }
-  };
 
   // Sec 1
   const [holdingPattern, setHoldingPattern] = useState<FDHoldingPattern>('Single Holder');
@@ -165,57 +154,51 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
     setTenureDays(days);
   };
 
+  const ensureNewFDCustomerCreated = async (): Promise<FDCustomer> => {
+    const newCustomer = await createFDCustomer({
+      companyId: 'company_main',
+      branchId: branchCode || 'BR-01',
+      branchName: branchName || 'Chennai Main Branch',
+      category: custIsSenior ? 'Senior Citizen' : custCategory,
+      fullName: custFullName.trim(),
+      fatherSpouseName: custFatherSpouse.trim(),
+      dob: custDob,
+      age: custAge,
+      gender: custGender,
+      primaryMobile: custMobile.trim(),
+      email: custEmail.trim() || undefined,
+      address: {
+        doorNo: custDoorNo.trim(),
+        street: custStreet.trim(),
+        town: custTown.trim(),
+        district: custDistrict.trim(),
+        state: custState.trim(),
+        pinCode: custPinCode.trim(),
+      },
+      pan: custPan.trim().toUpperCase(),
+      aadhaar: custAadhaar.trim(),
+      taxDeclaration: custTaxDeclaration,
+      kycStatus: custPan && custAadhaar ? 'Verified' : 'Pending',
+      documents: {},
+      bankAccount: {
+        holderName: custBankHolder.trim() || custFullName.trim(),
+        bankName: custBankName.trim(),
+        branchName: custBankBranch.trim(),
+        accountNumber: custBankAcc.trim(),
+        ifsc: custIfsc.trim().toUpperCase(),
+        accountType: custAccountType,
+        payoutMode: custPayoutMode,
+      },
+    });
+    setSelectedInvestor(newCustomer);
+    return newCustomer;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     let currentCust = selectedInvestor;
     if (!currentCust && customerMode === 'new' && custFullName.trim()) {
-      const existingList = getLocalInvestors();
-      const nextSeq = existingList.length + 1;
-      const customerId = `GLF-CUST-${String(nextSeq).padStart(4, '0')}`;
-      currentCust = {
-        id: `cust_${Date.now()}`,
-        investorId: customerId,
-        companyId: 'company_main',
-        branchId: branchCode || 'BR-01',
-        branchName: branchName || 'Chennai Main Branch',
-        category: custIsSenior ? 'Senior Citizen' : custCategory,
-        fullName: custFullName.trim(),
-        fatherSpouseName: custFatherSpouse.trim(),
-        dob: custDob,
-        age: custAge,
-        gender: custGender,
-        primaryMobile: custMobile.trim(),
-        email: custEmail.trim() || undefined,
-        address: {
-          doorNo: custDoorNo.trim(),
-          street: custStreet.trim(),
-          town: custTown.trim(),
-          district: custDistrict.trim(),
-          state: custState.trim(),
-          pinCode: custPinCode.trim(),
-        },
-        pan: custPan.trim().toUpperCase(),
-        aadhaar: custAadhaar.trim(),
-        taxDeclaration: custTaxDeclaration,
-        kycStatus: custPan && custAadhaar ? 'Verified' : 'Pending',
-        documents: {},
-        bankAccount: {
-          holderName: custBankHolder.trim() || custFullName.trim(),
-          bankName: custBankName.trim(),
-          branchName: custBankBranch.trim(),
-          accountNumber: custBankAcc.trim(),
-          ifsc: custIfsc.trim().toUpperCase(),
-          accountType: custAccountType,
-          payoutMode: custPayoutMode,
-        },
-        activeFDsCount: 0,
-        totalPrincipal: 0,
-        monthlyInterest: 0,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      saveLocalInvestors([currentCust, ...existingList]);
-      setSelectedInvestor(currentCust);
+      currentCust = await ensureNewFDCustomerCreated();
     }
 
     if (!currentCust) {
@@ -242,7 +225,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
           branchId: currentCust.branchId || 'branch_chennai',
           branchName: currentCust.branchName || branchName,
           branchCode,
-          investorId: currentCust.investorId,
+          investorId: currentCust.customerId || currentCust.investorId,
           investorName: currentCust.fullName,
           investorMobile: currentCust.primaryMobile,
           investorPan: currentCust.pan,
@@ -541,48 +524,21 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div>
-                        <label className="block text-[11px] text-[#64748B] mb-1">PIN Code *</label>
-                        <input
-                          type="text"
-                          maxLength={6}
-                          value={custPinCode}
-                          onChange={handleCustPincodeChange}
-                          placeholder="6 digits"
-                          className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] font-mono text-xs font-bold text-[#0B1F3A] outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#64748B] mb-1">City / Town *</label>
-                        <input
-                          type="text"
-                          value={custTown}
-                          onChange={(e) => setCustTown(e.target.value)}
-                          placeholder="City"
-                          className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs text-[#0B1F3A] outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#64748B] mb-1">District *</label>
-                        <input
-                          type="text"
-                          value={custDistrict}
-                          onChange={(e) => setCustDistrict(e.target.value)}
-                          placeholder="District"
-                          className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs text-[#0B1F3A] outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#64748B] mb-1">State *</label>
-                        <input
-                          type="text"
-                          value={custState}
-                          onChange={(e) => setCustState(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs text-[#0B1F3A] outline-none"
-                        />
-                      </div>
-                    </div>
+                    <LocationPincodeFields
+                      pinFirst
+                      city={custTown}
+                      district={custDistrict}
+                      state={custState}
+                      pinCode={custPinCode}
+                      cityLabel="City / Town"
+                      required
+                      onChange={(patch: LocationPatch) => {
+                        if (patch.city !== undefined) setCustTown(patch.city);
+                        if (patch.district !== undefined) setCustDistrict(patch.district);
+                        if (patch.state !== undefined) setCustState(patch.state);
+                        if (patch.pinCode !== undefined) setCustPinCode(patch.pinCode);
+                      }}
+                    />
                   </div>
 
                   {/* KYC & Tax Sub-Section */}
@@ -771,7 +727,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                             {selectedInvestor.fullName}
                           </h4>
                           <span className="font-mono text-xs font-bold bg-[#FAF7F0] text-[#8C6808] px-2 py-0.5 rounded border border-[#D4AF37]/40">
-                            {selectedInvestor.investorId}
+                            {selectedInvestor.customerId || selectedInvestor.investorId}
                           </span>
                           <span className="text-[10px] font-bold text-[#059669] bg-[#ECFDF5] px-2 py-0.5 rounded">
                             KYC VERIFIED
@@ -1372,7 +1328,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
               {activeStep < 4 ? (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (activeStep === 1) {
                       if (customerMode === 'new') {
                         if (!custFullName.trim()) {
@@ -1392,56 +1348,9 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                           return;
                         }
 
-                        // Auto-generate Customer ID: GLF-CUST-XXXX
-                        const existingList = getLocalInvestors();
-                        const nextSeq = existingList.length + 1;
-                        const customerId = `GLF-CUST-${String(nextSeq).padStart(4, '0')}`;
-
-                        const newCustomer: Investor = {
-                          id: `cust_${Date.now()}`,
-                          investorId: customerId,
-                          companyId: 'company_main',
-                          branchId: branchCode || 'BR-01',
-                          branchName: branchName || 'Chennai Main Branch',
-                          category: custIsSenior ? 'Senior Citizen' : custCategory,
-                          fullName: custFullName.trim(),
-                          fatherSpouseName: custFatherSpouse.trim(),
-                          dob: custDob,
-                          age: custAge,
-                          gender: custGender,
-                          primaryMobile: custMobile.trim(),
-                          email: custEmail.trim() || undefined,
-                          address: {
-                            doorNo: custDoorNo.trim(),
-                            street: custStreet.trim(),
-                            town: custTown.trim(),
-                            district: custDistrict.trim(),
-                            state: custState.trim(),
-                            pinCode: custPinCode.trim(),
-                          },
-                          pan: custPan.trim().toUpperCase(),
-                          aadhaar: custAadhaar.trim(),
-                          taxDeclaration: custTaxDeclaration,
-                          kycStatus: custPan && custAadhaar ? 'Verified' : 'Pending',
-                          documents: {},
-                          bankAccount: {
-                            holderName: custBankHolder.trim() || custFullName.trim(),
-                            bankName: custBankName.trim(),
-                            branchName: custBankBranch.trim(),
-                            accountNumber: custBankAcc.trim(),
-                            ifsc: custIfsc.trim().toUpperCase(),
-                            accountType: custAccountType,
-                            payoutMode: custPayoutMode,
-                          },
-                          activeFDsCount: 0,
-                          totalPrincipal: 0,
-                          monthlyInterest: 0,
-                          createdAt: new Date().toISOString(),
-                          updatedAt: new Date().toISOString(),
-                        };
-
-                        saveLocalInvestors([newCustomer, ...existingList]);
-                        setSelectedInvestor(newCustomer);
+                        if (!selectedInvestor) {
+                          await ensureNewFDCustomerCreated();
+                        }
                         if (custIsSenior) {
                           setSeniorBooster(true);
                         }

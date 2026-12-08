@@ -57,6 +57,7 @@ window.addEventListener('submit', (event) => {
       'glf_leave_od_records_v12',
       'glf_eod_settlement_records_v2',
       'glf_fixed_deposits_cache_v1',
+      'glf_fd_customers_cache_v1',
       'glf_fd_referrals_cache_v1',
       'glf_investors_master',
       'glf_investors_cache',

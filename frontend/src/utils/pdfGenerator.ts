@@ -3,6 +3,9 @@ import autoTable from 'jspdf-autotable';
 import { GOLDEN_LEAF_LOGO_DATA_URL } from './logoDataUrl';
 import type { EODSettlementRecord } from '../services/eodService';
 import type { GoldLoanRecord } from '../types/goldLoan.types';
+import type { Investor } from '../types/investor.types';
+import type { FixedDeposit, FDCustomer } from '../types/fd.types';
+import { numberToWords } from './fdCalculations';
 
 export interface PDFReportOptions {
   title: string;
@@ -2396,5 +2399,560 @@ export async function generateGoldLoanPawnTicketPDFBlobUrl(loan: GoldLoanRecord)
   const doc = buildGoldLoanPawnTicketPDFDoc(loan, logo);
   const blob = doc.output('blob');
   return URL.createObjectURL(blob);
+}
+
+// ──────────────────────────────────────────────────
+// SINGLE-PAGE GOLD BOND CERTIFICATES (INVESTOR & FD)
+// Clean vector A4 layout without oversized raster logo symbols
+// ──────────────────────────────────────────────────
+
+interface BondRowSpec {
+  leftLabel: string;
+  leftValue: string;
+  rightLabel: string;
+  rightValue: string;
+  leftValueMono?: boolean;
+  rightColor?: [number, number, number];
+  rightBold?: boolean;
+  rightBg?: [number, number, number];
+  rightFontSize?: number;
+}
+
+interface BondCertificatePDFData {
+  documentTitle: string;
+  branchName: string;
+  watermarkText: string;
+  metaLeftLabel: string;
+  metaLeftValue: string;
+  metaCenterLabel: string;
+  metaCenterValue: string;
+  metaRightLabel: string;
+  metaRightValue: string;
+  preambleText: string;
+  tableHeaders: [string, string, string, string];
+  rows: BondRowSpec[];
+  sigLeftTitle: string;
+  sigLeftSub: string;
+  sigCenterTitle: string;
+  sigCenterSub: string;
+  sigRightTitle: string;
+  sigRightSub: string;
+  termsHeading: string;
+  termsParagraphs: string[];
+}
+
+function formatBondAddress(addr?: Investor['address'] | null, fallback = 'Registered Address on File'): string {
+  if (!addr) return fallback;
+  const parts = [addr.doorNo, addr.street, addr.town, addr.district, addr.state]
+    .map((p) => (p || '').trim())
+    .filter(Boolean);
+  const joined = parts.join(', ');
+  const pin = (addr.pinCode || '').trim();
+  if (!joined && !pin) return fallback;
+  return pin ? `${joined}${joined ? ' - ' : ''}${pin}` : joined;
+}
+
+function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  // 1. Ivory card background & double gold border
+  doc.setFillColor(255, 253, 249);
+  doc.rect(10, 10, 190, 277, 'F');
+
+  doc.setDrawColor(140, 104, 8);
+  doc.setLineWidth(1.1);
+  doc.rect(10, 10, 190, 277, 'S');
+
+  doc.setDrawColor(196, 162, 71);
+  doc.setLineWidth(0.4);
+  doc.rect(12.2, 12.2, 185.6, 272.6, 'S');
+
+  // 2. Faint diagonal watermark
+  doc.setTextColor(244, 237, 217);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(30);
+  doc.text(data.watermarkText, 105, 162, { align: 'center', angle: 30 });
+
+  // 3. Header (No raster logo symbol — clean centered typography)
+  doc.setFont('times', 'bold');
+  doc.setFontSize(22);
+  doc.setTextColor(140, 104, 8);
+  doc.text('GOLDENLEAF FINANCE', 105, 26, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Registered Office / Branch: ${data.branchName}  |  ${data.documentTitle}`,
+    105,
+    32.5,
+    { align: 'center' }
+  );
+
+  doc.setDrawColor(140, 104, 8);
+  doc.setLineWidth(0.7);
+  doc.line(18, 36.5, 192, 36.5);
+
+  // 4. 3-Column Metadata Row
+  const metaY = 43;
+  doc.setFontSize(8);
+
+  // Left
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(71, 85, 105);
+  const leftLabel = `${data.metaLeftLabel} `;
+  const leftLabelW = doc.getTextWidth(leftLabel);
+  doc.text(leftLabel, 18, metaY);
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(140, 104, 8);
+  doc.text(data.metaLeftValue, 18 + leftLabelW, metaY);
+
+  // Center (centered as combined label + value)
+  doc.setFont('helvetica', 'bold');
+  const centerLabel = `${data.metaCenterLabel} `;
+  const centerLabelW = doc.getTextWidth(centerLabel);
+  doc.setFont('courier', 'bold');
+  const centerValW = doc.getTextWidth(data.metaCenterValue);
+  const centerStartX = 105 - (centerLabelW + centerValW) / 2;
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(71, 85, 105);
+  doc.text(centerLabel, centerStartX, metaY);
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(11, 31, 58);
+  doc.text(data.metaCenterValue, centerStartX + centerLabelW, metaY);
+
+  // Right (right-aligned as combined label + value)
+  doc.setFont('courier', 'bold');
+  const rightValW = doc.getTextWidth(data.metaRightValue);
+  doc.setFont('helvetica', 'bold');
+  const rightLabel = `${data.metaRightLabel} `;
+  const rightLabelW = doc.getTextWidth(rightLabel);
+  doc.setTextColor(71, 85, 105);
+  doc.text(rightLabel, 192 - rightValW - rightLabelW, metaY);
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(11, 31, 58);
+  doc.text(data.metaRightValue, 192, metaY, { align: 'right' });
+
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.25);
+  doc.line(18, 47.5, 192, 47.5);
+
+  // 5. Legal Certificate Preamble Box
+  const preambleY = 51.5;
+  doc.setFont('times', 'normal');
+  doc.setFontSize(9.2);
+  const preambleLines: string[] = doc.splitTextToSize(data.preambleText, 166);
+  const preambleLineH = 4.3;
+  const preambleH = Math.max(20, preambleLines.length * preambleLineH + 7);
+
+  doc.setFillColor(250, 246, 237);
+  doc.setDrawColor(226, 212, 183);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(18, preambleY, 174, preambleH, 2, 2, 'FD');
+
+  doc.setTextColor(26, 26, 26);
+  preambleLines.forEach((lineText, idx) => {
+    doc.text(lineText, 22, preambleY + 5.5 + idx * preambleLineH);
+  });
+
+  // 6. 4-Column Gold-Bordered Particulars Table
+  const tableStartY = preambleY + preambleH + 5;
+  const tableBody = data.rows.map((r) => [r.leftLabel, r.leftValue, r.rightLabel, r.rightValue]);
+
+  autoTable(doc, {
+    startY: tableStartY,
+    margin: { left: 18, right: 18 },
+    tableWidth: 174,
+    pageBreak: 'avoid',
+    head: [data.tableHeaders],
+    body: tableBody,
+    theme: 'grid',
+    headStyles: {
+      fillColor: [248, 243, 230],
+      textColor: [92, 67, 5],
+      lineColor: [196, 162, 71],
+      lineWidth: 0.3,
+      font: 'times',
+      fontStyle: 'bold',
+      fontSize: 7.8,
+      cellPadding: 2.8,
+    },
+    styles: {
+      font: 'times',
+      fontSize: 8.5,
+      cellPadding: 2.8,
+      lineColor: [196, 162, 71],
+      lineWidth: 0.25,
+      textColor: [26, 26, 26],
+      valign: 'middle',
+    },
+    columnStyles: {
+      0: { cellWidth: 45 },
+      1: { cellWidth: 42 },
+      2: { cellWidth: 45 },
+      3: { cellWidth: 42, halign: 'right' },
+    },
+    didParseCell: (hookData) => {
+      if (hookData.section === 'head' && hookData.column.index === 3) {
+        hookData.cell.styles.halign = 'right';
+      }
+      if (hookData.section === 'body') {
+        const rowSpec = data.rows[hookData.row.index];
+        if (!rowSpec) return;
+
+        if (hookData.column.index === 0 || hookData.column.index === 2) {
+          hookData.cell.styles.fillColor = [255, 253, 247];
+          hookData.cell.styles.fontStyle = 'bold';
+        }
+        if (hookData.column.index === 1 && rowSpec.leftValueMono) {
+          hookData.cell.styles.font = 'courier';
+          hookData.cell.styles.fontSize = 8;
+        }
+        if (hookData.column.index === 3) {
+          hookData.cell.styles.halign = 'right';
+          hookData.cell.styles.font = 'courier';
+          hookData.cell.styles.fontStyle = rowSpec.rightBold ? 'bold' : 'normal';
+          if (rowSpec.rightColor) hookData.cell.styles.textColor = rowSpec.rightColor;
+          if (rowSpec.rightBg) hookData.cell.styles.fillColor = rowSpec.rightBg;
+          if (rowSpec.rightFontSize) hookData.cell.styles.fontSize = rowSpec.rightFontSize;
+        }
+      }
+    },
+  });
+
+  const tableFinalY = (doc as any).lastAutoTable?.finalY || tableStartY + 65;
+
+  // 7. Dynamic Single-Page Bottom Layout (Signatures + GLF SEAL + Terms Box)
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  const wrappedTerms = data.termsParagraphs.map((p) => doc.splitTextToSize(p, 166) as string[]);
+  const totalTermsLines = wrappedTerms.reduce((acc, lines) => acc + lines.length, 0);
+  const termsLineH = 3.3;
+  const termsBoxH = 9 + totalTermsLines * termsLineH + wrappedTerms.length * 1.2;
+
+  const termsBoxY = Math.min(280 - termsBoxH, Math.max(tableFinalY + 38, 234));
+  const sigY = Math.min(termsBoxY - 14, Math.max(tableFinalY + 26, 206));
+
+  // Signature lines
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.35);
+  doc.line(18, sigY, 68, sigY);
+  doc.line(79, sigY, 129, sigY);
+  doc.line(140, sigY, 192, sigY);
+
+  // Circular vector GLF SEAL stamp above Authorized Signatory
+  const sealCx = 179;
+  const sealCy = sigY - 11.5;
+  doc.setDrawColor(140, 104, 8);
+  doc.setLineWidth(0.45);
+  doc.setLineDashPattern([1.5, 1.2], 0);
+  doc.circle(sealCx, sealCy, 9, 'S');
+  doc.setLineDashPattern([], 0);
+  doc.setLineWidth(0.2);
+  doc.circle(sealCx, sealCy, 7.6, 'S');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.5);
+  doc.setTextColor(140, 104, 8);
+  doc.text('GLF SEAL', sealCx, sealCy + 0.8, { align: 'center' });
+
+  const sigColumns = [
+    { cx: 43, title: data.sigLeftTitle, sub: data.sigLeftSub },
+    { cx: 104, title: data.sigCenterTitle, sub: data.sigCenterSub },
+    { cx: 166, title: data.sigRightTitle, sub: data.sigRightSub },
+  ];
+  sigColumns.forEach((col) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(11, 31, 58);
+    doc.text(col.title, col.cx, sigY + 4.5, { align: 'center' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(col.sub, col.cx, sigY + 8.5, { align: 'center' });
+  });
+
+  // Dashed gold Terms Box
+  doc.setFillColor(250, 246, 237);
+  doc.setDrawColor(196, 162, 71);
+  doc.setLineWidth(0.35);
+  doc.setLineDashPattern([2, 1.5], 0);
+  doc.roundedRect(18, termsBoxY, 174, termsBoxH, 1.5, 1.5, 'FD');
+  doc.setLineDashPattern([], 0);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(92, 67, 5);
+  doc.text(data.termsHeading, 22, termsBoxY + 5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(71, 85, 105);
+  let termCursorY = termsBoxY + 9;
+  wrappedTerms.forEach((lines) => {
+    lines.forEach((lineText) => {
+      doc.text(lineText, 22, termCursorY);
+      termCursorY += termsLineH;
+    });
+    termCursorY += 1.2;
+  });
+
+  return doc;
+}
+
+export function buildInvestorBondPDFDoc(investor: Investor): jsPDF {
+  const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
+  const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
+  const tenureMonths = Number(investor.tenureMonths || 12);
+  const tenureYears = Number(investor.tenureYears || Math.max(1, Math.round(tenureMonths / 12)));
+  const payoutFreq = investor.payoutFrequency || 'Monthly';
+  const monthlyPayout = investor.monthlyInterest || Math.round((principal * (interestRate / 100)) / 12);
+  const totalInterest =
+    investor.totalInterestPayable ?? Math.round(principal * (interestRate / 100) * (tenureMonths / 12));
+  const maturityValue = investor.maturityAmount ?? principal + totalInterest;
+
+  const issueDateStr =
+    investor.investmentDate || new Date(investor.createdAt || Date.now()).toISOString().slice(0, 10);
+  const issueDateFormatted = new Date(issueDateStr).toLocaleDateString('en-IN');
+
+  const maturityDateStr = (() => {
+    if (investor.maturityDate) return new Date(investor.maturityDate).toLocaleDateString('en-IN');
+    const d = new Date(issueDateStr);
+    d.setMonth(d.getMonth() + tenureMonths);
+    return d.toLocaleDateString('en-IN');
+  })();
+
+  const bondNumber =
+    investor.bondNumber ||
+    `GLF/INV-BOND/${new Date().getFullYear()}/${(investor.investorId || '').replace('GLF-INV-', '')}`;
+  const fullAddress = formatBondAddress(investor.address, 'Registered Capital Contributor Address on File');
+  const last4 = investor.bankAccount?.accountNumber?.slice(-4) || 'XXXX';
+  const tdsLabel =
+    investor.taxDeclaration === 'Standard TDS'
+      ? 'Standard 10% TDS'
+      : `${investor.taxDeclaration} Uploaded (0% TDS)`;
+
+  return buildGoldBondCertificatePDFDoc({
+    documentTitle: 'Official Capital Contributor Bond Certificate',
+    branchName: investor.branchName || 'Head Office',
+    watermarkText: 'INVESTOR CAPITAL BOND',
+    metaLeftLabel: 'Investor Bond No:',
+    metaLeftValue: bondNumber,
+    metaCenterLabel: 'Investor ID:',
+    metaCenterValue: investor.investorId,
+    metaRightLabel: 'Issue Date:',
+    metaRightValue: issueDateFormatted,
+    preambleText: `THIS IS TO CERTIFY THAT Goldenleaf Finance has registered and received from ${(investor.fullName || '').toUpperCase()} (PAN: ${investor.pan}, Aadhaar: ${investor.aadhaar || 'Verified on File'}, Mobile: ${investor.primaryMobile}, Residing at: ${fullAddress}) a Capital Investment sum of Rs. ${principal.toLocaleString('en-IN')}/- (Rupees ${numberToWords(principal)} Only) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:`,
+    tableHeaders: [
+      'CAPITAL INVESTMENT PARTICULARS',
+      'VERIFIED BOND TERMS',
+      'FINANCIAL RETURN SUMMARY',
+      'VERIFIED FIGURES',
+    ],
+    rows: [
+      {
+        leftLabel: 'Investment Scheme & Payout',
+        leftValue: `Capital Contributor (${payoutFreq} Payout)`,
+        rightLabel: 'Principal Investment Amount',
+        rightValue: `Rs. ${principal.toLocaleString('en-IN')}`,
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Investor Category',
+        leftValue: investor.category,
+        rightLabel: 'Agreed Annual Interest Rate',
+        rightValue: `${interestRate.toFixed(2)}% per annum`,
+        rightColor: [5, 150, 105],
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Value Date (Commencement)',
+        leftValue: issueDateFormatted,
+        leftValueMono: true,
+        rightLabel: 'Monthly Periodic Payout',
+        rightValue: payoutFreq === 'Cumulative' ? 'N.A. (At Maturity)' : `Rs. ${monthlyPayout.toLocaleString('en-IN')}`,
+        rightColor: [30, 64, 175],
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Investment Tenure',
+        leftValue: `${tenureYears} Year(s) (${tenureMonths} Months)`,
+        leftValueMono: true,
+        rightLabel: 'Total Interest Yield',
+        rightValue: `Rs. ${totalInterest.toLocaleString('en-IN')}`,
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Exact Maturity Date',
+        leftValue: maturityDateStr,
+        leftValueMono: true,
+        rightLabel: 'TDS Declaration Status',
+        rightValue: tdsLabel,
+        rightFontSize: 7.8,
+      },
+      {
+        leftLabel: 'Payout Bank & Mode',
+        leftValue: `${investor.bankAccount?.bankName || 'Bank on File'} (${investor.bankAccount?.payoutMode || 'NEFT'})`,
+        leftValueMono: true,
+        rightLabel: 'Net Maturity / Total Return',
+        rightValue: `Rs. ${maturityValue.toLocaleString('en-IN')}`,
+        rightColor: [140, 104, 8],
+        rightBold: true,
+        rightBg: [250, 246, 237],
+        rightFontSize: 9.2,
+      },
+      {
+        leftLabel: 'Bank Account & IFSC',
+        leftValue: `A/C: XXXX${last4} | IFSC: ${investor.bankAccount?.ifsc || 'N/A'}`,
+        leftValueMono: true,
+        rightLabel: 'KYC & Governance Status',
+        rightValue: `VERIFIED (${(investor.kycStatus || 'VERIFIED').toUpperCase()})`,
+        rightColor: [5, 150, 105],
+        rightBold: true,
+        rightFontSize: 7.8,
+      },
+    ],
+    sigLeftTitle: 'Investor / Capital Contributor',
+    sigLeftSub: investor.fullName,
+    sigCenterTitle: 'Verified By (Branch Manager)',
+    sigCenterSub: investor.branchName || 'Head Office',
+    sigRightTitle: 'Authorized Signatory',
+    sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+    termsHeading: 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:',
+    termsParagraphs: [
+      'Capital Contributor Instrument: This Investor Capital Bond acknowledges the receipt and registration of capital funds deployed into Goldenleaf Finance under company governance protocols. Interest payouts are transferred directly to the designated bank account on the scheduled payout cycle.',
+      'Redemption & Premature Liquidation: Redemption upon maturity or premature withdrawal requires submission of written instructions along with this original Bond instrument. Premature closure is subject to administrative processing and applicable statutory guidelines.',
+    ],
+  });
+}
+
+export async function generateInvestorBondPDF(investor: Investor, fileName?: string): Promise<void> {
+  const doc = buildInvestorBondPDFDoc(investor);
+  const safeId = (investor.investorId || 'INVESTOR').replace(/[^A-Za-z0-9_-]/g, '_');
+  doc.save(fileName || `Investor_Capital_Bond_${safeId}.pdf`);
+}
+
+export function buildFDBondPDFDoc(
+  fd: FixedDeposit,
+  investor?: Investor | FDCustomer | null,
+  certTitle = 'Fixed Deposit (FD) Bond'
+): jsPDF {
+  const custId = fd.investorId ? fd.investorId.replace('GLF-INV-', 'GLF-CUST-') : 'GLF-CUST-0001';
+  const issueDate = new Date(fd.bondIssuedAt || fd.createdAt || Date.now()).toLocaleDateString('en-IN');
+  const fullAddress = formatBondAddress(investor?.address, 'Registered Depositor Address on File');
+  const tenureLabel = `${fd.tenureYears > 0 ? `${fd.tenureYears} Year(s) ` : ''}${fd.tenureMonths > 0 ? `${fd.tenureMonths} Month(s) ` : ''}(${fd.totalDays} Days)`;
+  const tdsLabel =
+    fd.tdsStatus === 'Standard TDS' ? 'Standard 10% TDS' : `${fd.tdsStatus} Uploaded (0% TDS)`;
+
+  return buildGoldBondCertificatePDFDoc({
+    documentTitle: `Official ${certTitle}`,
+    branchName: fd.branchName || 'Main Branch',
+    watermarkText: 'GOLDENLEAF FINANCE',
+    metaLeftLabel: 'FD Bond / Receipt No:',
+    metaLeftValue: fd.fdNumber,
+    metaCenterLabel: 'Customer ID:',
+    metaCenterValue: custId,
+    metaRightLabel: 'Issue Date:',
+    metaRightValue: issueDate,
+    preambleText: `THIS IS TO CERTIFY THAT Goldenleaf Finance has received from ${(fd.investorName || '').toUpperCase()} (PAN: ${fd.investorPan}, Mobile: ${fd.investorMobile}, Residing at: ${fullAddress}) a sum of Rs. ${Number(fd.principal || 0).toLocaleString('en-IN')}/- (Rupees ${numberToWords(Number(fd.principal || 0))} Only) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:`,
+    tableHeaders: [
+      'DEPOSIT PARTICULARS',
+      'VERIFIED BOND TERMS',
+      'FINANCIAL SUMMARY',
+      'VERIFIED FIGURES',
+    ],
+    rows: [
+      {
+        leftLabel: 'Deposit Scheme & Payout',
+        leftValue:
+          fd.scheme === 'cumulative'
+            ? 'Cumulative (Re-Investment)'
+            : `Non-Cumulative (${fd.payoutFrequency})`,
+        rightLabel: 'Principal Deposit Amount',
+        rightValue: `Rs. ${Number(fd.principal || 0).toLocaleString('en-IN')}`,
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Holding Pattern',
+        leftValue: fd.holdingPattern,
+        rightLabel: 'Effective Interest Rate',
+        rightValue: `${Number(fd.effectiveRate || 0).toFixed(2)}% per annum`,
+        rightColor: [5, 150, 105],
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Value Date (Start Date)',
+        leftValue: new Date(fd.valueDate).toLocaleDateString('en-IN'),
+        leftValueMono: true,
+        rightLabel: 'Periodic Interest Payout',
+        rightValue:
+          fd.periodicPayoutAmount > 0
+            ? `Rs. ${Number(fd.periodicPayoutAmount).toLocaleString('en-IN')}`
+            : 'N.A. (At Maturity)',
+        rightColor: [30, 64, 175],
+      },
+      {
+        leftLabel: 'Deposit Tenure',
+        leftValue: tenureLabel,
+        leftValueMono: true,
+        rightLabel: 'Total Interest Payable',
+        rightValue: `Rs. ${Number(fd.totalGrossInterest || 0).toLocaleString('en-IN')}`,
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Exact Maturity Date',
+        leftValue: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
+        leftValueMono: true,
+        rightLabel: 'TDS Status (15G / 15H)',
+        rightValue: tdsLabel,
+        rightFontSize: 7.8,
+      },
+      {
+        leftLabel: 'Registered Nominee',
+        leftValue: `${fd.nominee?.fullName || 'On File'} (${fd.nominee?.relationship || 'Nominee'})`,
+        rightLabel: 'Final Maturity Value',
+        rightValue: `Rs. ${Number(fd.netMaturityValue || 0).toLocaleString('en-IN')}`,
+        rightColor: [140, 104, 8],
+        rightBold: true,
+        rightBg: [250, 246, 237],
+        rightFontSize: 9.2,
+      },
+      {
+        leftLabel: 'Payment Mode & UTR/Chq',
+        leftValue: `${fd.fundingMode} - ${fd.utrNumber || 'VERIFIED'}`,
+        leftValueMono: true,
+        rightLabel: 'Maturity Instruction (SI)',
+        rightValue: fd.maturityInstruction,
+        rightFontSize: 7.8,
+      },
+    ],
+    sigLeftTitle: 'Depositor / Customer',
+    sigLeftSub: fd.investorName,
+    sigCenterTitle: 'Verified By (Branch Manager)',
+    sigCenterSub: fd.branchName || 'Main Branch',
+    sigRightTitle: 'Authorized Signatory',
+    sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+    termsHeading: 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
+    termsParagraphs: [
+      'Non-Transferable Instrument: This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.',
+      'Premature Closure & Bank Payouts: Premature withdrawal requires surrendering the original Bond with a signed request; penalty interest rates and adjustment of periodic interest already paid apply.',
+    ],
+  });
+}
+
+export async function generateFDBondPDF(
+  fd: FixedDeposit,
+  investor?: Investor | FDCustomer | null,
+  certTitle?: string,
+  fileName?: string
+): Promise<void> {
+  const doc = buildFDBondPDFDoc(fd, investor, certTitle);
+  const safeNum = (fd.fdNumber || fd.id || 'FD').replace(/[^A-Za-z0-9_-]/g, '_');
+  doc.save(fileName || `FD_Bond_${safeNum}.pdf`);
 }
 

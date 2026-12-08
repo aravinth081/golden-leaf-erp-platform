@@ -58,3 +58,6 @@ export type { SearchableSelectProps } from './SearchableSelect';
 
 export { DobInput } from './DobInput';
 export type { DobInputProps } from './DobInput';
+
+export { LocationPincodeFields } from './LocationPincodeFields';
+export type { LocationPincodeFieldsProps, LocationPatch } from './LocationPincodeFields';

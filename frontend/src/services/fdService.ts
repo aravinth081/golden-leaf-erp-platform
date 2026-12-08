@@ -5,6 +5,7 @@
 
 import type {
   FixedDeposit,
+  FDCustomer,
   FDStatus,
   FDReferral,
   FDRateSlab,
@@ -27,10 +28,12 @@ import {
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 const FD_COLLECTION = 'fixed_deposits';
+const FD_CUSTOMERS_COLLECTION = 'fd_customers';
 const REFERRALS_COLLECTION = 'fd_referrals';
 const SETTINGS_COLLECTION = 'system_settings';
 
 const STORAGE_KEY_FDS = 'glf_fixed_deposits_cache_v1';
+const STORAGE_KEY_FD_CUSTOMERS = 'glf_fd_customers_cache_v1';
 const STORAGE_KEY_REFERRALS = 'glf_fd_referrals_cache_v1';
 const STORAGE_KEY_SLABS = 'glf_fd_rate_slabs_cache_v1';
 const STORAGE_KEY_SETTINGS = 'glf_fd_settings_cache_v1';
@@ -515,8 +518,8 @@ export function setCertificateTitleSetting(title: CertificateTitleOption): void 
  * 3-Second Visual Clarity Top-Level KPI Ribbon Metrics
  * Scoped by branch for Branch Manager, Company-wide for Admin
  */
-export function getFDKPIMetrics(branchId?: string) {
-  const all = getLocalFDs();
+export function getFDKPIMetrics(branchId?: string, fdsOverride?: FixedDeposit[]) {
+  const all = fdsOverride ?? getLocalFDs();
   const list = branchId ? all.filter((fd) => fd.branchId === branchId) : all;
 
   const activeFDs = list.filter((fd) => fd.status === 'Active');
@@ -541,4 +544,308 @@ export function getFDKPIMetrics(branchId?: string) {
     lienCount: lienFDs.length,
     totalCount: list.length,
   };
+}
+
+// ──────────────────────────────────────────────────
+// Dedicated FD Customer Directory (Strictly Isolated from Investor Master)
+// ──────────────────────────────────────────────────
+
+function normalizeFDCustomerCode(rawCode?: string): string {
+  return String(rawCode || '').trim().replace(/^GLF-INV-/i, 'GLF-CUST-');
+}
+
+function getRawLocalFDCustomers(): FDCustomer[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_FD_CUSTOMERS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function cacheLocalFDCustomers(list: FDCustomer[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_FD_CUSTOMERS, JSON.stringify(list));
+  } catch (e) {
+    console.warn('LocalStorage cache write failed', e);
+  }
+}
+
+export function saveLocalFDCustomers(list: FDCustomer[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_FD_CUSTOMERS, JSON.stringify(list));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glf_fd_customer_updated', { detail: list }));
+    }
+  } catch (e) {
+    console.warn('LocalStorage save failed', e);
+  }
+
+  if (isSupabaseConfigured() && supabase && list.length > 0) {
+    const upsertRows = list.map((cust) => ({
+      collection: FD_CUSTOMERS_COLLECTION,
+      id: cust.id,
+      data: cust,
+      is_deleted: false,
+      updated_at: new Date().toISOString(),
+    }));
+    supabase.from('documents').upsert(upsertRows).then(({ error }) => {
+      if (error) console.warn('[Supabase] FD customer sync error:', error);
+    }, (e: unknown) => console.warn('[Supabase] FD customer sync failed:', e));
+  }
+}
+
+function fdMatchesCustomer(
+  fd: FixedDeposit,
+  cust: Pick<FDCustomer, 'id' | 'customerId' | 'investorId' | 'pan' | 'primaryMobile'>
+): boolean {
+  if (!fd) return false;
+  const fId = String(fd.investorId || '').trim().toUpperCase();
+  const cCustId = String(cust.customerId || '').trim().toUpperCase();
+  const cInvId = String(cust.investorId || '').trim().toUpperCase();
+  const cId = String(cust.id || '').trim().toUpperCase();
+  if (fId && (fId === cCustId || fId === cInvId || fId === cId)) return true;
+
+  const fPan = String(fd.investorPan || '').trim().toUpperCase();
+  const cPan = String(cust.pan || '').trim().toUpperCase();
+  if (fPan && cPan && fPan === cPan) return true;
+
+  const fMob = String(fd.investorMobile || '').replace(/\D/g, '');
+  const cMob = String(cust.primaryMobile || '').replace(/\D/g, '');
+  if (fMob && cMob && fMob === cMob) return true;
+
+  return false;
+}
+
+function computeFDStatsForDepositor(linked: FixedDeposit[]) {
+  const activeFDs = linked.filter(
+    (f) => f.status === 'Active' || f.status === 'Maturing Soon' || f.status === 'Lien Marked'
+  );
+  const totalPrincipal = linked.reduce((sum, f) => sum + (Number(f.principal) || 0), 0);
+  const monthlyInterest = activeFDs.reduce((sum, f) => {
+    if (f.monthlyPayout && f.monthlyPayout > 0) return sum + Number(f.monthlyPayout);
+    if (f.periodicPayoutAmount && f.payoutFrequency === 'Monthly') return sum + Number(f.periodicPayoutAmount);
+    if (f.periodicPayoutAmount && f.payoutFrequency === 'Quarterly') {
+      return sum + Math.round(Number(f.periodicPayoutAmount) / 3);
+    }
+    if (f.periodicPayoutAmount && f.payoutFrequency === 'Yearly') {
+      return sum + Math.round(Number(f.periodicPayoutAmount) / 12);
+    }
+    return sum + Math.round((Number(f.principal) * (Number(f.effectiveRate) / 100)) / 12);
+  }, 0);
+
+  return {
+    activeFDsCount: activeFDs.length,
+    totalPrincipal,
+    monthlyInterest,
+  };
+}
+
+function enrichFDCustomersWithDeposits(customers: FDCustomer[], fds: FixedDeposit[]): FDCustomer[] {
+  const enriched: FDCustomer[] = customers.map((cust) => {
+    const linked = fds.filter((fd) => fdMatchesCustomer(fd, cust));
+    const stats = computeFDStatsForDepositor(linked);
+    return {
+      ...cust,
+      customerId: cust.customerId || normalizeFDCustomerCode(cust.investorId),
+      recordSource: 'fd',
+      ...stats,
+    };
+  });
+
+  // Synthesize FDCustomer records strictly from historical Fixed Deposits (never from Investor Master)
+  const unmatchedFDs = fds.filter((fd) => !enriched.some((c) => fdMatchesCustomer(fd, c)));
+  const grouped = new Map<string, FixedDeposit[]>();
+  for (const fd of unmatchedFDs) {
+    const key =
+      String(fd.investorPan || '').trim().toUpperCase() ||
+      String(fd.investorId || '').trim().toUpperCase() ||
+      String(fd.investorMobile || '').replace(/\D/g, '') ||
+      fd.id;
+    const arr = grouped.get(key) || [];
+    arr.push(fd);
+    grouped.set(key, arr);
+  }
+
+  for (const [, groupFDs] of grouped) {
+    const first = groupFDs[0];
+    const displayCustId = normalizeFDCustomerCode(first.investorId) || 'GLF-CUST-0000';
+    const stats = computeFDStatsForDepositor(groupFDs);
+    enriched.push({
+      id: `fdcust_${first.investorId || first.id}`,
+      customerId: displayCustId,
+      investorId: first.investorId || displayCustId,
+      companyId: first.companyId || 'company_main',
+      branchId: first.branchId || 'BR-01',
+      branchName: first.branchName || 'Main Branch',
+      category: first.isSeniorCitizen ? 'Senior Citizen' : 'Individual',
+      fullName: first.investorName || 'FD Depositor',
+      fatherSpouseName: '',
+      dob: '1980-01-01',
+      age: first.isSeniorCitizen ? 60 : 45,
+      gender: 'Male',
+      primaryMobile: first.investorMobile || '',
+      address: {
+        doorNo: '',
+        street: '',
+        town: '',
+        district: '',
+        state: 'Tamil Nadu',
+        pinCode: '',
+      },
+      pan: first.investorPan || '',
+      aadhaar: '',
+      taxDeclaration: first.tdsStatus || 'Standard TDS',
+      kycStatus: first.investorPan ? 'Verified' : 'Pending',
+      documents: {},
+      bankAccount: {
+        holderName: first.investorName || '',
+        bankName: 'On File',
+        branchName: first.branchName || '',
+        accountNumber: '',
+        ifsc: '',
+        accountType: 'Savings',
+        payoutMode: 'NEFT',
+      },
+      recordSource: 'fd',
+      createdAt: first.createdAt || new Date().toISOString(),
+      updatedAt: first.updatedAt || new Date().toISOString(),
+      ...stats,
+    });
+  }
+
+  return enriched;
+}
+
+export function getLocalFDCustomers(): FDCustomer[] {
+  return enrichFDCustomersWithDeposits(getRawLocalFDCustomers(), getLocalFDs());
+}
+
+export async function getFDCustomers(branchId?: string): Promise<FDCustomer[]> {
+  let rawCustomers: FDCustomer[] = [];
+  try {
+    const filters = branchId ? [{ field: 'branchId', operator: '==' as const, value: branchId }] : undefined;
+    const remote = await queryDocuments<FDCustomer>(FD_CUSTOMERS_COLLECTION, { filters });
+    if (remote && remote.length > 0) {
+      rawCustomers = remote;
+    }
+  } catch (err) {
+    console.info('Using local cache for FD customers', err);
+  }
+
+  if (rawCustomers.length === 0) {
+    rawCustomers = getRawLocalFDCustomers();
+  } else if (!branchId) {
+    cacheLocalFDCustomers(rawCustomers);
+  }
+
+  let fds: FixedDeposit[] = [];
+  try {
+    fds = await getFixedDeposits(branchId);
+  } catch {
+    fds = getLocalFDs();
+  }
+
+  const enriched = enrichFDCustomersWithDeposits(rawCustomers, fds);
+  return branchId ? enriched.filter((c) => c.branchId === branchId) : enriched;
+}
+
+export async function createFDCustomer(
+  data: Omit<
+    FDCustomer,
+    'id' | 'customerId' | 'investorId' | 'activeFDsCount' | 'totalPrincipal' | 'monthlyInterest' | 'recordSource' | 'createdAt' | 'updatedAt'
+  >
+): Promise<FDCustomer> {
+  const existingStored = getRawLocalFDCustomers();
+  const existingFDs = getLocalFDs();
+  const allNums = [
+    ...existingStored.map((c) => c.customerId || c.investorId),
+    ...existingFDs.map((f) => f.investorId),
+  ].map((code) => {
+    const m = String(code || '').match(/GLF-(?:CUST|INV)-(\d+)/i);
+    return m ? parseInt(m[1], 10) : 0;
+  });
+  const nextSeq = Math.max(0, existingStored.length, ...allNums) + 1;
+  const customerId = `GLF-CUST-${String(nextSeq).padStart(4, '0')}`;
+
+  const newCustomer: FDCustomer = {
+    ...data,
+    id: `cust_${Date.now()}`,
+    customerId,
+    investorId: customerId,
+    activeFDsCount: 0,
+    totalPrincipal: 0,
+    monthlyInterest: 0,
+    recordSource: 'fd',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    await createDocumentWithId(FD_CUSTOMERS_COLLECTION, newCustomer.id, newCustomer);
+  } catch (err) {
+    console.warn('Firestore write failed, saved locally:', err);
+  }
+
+  saveLocalFDCustomers([newCustomer, ...existingStored]);
+  return newCustomer;
+}
+
+export async function updateFDCustomer(id: string, updates: Partial<FDCustomer>): Promise<FDCustomer> {
+  const rawStored = getRawLocalFDCustomers();
+  const rawIdx = rawStored.findIndex((c) => c.id === id || c.customerId === id || c.investorId === id);
+
+  let updatedCustomer: FDCustomer;
+  if (rawIdx !== -1) {
+    updatedCustomer = {
+      ...rawStored[rawIdx],
+      ...updates,
+      recordSource: 'fd',
+      updatedAt: new Date().toISOString(),
+    };
+    rawStored[rawIdx] = updatedCustomer;
+    saveLocalFDCustomers(rawStored);
+    try {
+      await updateDocument(FD_CUSTOMERS_COLLECTION, updatedCustomer.id, { ...updates, recordSource: 'fd' });
+    } catch (err) {
+      console.warn('Firestore FD customer update failed:', err);
+    }
+    return updatedCustomer;
+  }
+
+  const derived = getLocalFDCustomers().find((c) => c.id === id || c.customerId === id || c.investorId === id);
+  if (!derived) throw new Error('FD customer not found');
+
+  updatedCustomer = {
+    ...derived,
+    ...updates,
+    recordSource: 'fd',
+    updatedAt: new Date().toISOString(),
+  };
+  saveLocalFDCustomers([updatedCustomer, ...rawStored]);
+  try {
+    await createDocumentWithId(FD_CUSTOMERS_COLLECTION, updatedCustomer.id, updatedCustomer);
+  } catch (err) {
+    console.warn('Firestore FD customer persist failed:', err);
+  }
+  return updatedCustomer;
+}
+
+export function searchFDCustomersLocally(queryText: string, branchId?: string): FDCustomer[] {
+  const list = getLocalFDCustomers();
+  const q = queryText.trim().toLowerCase();
+  if (!q) return [];
+
+  return list.filter((cust) => {
+    const matchesBranch = !branchId || cust.branchId === branchId;
+    const matchesQuery =
+      cust.primaryMobile.toLowerCase().includes(q) ||
+      cust.fullName.toLowerCase().includes(q) ||
+      cust.pan.toLowerCase().includes(q) ||
+      cust.customerId.toLowerCase().includes(q) ||
+      cust.investorId.toLowerCase().includes(q);
+    return matchesBranch && matchesQuery;
+  });
 }

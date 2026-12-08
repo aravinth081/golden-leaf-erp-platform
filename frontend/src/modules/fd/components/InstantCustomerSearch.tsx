@@ -4,15 +4,15 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, UserCheck, ShieldCheck, ArrowRight, PlusCircle, X, Phone, Building, UserPlus } from 'lucide-react';
-import type { Investor } from '../../../types/investor.types';
-import { searchInvestorsLocally } from '../../../services/investorService';
+import { Search, ShieldCheck, PlusCircle, X, Phone, Building, UserPlus } from 'lucide-react';
+import type { FDCustomer } from '../../../types/fd.types';
+import { searchFDCustomersLocally } from '../../../services/fdService';
 import { formatINR } from '../../../utils/fdCalculations';
 import { useAuthStore } from '../../../store';
 
 interface InstantCustomerSearchProps {
-  onSelectInvestor?: (investor: Investor) => void;
-  onBookNewFD?: (investor: Investor) => void;
+  onSelectInvestor?: (investor: FDCustomer) => void;
+  onBookNewFD?: (investor: FDCustomer) => void;
   placeholder?: string;
 }
 
@@ -22,7 +22,7 @@ export const InstantCustomerSearch: React.FC<InstantCustomerSearchProps> = ({
   placeholder,
 }) => {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Investor[]>([]);
+  const [results, setResults] = useState<FDCustomer[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -41,7 +41,7 @@ export const InstantCustomerSearch: React.FC<InstantCustomerSearchProps> = ({
     }
 
     const timer = setTimeout(() => {
-      const matches = searchInvestorsLocally(q, branchId);
+      const matches = searchFDCustomersLocally(q, branchId);
       setResults(matches);
       setIsOpen(true);
     }, 180);
@@ -60,12 +60,12 @@ export const InstantCustomerSearch: React.FC<InstantCustomerSearchProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleSelect = (inv: Investor) => {
+  const handleSelect = (inv: FDCustomer) => {
     setIsOpen(false);
     onSelectInvestor?.(inv);
   };
 
-  const handleBook = (e: React.MouseEvent, inv: Investor) => {
+  const handleBook = (e: React.MouseEvent, inv: FDCustomer) => {
     e.stopPropagation();
     setIsOpen(false);
     onBookNewFD?.(inv);
@@ -133,7 +133,7 @@ export const InstantCustomerSearch: React.FC<InstantCustomerSearchProps> = ({
                           {inv.fullName}
                         </span>
                         <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#F1F5F9] text-[#475569]">
-                          {inv.investorId}
+                          {inv.customerId || String(inv.investorId || '').replace(/^GLF-INV-/i, 'GLF-CUST-')}
                         </span>
                         {inv.kycStatus === 'Verified' && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">

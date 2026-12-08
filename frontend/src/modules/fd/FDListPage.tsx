@@ -9,16 +9,16 @@ import {
   Lock, Printer, Download, Plus, CheckCircle, RefreshCw,
   Search, Eye, Filter, ArrowUpRight, BarChart3, PiggyBank, UserPlus
 } from 'lucide-react';
-import type { FixedDeposit, FDStatus } from '../../types/fd.types';
-import type { Investor } from '../../types/investor.types';
+import type { FixedDeposit, FDCustomer } from '../../types/fd.types';
 import {
   getFixedDeposits,
   getLocalFDs,
+  getFDCustomers,
+  getLocalFDCustomers,
   approveFixedDeposit,
   rolloverFDRenewal,
   getFDKPIMetrics,
 } from '../../services/fdService';
-import { getInvestors, getLocalInvestors } from '../../services/investorService';
 import { formatINR, isFDMaturingSoon, getDaysToMaturity } from '../../utils/fdCalculations';
 import { StatusBadge } from '../../components/ui/Badge';
 import { FDKPIRibbon } from './components/FDKPIRibbon';
@@ -49,9 +49,9 @@ export const FDListPage: React.FC = () => {
       return [];
     }
   });
-  const [investors, setInvestors] = useState<Investor[]>(() => {
+  const [fdCustomers, setFdCustomers] = useState<FDCustomer[]>(() => {
     try {
-      const local = getLocalInvestors();
+      const local = getLocalFDCustomers();
       return userBranchId ? local.filter((i) => i.branchId === userBranchId) : local;
     } catch {
       return [];
@@ -63,22 +63,22 @@ export const FDListPage: React.FC = () => {
 
   // Modals state
   const [isBookingOpen, setIsBookingOpen] = useState(false);
-  const [prefilledInvestor, setPrefilledInvestor] = useState<Investor | null>(null);
+  const [prefilledInvestor, setPrefilledInvestor] = useState<FDCustomer | null>(null);
   const [selectedBondFD, setSelectedBondFD] = useState<FixedDeposit | null>(null);
   const [precloseFD, setPrecloseFD] = useState<FixedDeposit | null>(null);
   const [lienFD, setLienFD] = useState<FixedDeposit | null>(null);
-  const [drawerInvestor, setDrawerInvestor] = useState<Investor | null>(null);
+  const [drawerInvestor, setDrawerInvestor] = useState<FDCustomer | null>(null);
 
   const loadData = useCallback(async (silent = true) => {
     try {
       if (!silent) setLoading(true);
-      // Branch Manager sees only own branch records; Admin sees all
-      const [fdList, invList] = await Promise.all([
+      // Branch Manager sees only own branch records; Admin sees all (strictly FD records only)
+      const [fdList, custList] = await Promise.all([
         getFixedDeposits(userBranchId),
-        getInvestors(userBranchId),
+        getFDCustomers(userBranchId),
       ]);
       setFDs(fdList);
-      setInvestors(invList);
+      setFdCustomers(custList);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -86,9 +86,46 @@ export const FDListPage: React.FC = () => {
 
   useEffect(() => {
     loadData(true);
+    const handleRefresh = () => loadData(true);
+    window.addEventListener('glf_fd_updated', handleRefresh);
+    window.addEventListener('glf_fd_customer_updated', handleRefresh);
+    return () => {
+      window.removeEventListener('glf_fd_updated', handleRefresh);
+      window.removeEventListener('glf_fd_customer_updated', handleRefresh);
+    };
   }, [loadData]);
 
-  const metrics = useMemo(() => getFDKPIMetrics(userBranchId), [userBranchId, fds]);
+  const metrics = useMemo(() => getFDKPIMetrics(userBranchId, fds), [userBranchId, fds]);
+
+  const findCustomerForFD = useCallback(
+    (fd: FixedDeposit): FDCustomer | null => {
+      return (
+        fdCustomers.find(
+          (c) =>
+            (fd.investorId &&
+              (c.customerId.toUpperCase() === fd.investorId.trim().toUpperCase() ||
+                c.investorId.toUpperCase() === fd.investorId.trim().toUpperCase() ||
+                c.id === fd.investorId)) ||
+            (c.pan && fd.investorPan && c.pan.toUpperCase() === fd.investorPan.trim().toUpperCase())
+        ) || null
+      );
+    },
+    [fdCustomers]
+  );
+
+  const fdsForCustomer = useCallback(
+    (cust: FDCustomer): FixedDeposit[] => {
+      return fds.filter(
+        (f) =>
+          (f.investorId &&
+            (f.investorId.trim().toUpperCase() === cust.customerId.toUpperCase() ||
+              f.investorId.trim().toUpperCase() === cust.investorId.toUpperCase() ||
+              f.investorId === cust.id)) ||
+          (cust.pan && f.investorPan && f.investorPan.trim().toUpperCase() === cust.pan.trim().toUpperCase())
+      );
+    },
+    [fds]
+  );
 
   // Memoized filter of FDs for active tab
   const currentTabFDs = useMemo((): FixedDeposit[] => {
@@ -162,11 +199,11 @@ export const FDListPage: React.FC = () => {
     if (currentTabFDs.length === 0) return;
     const headers = ['Beneficiary Account No', 'Beneficiary Name', 'Bank Name', 'IFSC Code', 'Amount (INR)', 'Value Date', 'FD Bond No', 'Payment Reference'];
     const rows = currentTabFDs.map((f) => {
-      const inv = investors.find((i) => i.investorId === f.investorId);
-      const accNo = inv?.bankAccount?.accountNumber || 'GLF-HOLD';
-      const holder = inv?.bankAccount?.holderName || f.investorName;
-      const bank = inv?.bankAccount?.bankName || 'State Bank of India';
-      const ifsc = inv?.bankAccount?.ifsc || 'SBIN0000123';
+      const cust = findCustomerForFD(f);
+      const accNo = cust?.bankAccount?.accountNumber || 'GLF-HOLD';
+      const holder = cust?.bankAccount?.holderName || f.investorName;
+      const bank = cust?.bankAccount?.bankName || 'State Bank of India';
+      const ifsc = cust?.bankAccount?.ifsc || 'SBIN0000123';
       const amt = f.monthlyPayout || f.periodicPayoutAmount || Math.round((f.principal * f.effectiveRate) / 1200);
       return [
         `"${accNo}"`,
@@ -385,7 +422,7 @@ export const FDListPage: React.FC = () => {
             <tbody className="divide-y divide-[#F1F5F9]">
               {currentTabFDs.length > 0 ? (
                 currentTabFDs.map((fd) => {
-                  const inv = investors.find((i) => i.investorId === fd.investorId);
+                  const inv = findCustomerForFD(fd);
 
                   return (
                     <tr
@@ -569,7 +606,7 @@ export const FDListPage: React.FC = () => {
       {selectedBondFD && (
         <FDBondCertificateModal
           fd={selectedBondFD}
-          investor={investors.find((i) => i.investorId === selectedBondFD.investorId) || null}
+          investor={findCustomerForFD(selectedBondFD)}
           onClose={() => setSelectedBondFD(null)}
         />
       )}
@@ -598,13 +635,18 @@ export const FDListPage: React.FC = () => {
         />
       )}
 
-      {/* Investor 360° Drawer */}
+      {/* FD Customer 360° Drawer */}
       {drawerInvestor && (
         <Investor360Drawer
           investor={drawerInvestor}
-          fds={fds.filter((f) => f.investorId === drawerInvestor.investorId)}
+          fds={fdsForCustomer(drawerInvestor)}
+          mode="fd"
           onClose={() => setDrawerInvestor(null)}
           onViewBond={(fd) => setSelectedBondFD(fd)}
+          onUpdateInvestor={(updated) => {
+            setDrawerInvestor(updated);
+            setFdCustomers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+          }}
         />
       )}
     </div>

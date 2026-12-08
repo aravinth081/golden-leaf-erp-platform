@@ -11,30 +11,34 @@ import {
   Building2, Loader2
 } from 'lucide-react';
 import type { Investor } from '../../../types/investor.types';
-import type { FixedDeposit } from '../../../types/fd.types';
+import type { FixedDeposit, FDCustomer } from '../../../types/fd.types';
 import { formatINR } from '../../../utils/fdCalculations';
 import { StatusBadge } from '../../../components/ui/Badge';
 import { updateInvestor } from '../../../services/investorService';
+import { updateFDCustomer } from '../../../services/fdService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../../services/branchService';
 
 interface Investor360DrawerProps {
-  investor: Investor;
+  investor: Investor | FDCustomer;
   fds: FixedDeposit[];
+  mode?: 'investor' | 'fd';
   onClose: () => void;
   onViewBond?: (fd: FixedDeposit) => void;
   onViewInvestorBond?: (investor: Investor) => void;
-  onUpdateInvestor?: (investor: Investor) => void;
+  onUpdateInvestor?: (investor: any) => void;
 }
 
 export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
   investor,
   fds,
+  mode = 'investor',
   onClose,
   onViewBond,
   onViewInvestorBond,
   onUpdateInvestor,
 }) => {
-  const [currentInvestor, setCurrentInvestor] = useState<Investor>(investor);
+  const isInvestorMode = mode === 'investor';
+  const [currentInvestor, setCurrentInvestor] = useState<Investor | FDCustomer>(investor);
   const [activeTab, setActiveTab] = useState<'summary' | 'bonds' | 'ledger' | 'tax'>('summary');
   const [notificationSent, setNotificationSent] = useState<string | null>(null);
 
@@ -93,35 +97,94 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
     if (!branch) return;
     try {
       setSavingBranch(true);
-      const updated = await updateInvestor(currentInvestor.id, {
-        branchId: branch.id,
-        branchName: branch.name,
-      });
+      const updated = isInvestorMode
+        ? await updateInvestor(currentInvestor.id, {
+            branchId: branch.id,
+            branchName: branch.name,
+          })
+        : await updateFDCustomer(currentInvestor.id, {
+            branchId: branch.id,
+            branchName: branch.name,
+          });
       setCurrentInvestor(updated);
       setIsEditingBranch(false);
       onUpdateInvestor?.(updated);
-      window.dispatchEvent(new CustomEvent('glf_investor_updated', { detail: updated }));
+      if (isInvestorMode) {
+        window.dispatchEvent(new CustomEvent('glf_investor_updated', { detail: updated }));
+      }
     } catch (err) {
-      console.error('Failed to change investor branch:', err);
+      console.error('Failed to change branch:', err);
       alert('Failed to update branch. Please try again.');
     } finally {
       setSavingBranch(false);
     }
   };
 
+  // Pure Investor calculations (never uses FD records)
+  const invRecord = currentInvestor as Investor;
+  const invPrincipal = Number(invRecord.investmentAmount) || Number(invRecord.totalPrincipal) || 0;
+  const invRate =
+    Number(invRecord.interestRate) > 0
+      ? Number(invRecord.interestRate)
+      : invRecord.category === 'Senior Citizen'
+        ? 10.0
+        : 12.0;
+  const invPayoutFreq = invRecord.payoutFrequency || 'Monthly';
+  const invTenureMonths = Number(invRecord.tenureMonths) || 12;
+  const invTenureYears = Number(invRecord.tenureYears) || Math.max(1, Math.round(invTenureMonths / 12));
+  const invMonthly =
+    invPayoutFreq === 'Cumulative'
+      ? 0
+      : Number(invRecord.monthlyInterest) > 0
+        ? Number(invRecord.monthlyInterest)
+        : invPrincipal > 0
+          ? Math.round((invPrincipal * (invRate / 100)) / 12)
+          : 0;
+  const invTotalInterest =
+    invRecord.totalInterestPayable ?? Math.round(invPrincipal * (invRate / 100) * (invTenureMonths / 12));
+  const invMaturity = invRecord.maturityAmount ?? invPrincipal + invTotalInterest;
+  const invBondNo =
+    invRecord.bondNumber ||
+    `GLF/INV-BOND/${new Date().getFullYear()}/${String(invRecord.investorId || '').replace('GLF-INV-', '')}`;
+  const invIssueDate =
+    invRecord.investmentDate || new Date(invRecord.createdAt || Date.now()).toISOString().slice(0, 10);
+  const invMaturityDate = (() => {
+    if (invRecord.maturityDate) return invRecord.maturityDate;
+    const d = new Date(invIssueDate);
+    d.setMonth(d.getMonth() + invTenureMonths);
+    return d.toISOString().slice(0, 10);
+  })();
+
+  // FD-mode calculations (never reads Investor Master records)
   const activeFDs = fds.filter((f) => f.status === 'Active' || f.status === 'Lien Marked' || f.status === 'Maturing Soon');
-  const totalPrincipal = activeFDs.reduce((sum, f) => sum + f.principal, 0) || currentInvestor.totalPrincipal || currentInvestor.investmentAmount || 0;
+  const totalPrincipal = isInvestorMode ? invPrincipal : activeFDs.reduce((sum, f) => sum + f.principal, 0);
 
   // Compute weighted average rate
-  const weightedRate =
-    totalPrincipal > 0
+  const weightedRate = isInvestorMode
+    ? invRate.toFixed(2)
+    : totalPrincipal > 0
       ? (activeFDs.reduce((sum, f) => sum + f.principal * f.effectiveRate, 0) / totalPrincipal).toFixed(2)
       : '0.00';
 
-  const hasActiveLien = fds.some((f) => f.status === 'Lien Marked');
+  const hasActiveLien = !isInvestorMode && fds.some((f) => f.status === 'Lien Marked');
 
-  // Dynamic passbook ledger entries based on actual active FDs
+  // Dynamic passbook ledger entries isolated by mode
   const passbookEntries = React.useMemo(() => {
+    if (isInvestorMode) {
+      if (invMonthly <= 0) return [];
+      const tds = invRecord.taxDeclaration === 'Standard TDS' ? Math.round(invMonthly * 0.1) : 0;
+      return [
+        {
+          date: invIssueDate,
+          fdNumber: invBondNo,
+          grossInterest: invMonthly,
+          tds,
+          netPaid: invMonthly - tds,
+          utr: `CAP-PAY-${String(invRecord.investorId || '').replace(/[^A-Z0-9]/gi, '').slice(-6) || '0001'}`,
+          status: 'Scheduled',
+        },
+      ];
+    }
     if (activeFDs.length === 0) return [];
     return activeFDs.flatMap((fd, i) => {
       const gross = Math.round(fd.monthlyPayout || fd.periodicPayoutAmount || (fd.principal * fd.effectiveRate) / 1200);
@@ -139,13 +202,18 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
         },
       ];
     });
-  }, [activeFDs]);
+  }, [isInvestorMode, invMonthly, invRecord.taxDeclaration, invIssueDate, invBondNo, invRecord.investorId, activeFDs]);
 
   const totalInterestPaidTillDate = passbookEntries.reduce((s, e) => s + e.netPaid, 0);
 
+  const displayCode = isInvestorMode
+    ? currentInvestor.investorId
+    : (('customerId' in currentInvestor && currentInvestor.customerId) ||
+        String(currentInvestor.investorId || '').replace(/^GLF-INV-/i, 'GLF-CUST-'));
+
   const handleExportLedgerCSV = () => {
     if (passbookEntries.length === 0) return;
-    const headers = ['Payout Date', 'FD Bond No', 'Gross (Rs.)', 'TDS (Rs.)', 'Net Paid (Rs.)', 'Bank UTR Ref', 'Status'];
+    const headers = ['Payout Date', isInvestorMode ? 'Investor Bond No' : 'FD Bond No', 'Gross (Rs.)', 'TDS (Rs.)', 'Net Paid (Rs.)', 'Bank UTR Ref', 'Status'];
     const rows = passbookEntries.map((e) => [
       e.date,
       e.fdNumber,
@@ -159,13 +227,17 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `passbook_ledger_${investor.investorId}.csv`);
+    link.setAttribute('download', `passbook_ledger_${displayCode}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
   const handleDownloadForm16A = () => {
+    const summaryHeading = isInvestorMode ? 'SUMMARY OF CAPITAL CONTRIBUTION & PAYOUTS:' : 'SUMMARY OF DEPOSITS & INTEREST DISBURSEMENT:';
+    const summaryCountLine = isInvestorMode
+      ? `- Investor Capital Bond: ${invBondNo}`
+      : `- Active Deposits: ${activeFDs.length}`;
     const content = `GOLDEN LEAF FINANCE LIMITED
 FORM NO. 16A - CERTIFICATE OF DEDUCTION OF TAX AT SOURCE
 ========================================================================
@@ -175,8 +247,8 @@ Address: ${investor.address.doorNo}, ${investor.address.street}, ${investor.addr
 Assessment Year: 2026-27 | Financial Year: 2025-26
 Tax Declaration Status: ${investor.taxDeclaration}
 
-SUMMARY OF DEPOSITS & INTEREST DISBURSEMENT:
-- Active Deposits: ${activeFDs.length}
+${summaryHeading}
+${summaryCountLine}
 - Total Principal Deployed: ${formatINR(totalPrincipal)}
 - Total Interest Credited: ${formatINR(totalInterestPaidTillDate)}
 - TDS Deducted: Rs. 0 (TDS Declaration Form ${investor.taxDeclaration} on file)
@@ -227,7 +299,7 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
                     {investor.fullName}
                   </h2>
                   <span className="font-mono text-xs font-bold bg-white/10 text-[#D4AF37] px-2 py-0.5 rounded border border-[#D4AF37]/30">
-                    {investor.investorId}
+                    {displayCode}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-white/80">
@@ -265,9 +337,9 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
               )}
             </div>
 
-            {onViewInvestorBond && (
+            {isInvestorMode && onViewInvestorBond && (
               <button
-                onClick={() => onViewInvestorBond(investor)}
+                onClick={() => onViewInvestorBond(currentInvestor as Investor)}
                 className="px-3 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#C9A227] text-[#0B1F3A] font-bold text-xs transition-colors flex items-center gap-1.5 shadow-md cursor-pointer ml-auto"
                 title="Print & Download Official Capital Contributor Bond"
               >
@@ -292,8 +364,17 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
         <div className="flex items-center border-b border-[#E2E8F0] px-6 bg-[#F8FAFC] flex-shrink-0 overflow-x-auto no-scrollbar">
           {[
             { id: 'summary', label: '1. Portfolio Summary', icon: PieChart },
-            { id: 'bonds', label: '2. Active & Past FD Bonds', icon: FileText, count: fds.length },
-            { id: 'ledger', label: '3. Interest Passbook', icon: Landmark },
+            {
+              id: 'bonds',
+              label: isInvestorMode ? '2. Investor Capital Bond' : '2. Active & Past FD Bonds',
+              icon: FileText,
+              count: isInvestorMode ? 1 : fds.length,
+            },
+            {
+              id: 'ledger',
+              label: isInvestorMode ? '3. Capital Payout Passbook' : '3. Interest Passbook',
+              icon: Landmark,
+            },
             { id: 'tax', label: '4. Tax & Audit Trail', icon: ShieldAlert },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -326,49 +407,97 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
           {activeTab === 'summary' && (
             <div className="space-y-6">
               {/* 4 Financial Tiles */}
-              <div className="grid grid-cols-2 gap-3.5">
-                <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
-                  <p className="text-[11px] font-bold text-[#8C6808] uppercase tracking-wider">
-                    Total Active Principal
-                  </p>
-                  <p className="text-xl font-display font-bold text-[#0B1F3A] mt-1">
-                    {formatINR(totalPrincipal)}
-                  </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">{activeFDs.length} Active Certificate(s)</p>
-                </div>
+              {isInvestorMode ? (
+                <div className="grid grid-cols-2 gap-3.5">
+                  <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
+                    <p className="text-[11px] font-bold text-[#8C6808] uppercase tracking-wider">
+                      Capital Contributed
+                    </p>
+                    <p className="text-xl font-display font-bold text-[#0B1F3A] mt-1">
+                      {formatINR(invPrincipal)}
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      {invTenureYears} Year(s) ({invTenureMonths}M) · {invPayoutFreq}
+                    </p>
+                  </div>
 
-                <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0]">
-                  <p className="text-[11px] font-bold text-[#166534] uppercase tracking-wider">
-                    Total Interest Paid
-                  </p>
-                  <p className="text-xl font-display font-bold text-[#166534] mt-1">
-                    {formatINR(totalInterestPaidTillDate)}
-                  </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">Month-by-Month Passbook</p>
-                </div>
+                  <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0]">
+                    <p className="text-[11px] font-bold text-[#166534] uppercase tracking-wider">
+                      Monthly Capital Payout
+                    </p>
+                    <p className="text-xl font-display font-bold text-[#166534] mt-1">
+                      {invPayoutFreq === 'Cumulative' ? 'At Maturity' : formatINR(invMonthly)}
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">Investor Standing Instruction</p>
+                  </div>
 
-                <div className="p-4 rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE]">
-                  <p className="text-[11px] font-bold text-[#1E40AF] uppercase tracking-wider">
-                    Weighted Avg. Rate
-                  </p>
-                  <p className="text-xl font-display font-bold text-[#1E40AF] mt-1">
-                    {weightedRate}% <span className="text-xs font-normal">p.a.</span>
-                  </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">Includes Category Boosters</p>
-                </div>
+                  <div className="p-4 rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE]">
+                    <p className="text-[11px] font-bold text-[#1E40AF] uppercase tracking-wider">
+                      Agreed Return Rate
+                    </p>
+                    <p className="text-xl font-display font-bold text-[#1E40AF] mt-1">
+                      {invRate.toFixed(2)}% <span className="text-xs font-normal">p.a.</span>
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">Registered Investor Agreement</p>
+                  </div>
 
-                <div className="p-4 rounded-2xl bg-[#FAF5FF] border border-[#E9D5FF]">
-                  <p className="text-[11px] font-bold text-[#6B21A8] uppercase tracking-wider">
-                    Active Lien Status
-                  </p>
-                  <p className="text-base font-display font-bold mt-1 text-[#6B21A8]">
-                    {hasActiveLien ? 'Active Loan-Against-FD' : 'Clean (No Lien)'}
-                  </p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">
-                    {hasActiveLien ? 'Hard-Locked against closure' : 'Eligible for 75-90% LAFD'}
-                  </p>
+                  <div className="p-4 rounded-2xl bg-[#FAF5FF] border border-[#E9D5FF]">
+                    <p className="text-[11px] font-bold text-[#6B21A8] uppercase tracking-wider">
+                      Maturity Value
+                    </p>
+                    <p className="text-xl font-display font-bold mt-1 text-[#6B21A8]">
+                      {formatINR(invMaturity)}
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      Maturing {new Date(invMaturityDate).toLocaleDateString('en-IN')}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3.5">
+                  <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
+                    <p className="text-[11px] font-bold text-[#8C6808] uppercase tracking-wider">
+                      Total Active FD Principal
+                    </p>
+                    <p className="text-xl font-display font-bold text-[#0B1F3A] mt-1">
+                      {formatINR(totalPrincipal)}
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">{activeFDs.length} Active Certificate(s)</p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0]">
+                    <p className="text-[11px] font-bold text-[#166534] uppercase tracking-wider">
+                      Total Interest Paid
+                    </p>
+                    <p className="text-xl font-display font-bold text-[#166534] mt-1">
+                      {formatINR(totalInterestPaidTillDate)}
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">Month-by-Month Passbook</p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE]">
+                    <p className="text-[11px] font-bold text-[#1E40AF] uppercase tracking-wider">
+                      Weighted Avg. Rate
+                    </p>
+                    <p className="text-xl font-display font-bold text-[#1E40AF] mt-1">
+                      {weightedRate}% <span className="text-xs font-normal">p.a.</span>
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">Includes Category Boosters</p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#FAF5FF] border border-[#E9D5FF]">
+                    <p className="text-[11px] font-bold text-[#6B21A8] uppercase tracking-wider">
+                      Active Lien Status
+                    </p>
+                    <p className="text-base font-display font-bold mt-1 text-[#6B21A8]">
+                      {hasActiveLien ? 'Active Loan-Against-FD' : 'Clean (No Lien)'}
+                    </p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      {hasActiveLien ? 'Hard-Locked against closure' : 'Eligible for 75-90% LAFD'}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Assigned Branch / Head Office Mapping & Change Action */}
               <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-sm">
@@ -508,12 +637,62 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
             </div>
           )}
 
-          {/* TAB 2: Active & Past FD Bonds */}
+          {/* TAB 2: Investor Capital Bond OR Active & Past FD Bonds */}
           {activeTab === 'bonds' && (
             <div className="space-y-3.5">
-              {fds.length === 0 ? (
+              {isInvestorMode ? (
+                <div className="bg-white rounded-2xl border border-[#D4AF37]/50 p-4 shadow-sm">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-sm text-[#0B1F3A]">{invBondNo}</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase bg-[#FAF7F0] text-[#8C6808] border border-[#D4AF37]/40">
+                        {invPayoutFreq}
+                      </span>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
+                      Active Capital Bond
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-[#64748B] my-3">
+                    <div>
+                      <span>Principal:</span>
+                      <p className="font-bold text-[#0B1F3A]">{formatINR(invPrincipal)}</p>
+                    </div>
+                    <div>
+                      <span>Rate:</span>
+                      <p className="font-bold text-[#059669]">{invRate.toFixed(2)}% p.a.</p>
+                    </div>
+                    <div>
+                      <span>Maturity Date:</span>
+                      <p className="font-semibold text-[#0B1F3A]">
+                        {new Date(invMaturityDate).toLocaleDateString('en-IN')}
+                      </p>
+                    </div>
+                    <div>
+                      <span>Maturity Value:</span>
+                      <p className="font-bold text-[#8C6808]">{formatINR(invMaturity)}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2.5 border-t border-[#F1F5F9] text-xs">
+                    <span className="text-[#94A3B8]">
+                      Tenure: <strong>{invTenureYears} Year(s) ({invTenureMonths} Months)</strong>
+                    </span>
+                    {onViewInvestorBond && (
+                      <button
+                        onClick={() => onViewInvestorBond(currentInvestor as Investor)}
+                        className="text-xs font-bold text-[#D4AF37] hover:text-[#C9A227] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer size={13} />
+                        View / Print Official Investor Bond
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : fds.length === 0 ? (
                 <div className="py-12 text-center text-[#64748B]">
-                  <p className="text-sm font-semibold">No Fixed Deposits found for this investor.</p>
+                  <p className="text-sm font-semibold">No Fixed Deposits found for this customer.</p>
                 </div>
               ) : (
                 fds.map((fd) => (
@@ -593,7 +772,7 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
                   <thead className="bg-[#FAF7F0] border-b border-[#E2E8F0] text-[#8C6808] font-bold">
                     <tr>
                       <th className="p-3">Payout Date</th>
-                      <th className="p-3">FD Bond No</th>
+                      <th className="p-3">{isInvestorMode ? 'Investor Bond No' : 'FD Bond No'}</th>
                       <th className="p-3 text-right">Gross (Rs.)</th>
                       <th className="p-3 text-right">TDS (Rs.)</th>
                       <th className="p-3 text-right">Net Paid (Rs.)</th>

@@ -14,7 +14,7 @@ import { calculateAge, isSeniorCitizen, numberToWords } from '../../../utils/fdC
 import { createInvestor } from '../../../services/investorService';
 import { getStoredBranches, fetchBranchesFromSupabase } from '../../../services/branchService';
 import { uploadImage } from '../../../services/cloudinary';
-import { DobInput } from '../../../components/ui';
+import { DobInput, LocationPincodeFields, type LocationPatch } from '../../../components/ui';
 
 interface InvestorRegistrationModalProps {
   onClose: () => void;
@@ -277,6 +277,27 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
     payoutFrequency, investmentDate, bankHolderName, bankName, bankBranch,
     accountNumber, accountNumberConfirm, ifsc, accountType, payoutMode
   ]);
+
+  const handleLocationChange = React.useCallback((patch: LocationPatch) => {
+    if (patch.city !== undefined) setTown(patch.city);
+    if (patch.district !== undefined) setDistrict(patch.district);
+    if (patch.state !== undefined) setState(patch.state);
+    if (patch.pinCode !== undefined) setPinCode(patch.pinCode);
+
+    // Immediate draft auto-save for location & PIN code updates
+    try {
+      const existingRaw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      const existing = existingRaw ? JSON.parse(existingRaw) : {};
+      const updated = {
+        ...existing,
+        ...(patch.city !== undefined ? { town: patch.city } : {}),
+        ...(patch.district !== undefined ? { district: patch.district } : {}),
+        ...(patch.state !== undefined ? { state: patch.state } : {}),
+        ...(patch.pinCode !== undefined ? { pinCode: patch.pinCode } : {}),
+      };
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updated));
+    } catch {}
+  }, []);
 
   const handleClearDraft = () => {
     if (confirm('Clear saved draft and start fresh?')) {
@@ -836,52 +857,14 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[11px] text-[#64748B] mb-1">Town / City *</label>
-                  <input
-                    type="text"
-                    value={town}
-                    onChange={(e) => setTown(e.target.value)}
-                    placeholder="City"
-                    className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs text-[#0B1F3A] outline-none"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#64748B] mb-1">District *</label>
-                  <input
-                    type="text"
-                    value={district}
-                    onChange={(e) => setDistrict(e.target.value)}
-                    placeholder="District"
-                    className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs text-[#0B1F3A] outline-none"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#64748B] mb-1">State *</label>
-                  <input
-                    type="text"
-                    value={state}
-                    onChange={(e) => setState(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs text-[#0B1F3A] outline-none"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#64748B] mb-1">PIN Code *</label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={pinCode}
-                    onChange={(e) => setPinCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="6 digits"
-                    className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] font-mono text-xs text-[#0B1F3A] outline-none"
-                    required
-                  />
-                </div>
-              </div>
+              <LocationPincodeFields
+                city={town}
+                district={district}
+                state={state}
+                pinCode={pinCode}
+                required
+                onChange={handleLocationChange}
+              />
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">

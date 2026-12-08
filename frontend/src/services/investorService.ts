@@ -1,6 +1,7 @@
 // ──────────────────────────────────────────────────
 // Golden Leaf Finance — Investor Service & Data Layer
 // Master Investor Directory (Admin Exclusive Access)
+// Strictly isolated from Fixed Deposit (FD) records
 // ──────────────────────────────────────────────────
 
 import type { Investor, InvestorFormData } from '../types/investor.types';
@@ -9,76 +10,48 @@ import {
   createDocumentWithId,
   updateDocument,
   queryDocuments,
-  listenToCollection,
 } from './firestore';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { getFixedDeposits } from './fdService';
 
 const COLLECTION = 'investors';
 const STORAGE_KEY = 'glf_investors_cache_v1';
 
-const INITIAL_INVESTORS: Investor[] = [];
+/**
+ * Guard: exclude any FD-originated customer records from the Investor Master Directory
+ */
+export function isPureInvestorRecord(inv: Investor | null | undefined): boolean {
+  if (!inv) return false;
+  if (inv.recordSource === 'fd') return false;
+  if (String(inv.id || '').startsWith('cust_')) return false;
+  if (String(inv.investorId || '').trim().toUpperCase().startsWith('GLF-CUST-')) return false;
+  return true;
+}
 
 /**
- * Link and calculate real-time FD metrics for an investor
+ * Compute metrics strictly from the Investor's own capital contribution fields (never from FDs)
  */
-export function syncInvestorWithFDs(inv: Investor, allFDs?: any[]): Investor {
-  let fds = allFDs;
-  if (!fds) {
-    try {
-      const raw = typeof window !== 'undefined' ? localStorage.getItem('glf_fixed_deposits_cache_v1') : null;
-      fds = raw ? JSON.parse(raw) : [];
-    } catch {
-      fds = [];
-    }
-  }
-
-  const linked = (fds || []).filter((f: any) => {
-    if (!f) return false;
-    if (f.investorId && (
-      f.investorId.trim().toUpperCase() === inv.investorId.trim().toUpperCase() ||
-      f.investorId === inv.id
-    )) return true;
-    if (f.investorPan && inv.pan && f.investorPan.trim().toUpperCase() === inv.pan.trim().toUpperCase()) return true;
-    if (f.investorMobile && inv.primaryMobile && f.investorMobile.replace(/\D/g, '') === inv.primaryMobile.replace(/\D/g, '')) return true;
-    if (f.investorName && inv.fullName && f.investorName.trim().toLowerCase() === inv.fullName.trim().toLowerCase()) return true;
-    return false;
-  });
-
-  const activeFDs = linked.filter((f: any) => f.status === 'Active' || f.status === 'Maturing Soon' || f.status === 'Lien Marked');
-  const activeCount = activeFDs.length;
-
-  const fdPrincipal = linked.reduce((sum: number, f: any) => sum + (Number(f.principal) || 0), 0);
-  const directPrincipal = Number(inv.investmentAmount) || Number(inv.totalPrincipal) || 0;
-  const principal = fdPrincipal > 0 ? fdPrincipal : directPrincipal;
-
-  // Monthly Outflow (Monthly Interest Commitment)
-  let monthly = 0;
-  if (activeFDs.length > 0) {
-    monthly = activeFDs.reduce((sum: number, f: any) => {
-      if (f.monthlyPayout && f.monthlyPayout > 0) return sum + Number(f.monthlyPayout);
-      if (f.periodicPayoutAmount && f.payoutFrequency === 'Monthly') return sum + Number(f.periodicPayoutAmount);
-      if (f.periodicPayoutAmount && f.payoutFrequency === 'Quarterly') return sum + Math.round(Number(f.periodicPayoutAmount) / 3);
-      if (f.periodicPayoutAmount && f.payoutFrequency === 'Yearly') return sum + Math.round(Number(f.periodicPayoutAmount) / 12);
-      return sum + Math.round((Number(f.principal) * (Number(f.effectiveRate) / 100)) / 12);
-    }, 0);
-  } else if (principal > 0) {
-    const rate = Number(inv.interestRate) || (inv.category === 'Senior Citizen' ? 10.0 : 12.0);
-    monthly = Number(inv.monthlyInterest) > 0 ? Number(inv.monthlyInterest) : Math.round((principal * (rate / 100)) / 12);
-  }
-
-  // Weighted Effective Rate
-  let rate = Number(inv.interestRate) || 0;
-  if (activeFDs.length > 0 && fdPrincipal > 0) {
-    rate = activeFDs.reduce((sum: number, f: any) => sum + (Number(f.principal) * Number(f.effectiveRate)), 0) / fdPrincipal;
-  }
-  if (rate <= 0) {
-    rate = inv.category === 'Senior Citizen' ? 10.0 : 12.0;
-  }
+export function normalizeInvestorMetrics(inv: Investor): Investor {
+  const principal = Number(inv.investmentAmount) || Number(inv.totalPrincipal) || 0;
+  const rate =
+    Number(inv.interestRate) > 0
+      ? Number(inv.interestRate)
+      : inv.category === 'Senior Citizen'
+        ? 10.0
+        : 12.0;
+  const payoutFrequency = inv.payoutFrequency || 'Monthly';
+  const monthly =
+    payoutFrequency === 'Cumulative'
+      ? 0
+      : Number(inv.monthlyInterest) > 0
+        ? Number(inv.monthlyInterest)
+        : principal > 0
+          ? Math.round((principal * (rate / 100)) / 12)
+          : 0;
 
   return {
     ...inv,
-    activeFDsCount: activeCount,
+    recordSource: 'investor',
+    activeFDsCount: 0,
     totalPrincipal: principal,
     investmentAmount: principal,
     monthlyInterest: monthly,
@@ -93,25 +66,26 @@ export function getLocalInvestors(): Investor[] {
       return [];
     }
     const list: Investor[] = JSON.parse(raw);
-    return list.map((i) => syncInvestorWithFDs(i));
+    return list.filter(isPureInvestorRecord).map(normalizeInvestorMetrics);
   } catch {
     return [];
   }
 }
 
 export function saveLocalInvestors(list: Investor[]): void {
+  const pureList = list.filter(isPureInvestorRecord).map(normalizeInvestorMetrics);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(pureList));
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('glf_investor_updated', { detail: list }));
+      window.dispatchEvent(new CustomEvent('glf_investor_updated', { detail: pureList }));
     }
   } catch (e) {
     console.warn('LocalStorage save failed', e);
   }
 
   // Persistent Cloud Sync to Supabase
-  if (isSupabaseConfigured() && supabase && list.length > 0) {
-    const upsertRows = list.map((inv) => ({
+  if (isSupabaseConfigured() && supabase && pureList.length > 0) {
+    const upsertRows = pureList.map((inv) => ({
       collection: COLLECTION,
       id: inv.id,
       data: inv,
@@ -126,8 +100,7 @@ export function saveLocalInvestors(list: Investor[]): void {
 
 /**
  * Quiet local cache write used by READ paths.
- * Must never dispatch events or write to the cloud: pages reload on `glf_investor_updated`,
- * so announcing a change from inside a read creates an endless refresh loop.
+ * Must never dispatch events or write to the cloud.
  */
 function cacheLocalInvestors(list: Investor[]): void {
   try {
@@ -138,33 +111,7 @@ function cacheLocalInvestors(list: Investor[]): void {
 }
 
 /**
- * Push only the investors whose derived FD metrics actually changed to the cloud.
- * (Previously every read re-upserted every investor row.)
- */
-function syncChangedInvestorsToCloud(before: Investor[], after: Investor[]): void {
-  if (!isSupabaseConfigured() || !supabase) return;
-  const beforeById = new Map(before.map((i) => [i.id, JSON.stringify(i)]));
-  const changed = after.filter((i) => beforeById.get(i.id) !== JSON.stringify(i));
-  if (changed.length === 0) return;
-  const now = new Date().toISOString();
-  supabase
-    .from('documents')
-    .upsert(
-      changed.map((inv) => ({
-        collection: COLLECTION,
-        id: inv.id,
-        data: inv,
-        is_deleted: false,
-        updated_at: now,
-      }))
-    )
-    .then(({ error }) => {
-      if (error) console.warn('[Supabase] Investor sync error:', error);
-    }, (e: unknown) => console.warn('[Supabase] Investor sync failed:', e));
-}
-
-/**
- * Get all investors with optional branch scoping
+ * Get all pure Investor records with optional branch scoping (never merges FDs)
  */
 export async function getInvestors(branchId?: string): Promise<Investor[]> {
   let list: Investor[] = [];
@@ -182,32 +129,16 @@ export async function getInvestors(branchId?: string): Promise<Investor[]> {
     list = getLocalInvestors();
   }
 
-  // Derive FD metrics from the *current* FD list (not whatever happens to be cached), loaded once
-  // for all investors. Same query as the page's own getFixedDeposits() call, so it is coalesced
-  // into a single request. Previously this was only correct because the read<->event loop
-  // re-ran everything until the cache caught up.
-  let fds: any[] = [];
-  try {
-    fds = await getFixedDeposits();
-  } catch {
-    try {
-      const raw = localStorage.getItem('glf_fixed_deposits_cache_v1');
-      fds = raw ? JSON.parse(raw) : [];
-    } catch {
-      fds = [];
-    }
-  }
-  const synced = list.map((i) => syncInvestorWithFDs(i, fds));
+  const normalized = list.filter(isPureInvestorRecord).map(normalizeInvestorMetrics);
 
-  // A read refreshes the quiet cache and heals changed rows only; it never announces a change.
-  // Don't overwrite the all-branches cache with a branch-scoped subset.
-  if (!branchId) cacheLocalInvestors(synced);
-  syncChangedInvestorsToCloud(list, synced);
+  if (!branchId) {
+    cacheLocalInvestors(normalized);
+  }
 
   if (branchId) {
-    return synced.filter((i) => i.branchId === branchId);
+    return normalized.filter((i) => i.branchId === branchId);
   }
-  return synced;
+  return normalized;
 }
 
 /**
@@ -219,94 +150,102 @@ export async function getInvestorById(idOrCode: string): Promise<Investor | null
 }
 
 /**
- * Register a new Investor
+ * Register a new Investor (stored strictly in Investor collection only)
  */
 export async function createInvestor(
   data: InvestorFormData,
   companyId: string = 'company_main',
-  registeredBy: string = 'admin'
+  _registeredBy: string = 'admin'
 ): Promise<Investor> {
   const current = getLocalInvestors();
-  const nextSeq = current.length + 1;
+  const maxSeq = current.reduce((max, item) => {
+    const match = String(item.investorId || '').match(/GLF-INV-(\d+)/i);
+    const num = match ? parseInt(match[1], 10) : 0;
+    return num > max ? num : max;
+  }, current.length);
+  const nextSeq = maxSeq + 1;
   const investorId = generateInvestorId(nextSeq);
   const age = calculateAge(data.dob);
 
-    const principal = Number(data.investmentAmount) || 0;
-    const isSenior = isSeniorCitizen(data.dob);
-    const interestRate = Number(data.interestRate) > 0 ? Number(data.interestRate) : (isSenior ? 10.0 : 12.0);
-    const tenureMonths = Number(data.tenureMonths) || 12;
-    const tenureYears = Number(data.tenureYears) || Math.max(1, Math.round(tenureMonths / 12));
-    const payoutFrequency = data.payoutFrequency || 'Monthly';
-    const investmentDate = data.investmentDate || new Date().toISOString().slice(0, 10);
-    
-    // Calculate maturity date based on tenureMonths
-    const calcMaturityDate = () => {
-      if (data.maturityDate) return data.maturityDate;
-      const d = new Date(investmentDate);
-      d.setMonth(d.getMonth() + tenureMonths);
-      return d.toISOString().slice(0, 10);
-    };
-    const maturityDate = calcMaturityDate();
-    
-    // Auto-calculate interest returns like FD
-    const monthlyInterest = principal > 0 ? Math.round((principal * (interestRate / 100)) / 12) : 0;
-    const totalInterestPayable = data.totalInterestPayable ?? Math.round(principal * (interestRate / 100) * (tenureMonths / 12));
-    const maturityAmount = data.maturityAmount ?? (principal + totalInterestPayable);
-    const bondNumber = `GLF/INV-BOND/${new Date().getFullYear()}/${String(nextSeq).padStart(4, '0')}`;
+  const principal = Number(data.investmentAmount) || 0;
+  const isSenior = isSeniorCitizen(data.dob);
+  const interestRate = Number(data.interestRate) > 0 ? Number(data.interestRate) : (isSenior ? 10.0 : 12.0);
+  const tenureMonths = Number(data.tenureMonths) || 12;
+  const tenureYears = Number(data.tenureYears) || Math.max(1, Math.round(tenureMonths / 12));
+  const payoutFrequency = data.payoutFrequency || 'Monthly';
+  const investmentDate = data.investmentDate || new Date().toISOString().slice(0, 10);
 
-    const newInvestor: Investor = {
-      id: `inv_${Date.now()}`,
-      investorId,
-      companyId,
-      branchId: data.branchId || 'branch_chennai',
-      branchName: data.branchName || 'Chennai Main Branch',
-      category: data.category,
-      fullName: data.fullName.trim(),
-      fatherSpouseName: data.fatherSpouseName.trim(),
-      dob: data.dob,
-      age,
-      gender: data.gender,
-      primaryMobile: data.primaryMobile.trim(),
-      secondaryMobile: data.secondaryMobile?.trim() || '',
-      email: data.email?.trim() || '',
-      address: {
-        doorNo: data.doorNo.trim(),
-        street: data.street.trim(),
-        town: data.town.trim(),
-        district: data.district.trim(),
-        state: data.state.trim(),
-        pinCode: data.pinCode.trim(),
-      },
-      pan: data.pan.trim().toUpperCase(),
-      aadhaar: data.aadhaar.trim(),
-      taxDeclaration: data.taxDeclaration,
-      kycStatus: data.pan && data.aadhaar ? 'Verified' : 'Pending',
-      documents: data.documents || {},
-      bankAccount: {
-        holderName: data.bankHolderName.trim(),
-        bankName: data.bankName.trim(),
-        branchName: data.bankBranch.trim(),
-        accountNumber: data.accountNumber.trim(),
-        ifsc: data.ifsc.trim().toUpperCase(),
-        accountType: data.accountType,
-        payoutMode: data.payoutMode,
-      },
-      activeFDsCount: 0,
-      totalPrincipal: principal,
-      investmentAmount: principal,
-      interestRate,
-      tenureYears,
-      tenureMonths,
-      payoutFrequency,
-      investmentDate,
-      maturityDate,
-      totalInterestPayable,
-      maturityAmount,
-      bondNumber,
-      monthlyInterest,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+  const calcMaturityDate = () => {
+    if (data.maturityDate) return data.maturityDate;
+    const d = new Date(investmentDate);
+    d.setMonth(d.getMonth() + tenureMonths);
+    return d.toISOString().slice(0, 10);
+  };
+  const maturityDate = calcMaturityDate();
+
+  const monthlyInterest =
+    payoutFrequency === 'Cumulative' || principal <= 0
+      ? 0
+      : Math.round((principal * (interestRate / 100)) / 12);
+  const totalInterestPayable =
+    data.totalInterestPayable ?? Math.round(principal * (interestRate / 100) * (tenureMonths / 12));
+  const maturityAmount = data.maturityAmount ?? (principal + totalInterestPayable);
+  const bondNumber = `GLF/INV-BOND/${new Date().getFullYear()}/${String(nextSeq).padStart(4, '0')}`;
+
+  const newInvestor: Investor = {
+    id: `inv_${Date.now()}`,
+    investorId,
+    companyId,
+    branchId: data.branchId || 'branch_chennai',
+    branchName: data.branchName || 'Chennai Main Branch',
+    category: data.category,
+    fullName: data.fullName.trim(),
+    fatherSpouseName: data.fatherSpouseName.trim(),
+    dob: data.dob,
+    age,
+    gender: data.gender,
+    primaryMobile: data.primaryMobile.trim(),
+    secondaryMobile: data.secondaryMobile?.trim() || '',
+    email: data.email?.trim() || '',
+    address: {
+      doorNo: data.doorNo.trim(),
+      street: data.street.trim(),
+      town: data.town.trim(),
+      district: data.district.trim(),
+      state: data.state.trim(),
+      pinCode: data.pinCode.trim(),
+    },
+    pan: data.pan.trim().toUpperCase(),
+    aadhaar: data.aadhaar.trim(),
+    taxDeclaration: data.taxDeclaration,
+    kycStatus: data.pan && data.aadhaar ? 'Verified' : 'Pending',
+    documents: data.documents || {},
+    bankAccount: {
+      holderName: data.bankHolderName.trim(),
+      bankName: data.bankName.trim(),
+      branchName: data.bankBranch.trim(),
+      accountNumber: data.accountNumber.trim(),
+      ifsc: data.ifsc.trim().toUpperCase(),
+      accountType: data.accountType,
+      payoutMode: data.payoutMode,
+    },
+    activeFDsCount: 0,
+    totalPrincipal: principal,
+    investmentAmount: principal,
+    interestRate,
+    tenureYears,
+    tenureMonths,
+    payoutFrequency,
+    investmentDate,
+    maturityDate,
+    totalInterestPayable,
+    maturityAmount,
+    bondNumber,
+    monthlyInterest,
+    recordSource: 'investor',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
 
   try {
     await createDocumentWithId(COLLECTION, newInvestor.id, newInvestor);
@@ -330,17 +269,18 @@ export async function updateInvestor(
   const index = current.findIndex((i) => i.id === id);
   if (index === -1) throw new Error('Investor not found');
 
-  const updatedInvestor = {
+  const updatedInvestor = normalizeInvestorMetrics({
     ...current[index],
     ...updates,
+    recordSource: 'investor',
     updatedAt: new Date().toISOString(),
-  };
+  });
 
   current[index] = updatedInvestor;
   saveLocalInvestors(current);
 
   try {
-    await updateDocument(COLLECTION, id, updates);
+    await updateDocument(COLLECTION, id, { ...updates, recordSource: 'investor' });
   } catch (err) {
     console.warn('Firestore update failed:', err);
   }
@@ -349,8 +289,7 @@ export async function updateInvestor(
 }
 
 /**
- * Instant Search Engine (sub-second lookup by mobile, name, PAN, or Investor ID)
- * Scoped to branch for Branch Manager, company-wide for Admin
+ * Instant Search Engine strictly within Investor Master Directory
  */
 export function searchInvestorsLocally(queryText: string, branchId?: string): Investor[] {
   const list = getLocalInvestors();
@@ -369,7 +308,7 @@ export function searchInvestorsLocally(queryText: string, branchId?: string): In
 }
 
 /**
- * Aggregate KPI stats for Investor module
+ * Aggregate KPI stats strictly for the Investor module (never merges FD values)
  */
 export function getInvestorMetrics(branchId?: string) {
   const all = getLocalInvestors();
@@ -377,9 +316,9 @@ export function getInvestorMetrics(branchId?: string) {
 
   return {
     totalInvestors: filtered.length,
-    totalPrincipal: filtered.reduce((sum, i) => sum + (i.totalPrincipal || 0), 0),
-    totalMonthlyInterest: filtered.reduce((sum, i) => sum + (i.monthlyInterest || 0), 0),
-    totalActiveFDs: filtered.reduce((sum, i) => sum + (i.activeFDsCount || 0), 0),
+    totalPrincipal: filtered.reduce((sum, i) => sum + (Number(i.investmentAmount) || Number(i.totalPrincipal) || 0), 0),
+    totalMonthlyInterest: filtered.reduce((sum, i) => sum + (Number(i.monthlyInterest) || 0), 0),
+    totalActiveFDs: 0,
     seniorCitizens: filtered.filter((i) => i.category === 'Senior Citizen' || i.age >= 60).length,
     verifiedKYC: filtered.filter((i) => i.kycStatus === 'Verified').length,
     pendingKYC: filtered.filter((i) => i.kycStatus === 'Pending').length,

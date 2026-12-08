@@ -3,6 +3,14 @@
 // Comprehensive Functional Specification Types
 // ──────────────────────────────────────────────────
 
+import type {
+  InvestorAddress,
+  InvestorBankAccount,
+  InvestorDocuments,
+  InvestorKYCStatus,
+  TaxDeclaration,
+} from './investor.types';
+
 export type FDHoldingPattern =
   | 'Single Holder'
   | 'Joint Holder (Either or Survivor)'
@@ -191,4 +199,35 @@ export interface InterestLedgerEntry {
   bankUtr: string;
   status: 'Paid' | 'Pending' | 'Failed';
   payoutBatchId?: string;
+}
+
+export interface FDCustomer {
+  id: string;
+  customerId: string; // e.g. GLF-CUST-0001
+  investorId: string; // Links FD rows inside FD module only
+  companyId: string;
+  branchId: string;
+  branchName: string;
+  category: 'Individual' | 'Senior Citizen' | string;
+  fullName: string;
+  fatherSpouseName: string;
+  dob: string;
+  age: number;
+  gender: 'Male' | 'Female' | 'Other';
+  primaryMobile: string;
+  secondaryMobile?: string;
+  email?: string;
+  address: InvestorAddress;
+  pan: string;
+  aadhaar: string;
+  taxDeclaration: TaxDeclaration;
+  kycStatus: InvestorKYCStatus;
+  documents: InvestorDocuments;
+  bankAccount: InvestorBankAccount;
+  activeFDsCount: number;
+  totalPrincipal: number;
+  monthlyInterest: number;
+  recordSource: 'fd';
+  createdAt: any;
+  updatedAt: any;
 }

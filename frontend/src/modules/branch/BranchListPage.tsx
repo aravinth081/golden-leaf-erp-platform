@@ -21,7 +21,9 @@ import {
 } from '../../services/branchService';
 import {
   getPincodeDetailsSync,
-  fetchPincodeDetails
+  fetchPincodeDetails,
+  resolvePincodeByLocationSync,
+  fetchPincodeByLocation,
 } from '../../services/pincodeService';
 import { useUIStore } from '../../store';
 import { PageHeader } from '../../components/ui';
@@ -70,6 +72,8 @@ export const BranchListPage: React.FC = () => {
   const [branchToToggle, setBranchToToggle] = useState<DetailedBranch | null>(null);
   const [isLoadingPincode, setIsLoadingPincode] = useState(false);
   const [cityOptions, setCityOptions] = useState<string[]>([]);
+  const branchLocEditRef = React.useRef<'init' | 'city' | 'pincode'>('init');
+  const branchLocReqIdRef = React.useRef(0);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -110,6 +114,7 @@ export const BranchListPage: React.FC = () => {
 
   // Open Add Branch Modal
   const handleOpenAddModal = () => {
+    branchLocEditRef.current = 'init';
     setEditingBranch(null);
     setCityOptions([]);
     setIsLoadingPincode(false);
@@ -141,6 +146,7 @@ export const BranchListPage: React.FC = () => {
 
   // Open Edit Branch Modal
   const handleOpenEditModal = (branch: DetailedBranch) => {
+    branchLocEditRef.current = 'init';
     setEditingBranch(branch);
     setCityOptions(branch.city ? [branch.city] : []);
     setIsLoadingPincode(false);
@@ -161,8 +167,69 @@ export const BranchListPage: React.FC = () => {
     setShowAddModal(true);
   };
 
+  const branchStateRef = React.useRef(formData.state);
+  branchStateRef.current = formData.state;
+
+  // Automatic City -> Pincode & State resolution
+  useEffect(() => {
+    if (!showAddModal || branchLocEditRef.current !== 'city') return;
+
+    const cleanCity = formData.city.trim();
+    if (!cleanCity) return;
+
+    const syncMatch = resolvePincodeByLocationSync({
+      city: cleanCity,
+      state: branchStateRef.current,
+      preferDistrictFallback: false,
+    });
+
+    if (syncMatch) {
+      branchLocEditRef.current = 'init';
+      setFormData((prev) => ({
+        ...prev,
+        pincode: syncMatch.pincode,
+        state: syncMatch.state || prev.state,
+      }));
+      return;
+    }
+
+    if (cleanCity.length < 3) return;
+
+    const controller = new AbortController();
+    const reqId = ++branchLocReqIdRef.current;
+    const timer = setTimeout(async () => {
+      setIsLoadingPincode(true);
+      try {
+        const res = await fetchPincodeByLocation({
+          city: cleanCity,
+          state: branchStateRef.current,
+          signal: controller.signal,
+        });
+        if (reqId !== branchLocReqIdRef.current || controller.signal.aborted) return;
+        if (res) {
+          branchLocEditRef.current = 'init';
+          setFormData((prev) => ({
+            ...prev,
+            pincode: res.pincode,
+            state: res.state || prev.state,
+          }));
+        }
+      } finally {
+        if (reqId === branchLocReqIdRef.current) {
+          setIsLoadingPincode(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [formData.city, showAddModal]);
+
   // Automatic Pincode -> City & State resolution
   const handlePincodeChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    branchLocEditRef.current = 'pincode';
     const rawVal = e.target.value;
     const cleanPin = rawVal.replace(/\D/g, '').slice(0, 6);
 
@@ -743,7 +810,10 @@ export const BranchListPage: React.FC = () => {
                       required
                       list="branch-city-list"
                       value={formData.city}
-                      onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                      onChange={(e) => {
+                        branchLocEditRef.current = 'city';
+                        setFormData({ ...formData, city: e.target.value });
+                      }}
                       placeholder="e.g. Chennai"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
                     />

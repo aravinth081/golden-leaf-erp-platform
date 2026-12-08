@@ -3,17 +3,19 @@
 // Admin Auto-Generated Official Legal Document (Section 9)
 // ──────────────────────────────────────────────────
 
-import React, { useRef } from 'react';
-import { Printer, Download, X, Shield, CheckCircle } from 'lucide-react';
-import type { FixedDeposit } from '../../../types/fd.types';
+import React, { useState } from 'react';
+import { Printer, Download, X, Shield, Loader2 } from 'lucide-react';
+import type { FixedDeposit, FDCustomer } from '../../../types/fd.types';
 import type { Investor } from '../../../types/investor.types';
-import { formatINR, numberToWords } from '../../../utils/fdCalculations';
+import { numberToWords } from '../../../utils/fdCalculations';
 import { getCertificateTitleSetting } from '../../../services/fdService';
+import { generateFDBondPDF } from '../../../utils/pdfLazy';
+import { openBondCertificatePrintWindow, escapeBondHtml } from '../../../utils/bondPrintTemplate';
 const goldenLeafLogo = '/logo-icon.png';
 
 interface FDBondCertificateModalProps {
   fd: FixedDeposit;
-  investor?: Investor | null;
+  investor?: Investor | FDCustomer | null;
   onClose: () => void;
 }
 
@@ -22,130 +24,135 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
   investor,
   onClose,
 }) => {
-  const certRef = useRef<HTMLDivElement>(null);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const certTitle = getCertificateTitleSetting();
 
-  const handlePrint = () => {
-    const printContent = certRef.current?.innerHTML;
-    if (!printContent) return;
+  const fullAddress = (() => {
+    if (!investor?.address) return 'Registered Depositor Address on File';
+    const parts = [
+      investor.address.doorNo,
+      investor.address.street,
+      investor.address.town,
+      investor.address.district,
+      investor.address.state,
+    ]
+      .map((p) => (p || '').trim())
+      .filter(Boolean);
+    const joined = parts.join(', ');
+    const pin = (investor.address.pinCode || '').trim();
+    if (!joined && !pin) return 'Registered Depositor Address on File';
+    return pin ? `${joined}${joined ? ' - ' : ''}${pin}` : joined;
+  })();
 
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
+  const custId = fd.investorId ? fd.investorId.replace('GLF-INV-', 'GLF-CUST-') : 'GLF-CUST-0001';
+  const issueDate = new Date(fd.bondIssuedAt || fd.createdAt).toLocaleDateString('en-IN');
+  const tenureLabel = `${fd.tenureYears > 0 ? `${fd.tenureYears} Year(s) ` : ''}${fd.tenureMonths > 0 ? `${fd.tenureMonths} Month(s) ` : ''}(${fd.totalDays} Days)`;
+  const tdsLabel = fd.tdsStatus === 'Standard TDS' ? 'Standard 10% TDS' : `${fd.tdsStatus} Uploaded (0% TDS)`;
 
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>${certTitle} - ${fd.fdNumber}</title>
-          <style>
-            @page {
-              size: A4 portrait;
-              margin: 12mm;
-            }
-            body {
-              font-family: 'Times New Roman', Times, serif;
-              color: #1a1a1a;
-              margin: 0;
-              padding: 0;
-              background: #fff;
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
-            }
-            .cert-outer {
-              border: 4px double #8C6808;
-              padding: 24px;
-              position: relative;
-              background: #FFFDF9;
-            }
-            .watermark {
-              position: absolute;
-              top: 50%;
-              left: 50%;
-              transform: translate(-50%, -50%) rotate(-30deg);
-              font-size: 60px;
-              font-weight: bold;
-              color: rgba(212, 175, 55, 0.08);
-              text-transform: uppercase;
-              letter-spacing: 6px;
-              white-space: nowrap;
-              pointer-events: none;
-            }
-            .cert-meta {
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              font-family: Arial, sans-serif;
-              font-size: 11px;
-              margin-bottom: 12px;
-              padding-bottom: 8px;
-              border-bottom: 1px solid #E2E8F0;
-            }
-            .cert-meta-left { text-align: left; flex: 1; }
-            .cert-meta-center { text-align: center; flex: 1; }
-            .cert-meta-right { text-align: right; flex: 1; }
-            .cert-table {
-              width: 100%;
-              border-collapse: collapse;
-              margin: 14px 0;
-              font-size: 11.5px;
-            }
-            .cert-table th {
-              background-color: #F8F3E6;
-              border: 1px solid #C4A247;
-              padding: 6px 10px;
-              font-weight: bold;
-              color: #5C4305;
-            }
-            .cert-table td {
-              border: 1px solid #C4A247;
-              padding: 6px 10px;
-            }
-            .text-left { text-align: left !important; }
-            .text-right { text-align: right !important; }
-            .text-center { text-align: center !important; }
-            .font-mono { font-family: 'Courier New', Courier, monospace !important; }
-            .sig-row {
-              display: flex;
-              justify-content: space-between;
-              margin-top: 45px;
-              padding-top: 10px;
-            }
-            .sig-box {
-              width: 30%;
-              border-top: 1px solid #333;
-              padding-top: 6px;
-              text-align: center;
-              font-size: 11px;
-            }
-            .terms-box {
-              margin-top: 18px;
-              padding: 8px 12px;
-              border: 1px dashed #C4A247;
-              background-color: #FAF6ED;
-              font-size: 9.5px;
-              line-height: 1.45;
-              color: #4A4A4A;
-              text-align: justify;
-            }
-          </style>
-        </head>
-        <body>
-          ${printContent}
-        </body>
-      </html>
-    `);
-
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-      printWindow.close();
-    }, 400);
+  const handleDownloadPDF = async () => {
+    setIsDownloadingPdf(true);
+    try {
+      await generateFDBondPDF(fd, investor, certTitle);
+    } finally {
+      setIsDownloadingPdf(false);
+    }
   };
 
-  const fullAddress = investor?.address
-    ? `${investor.address.doorNo}, ${investor.address.street}, ${investor.address.town}, ${investor.address.district}, ${investor.address.state} - ${investor.address.pinCode}`
-    : 'Registered Depositor Address on File';
+  const handlePrint = () => {
+    openBondCertificatePrintWindow({
+      windowTitle: `${certTitle} - ${fd.fdNumber}`,
+      branchName: fd.branchName || 'Main Branch',
+      documentTitle: `Official ${certTitle}`,
+      watermarkText: 'GOLDENLEAF FINANCE',
+      metaLeftLabel: 'FD Bond / Receipt No:',
+      metaLeftValue: fd.fdNumber,
+      metaCenterLabel: 'Customer ID:',
+      metaCenterValue: custId,
+      metaRightLabel: 'Issue Date:',
+      metaRightValue: issueDate,
+      preambleHtml: `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(fd.investorName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorPan)}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(fd.principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(fd.principal))} Only</em>) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:</p>`,
+      tableHeaders: [
+        'DEPOSIT PARTICULARS',
+        'VERIFIED BOND TERMS',
+        'FINANCIAL SUMMARY',
+        'VERIFIED FIGURES',
+      ],
+      rows: [
+        {
+          leftLabel: 'Deposit Scheme & Payout',
+          leftValue:
+            fd.scheme === 'cumulative'
+              ? 'Cumulative (Re-Investment)'
+              : `Non-Cumulative (${fd.payoutFrequency})`,
+          rightLabel: 'Principal Deposit Amount',
+          rightValue: `Rs. ${fd.principal.toLocaleString('en-IN')}`,
+          rightBold: true,
+        },
+        {
+          leftLabel: 'Holding Pattern',
+          leftValue: fd.holdingPattern,
+          rightLabel: 'Effective Interest Rate',
+          rightValue: `${fd.effectiveRate.toFixed(2)}% per annum`,
+          rightColor: '#059669',
+          rightBold: true,
+        },
+        {
+          leftLabel: 'Value Date (Start Date)',
+          leftValue: new Date(fd.valueDate).toLocaleDateString('en-IN'),
+          leftMono: true,
+          rightLabel: 'Periodic Interest Payout',
+          rightValue:
+            fd.periodicPayoutAmount > 0
+              ? `Rs. ${fd.periodicPayoutAmount.toLocaleString('en-IN')}`
+              : 'N.A. (At Maturity)',
+          rightColor: '#1E40AF',
+        },
+        {
+          leftLabel: 'Deposit Tenure',
+          leftValue: tenureLabel,
+          leftMono: true,
+          rightLabel: 'Total Interest Payable',
+          rightValue: `Rs. ${fd.totalGrossInterest.toLocaleString('en-IN')}`,
+          rightBold: true,
+        },
+        {
+          leftLabel: 'Exact Maturity Date',
+          leftValue: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
+          leftMono: true,
+          rightLabel: 'TDS Status (15G / 15H)',
+          rightValue: tdsLabel,
+        },
+        {
+          leftLabel: 'Registered Nominee',
+          leftValue: `${fd.nominee.fullName} (${fd.nominee.relationship})`,
+          rightLabel: 'Final Maturity Value',
+          rightValue: `Rs. ${fd.netMaturityValue.toLocaleString('en-IN')}`,
+          rightColor: '#8C6808',
+          rightBold: true,
+          rightBg: '#FAF6ED',
+          rightLarge: true,
+        },
+        {
+          leftLabel: 'Payment Mode & UTR/Chq',
+          leftValue: `${fd.fundingMode} - ${fd.utrNumber}`,
+          leftMono: true,
+          rightLabel: 'Maturity Instruction (SI)',
+          rightValue: fd.maturityInstruction,
+        },
+      ],
+      sigLeftTitle: 'Depositor / Customer',
+      sigLeftSub: fd.investorName,
+      sigCenterTitle: 'Verified By (Branch Manager)',
+      sigCenterSub: fd.branchName || 'Main Branch',
+      sigRightTitle: 'Authorized Signatory',
+      sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+      termsHeading: 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
+      termsParagraphsHtml: [
+        '<strong>Non-Transferable Instrument:</strong> This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.',
+        '<strong>Premature Closure &amp; Bank Payouts:</strong> Premature withdrawal requires surrendering the original Bond with a signed request; penalty interest rates and adjustment of periodic interest already paid apply.',
+      ],
+    });
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm overflow-y-auto">
@@ -167,10 +174,12 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
               <Printer size={14} /> Print Certificate
             </button>
             <button
-              onClick={handlePrint}
-              className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+              onClick={handleDownloadPDF}
+              disabled={isDownloadingPdf}
+              className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-60 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
             >
-              <Download size={14} /> Download PDF
+              {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              {isDownloadingPdf ? 'Generating PDF...' : 'Download PDF'}
             </button>
             <button
               onClick={onClose}
@@ -183,10 +192,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
 
         {/* Certificate Container */}
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-[#F8FAFC] custom-scrollbar">
-          <div
-            ref={certRef}
-            className="cert-outer bg-[#FFFDF9] border-[3px] border-double border-[#8C6808] p-6 sm:p-8 rounded-xl shadow-lg relative max-w-3xl mx-auto text-[#1A1A1A] font-serif"
-          >
+          <div className="cert-outer bg-[#FFFDF9] border-[3px] border-double border-[#8C6808] p-6 sm:p-8 rounded-xl shadow-lg relative max-w-3xl mx-auto text-[#1A1A1A] font-serif">
             {/* Watermark */}
             <div className="watermark absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-30 text-5xl sm:text-7xl font-extrabold text-[#D4AF37]/[0.07] uppercase tracking-[8px] pointer-events-none select-none whitespace-nowrap">
               GOLDENLEAF FINANCE

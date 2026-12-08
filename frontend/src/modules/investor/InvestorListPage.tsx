@@ -8,30 +8,19 @@ import {
   Users, Plus, Search, Filter, Download, Eye,
   ShieldCheck, ShieldAlert, DollarSign, TrendingUp, AlertCircle, Award, Building2
 } from 'lucide-react';
-import type { Investor, InvestorCategory } from '../../types/investor.types';
-import type { FixedDeposit } from '../../types/fd.types';
-import { getInvestors, getLocalInvestors, getInvestorMetrics, updateInvestor } from '../../services/investorService';
-import { getFixedDeposits, getLocalFDs } from '../../services/fdService';
+import type { Investor } from '../../types/investor.types';
+import { getInvestors, getLocalInvestors, updateInvestor } from '../../services/investorService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../services/branchService';
 import { formatINR } from '../../utils/fdCalculations';
 import { Investor360Drawer } from './components/Investor360Drawer';
 import { InvestorRegistrationModal } from './components/InvestorRegistrationModal';
 import { InvestorBondCertificateModal } from './components/InvestorBondCertificateModal';
-import { FDBondCertificateModal } from '../fd/components/FDBondCertificateModal';
-import { PageHeader } from '../../components/ui/PageHeader';
 import { useAuthStore } from '../../store';
 
 export const InvestorListPage: React.FC = () => {
   const [investors, setInvestors] = useState<Investor[]>(() => {
     try {
       return getLocalInvestors();
-    } catch {
-      return [];
-    }
-  });
-  const [fds, setFDs] = useState<FixedDeposit[]>(() => {
-    try {
-      return getLocalFDs();
     } catch {
       return [];
     }
@@ -63,7 +52,6 @@ export const InvestorListPage: React.FC = () => {
   // Modals & Drawers state
   const [selectedInvestor, setSelectedInvestor] = useState<Investor | null>(null);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
-  const [viewingBondFD, setViewingBondFD] = useState<FixedDeposit | null>(null);
   const [viewingInvestorBond, setViewingInvestorBond] = useState<Investor | null>(null);
 
   const user = useAuthStore((s) => s.user);
@@ -73,12 +61,8 @@ export const InvestorListPage: React.FC = () => {
   const loadData = async (silent = true) => {
     try {
       if (!silent) setLoading(true);
-      const [invList, fdList] = await Promise.all([
-        getInvestors(),
-        getFixedDeposits(),
-      ]);
+      const invList = await getInvestors();
       setInvestors(invList);
-      setFDs(fdList);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -99,17 +83,15 @@ export const InvestorListPage: React.FC = () => {
       if (
         e.key &&
         !e.key.includes('draft') &&
-        (e.key === 'glf_investors_master' || e.key === 'glf_fixed_deposits_master')
+        (e.key === 'glf_investors_master' || e.key === 'glf_investors_cache_v1')
       ) {
         loadData(true);
       }
     };
-    window.addEventListener('glf_fd_updated', handleSync);
     window.addEventListener('glf_investor_updated', handleSync);
     window.addEventListener('glf-branches-updated', handleBranches);
     window.addEventListener('storage', handleStorageEvent);
     return () => {
-      window.removeEventListener('glf_fd_updated', handleSync);
       window.removeEventListener('glf_investor_updated', handleSync);
       window.removeEventListener('glf-branches-updated', handleBranches);
       window.removeEventListener('storage', handleStorageEvent);
@@ -142,54 +124,32 @@ export const InvestorListPage: React.FC = () => {
     }
   };
 
-  // Helper to dynamically resolve capital metrics per investor
+  // Compute capital metrics strictly from the Investor record itself (never merges FDs)
   const getInvestorStats = (inv: Investor) => {
-    // Dynamic matching to all linked FDs across investorId, pan, mobile, or name
-    const linked = fds.filter((f) => {
-      if (f.investorId && (
-        f.investorId.trim().toUpperCase() === inv.investorId.trim().toUpperCase() ||
-        f.investorId === inv.id
-      )) return true;
-      if (f.investorPan && inv.pan && f.investorPan.trim().toUpperCase() === inv.pan.trim().toUpperCase()) return true;
-      if (f.investorMobile && inv.primaryMobile && f.investorMobile.replace(/\D/g, '') === inv.primaryMobile.replace(/\D/g, '')) return true;
-      if (f.investorName && inv.fullName && f.investorName.trim().toLowerCase() === inv.fullName.trim().toLowerCase()) return true;
-      return false;
-    });
-
-    const activeFDs = linked.filter((f) => f.status === 'Active' || f.status === 'Maturing Soon' || f.status === 'Lien Marked');
-    const activeFDsCount = activeFDs.length;
-
-    const fdPrincipal = linked.reduce((sum, f) => sum + (Number(f.principal) || 0), 0);
-    const directPrincipal = Number(inv.investmentAmount) || Number(inv.totalPrincipal) || 0;
-    const principal = fdPrincipal > 0 ? fdPrincipal : directPrincipal;
-
-    let monthly = 0;
-    if (activeFDs.length > 0) {
-      monthly = activeFDs.reduce((sum, f) => {
-        if (f.monthlyPayout && f.monthlyPayout > 0) return sum + Number(f.monthlyPayout);
-        if (f.periodicPayoutAmount && f.payoutFrequency === 'Monthly') return sum + Number(f.periodicPayoutAmount);
-        if (f.periodicPayoutAmount && f.payoutFrequency === 'Quarterly') return sum + Math.round(Number(f.periodicPayoutAmount) / 3);
-        if (f.periodicPayoutAmount && f.payoutFrequency === 'Yearly') return sum + Math.round(Number(f.periodicPayoutAmount) / 12);
-        return sum + Math.round((Number(f.principal) * (Number(f.effectiveRate) / 100)) / 12);
-      }, 0);
-    } else if (principal > 0) {
-      const rate = Number(inv.interestRate) || (inv.category === 'Senior Citizen' ? 10.0 : 12.0);
-      monthly = Number(inv.monthlyInterest) > 0 ? Number(inv.monthlyInterest) : Math.round((principal * (rate / 100)) / 12);
-    }
-
-    let rate = Number(inv.interestRate) || 0;
-    if (activeFDs.length > 0 && fdPrincipal > 0) {
-      rate = activeFDs.reduce((sum, f) => sum + (Number(f.principal) * Number(f.effectiveRate)), 0) / fdPrincipal;
-    }
-    if (rate <= 0) {
-      rate = inv.category === 'Senior Citizen' ? 10.0 : 12.0;
-    }
+    const principal = Number(inv.investmentAmount) || Number(inv.totalPrincipal) || 0;
+    const rate =
+      Number(inv.interestRate) > 0
+        ? Number(inv.interestRate)
+        : inv.category === 'Senior Citizen'
+          ? 10.0
+          : 12.0;
+    const payoutFreq = inv.payoutFrequency || 'Monthly';
+    const monthly =
+      payoutFreq === 'Cumulative'
+        ? 0
+        : Number(inv.monthlyInterest) > 0
+          ? Number(inv.monthlyInterest)
+          : principal > 0
+            ? Math.round((principal * (rate / 100)) / 12)
+            : 0;
 
     const tenure = inv.tenureMonths
-      ? `${inv.tenureMonths}M (${inv.payoutFrequency || 'Monthly'})`
-      : (inv.tenureYears ? `${inv.tenureYears}Y (${inv.payoutFrequency || 'Monthly'})` : '12M (Monthly)');
+      ? `${inv.tenureMonths}M (${payoutFreq})`
+      : inv.tenureYears
+        ? `${inv.tenureYears}Y (${payoutFreq})`
+        : `12M (${payoutFreq})`;
 
-    return { principal, rate, monthly, tenure, activeFDsCount, linkedFDs: linked };
+    return { principal, rate, monthly, tenure };
   };
 
   // Filtered investors
@@ -223,7 +183,7 @@ export const InvestorListPage: React.FC = () => {
 
   const handleExportCSV = () => {
     if (filteredInvestors.length === 0) return;
-    const headers = ['Investor ID', 'Full Name', 'Branch', 'Category', 'Mobile', 'PAN', 'Active FDs', 'Total Invested (INR)', 'Monthly Outflow (INR)', 'Agreed Rate', 'Tenure / Payout', 'TDS Declaration', 'KYC Status'];
+    const headers = ['Investor ID', 'Full Name', 'Branch', 'Category', 'Mobile', 'PAN', 'Total Invested (INR)', 'Monthly Outflow (INR)', 'Agreed Rate', 'Tenure / Payout', 'TDS Declaration', 'KYC Status'];
     const rows = filteredInvestors.map((i) => {
       const stats = getInvestorStats(i);
       return [
@@ -233,7 +193,6 @@ export const InvestorListPage: React.FC = () => {
         i.category,
         i.primaryMobile,
         i.pan,
-        stats.activeFDsCount,
         stats.principal,
         stats.monthly,
         `${stats.rate.toFixed(2)}%`,
@@ -430,7 +389,7 @@ export const InvestorListPage: React.FC = () => {
                 <th className="p-3.5">Category</th>
                 <th className="p-3.5">Mobile No.</th>
                 <th className="p-3.5">PAN No.</th>
-                <th className="p-3.5 text-center">Active FDs</th>
+                <th className="p-3.5 text-center">Tenure / Payout</th>
                 <th className="p-3.5 text-right">Total Invested (Rs.)</th>
                 <th className="p-3.5 text-right">Monthly Outflow (Rs.)</th>
                 <th className="p-3.5 text-right">Agreed Rate</th>
@@ -501,16 +460,10 @@ export const InvestorListPage: React.FC = () => {
                         {inv.pan}
                       </td>
 
-                      {/* Active FDs */}
+                      {/* Tenure / Payout */}
                       <td className="p-3.5 text-center font-mono">
-                        <span
-                          className={`inline-flex items-center justify-center min-w-[28px] px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                            stats.activeFDsCount > 0
-                              ? 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] font-extrabold'
-                              : 'bg-[#F1F5F9] text-[#64748B]'
-                          }`}
-                        >
-                          {stats.activeFDsCount}
+                        <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0] whitespace-nowrap">
+                          {stats.tenure}
                         </span>
                       </td>
 
@@ -611,18 +564,9 @@ export const InvestorListPage: React.FC = () => {
       {selectedInvestor && (
         <Investor360Drawer
           investor={selectedInvestor}
-          fds={fds.filter((f) => {
-            if (f.investorId && (
-              f.investorId.trim().toUpperCase() === selectedInvestor.investorId.trim().toUpperCase() ||
-              f.investorId === selectedInvestor.id
-            )) return true;
-            if (f.investorPan && selectedInvestor.pan && f.investorPan.trim().toUpperCase() === selectedInvestor.pan.trim().toUpperCase()) return true;
-            if (f.investorMobile && selectedInvestor.primaryMobile && f.investorMobile.replace(/\D/g, '') === selectedInvestor.primaryMobile.replace(/\D/g, '')) return true;
-            if (f.investorName && selectedInvestor.fullName && f.investorName.trim().toLowerCase() === selectedInvestor.fullName.trim().toLowerCase()) return true;
-            return false;
-          })}
+          fds={[]}
+          mode="investor"
           onClose={() => setSelectedInvestor(null)}
-          onViewBond={(fd) => setViewingBondFD(fd)}
           onViewInvestorBond={(inv) => setViewingInvestorBond(inv)}
           onUpdateInvestor={(updated) => {
             setSelectedInvestor(updated);
@@ -636,15 +580,6 @@ export const InvestorListPage: React.FC = () => {
         <InvestorRegistrationModal
           onClose={handleRegisterClose}
           onSuccess={handleRegisterSuccess}
-        />
-      )}
-
-      {/* FD Bond Certificate Modal */}
-      {viewingBondFD && (
-        <FDBondCertificateModal
-          fd={viewingBondFD}
-          investor={investors.find((i) => i.investorId === viewingBondFD.investorId) || null}
-          onClose={() => setViewingBondFD(null)}
         />
       )}
 

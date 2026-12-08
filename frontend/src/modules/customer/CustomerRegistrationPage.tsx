@@ -24,6 +24,12 @@ import { DobInput, Modal } from '../../components/ui';
 import { calculateAge, parseDobToDate } from '../../utils/dateUtils';
 import { calculateGroupLoanFees, getGroupLoanSlabForWeeks } from '../../services/groupLoanSlabService';
 import { checkKycDuplicates, type DuplicateCheckResult } from '../../services/kycDuplicateCheckService';
+import {
+  getPincodeDetailsSync,
+  fetchPincodeDetails,
+  resolvePincodeByLocationSync,
+  fetchPincodeByLocation,
+} from '../../services/pincodeService';
 
 interface StepDef {
   id: string;
@@ -370,6 +376,145 @@ const CustomerRegistrationPage: React.FC = () => {
     officerRemarks: '',
   });
 
+  const lastLocEditRef = useRef<'init' | 'city' | 'pincode' | 'auto'>('init');
+  const locRequestIdRef = useRef(0);
+  const locAbortRef = useRef<AbortController | null>(null);
+  const latestStateRef = useRef(formData.state);
+  latestStateRef.current = formData.state;
+  const [pincodeAutoStatus, setPincodeAutoStatus] = useState<'idle' | 'loading' | 'verified'>('idle');
+
+  // Bidirectional City <-> Pincode auto-fill
+  useEffect(() => {
+    const mode = lastLocEditRef.current;
+    if (mode === 'city') {
+      const cleanCity = formData.city.trim();
+      if (!cleanCity) {
+        locAbortRef.current?.abort();
+        setPincodeAutoStatus('idle');
+        return;
+      }
+
+      const syncMatch = resolvePincodeByLocationSync({
+        city: cleanCity,
+        state: latestStateRef.current,
+        preferDistrictFallback: false,
+      });
+
+      if (syncMatch) {
+        lastLocEditRef.current = 'auto';
+        setFormData(prev => ({
+          ...prev,
+          pincode: syncMatch.pincode,
+          district: syncMatch.district || prev.district,
+          state: syncMatch.state || prev.state,
+        }));
+        setErrors(prev => {
+          if (!prev.pincode) return prev;
+          const next = { ...prev };
+          delete next.pincode;
+          return next;
+        });
+        setPincodeAutoStatus('verified');
+        return;
+      }
+
+      if (cleanCity.length < 3) {
+        setPincodeAutoStatus('idle');
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        locAbortRef.current?.abort();
+        const controller = new AbortController();
+        locAbortRef.current = controller;
+        const reqId = ++locRequestIdRef.current;
+        setPincodeAutoStatus('loading');
+
+        fetchPincodeByLocation({
+          city: cleanCity,
+          state: latestStateRef.current,
+          signal: controller.signal,
+        }).then((res) => {
+          if (reqId !== locRequestIdRef.current || controller.signal.aborted) return;
+          if (res) {
+            lastLocEditRef.current = 'auto';
+            setFormData(prev => ({
+              ...prev,
+              pincode: res.pincode,
+              district: res.district || prev.district,
+              state: res.state || prev.state,
+            }));
+            setErrors(prev => {
+              if (!prev.pincode) return prev;
+              const next = { ...prev };
+              delete next.pincode;
+              return next;
+            });
+            setPincodeAutoStatus('verified');
+          } else {
+            setPincodeAutoStatus('idle');
+          }
+        });
+      }, 250);
+
+      return () => {
+        clearTimeout(timer);
+        locAbortRef.current?.abort();
+      };
+    }
+
+    if (mode === 'pincode') {
+      const cleanPin = formData.pincode.replace(/\D/g, '');
+      if (cleanPin.length < 6) {
+        setPincodeAutoStatus('idle');
+        return;
+      }
+
+      const local = getPincodeDetailsSync(cleanPin);
+      if (local) {
+        lastLocEditRef.current = 'auto';
+        setFormData(prev => ({
+          ...prev,
+          city: local.city || prev.city,
+          district: local.district || local.city || prev.district,
+          state: local.state || prev.state,
+        }));
+        setErrors(prev => {
+          if (!prev.city) return prev;
+          const next = { ...prev };
+          delete next.city;
+          return next;
+        });
+        setPincodeAutoStatus('verified');
+      } else {
+        setPincodeAutoStatus('loading');
+      }
+
+      const reqId = ++locRequestIdRef.current;
+      fetchPincodeDetails(cleanPin).then((details) => {
+        if (reqId !== locRequestIdRef.current) return;
+        if (details) {
+          lastLocEditRef.current = 'auto';
+          setFormData(prev => ({
+            ...prev,
+            city: details.city || prev.city,
+            district: details.district || details.city || prev.district,
+            state: details.state || prev.state,
+          }));
+          setErrors(prev => {
+            if (!prev.city) return prev;
+            const next = { ...prev };
+            delete next.city;
+            return next;
+          });
+          setPincodeAutoStatus('verified');
+        } else if (!local) {
+          setPincodeAutoStatus('idle');
+        }
+      });
+    }
+  }, [formData.city, formData.pincode]);
+
   // Calculate Age from DOB
   const handleDobChange = (e: { target: { name: string; value: string } } | React.ChangeEvent<HTMLInputElement>) => {
     const dobVal = e.target.value;
@@ -440,6 +585,9 @@ const CustomerRegistrationPage: React.FC = () => {
         val = val.replace(/\D/g, '').slice(0, 10);
       } else if (name === 'pincode') {
         val = val.replace(/\D/g, '').slice(0, 6);
+        lastLocEditRef.current = 'pincode';
+      } else if (name === 'city') {
+        lastLocEditRef.current = 'city';
       }
     }
 
@@ -890,6 +1038,8 @@ const CustomerRegistrationPage: React.FC = () => {
       setCurrentStep(0);
       setDuplicateKycMatch(null);
       setIsRegisteredCompleted(false);
+      lastLocEditRef.current = 'init';
+      setPincodeAutoStatus('idle');
       submitLockRef.current = false;
       addToast({ type: 'info', title: 'Form Reset', message: 'All inputs have been cleared.' });
     }
@@ -935,6 +1085,8 @@ const CustomerRegistrationPage: React.FC = () => {
     setEnrolledSuccessData(null);
     setDuplicateKycMatch(null);
     setIsRegisteredCompleted(false);
+    lastLocEditRef.current = 'init';
+    setPincodeAutoStatus('idle');
     submitLockRef.current = false;
     window.scrollTo({ top: 0, behavior: 'smooth' });
     addToast({
@@ -1675,8 +1827,18 @@ const CustomerRegistrationPage: React.FC = () => {
 
                     {/* Pincode */}
                     <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Pincode *
+                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center justify-between gap-2">
+                        <span>Pincode *</span>
+                        {pincodeAutoStatus === 'loading' && (
+                          <span className="text-[10px] font-semibold normal-case tracking-normal text-[#8C6808] inline-flex items-center gap-1">
+                            <Loader2 size={10} className="animate-spin" /> Finding...
+                          </span>
+                        )}
+                        {pincodeAutoStatus === 'verified' && formData.pincode.length === 6 && (
+                          <span className="text-[10px] font-semibold normal-case tracking-normal text-emerald-700">
+                            Auto-filled ✓
+                          </span>
+                        )}
                       </label>
                       <input
                         type="text"

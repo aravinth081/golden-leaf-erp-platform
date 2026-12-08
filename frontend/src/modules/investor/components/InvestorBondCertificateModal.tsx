@@ -4,10 +4,12 @@
 // Printable & Downloadable PDF Bond Certificate
 // ──────────────────────────────────────────────────
 
-import React, { useRef } from 'react';
-import { Printer, Download, X, Shield, Award } from 'lucide-react';
+import React, { useState } from 'react';
+import { Printer, Download, X, Award, Loader2 } from 'lucide-react';
 import type { Investor } from '../../../types/investor.types';
 import { numberToWords } from '../../../utils/fdCalculations';
+import { generateInvestorBondPDF } from '../../../utils/pdfLazy';
+import { openBondCertificatePrintWindow, escapeBondHtml } from '../../../utils/bondPrintTemplate';
 
 const goldenLeafLogo = '/logo-icon.png';
 
@@ -20,7 +22,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
   investor,
   onClose,
 }) => {
-  const certRef = useRef<HTMLDivElement>(null);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
   const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
@@ -43,126 +45,129 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
 
   const bondNumber = investor.bondNumber || `GLF/INV-BOND/${new Date().getFullYear()}/${investor.investorId.replace('GLF-INV-', '')}`;
 
-  const fullAddress = investor.address
-    ? `${investor.address.doorNo ? investor.address.doorNo + ', ' : ''}${investor.address.street || ''}, ${investor.address.town || ''}, ${investor.address.district || ''}, ${investor.address.state || 'Tamil Nadu'} - ${investor.address.pinCode || ''}`
-    : 'Registered Capital Contributor Address on File';
+  const fullAddress = (() => {
+    if (!investor.address) return 'Registered Capital Contributor Address on File';
+    const parts = [
+      investor.address.doorNo,
+      investor.address.street,
+      investor.address.town,
+      investor.address.district,
+      investor.address.state,
+    ]
+      .map((p) => (p || '').trim())
+      .filter(Boolean);
+    const joined = parts.join(', ');
+    const pin = (investor.address.pinCode || '').trim();
+    if (!joined && !pin) return 'Registered Capital Contributor Address on File';
+    return pin ? `${joined}${joined ? ' - ' : ''}${pin}` : joined;
+  })();
+
+  const tdsDisplay =
+    investor.taxDeclaration === 'Standard TDS'
+      ? 'Standard 10% TDS'
+      : `${investor.taxDeclaration} Uploaded (0% TDS)`;
+
+  const handleDownloadPDF = async () => {
+    setIsDownloadingPdf(true);
+    try {
+      await generateInvestorBondPDF(investor);
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
 
   const handlePrint = () => {
-    const printContent = certRef.current?.innerHTML;
-    if (!printContent) return;
-
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Investor Capital Bond - ${investor.investorId} - ${bondNumber}</title>
-          <style>
-            @page {
-              size: A4 portrait;
-              margin: 10mm;
-            }
-            body {
-              font-family: 'Times New Roman', Times, serif;
-              color: #1a1a1a;
-              margin: 0;
-              padding: 0;
-              background: #fff;
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
-            }
-            .cert-outer {
-              border: 4px double #8C6808;
-              padding: 24px;
-              position: relative;
-              background: #FFFDF9;
-            }
-            .watermark {
-              position: absolute;
-              top: 50%;
-              left: 50%;
-              transform: translate(-50%, -50%) rotate(-30deg);
-              font-size: 54px;
-              font-weight: bold;
-              color: rgba(212, 175, 55, 0.08);
-              text-transform: uppercase;
-              letter-spacing: 6px;
-              white-space: nowrap;
-              pointer-events: none;
-            }
-            .cert-meta {
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              font-family: Arial, sans-serif;
-              font-size: 11px;
-              margin-bottom: 12px;
-              padding-bottom: 8px;
-              border-bottom: 1px solid #E2E8F0;
-            }
-            .cert-meta-left { text-align: left; flex: 1; }
-            .cert-meta-center { text-align: center; flex: 1; }
-            .cert-meta-right { text-align: right; flex: 1; }
-            .cert-table {
-              width: 100%;
-              border-collapse: collapse;
-              margin: 14px 0;
-              font-size: 11.5px;
-            }
-            .cert-table th {
-              background-color: #F8F3E6;
-              border: 1px solid #C4A247;
-              padding: 6px 10px;
-              font-weight: bold;
-              color: #5C4305;
-            }
-            .cert-table td {
-              border: 1px solid #C4A247;
-              padding: 6px 10px;
-            }
-            .text-left { text-align: left !important; }
-            .text-right { text-align: right !important; }
-            .text-center { text-align: center !important; }
-            .font-mono { font-family: 'Courier New', Courier, monospace !important; }
-            .sig-row {
-              display: flex;
-              justify-content: space-between;
-              margin-top: 40px;
-              padding-top: 10px;
-            }
-            .sig-box {
-              width: 30%;
-              border-top: 1px solid #333;
-              padding-top: 6px;
-              text-align: center;
-              font-size: 11px;
-            }
-            .terms-box {
-              margin-top: 16px;
-              padding: 8px 12px;
-              border: 1px dashed #C4A247;
-              background-color: #FAF6ED;
-              font-size: 9.5px;
-              line-height: 1.45;
-              color: #4A4A4A;
-              text-align: justify;
-            }
-          </style>
-        </head>
-        <body>
-          ${printContent}
-        </body>
-      </html>
-    `);
-
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-      printWindow.close();
-    }, 400);
+    openBondCertificatePrintWindow({
+      windowTitle: `Investor Capital Bond - ${investor.investorId} - ${bondNumber}`,
+      branchName: investor.branchName || 'Head Office',
+      documentTitle: 'Official Capital Contributor Bond Certificate',
+      watermarkText: 'INVESTOR CAPITAL BOND',
+      metaLeftLabel: 'Investor Bond No:',
+      metaLeftValue: bondNumber,
+      metaCenterLabel: 'Investor ID:',
+      metaCenterValue: investor.investorId,
+      metaRightLabel: 'Issue Date:',
+      metaRightValue: issueDateFormatted,
+      preambleHtml: `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has registered and received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(investor.fullName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(investor.pan)}</strong>, Aadhaar: <strong style="font-family:monospace;">${escapeBondHtml(investor.aadhaar || 'Verified on File')}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(investor.primaryMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a Capital Investment sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(principal))} Only</em>) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:</p>`,
+      tableHeaders: [
+        'CAPITAL INVESTMENT PARTICULARS',
+        'VERIFIED BOND TERMS',
+        'FINANCIAL RETURN SUMMARY',
+        'VERIFIED FIGURES',
+      ],
+      rows: [
+        {
+          leftLabel: 'Investment Scheme & Payout',
+          leftValue: `Capital Contributor (${payoutFreq} Payout)`,
+          rightLabel: 'Principal Investment Amount',
+          rightValue: `Rs. ${principal.toLocaleString('en-IN')}`,
+          rightBold: true,
+        },
+        {
+          leftLabel: 'Investor Category',
+          leftValue: investor.category,
+          rightLabel: 'Agreed Annual Interest Rate',
+          rightValue: `${interestRate.toFixed(2)}% per annum`,
+          rightColor: '#059669',
+          rightBold: true,
+        },
+        {
+          leftLabel: 'Value Date (Commencement)',
+          leftValue: issueDateFormatted,
+          leftMono: true,
+          rightLabel: 'Monthly Periodic Payout',
+          rightValue: payoutFreq === 'Cumulative' ? 'N.A. (At Maturity)' : `Rs. ${monthlyPayout.toLocaleString('en-IN')}`,
+          rightColor: '#1E40AF',
+          rightBold: true,
+        },
+        {
+          leftLabel: 'Investment Tenure',
+          leftValue: `${tenureYears} Year(s) (${tenureMonths} Months)`,
+          leftMono: true,
+          rightLabel: 'Total Interest Yield',
+          rightValue: `Rs. ${totalInterest.toLocaleString('en-IN')}`,
+          rightBold: true,
+        },
+        {
+          leftLabel: 'Exact Maturity Date',
+          leftValue: maturityDateStr,
+          leftMono: true,
+          rightLabel: 'TDS Declaration Status',
+          rightValue: tdsDisplay,
+        },
+        {
+          leftLabel: 'Payout Bank & Mode',
+          leftValue: `${investor.bankAccount?.bankName || 'Bank on File'} (${investor.bankAccount?.payoutMode || 'NEFT'})`,
+          leftMono: true,
+          rightLabel: 'Net Maturity / Total Return',
+          rightValue: `Rs. ${maturityValue.toLocaleString('en-IN')}`,
+          rightColor: '#8C6808',
+          rightBold: true,
+          rightBg: '#FAF6ED',
+          rightLarge: true,
+        },
+        {
+          leftLabel: 'Bank Account & IFSC',
+          leftValue: `A/C: ••••${investor.bankAccount?.accountNumber?.slice(-4) || 'XXXX'} | IFSC: ${investor.bankAccount?.ifsc || 'N/A'}`,
+          leftMono: true,
+          rightLabel: 'KYC & Governance Status',
+          rightValue: `✓ ${investor.kycStatus || 'VERIFIED'}`,
+          rightColor: '#059669',
+          rightBold: true,
+        },
+      ],
+      sigLeftTitle: 'Investor / Capital Contributor',
+      sigLeftSub: investor.fullName,
+      sigCenterTitle: 'Verified By (Branch Manager)',
+      sigCenterSub: investor.branchName || 'Head Office',
+      sigRightTitle: 'Authorized Signatory',
+      sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+      termsHeading: 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:',
+      termsParagraphsHtml: [
+        '<strong>Capital Contributor Instrument:</strong> This Investor Capital Bond acknowledges the receipt and registration of capital funds deployed into Goldenleaf Finance under company governance protocols. Interest payouts are transferred directly to the designated bank account on the scheduled payout cycle.',
+        '<strong>Redemption &amp; Premature Liquidation:</strong> Redemption upon maturity or premature withdrawal requires submission of written instructions along with this original Bond instrument. Premature closure is subject to administrative processing and applicable statutory guidelines.',
+      ],
+    });
   };
 
   return (
@@ -190,10 +195,12 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
               <Printer size={14} /> Print Certificate
             </button>
             <button
-              onClick={handlePrint}
-              className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+              onClick={handleDownloadPDF}
+              disabled={isDownloadingPdf}
+              className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-60 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
             >
-              <Download size={14} /> Download PDF
+              {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              {isDownloadingPdf ? 'Generating PDF...' : 'Download PDF'}
             </button>
             <button
               onClick={onClose}
@@ -206,10 +213,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
 
         {/* Certificate Scroll Area */}
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-[#F8FAFC] custom-scrollbar">
-          <div
-            ref={certRef}
-            className="cert-outer bg-[#FFFDF9] border-[3px] border-double border-[#8C6808] p-6 sm:p-8 rounded-xl shadow-lg relative max-w-3xl mx-auto text-[#1A1A1A] font-serif"
-          >
+          <div className="cert-outer bg-[#FFFDF9] border-[3px] border-double border-[#8C6808] p-6 sm:p-8 rounded-xl shadow-lg relative max-w-3xl mx-auto text-[#1A1A1A] font-serif">
             {/* Watermark */}
             <div className="watermark absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-30 text-5xl sm:text-7xl font-extrabold text-[#D4AF37]/[0.07] uppercase tracking-[8px] pointer-events-none select-none whitespace-nowrap">
               INVESTOR CAPITAL BOND

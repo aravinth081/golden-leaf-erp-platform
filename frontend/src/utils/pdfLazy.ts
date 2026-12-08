@@ -27,3 +27,5 @@ export const generateEODSettlementPDFBlobUrl = lazy('generateEODSettlementPDFBlo
 export const generateConsolidatedEODPDF = lazy('generateConsolidatedEODPDF');
 export const generateGoldLoanPawnTicketPDF = lazy('generateGoldLoanPawnTicketPDF');
 export const generateGoldLoanPawnTicketPDFBlobUrl = lazy('generateGoldLoanPawnTicketPDFBlobUrl');
+export const generateInvestorBondPDF = lazy('generateInvestorBondPDF');
+export const generateFDBondPDF = lazy('generateFDBondPDF');

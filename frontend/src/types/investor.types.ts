@@ -79,6 +79,7 @@ export interface Investor {
   maturityAmount?: number;
   bondNumber?: string;
   monthlyInterest: number;
+  recordSource?: 'investor' | 'fd';
   isDeleted?: boolean;
   createdAt: any;
   updatedAt: any;
