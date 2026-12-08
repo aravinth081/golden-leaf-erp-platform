@@ -99,20 +99,33 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
-        navigateFallbackDenylist: [/^\/assets\//],
+        navigateFallback: null,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        globPatterns: ['**/*.{css,html,ico,png,svg,woff2,webp}', 'assets/index-*.js', 'assets/vendor-*.js'],
+        globPatterns: ['**/*.{ico,png,svg,woff2,webp}', 'manifest.webmanifest'],
         globIgnores: ['**/pdfGenerator*', '**/jspdf*', '**/html2canvas*'],
         runtimeCaching: [
           {
-            urlPattern: /\/assets\/.*\.js$/i,
+            urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'app-chunks-cache',
-              networkTimeoutSeconds: 3,
+              cacheName: 'html-pages-cache',
+              networkTimeoutSeconds: 10,
+              cacheableResponse: { statuses: [200] },
               expiration: {
-                maxEntries: 60,
-                maxAgeSeconds: 60 * 60 * 24 * 7,
+                maxEntries: 10,
+                maxAgeSeconds: 60 * 60 * 24,
+              },
+            },
+          },
+          {
+            urlPattern: /\/assets\/.*\.(?:js|css)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'app-assets-cache',
+              cacheableResponse: { statuses: [200] },
+              expiration: {
+                maxEntries: 150,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
               },
             },
           },

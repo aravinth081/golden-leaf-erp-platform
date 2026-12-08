@@ -12,7 +12,13 @@ import { ProtectedRoute } from '../components/guards/ProtectedRoute';
 import { PageSkeleton, ErrorBoundary } from '../components/ui';
 import { useAuthStore } from '../store';
 import { getRoleLandingPath, normalizeUserRole } from '../types';
-import { lazyWithRetry, clearLazyModuleCache, isModuleLoadError } from '../utils/lazyWithRetry';
+import {
+  lazyWithRetry,
+  clearLazyModuleCache,
+  isModuleLoadError,
+  recoverFromChunkError,
+  canAutoRecoverFromChunkError,
+} from '../utils/lazyWithRetry';
 
 // Auth Pages
 import LoginPage from '../modules/auth/LoginPage';
@@ -123,30 +129,70 @@ const RouteErrorBoundary: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const targetDashboard = getRoleLandingPath(user?.customClaims?.role);
   const isChunkError = isModuleLoadError(error);
+  const [isAutoReloading, setIsAutoReloading] = useState(false);
+
+  useEffect(() => {
+    if (!isChunkError || !canAutoRecoverFromChunkError()) return;
+    let cancelled = false;
+    setIsAutoReloading(true);
+    const timerId = setTimeout(() => {
+      void recoverFromChunkError().then((triggered) => {
+        if (!cancelled && !triggered) {
+          setIsAutoReloading(false);
+        }
+      });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [isChunkError]);
 
   const handleRetry = () => {
     clearLazyModuleCache();
+    if (isChunkError) {
+      setIsAutoReloading(true);
+      void recoverFromChunkError({ force: true }).then((triggered) => {
+        if (!triggered) setIsAutoReloading(false);
+      });
+      return;
+    }
     // Retry route rendering within client router smoothly without disruptive full browser reload
     navigate(location.pathname + location.search, { replace: true });
   };
 
   const handleGoDashboard = () => {
     clearLazyModuleCache();
+    if (isChunkError) {
+      setIsAutoReloading(true);
+      void recoverFromChunkError({ targetPath: targetDashboard, force: true }).then((triggered) => {
+        if (!triggered) setIsAutoReloading(false);
+      });
+      return;
+    }
     navigate(targetDashboard, { replace: true });
   };
 
   return (
     <div className="flex flex-col items-center justify-center min-h-[50vh] py-16 px-6 font-sans">
       <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mb-4 text-[#D4AF37]">
-        <AlertTriangle size={30} />
+        {isAutoReloading ? (
+          <RefreshCcw size={28} className="animate-spin text-[#D4AF37]" />
+        ) : (
+          <AlertTriangle size={30} />
+        )}
       </div>
       <h3 className="text-xl font-bold text-[#0F1F38] tracking-tight mb-2">
-        {isChunkError
+        {isAutoReloading
+          ? 'Updating Application...'
+          : isChunkError
           ? 'Page Resource Notice'
           : 'Navigation Interrupted'}
       </h3>
       <p className="text-xs sm:text-sm text-[#64748B] text-center max-w-md mb-6 leading-relaxed">
-        {isChunkError
+        {isAutoReloading
+          ? 'Loading the latest dashboard modules smoothly...'
+          : isChunkError
           ? 'A newer optimized module is available. Click below to load the updated view smoothly.'
           : error?.message || 'A temporary transition glitch occurred. Click below to proceed smoothly.'}
       </p>
@@ -156,7 +202,7 @@ const RouteErrorBoundary: React.FC = () => {
           onClick={handleRetry}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer active:scale-[0.98]"
         >
-          <RefreshCcw size={14} />
+          <RefreshCcw size={14} className={isAutoReloading ? 'animate-spin' : ''} />
           Try Again
         </button>
         <button

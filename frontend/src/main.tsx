@@ -3,12 +3,30 @@ import { createRoot } from 'react-dom/client'
 import './index.css';
 import './lib/i18n';
 import App from './App';
+import { stripCacheBustParamFromHistory } from './utils/lazyWithRetry';
 
-// Graceful dynamic import handling without disruptive full-page reloads
+// Log preload/chunk errors without calling event.preventDefault() so lazyWithRetry/ErrorBoundary see the real error
 window.addEventListener('vite:preloadError', (event) => {
-  // Prevent Vite from escalating chunk preloading hiccups into full page crashes/reloads
-  event.preventDefault();
-  console.warn('[Vite] Dynamic import preload issue detected, handling gracefully without page reload:', event);
+  console.warn('[Vite] Dynamic import preload issue detected, propagating to retry/recovery boundary:', event);
+});
+
+const checkServiceWorkerUpdates = () => {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker?.getRegistrations) return;
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => regs.forEach((r) => r.update().catch(() => {})))
+      .catch(() => {});
+  } catch {
+    // Non-critical Service Worker update check failure
+  }
+};
+
+checkServiceWorkerUpdates();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkServiceWorkerUpdates();
+  }
 });
 
 window.addEventListener('unhandledrejection', (event) => {
@@ -157,6 +175,8 @@ window.addEventListener('submit', (event) => {
     console.warn('Startup storage purge error:', e);
   }
 })();
+
+stripCacheBustParamFromHistory();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

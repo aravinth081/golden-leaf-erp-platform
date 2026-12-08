@@ -4,7 +4,12 @@
 
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCcw, Home } from 'lucide-react';
-import { clearLazyModuleCache, isModuleLoadError } from '../../utils/lazyWithRetry';
+import {
+  clearLazyModuleCache,
+  isModuleLoadError,
+  canAutoRecoverFromChunkError,
+  recoverFromChunkError,
+} from '../../utils/lazyWithRetry';
 import { useAuthStore } from '../../store';
 import { getRoleLandingPath } from '../../types';
 
@@ -22,11 +27,9 @@ interface State {
   retryEpoch: number;
 }
 
-const CHUNK_SYNC_STORAGE_KEY = 'glf_chunk_sync_ts';
-const CHUNK_SYNC_COOLDOWN_MS = 30000;
-
 export class ErrorBoundary extends Component<Props, State> {
-  private reloadTimeoutId: any = null;
+  private reloadTimeoutId: ReturnType<typeof setTimeout> | null = null;
+  private isUnmounted = false;
 
   constructor(props: Props) {
     super(props);
@@ -55,22 +58,24 @@ export class ErrorBoundary extends Component<Props, State> {
     if (isModuleLoadError(error)) {
       clearLazyModuleCache();
 
-      // Automatically reload page once if chunk is outdated due to new deployment
-      try {
-        const lastSync = Number(sessionStorage.getItem(CHUNK_SYNC_STORAGE_KEY) || '0');
-        const now = Date.now();
-        if (now - lastSync > CHUNK_SYNC_COOLDOWN_MS) {
-          sessionStorage.setItem(CHUNK_SYNC_STORAGE_KEY, String(now));
-          this.setState({ isAutoReloading: true });
-          this.reloadTimeoutId = setTimeout(() => {
-            window.location.reload();
-          }, 400);
+      if (canAutoRecoverFromChunkError()) {
+        this.setState({ isAutoReloading: true });
+        if (this.reloadTimeoutId) {
+          clearTimeout(this.reloadTimeoutId);
         }
-      } catch {}
+        this.reloadTimeoutId = setTimeout(() => {
+          void recoverFromChunkError().then((triggered) => {
+            if (!triggered && !this.isUnmounted) {
+              this.setState({ isAutoReloading: false });
+            }
+          });
+        }, 250);
+      }
     }
   }
 
   componentWillUnmount(): void {
+    this.isUnmounted = true;
     if (this.reloadTimeoutId) {
       clearTimeout(this.reloadTimeoutId);
     }
@@ -78,6 +83,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
   handleRetry = (): void => {
     clearLazyModuleCache();
+    if (isModuleLoadError(this.state.error)) {
+      this.setState({ isAutoReloading: true });
+      void recoverFromChunkError({ force: true }).then((triggered) => {
+        if (!triggered && !this.isUnmounted) {
+          this.setState({ isAutoReloading: false });
+        }
+      });
+      return;
+    }
+
     this.setState((prev) => ({
       hasError: false,
       error: null,
@@ -90,6 +105,16 @@ export class ErrorBoundary extends Component<Props, State> {
     clearLazyModuleCache();
     const authUser = useAuthStore.getState().user;
     const target = getRoleLandingPath(authUser?.customClaims?.role);
+
+    if (isModuleLoadError(this.state.error)) {
+      this.setState({ isAutoReloading: true });
+      void recoverFromChunkError({ targetPath: target, force: true }).then((triggered) => {
+        if (!triggered && !this.isUnmounted) {
+          this.setState({ isAutoReloading: false });
+        }
+      });
+      return;
+    }
 
     this.setState((prev) => ({
       hasError: false,
