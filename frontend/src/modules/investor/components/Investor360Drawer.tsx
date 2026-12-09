@@ -3,7 +3,9 @@
 // Detailed Account View with 4 Operational Tabs (Section 7A)
 // ──────────────────────────────────────────────────
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { motion } from 'framer-motion';
 import {
   X, PieChart, FileText, Landmark, ShieldAlert,
   Download, Printer, CheckCircle, Clock,
@@ -17,6 +19,7 @@ import { StatusBadge } from '../../../components/ui/Badge';
 import { updateInvestor } from '../../../services/investorService';
 import { updateFDCustomer } from '../../../services/fdService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../../services/branchService';
+import { generateForm16APDF } from '../../../utils/pdfLazy';
 
 interface Investor360DrawerProps {
   investor: Investor | FDCustomer;
@@ -233,45 +236,40 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
     document.body.removeChild(link);
   };
 
-  const handleDownloadForm16A = () => {
-    const summaryHeading = isInvestorMode ? 'SUMMARY OF CAPITAL CONTRIBUTION & PAYOUTS:' : 'SUMMARY OF DEPOSITS & INTEREST DISBURSEMENT:';
-    const summaryCountLine = isInvestorMode
-      ? `- Investor Capital Bond: ${invBondNo}`
-      : `- Active Deposits: ${activeFDs.length}`;
-    const content = `GOLDEN LEAF FINANCE LIMITED
-FORM NO. 16A - CERTIFICATE OF DEDUCTION OF TAX AT SOURCE
-========================================================================
-PAN of Deductee: ${investor.pan}
-Name of Deductee: ${investor.fullName}
-Address: ${investor.address.doorNo}, ${investor.address.street}, ${investor.address.town}, ${investor.address.district}, ${investor.address.state} - ${investor.address.pinCode}
-Assessment Year: 2026-27 | Financial Year: 2025-26
-Tax Declaration Status: ${investor.taxDeclaration}
+  const handleDownloadForm16A = async () => {
+    const addrParts = [
+      investor.address?.doorNo,
+      investor.address?.street,
+      investor.address?.town,
+      investor.address?.district,
+      investor.address?.state,
+    ]
+      .map((p) => (p || '').trim())
+      .filter(Boolean)
+      .join(', ');
+    const pin = (investor.address?.pinCode || '').trim();
+    const addressLine = pin ? `${addrParts}${addrParts ? ' - ' : ''}${pin}` : addrParts;
 
-${summaryHeading}
-${summaryCountLine}
-- Total Principal Deployed: ${formatINR(totalPrincipal)}
-- Total Interest Credited: ${formatINR(totalInterestPaidTillDate)}
-- TDS Deducted: Rs. 0 (TDS Declaration Form ${investor.taxDeclaration} on file)
-- Net Amount Disbursed to Bank: ${formatINR(totalInterestPaidTillDate)}
-
-Registered Bank Account:
-- Bank: ${investor.bankAccount.bankName} (${investor.bankAccount.branchName})
-- Account No: ${investor.bankAccount.accountNumber}
-- IFSC: ${investor.bankAccount.ifsc}
-
-Date of Certificate Issue: ${new Date().toLocaleDateString('en-IN')}
-Place: Chennai, Tamil Nadu
-Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
-========================================================================`;
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Form_16A_${investor.pan}_FY2025-26.txt`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    await generateForm16APDF({
+      deducteeName: investor.fullName,
+      pan: investor.pan,
+      addressLine: addressLine || 'Registered Address on File',
+      taxDeclaration: investor.taxDeclaration,
+      assessmentYear: '2026-27',
+      financialYear: '2025-26',
+      isInvestorMode,
+      instrumentSummary: isInvestorMode
+        ? `Investor Capital Bond: ${invBondNo}`
+        : `${activeFDs.length} Active Fixed Deposit Certificate(s)`,
+      totalPrincipal,
+      totalInterestCredited: totalInterestPaidTillDate,
+      tdsDeducted: 0,
+      bankName: investor.bankAccount?.bankName || 'Registered Bank on File',
+      bankBranch: investor.bankAccount?.branchName || 'Main Branch',
+      accountNumber: investor.bankAccount?.accountNumber || 'N/A',
+      ifsc: investor.bankAccount?.ifsc || 'N/A',
+      branchName: currentInvestor.branchName || 'Main Branch',
+    });
   };
 
   const triggerSMS = (type: string) => {
@@ -279,74 +277,120 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
     setTimeout(() => setNotificationSent(null), 3500);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm animate-fade-in">
-      <div className="w-full max-w-2xl bg-white h-full shadow-2xl flex flex-col overflow-hidden animate-slide-left border-l border-[#E2E8F0]">
-        {/* Header Profile Ribbon */}
-        <div className="p-4 sm:p-6 bg-gradient-to-r from-[#0B1F3A] to-[#1E3A8A] text-white shrink-0 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-48 h-48 bg-[#D4AF37]/10 rounded-full blur-2xl pointer-events-none" />
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 sm:gap-4">
-              <div className="w-12 sm:w-14 h-12 sm:h-14 rounded-2xl bg-gradient-to-b from-[#F5D061] to-[#8C6808] p-0.5 shrink-0 shadow-lg">
-                <div className="w-full h-full bg-[#0B1F3A] rounded-[14px] flex items-center justify-center font-display font-bold text-lg sm:text-xl text-[#D4AF37]">
-                  {investor.fullName.charAt(0)}
-                </div>
+  useEffect(() => {
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const modalContent = (
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-2.5 sm:p-5 bg-slate-950/65 backdrop-blur-sm"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Investor 360° Portfolio View"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.97, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-4xl max-h-[90dvh] bg-white rounded-2xl shadow-[0_28px_70px_-15px_rgba(11,31,58,0.5)] border border-slate-900/15 flex flex-col overflow-hidden"
+      >
+        {/* Streamlined Executive Navy Header */}
+        <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] text-white border-b-2 border-[#D4AF37]/75 shrink-0">
+          <div className="flex items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/45 text-[#F5D061] font-display font-bold text-lg flex items-center justify-center shrink-0">
+                {investor.fullName.charAt(0)}
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-lg sm:text-xl font-display font-bold text-white tracking-tight">
+                  <h2 className="text-lg sm:text-xl font-display font-bold text-white tracking-normal truncate">
                     {investor.fullName}
                   </h2>
-                  <span className="font-mono text-xs font-bold bg-white/10 text-[#D4AF37] px-2 py-0.5 rounded border border-[#D4AF37]/30">
+                  <span className="font-mono text-[11px] font-bold bg-white/10 text-[#F5D061] px-2 py-0.5 rounded border border-[#D4AF37]/35 whitespace-nowrap">
                     {displayCode}
                   </span>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#10B981]/20 text-[#34D399] border border-[#10B981]/40 inline-flex items-center gap-1 whitespace-nowrap">
+                    <CheckCircle size={11} /> KYC {investor.kycStatus}
+                  </span>
+                  {hasActiveLien && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#EF4444]/20 text-[#F87171] border border-[#EF4444]/40 inline-flex items-center gap-1 whitespace-nowrap">
+                      <Lock size={11} /> LIEN MARKED
+                    </span>
+                  )}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-white/80">
-                  <span className="font-medium">{currentInvestor.category}</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-slate-300">
+                  <span className="font-medium text-slate-200">{currentInvestor.category}</span>
                   <span>·</span>
-                  <span>{currentInvestor.primaryMobile}</span>
+                  <span className="font-mono">{currentInvestor.primaryMobile}</span>
                   <span>·</span>
-                  <span>PAN: <strong className="font-mono text-[#D4AF37]">{currentInvestor.pan}</strong></span>
+                  <span>
+                    PAN: <strong className="font-mono text-[#F5D061]">{currentInvestor.pan}</strong>
+                  </span>
                   <span>·</span>
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#FDE68A]">
+                  <span className="inline-flex items-center gap-1 font-semibold text-amber-200">
                     <Building2 size={12} /> {currentInvestor.branchName || 'Main Branch - Anna Nagar'}
                   </span>
                 </div>
               </div>
             </div>
 
-            <button
-              onClick={onClose}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
-            >
-              <X size={20} />
-            </button>
-          </div>
-
-          {/* Quick Action Ribbon */}
-          <div className="flex items-center justify-between gap-2.5 mt-4 sm:mt-5 pt-3 sm:pt-4 border-t border-white/10 flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#10B981]/20 text-[#34D399] border border-[#10B981]/40 flex items-center gap-1">
-                <CheckCircle size={12} /> KYC {investor.kycStatus}
-              </span>
-              {hasActiveLien && (
-                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#EF4444]/20 text-[#F87171] border border-[#EF4444]/40 flex items-center gap-1">
-                  <Lock size={12} /> LIEN MARKED
-                </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {isInvestorMode && onViewInvestorBond && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onViewInvestorBond(currentInvestor as Investor)}
+                    className="hidden sm:inline-flex h-9 px-3.5 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs transition-all items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                    title="Print & Download Official Capital Contributor Bond"
+                  >
+                    <Award size={14} className="text-[#0B1F3A]" />
+                    <span>Official Investor Bond</span>
+                  </button>
+                  <span className="hidden sm:block w-px h-5 bg-white/15 mx-0.5" aria-hidden="true" />
+                </>
               )}
-            </div>
 
-            {isInvestorMode && onViewInvestorBond && (
               <button
-                onClick={() => onViewInvestorBond(currentInvestor as Investor)}
-                className="px-3 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#C9A227] text-[#0B1F3A] font-bold text-xs transition-colors flex items-center gap-1.5 shadow-md cursor-pointer ml-auto"
-                title="Print & Download Official Capital Contributor Bond"
+                type="button"
+                onClick={onClose}
+                aria-label="Close 360° Modal"
+                className="p-1.5 h-9 w-9 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-center shrink-0"
               >
-                <Award size={14} className="text-[#0B1F3A]" /> Official Investor Bond
+                <X size={18} />
               </button>
-            )}
+            </div>
           </div>
+
+          {isInvestorMode && onViewInvestorBond && (
+            <div className="flex sm:hidden items-center pt-3 mt-3 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => onViewInvestorBond(currentInvestor as Investor)}
+                className="w-full h-9 px-3.5 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] text-[#0B1F3A] font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Award size={14} />
+                <span>Official Investor Bond</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Notification Toast */}
@@ -361,7 +405,7 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
         )}
 
         {/* 4 Navigation Tabs */}
-        <div className="flex items-center border-b border-[#E2E8F0] px-6 bg-[#F8FAFC] flex-shrink-0 overflow-x-auto no-scrollbar">
+        <div className="flex items-center border-b border-slate-200 px-5 sm:px-6 bg-slate-50/80 flex-shrink-0 overflow-x-auto no-scrollbar">
           {[
             { id: 'summary', label: '1. Portfolio Summary', icon: PieChart },
             {
@@ -386,13 +430,13 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
                 className={`py-3.5 px-3.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   isActive
                     ? 'border-[#D4AF37] text-[#0B1F3A] bg-white'
-                    : 'border-transparent text-[#64748B] hover:text-[#0B1F3A]'
+                    : 'border-transparent text-slate-500 hover:text-[#0B1F3A]'
                 }`}
               >
-                <Icon size={14} className={isActive ? 'text-[#D4AF37]' : 'text-[#94A3B8]'} />
+                <Icon size={14} className={isActive ? 'text-[#D4AF37]' : 'text-slate-400'} />
                 {tab.label}
                 {tab.count !== undefined && (
-                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-[#E2E8F0] text-[#475569]">
+                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-200/80 text-slate-700 font-bold">
                     {tab.count}
                   </span>
                 )}
@@ -402,232 +446,260 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
         </div>
 
         {/* Tab Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-slate-50/35">
           {/* TAB 1: Portfolio Summary */}
           {activeTab === 'summary' && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               {/* 4 Financial Tiles */}
               {isInvestorMode ? (
-                <div className="grid grid-cols-2 gap-3.5">
-                  <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
-                    <p className="text-[11px] font-bold text-[#8C6808] uppercase tracking-wider">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
                       Capital Contributed
                     </p>
-                    <p className="text-xl font-display font-bold text-[#0B1F3A] mt-1">
+                    <p className="text-xl font-display font-extrabold text-[#0B1F3A] mt-1.5 tabular-nums">
                       {formatINR(invPrincipal)}
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                    <p className="text-[11px] text-slate-500 mt-1">
                       {invTenureYears} Year(s) ({invTenureMonths}M) · {invPayoutFreq}
                     </p>
                   </div>
 
-                  <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0]">
-                    <p className="text-[11px] font-bold text-[#166534] uppercase tracking-wider">
-                      Monthly Capital Payout
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                      Monthly Payout
                     </p>
-                    <p className="text-xl font-display font-bold text-[#166534] mt-1">
+                    <p className="text-xl font-display font-extrabold text-emerald-700 mt-1.5 tabular-nums">
                       {invPayoutFreq === 'Cumulative' ? 'At Maturity' : formatINR(invMonthly)}
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">Investor Standing Instruction</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Investor Standing Instruction</p>
                   </div>
 
-                  <div className="p-4 rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE]">
-                    <p className="text-[11px] font-bold text-[#1E40AF] uppercase tracking-wider">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
                       Agreed Return Rate
                     </p>
-                    <p className="text-xl font-display font-bold text-[#1E40AF] mt-1">
-                      {invRate.toFixed(2)}% <span className="text-xs font-normal">p.a.</span>
+                    <p className="text-xl font-display font-extrabold text-[#0B1F3A] mt-1.5 tabular-nums">
+                      {invRate.toFixed(2)}% <span className="text-xs font-semibold text-slate-500">p.a.</span>
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">Registered Investor Agreement</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Registered Investor Agreement</p>
                   </div>
 
-                  <div className="p-4 rounded-2xl bg-[#FAF5FF] border border-[#E9D5FF]">
-                    <p className="text-[11px] font-bold text-[#6B21A8] uppercase tracking-wider">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
                       Maturity Value
                     </p>
-                    <p className="text-xl font-display font-bold mt-1 text-[#6B21A8]">
+                    <p className="text-xl font-display font-extrabold text-[#8C6808] mt-1.5 tabular-nums">
                       {formatINR(invMaturity)}
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                    <p className="text-[11px] text-slate-500 mt-1">
                       Maturing {new Date(invMaturityDate).toLocaleDateString('en-IN')}
                     </p>
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3.5">
-                  <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
-                    <p className="text-[11px] font-bold text-[#8C6808] uppercase tracking-wider">
-                      Total Active FD Principal
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                      Active FD Principal
                     </p>
-                    <p className="text-xl font-display font-bold text-[#0B1F3A] mt-1">
+                    <p className="text-xl font-display font-extrabold text-[#0B1F3A] mt-1.5 tabular-nums">
                       {formatINR(totalPrincipal)}
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">{activeFDs.length} Active Certificate(s)</p>
+                    <p className="text-[11px] text-slate-500 mt-1">{activeFDs.length} Active Certificate(s)</p>
                   </div>
 
-                  <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0]">
-                    <p className="text-[11px] font-bold text-[#166534] uppercase tracking-wider">
-                      Total Interest Paid
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                      Interest Paid
                     </p>
-                    <p className="text-xl font-display font-bold text-[#166534] mt-1">
+                    <p className="text-xl font-display font-extrabold text-emerald-700 mt-1.5 tabular-nums">
                       {formatINR(totalInterestPaidTillDate)}
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">Month-by-Month Passbook</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Month-by-Month Passbook</p>
                   </div>
 
-                  <div className="p-4 rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE]">
-                    <p className="text-[11px] font-bold text-[#1E40AF] uppercase tracking-wider">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
                       Weighted Avg. Rate
                     </p>
-                    <p className="text-xl font-display font-bold text-[#1E40AF] mt-1">
-                      {weightedRate}% <span className="text-xs font-normal">p.a.</span>
+                    <p className="text-xl font-display font-extrabold text-[#0B1F3A] mt-1.5 tabular-nums">
+                      {weightedRate}% <span className="text-xs font-semibold text-slate-500">p.a.</span>
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">Includes Category Boosters</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Includes Category Boosters</p>
                   </div>
 
-                  <div className="p-4 rounded-2xl bg-[#FAF5FF] border border-[#E9D5FF]">
-                    <p className="text-[11px] font-bold text-[#6B21A8] uppercase tracking-wider">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                    <p className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
                       Active Lien Status
                     </p>
-                    <p className="text-base font-display font-bold mt-1 text-[#6B21A8]">
+                    <p className="text-base font-display font-extrabold mt-1.5 text-[#0B1F3A]">
                       {hasActiveLien ? 'Active Loan-Against-FD' : 'Clean (No Lien)'}
                     </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                    <p className="text-[11px] text-slate-500 mt-1">
                       {hasActiveLien ? 'Hard-Locked against closure' : 'Eligible for 75-90% LAFD'}
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* Assigned Branch / Head Office Mapping & Change Action */}
-              <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-sm">
-                <div className="flex items-center justify-between mb-3 pb-2 border-b border-[#F1F5F9]">
-                  <h3 className="font-display font-bold text-sm text-[#0B1F3A] flex items-center gap-2">
-                    <Building2 size={16} className="text-[#D4AF37]" />
-                    Assigned Golden Leaf Branch
-                  </h3>
-                  {!isEditingBranch ? (
-                    <button
-                      onClick={() => setIsEditingBranch(true)}
-                      className="px-2.5 py-1 rounded-lg bg-[#FAF7F0] hover:bg-[#F3E8C8] text-[#8C6808] border border-[#D4AF37]/40 text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      Change Branch
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-1.5">
+              {/* Assigned Branch & Registered Bank Account Info */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Assigned Branch Card */}
+                <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
+                  <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-2">
+                    <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#0B1F3A] flex items-center gap-2">
+                      <Building2 size={15} className="text-[#D4AF37]" />
+                      <span>Assigned Branch</span>
+                    </h3>
+                    {!isEditingBranch ? (
                       <button
-                        onClick={handleSaveBranchChange}
-                        disabled={savingBranch}
-                        className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                        type="button"
+                        onClick={() => setIsEditingBranch(true)}
+                        className="px-2.5 py-1 rounded-lg bg-[#FFFDF7] hover:bg-[#F3E8C8] text-[#8C6808] border border-[#D4AF37]/45 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                       >
-                        {savingBranch ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle size={12} />}
-                        Save
+                        Change Branch
                       </button>
-                      <button
-                        onClick={() => {
-                          setIsEditingBranch(false);
-                          setSelectedBranchId(currentInvestor.branchId || availableBranches[0]?.id || 'BR-01');
-                        }}
-                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-medium cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleSaveBranchChange}
+                          disabled={savingBranch}
+                          className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                        >
+                          {savingBranch ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle size={12} />}
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsEditingBranch(false);
+                            setSelectedBranchId(currentInvestor.branchId || availableBranches[0]?.id || 'BR-01');
+                          }}
+                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4">
+                    {!isEditingBranch ? (
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <span className="text-[11px] text-slate-500 block">Branch Name</span>
+                          <p className="font-bold text-[#0B1F3A] mt-0.5">
+                            {currentInvestor.branchName || 'Main Branch - Anna Nagar'}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-[11px] text-slate-500 block">Branch Code &amp; Mapping</span>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span className="font-mono font-bold text-[#0B1F3A]">
+                              {currentInvestor.branchId || 'BR-01'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]">
+                              Active Mapping
+                            </span>
+                          </div>
+                        </div>
+                        <div>
+                          <span className="text-[11px] text-slate-500 block">Contributor Category</span>
+                          <p className="font-semibold text-[#0B1F3A] mt-0.5">{currentInvestor.category}</p>
+                        </div>
+                        <div>
+                          <span className="text-[11px] text-slate-500 block">Payout Instruction</span>
+                          <p className="font-semibold text-[#0B1F3A] mt-0.5">
+                            {isInvestorMode ? `${invPayoutFreq} Cycle` : 'Per FD Schedule'}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                          Select New Branch Mapping:
+                        </label>
+                        <select
+                          value={selectedBranchId}
+                          onChange={(e) => setSelectedBranchId(e.target.value)}
+                          className="w-full px-3 py-2.5 rounded-xl border border-[#D4AF37] text-xs font-bold text-[#0B1F3A] bg-white outline-none cursor-pointer"
+                        >
+                          {availableBranches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name} ({b.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {!isEditingBranch ? (
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-bold text-[#0B1F3A]">
-                        {currentInvestor.branchName || 'Main Branch - Anna Nagar'}
-                      </p>
-                      <p className="text-xs text-[#64748B] mt-0.5">
-                        Branch Tag / Code: <span className="font-mono font-semibold text-[#0B1F3A]">{currentInvestor.branchId || 'BR-01'}</span>
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]">
-                      Active Mapping
+                {/* Registered Bank Account Card */}
+                <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
+                  <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-2">
+                    <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#0B1F3A] flex items-center gap-2">
+                      <Landmark size={15} className="text-[#D4AF37]" />
+                      <span>Approved Payout Bank</span>
+                    </h3>
+                    <span className="text-[10px] font-bold text-[#059669] bg-[#ECFDF5] px-2.5 py-0.5 rounded-full border border-[#A7F3D0] whitespace-nowrap">
+                      VERIFIED &amp; APPROVED
                     </span>
                   </div>
-                ) : (
-                  <div className="space-y-2">
-                    <label className="block text-xs font-bold text-[#475569] uppercase tracking-wider">
-                      Select New Branch Mapping:
-                    </label>
-                    <select
-                      value={selectedBranchId}
-                      onChange={(e) => setSelectedBranchId(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl border border-[#D4AF37] text-xs font-bold text-[#0B1F3A] bg-white outline-none cursor-pointer"
-                    >
-                      {availableBranches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name} ({b.code})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
 
-              {/* Registered Bank Account Info */}
-              <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-sm">
-                <div className="flex items-center justify-between mb-3 pb-2 border-b border-[#F1F5F9]">
-                  <h3 className="font-display font-bold text-sm text-[#0B1F3A] flex items-center gap-2">
-                    <Landmark size={16} className="text-[#D4AF37]" />
-                    Approved Payout Bank Account
-                  </h3>
-                  <span className="text-[10px] font-bold text-[#059669] bg-[#ECFDF5] px-2 py-0.5 rounded border border-[#A7F3D0]">
-                    VERIFIED & APPROVED
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="text-[#64748B]">Account Holder:</span>
-                    <p className="font-semibold text-[#0B1F3A]">{investor.bankAccount.holderName}</p>
-                  </div>
-                  <div>
-                    <span className="text-[#64748B]">Bank & Branch:</span>
-                    <p className="font-semibold text-[#0B1F3A]">{investor.bankAccount.bankName} ({investor.bankAccount.branchName})</p>
-                  </div>
-                  <div>
-                    <span className="text-[#64748B]">Account Number:</span>
-                    <p className="font-mono font-bold text-[#0B1F3A]">{investor.bankAccount.accountNumber}</p>
-                  </div>
-                  <div>
-                    <span className="text-[#64748B]">IFSC Code & Type:</span>
-                    <p className="font-mono font-bold text-[#0B1F3A]">
-                      {investor.bankAccount.ifsc} · {investor.bankAccount.accountType}
-                    </p>
+                  <div className="p-4 grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">Account Holder</span>
+                      <p className="font-bold text-[#0B1F3A] mt-0.5">{investor.bankAccount.holderName}</p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">Bank &amp; Branch</span>
+                      <p className="font-semibold text-[#0B1F3A] mt-0.5">
+                        {investor.bankAccount.bankName} ({investor.bankAccount.branchName})
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">Account Number</span>
+                      <p className="font-mono font-bold text-[#0B1F3A] mt-0.5 tabular-nums">
+                        {investor.bankAccount.accountNumber}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">IFSC Code &amp; Type</span>
+                      <p className="font-mono font-bold text-[#0B1F3A] mt-0.5">
+                        {investor.bankAccount.ifsc} · {investor.bankAccount.accountType}
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
 
               {/* Notification Triggers Simulator */}
-              <div className="bg-[#FAF7F0] rounded-2xl border border-[#D4AF37]/40 p-4">
-                <h4 className="text-xs font-bold text-[#8C6808] uppercase tracking-wider mb-2 flex items-center gap-1.5">
+              <div className="bg-[#FFFDF7] rounded-xl border border-[#D4AF37]/45 p-4 shadow-2xs">
+                <h4 className="text-[11px] font-bold text-[#8C6808] uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
                   <Bell size={13} />
-                  Customer SMS / WhatsApp Notification Simulator
+                  <span>Customer SMS / WhatsApp Notification Simulator</span>
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   <button
                     onClick={() => triggerSMS('Bond Issuance Confirmation')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FFFDF7] text-xs font-semibold text-[#0B1F3A] border border-[#D4AF37]/50 shadow-sm flex items-center gap-1"
+                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FFFDF7] text-xs font-semibold text-[#0B1F3A] border border-[#D4AF37]/50 shadow-sm flex items-center gap-1 cursor-pointer"
                   >
                     <Smartphone size={12} className="text-[#D4AF37]" />
                     On Bond Approval
                   </button>
                   <button
                     onClick={() => triggerSMS('Monthly Payout Credit Alert')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FFFDF7] text-xs font-semibold text-[#0B1F3A] border border-[#D4AF37]/50 shadow-sm flex items-center gap-1"
+                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FFFDF7] text-xs font-semibold text-[#0B1F3A] border border-[#D4AF37]/50 shadow-sm flex items-center gap-1 cursor-pointer"
                   >
                     <Smartphone size={12} className="text-[#D4AF37]" />
                     On Monthly Payout (1st/5th)
                   </button>
                   <button
                     onClick={() => triggerSMS('15-Day Pre-Maturity Renewal Reminder')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FFFDF7] text-xs font-semibold text-[#0B1F3A] border border-[#D4AF37]/50 shadow-sm flex items-center gap-1"
+                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FFFDF7] text-xs font-semibold text-[#0B1F3A] border border-[#D4AF37]/50 shadow-sm flex items-center gap-1 cursor-pointer"
                   >
                     <Smartphone size={12} className="text-[#D4AF37]" />
                     15 Days Before Maturity
@@ -878,7 +950,24 @@ Authorized Signatory: Golden Leaf Finance Corporate Audit Cell
             </div>
           )}
         </div>
-      </div>
+
+        {/* Institutional Modal Footer */}
+        <div className="px-5 sm:px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <span className="text-[11px] font-medium text-slate-500">
+            Golden Leaf Finance · 360° Account Dossier ·{' '}
+            <strong className="font-mono text-[#0B1F3A]">{displayCode}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-bold transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </motion.div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

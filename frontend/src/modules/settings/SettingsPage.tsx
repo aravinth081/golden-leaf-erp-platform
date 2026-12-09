@@ -507,7 +507,6 @@ export const SettingsPage: React.FC = () => {
             >
               <div className="bg-[#0B1F3A] px-6 py-4 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <h3 className="text-sm font-bold text-white uppercase tracking-wider">
                     Add New Loan Product
                   </h3>

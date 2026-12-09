@@ -6,13 +6,15 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Users, CreditCard, Building2, Calendar, FileText, CheckCircle2,
-  AlertTriangle, Lock, Unlock, Download, Plus, Search, ShieldCheck,
-  TrendingUp, Clock, DollarSign, ChevronRight, Check, X, ShieldAlert,
-  Percent, ArrowRight, Eye, Briefcase, FileCheck, Layers, Landmark, RotateCcw,
-  Calculator, Sliders, UserCheck, FileSpreadsheet, UploadCloud
+  UserCheck, CalendarRange, CalendarCheck2, Banknote,
+  ClipboardCheck, CheckCircle2, AlertTriangle,
+  Lock, Download, Plus,
+  TrendingUp, Clock, CalendarClock, IndianRupee, Check, X,
+  Receipt, FileCheck2, ScrollText, Landmark, RotateCcw,
+  Calculator
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { useAuthStore, useUIStore } from '../../store';
@@ -25,7 +27,6 @@ import {
   initiateDraftPayrollRun,
   approvePayrollRun,
   generateBankTransferFile,
-  isPeriodLocked,
   lockPayrollPeriod,
   getStatutoryFilings,
   getExpenses,
@@ -67,18 +68,39 @@ import type {
   EmploymentType,
   BgvStatus,
 } from '../../types/hrPayroll.types';
-import { hasPermission } from '../../types/auth.types';
+
+type HRTabId = 'runs' | 'ctc' | 'kyc' | 'compliance' | 'exit' | 'expenses' | 'sandbox' | 'ledger';
+
+const PAYROLL_MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;
+const PAYROLL_MONTH_LONG = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const;
+
+function formatPayrollPeriodMeta(period: string): { year: string; monthShort: string; monthLong: string } {
+  const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
+  if (!match) {
+    return { year: 'CYCLE', monthShort: period.slice(0, 4).toUpperCase(), monthLong: period };
+  }
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  if (monthIdx < 0 || monthIdx > 11) {
+    return { year, monthShort: match[2], monthLong: period };
+  }
+  return {
+    year,
+    monthShort: PAYROLL_MONTH_SHORT[monthIdx],
+    monthLong: `${PAYROLL_MONTH_LONG[monthIdx]} ${year}`,
+  };
+}
 
 export const HRPayrollDashboardPage: React.FC = () => {
   const { user } = useAuthStore();
   const { addToast } = useUIStore();
-  const userRole = user?.customClaims?.role || 'admin';
   const userId = user?.uid || 'user-unknown';
 
   // Active Top-Level Navigation Tab
-  const [activeTab, setActiveTab] = useState<
-    'runs' | 'ctc' | 'kyc' | 'compliance' | 'exit' | 'expenses' | 'sandbox' | 'ledger'
-  >('runs');
+  const [activeTab, setActiveTab] = useState<HRTabId>('runs');
 
   // Core Data States
   const [runs, setRuns] = useState<PayrollRun[]>([]);
@@ -93,9 +115,6 @@ export const HRPayrollDashboardPage: React.FC = () => {
   const [journalEntries, setJournalEntries] = useState<PayrollJournalEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<HRAuditLogEntry[]>([]);
   const [bankRequests, setBankRequests] = useState<BankDetailChangeRequest[]>([]);
-
-  // Search & Filter
-  const [searchQuery, setSearchQuery] = useState('');
 
   // Modals
   const [showDraftModal, setShowDraftModal] = useState(false);
@@ -239,6 +258,47 @@ export const HRPayrollDashboardPage: React.FC = () => {
   useEffect(() => {
     refreshData();
   }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showExpenseModal) setShowExpenseModal(false);
+      else if (showVaultModal) setShowVaultModal(false);
+      else if (showFnFModal) setShowFnFModal(false);
+      else if (showBankChangeModal) setShowBankChangeModal(false);
+      else if (showSalaryModal) setShowSalaryModal(false);
+      else if (showDraftModal) setShowDraftModal(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    showDraftModal,
+    showSalaryModal,
+    showBankChangeModal,
+    showFnFModal,
+    showVaultModal,
+    showExpenseModal,
+  ]);
+
+  const hrKpis = useMemo(() => {
+    const enrolledCount = enrolledEmployees.length;
+    const kycVerifiedCount = enrolledEmployees.filter(
+      (e) => (docVaults[e.id]?.bgvStatus || 'pending') === 'verified'
+    ).length;
+    const activeCtcCount = salaries.filter((s) => s.effectiveTo === null).length;
+    const pendingBankCount = bankRequests.filter((r) => r.status === 'pending').length;
+    const pendingExpenseCount = expenses.filter((e) => e.status !== 'finance_approved').length;
+    const pendingFnFCount = fnfList.filter((f) => f.settlementStatus !== 'completed').length;
+    return {
+      enrolledCount,
+      kycVerifiedCount,
+      activeCtcCount,
+      pendingBankCount,
+      pendingExpenseCount,
+      pendingFnFCount,
+      totalPendingApprovals: pendingBankCount + pendingExpenseCount + pendingFnFCount,
+    };
+  }, [enrolledEmployees, docVaults, salaries, bankRequests, expenses, fnfList]);
 
   // Handle draft payroll initiation
   const handleInitiateDraft = (e: React.FormEvent) => {
@@ -640,29 +700,36 @@ export const HRPayrollDashboardPage: React.FC = () => {
   const selectedRun = runs.find((r) => r.id === selectedRunId) || runs[0];
 
   return (
-    <div className="space-y-6 pb-12 font-sans">
+    <div className="p-3 sm:p-5 lg:p-6 max-w-[1440px] mx-auto space-y-5 pb-16 font-sans text-[#0B1F3A]">
       {/* Executive Suite Header */}
       <PageHeader
         title="HR & Payroll Finance Module"
         subtitle="Corporate-wide HR Master, Maker-Checker Payroll Engine, Statutory Compliance & Period Locks"
         badge="Company-Wide Authority"
+        breadcrumbs={[
+          { label: 'Admin', href: '/dashboard' },
+          { label: 'HR & Payroll Finance' },
+        ]}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
+              type="button"
               onClick={() => setShowDraftModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0B1F3A] to-[#15345E] text-white font-bold text-xs shadow-md border border-[#D4AF37]/40 hover:brightness-110 transition-all cursor-pointer"
+              className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs shadow-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Plus size={16} />
-              Initiate Draft Payroll
+              <Plus size={15} className="text-[#D4AF37]" />
+              <span>Initiate Draft Payroll</span>
             </button>
             <button
+              type="button"
               onClick={() => setShowSalaryModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-300 hover:border-slate-400 text-slate-800 font-bold text-xs shadow-xs transition-all cursor-pointer"
+              className="h-9 px-3.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-[#0B1F3A] font-bold text-xs shadow-2xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <DollarSign size={16} />
-              Salary Revision
+              <IndianRupee size={14} className="text-[#D4AF37]" />
+              <span>Salary Revision</span>
             </button>
             <button
+              type="button"
               onClick={() => {
                 if (window.confirm('Reset all HR/Payroll data to start fresh with clean empty records?')) {
                   clearHRMockData();
@@ -677,285 +744,646 @@ export const HRPayrollDashboardPage: React.FC = () => {
                   });
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs transition-all cursor-pointer border border-slate-200"
+              className="h-9 px-3 rounded-xl bg-slate-50 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 border border-slate-200 text-slate-600 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               title="Clear all local HR/Payroll records"
             >
-              <RotateCcw size={14} />
-              Reset Data
+              <RotateCcw size={13} />
+              <span>Reset Data</span>
             </button>
           </div>
         }
       />
 
-      {/* Tab Navigation Pill Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 border-b border-slate-200">
-        {[
-          { id: 'runs', label: 'Payroll Runs & Slips', icon: CreditCard },
-          { id: 'ctc', label: 'CTC & Revisions (Effective Dating)', icon: DollarSign },
-          { id: 'kyc', label: 'KYC Vault & Bank Maker-Checker', icon: Landmark },
-          { id: 'compliance', label: 'Statutory Taxes & Filings', icon: FileCheck },
-          { id: 'exit', label: 'Attendance & F&F Exit', icon: Clock },
-          { id: 'expenses', label: 'Expenses & Reimbursements', icon: Briefcase },
-          { id: 'sandbox', label: 'Hiring Sandbox & ESOPs', icon: TrendingUp },
-          { id: 'ledger', label: 'Payroll Journal & Audit Logs', icon: Layers },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                isActive
-                  ? 'bg-[#0B1F3A] text-white shadow-sm border border-[#D4AF37]/50'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-transparent'
+      {/* Executive 5-Card KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
+        <div className="bg-white rounded-2xl border border-slate-200/85 px-4 py-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] hover:border-slate-300 hover:shadow-[0_6px_18px_-6px_rgba(11,31,58,0.08)] transition-all flex flex-col justify-between min-h-[128px]">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Enrolled Staff Roster
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-emerald-50/90 text-emerald-700 border border-emerald-200/75 flex items-center justify-center shrink-0">
+              <UserCheck size={16} strokeWidth={2} />
+            </div>
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-1.5 min-w-0">
+            <span className="text-[26px] leading-none font-extrabold text-[#0B1F3A] font-manrope tabular-nums tracking-tight">
+              {hrKpis.enrolledCount}
+            </span>
+            <span className="text-xs font-semibold text-slate-400">Staff</span>
+          </div>
+          <div className="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium font-manrope tabular-nums">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+            <span className="truncate">
+              {hrKpis.kycVerifiedCount} BGV verified in vault
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/85 px-4 py-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] hover:border-slate-300 hover:shadow-[0_6px_18px_-6px_rgba(11,31,58,0.08)] transition-all flex flex-col justify-between min-h-[128px]">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Payroll Cycles
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-slate-100/90 text-[#0B1F3A] border border-slate-200/90 flex items-center justify-center shrink-0">
+              <CalendarRange size={16} strokeWidth={2} />
+            </div>
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-1.5 min-w-0">
+            <span className="text-[26px] leading-none font-extrabold text-[#0B1F3A] font-manrope tabular-nums tracking-tight">
+              {runs.length}
+            </span>
+            <span className="text-xs font-semibold text-slate-400">
+              {runs.length === 1 ? 'Cycle' : 'Cycles'}
+            </span>
+          </div>
+          <div className="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium font-manrope tabular-nums">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#0B1F3A] shrink-0" />
+            <span className="truncate">
+              {selectedRun
+                ? `Latest Net: ₹${selectedRun.netPayout.toLocaleString('en-IN')}`
+                : 'Ready to initiate draft cycle'}
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/85 px-4 py-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] hover:border-slate-300 hover:shadow-[0_6px_18px_-6px_rgba(11,31,58,0.08)] transition-all flex flex-col justify-between min-h-[128px]">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Active CTC Plans
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-[#FAF6EA] text-[#8A6A16] border border-[#E6D5A7]/90 flex items-center justify-center shrink-0">
+              <Banknote size={16} strokeWidth={2} />
+            </div>
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-1.5 min-w-0">
+            <span className="text-[26px] leading-none font-extrabold text-[#0B1F3A] font-manrope tabular-nums tracking-tight">
+              {hrKpis.activeCtcCount}
+            </span>
+            <span className="text-xs font-semibold text-slate-400">Active</span>
+          </div>
+          <div className="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium font-manrope tabular-nums">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] shrink-0" />
+            <span className="truncate">
+              {salaries.length} effective-dated {salaries.length === 1 ? 'record' : 'records'}
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/85 px-4 py-4 shadow-[0_1px_3px_rgba(11,31,58,0.04)] hover:border-slate-300 hover:shadow-[0_6px_18px_-6px_rgba(11,31,58,0.08)] transition-all flex flex-col justify-between min-h-[128px]">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Pending Approvals
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-amber-50/90 text-amber-700 border border-amber-200/80 flex items-center justify-center shrink-0">
+              <ClipboardCheck size={16} strokeWidth={2} />
+            </div>
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-1.5 min-w-0">
+            <span className="text-[26px] leading-none font-extrabold text-[#0B1F3A] font-manrope tabular-nums tracking-tight">
+              {hrKpis.totalPendingApprovals}
+            </span>
+            <span className="text-xs font-semibold text-slate-400">Queued</span>
+          </div>
+          <div className="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium font-manrope tabular-nums">
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                hrKpis.totalPendingApprovals > 0 ? 'bg-amber-500' : 'bg-emerald-500'
               }`}
-            >
-              <Icon size={15} className={isActive ? 'text-[#D4AF37]' : 'text-slate-400'} />
-              {tab.label}
-            </button>
-          );
-        })}
+            />
+            <span className="truncate">
+              {hrKpis.pendingBankCount} bank · {hrKpis.pendingExpenseCount}{' '}
+              {hrKpis.pendingExpenseCount === 1 ? 'claim' : 'claims'} · {hrKpis.pendingFnFCount} F&amp;F
+            </span>
+          </div>
+        </div>
+
+        <div
+          onClick={() => setActiveTab('runs')}
+          className="bg-gradient-to-br from-white via-[#FFFDF7] to-[#FAF6EA] rounded-2xl border border-[#E6D5A7] px-4 py-4 shadow-[0_2px_8px_rgba(140,104,8,0.08)] hover:border-[#D4AF37] hover:shadow-[0_8px_20px_-6px_rgba(140,104,8,0.16)] transition-all flex flex-col justify-between min-h-[128px] cursor-pointer"
+        >
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-[#7A5A0B] font-manrope tabular-nums truncate">
+              {selectedRun ? `Cycle ${selectedRun.period}` : 'Active Cycle'}
+            </span>
+            {selectedRun ? (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider shrink-0 border ${
+                  selectedRun.status === 'locked'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200/90'
+                    : selectedRun.status === 'approved'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/90'
+                    : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                }`}
+              >
+                {selectedRun.status === 'locked' ? (
+                  <Lock size={10} />
+                ) : (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      selectedRun.status === 'approved' ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                )}
+                <span>{selectedRun.status}</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider shrink-0 border bg-slate-100 text-slate-600 border-slate-200">
+                Ready
+              </span>
+            )}
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-1.5 min-w-0">
+            <span className="text-[24px] leading-none font-extrabold text-[#0B1F3A] font-manrope tabular-nums tracking-tight truncate">
+              {selectedRun ? `₹${selectedRun.netPayout.toLocaleString('en-IN')}` : '₹0'}
+            </span>
+            <span className="text-xs font-semibold text-slate-500 shrink-0">
+              {selectedRun ? 'Net' : 'No Run'}
+            </span>
+          </div>
+          <div className="mt-3.5 pt-2.5 border-t border-[#EFE4C6]/80 flex items-center justify-between gap-2 text-[11px] text-slate-500 font-medium font-manrope tabular-nums">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] shrink-0" />
+              <span className="truncate">
+                {selectedRun
+                  ? `${selectedRun.totalEmployees} ${selectedRun.totalEmployees === 1 ? 'Employee' : 'Employees'} · ${selectedRun.payoutMode}`
+                  : 'Initiate first cycle'}
+              </span>
+            </div>
+            {selectedRun && (
+              <span className="px-2 py-0.5 rounded-md bg-[#FAF6EA] border border-[#E6D5A7] text-[10px] font-bold text-[#7A5A0B] font-manrope tabular-nums shrink-0">
+                {(() => {
+                  const m = formatPayrollPeriodMeta(selectedRun.period);
+                  return `${m.monthShort} ${m.year}`;
+                })()}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Single-Row Segmented Navigation Container */}
+      <div className="bg-white p-1 rounded-2xl border border-slate-200/90 shadow-[0_1px_4px_rgba(11,31,58,0.04)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex items-center gap-0.5 min-w-max xl:min-w-0 xl:w-full">
+          {(
+            [
+              { id: 'runs', label: 'Payroll Runs', icon: CalendarCheck2, count: runs.length },
+              { id: 'ctc', label: 'CTC & Revisions', icon: Banknote, count: salaries.length },
+              {
+                id: 'kyc',
+                label: 'KYC & Vault',
+                icon: Landmark,
+                count: hrKpis.pendingBankCount,
+                isAlert: true,
+              },
+              { id: 'compliance', label: 'Statutory & Tax', icon: FileCheck2 },
+              { id: 'exit', label: 'Attendance & F&F', icon: CalendarClock, count: fnfList.length },
+              { id: 'expenses', label: 'Expenses & ITC', icon: Receipt, count: expenses.length },
+              { id: 'sandbox', label: 'Hiring & ESOPs', icon: TrendingUp },
+              { id: 'ledger', label: 'GL & Audit', icon: ScrollText, count: journalEntries.length },
+            ] as Array<{
+              id: HRTabId;
+              label: string;
+              icon: React.ElementType;
+              count?: number;
+              isAlert?: boolean;
+            }>
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            const showBadge =
+              typeof tab.count === 'number' && (tab.isAlert ? tab.count > 0 : tab.count > 0);
+            return (
+              <button
+                type="button"
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`h-9 inline-flex items-center justify-center gap-1 px-2 xl:px-2.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap transition-all cursor-pointer xl:flex-1 ${
+                  isActive
+                    ? 'bg-[#0B1F3A] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50'
+                }`}
+              >
+                <Icon size={13} className={isActive ? 'text-[#D4AF37]' : 'text-slate-400'} />
+                <span>{tab.label}</span>
+                {showBadge && (
+                  <span
+                    className={`min-w-[16px] h-[16px] px-1 inline-flex items-center justify-center rounded-full text-[9.5px] font-manrope font-bold tabular-nums leading-none ${
+                      isActive
+                        ? 'bg-white/15 text-[#F5D061]'
+                        : tab.isAlert
+                        ? 'bg-amber-100 text-amber-800 border border-amber-200/80'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* ────────────────────────────────────────────────── */}
       {/* TAB 1: PAYROLL RUNS & DRAFT APPROVAL (MAKER-CHECKER) */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'runs' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {runs.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mb-3">
-                <CreditCard size={26} />
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+              <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-xs font-bold text-white uppercase tracking-wider font-sans">
+                    Payroll Runs &amp; Maker-Checker Engine
+                  </h2>
+                </div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-emerald-300 text-[11px] font-semibold border border-emerald-500/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <span>Maker-Checker Active</span>
+                </div>
               </div>
-              <h3 className="text-sm font-bold text-slate-900">No Payroll Runs Initiated</h3>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1 mb-4">
-                No active payroll cycle exists yet. Click below to initiate a draft payroll run for enrolled employees.
-              </p>
-              <button
-                onClick={() => setShowDraftModal(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white text-xs font-bold shadow-sm cursor-pointer"
-              >
-                <Plus size={15} />
-                Initiate Draft Payroll
-              </button>
+
+              <div className="p-10 sm:p-12 text-center flex flex-col items-center justify-center">
+                <div className="w-14 h-14 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7]/80 flex items-center justify-center text-[#8A6A16] mb-3.5">
+                  <CalendarRange size={26} />
+                </div>
+                <h3 className="text-base font-extrabold text-[#0B1F3A] font-display">
+                  No Payroll Runs Initiated
+                </h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto mt-1.5 leading-relaxed">
+                  No active monthly payroll cycle has been created yet. Initiate a draft run to auto-calculate pro-rata gross salaries, statutory deductions, and General Ledger postings.
+                </p>
+
+                <div className="flex flex-wrap items-center justify-center gap-2 mt-4 mb-5">
+                  <span className="px-2.5 py-1 rounded-full bg-[#FAF8F3] border border-[#E6D5A7]/70 text-[#7A5A0B] text-[11px] font-semibold">
+                    Pro-Rata &amp; LOP Auto-Calc
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-[#FAF8F3] border border-[#E6D5A7]/70 text-[#7A5A0B] text-[11px] font-semibold">
+                    PF / ESI / PT / TDS
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-[#FAF8F3] border border-[#E6D5A7]/70 text-[#7A5A0B] text-[11px] font-semibold">
+                    Segregated Checker Approval
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowDraftModal(true)}
+                  className="h-10 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white text-xs font-bold shadow-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Plus size={15} className="text-[#D4AF37]" />
+                  <span>Initiate Draft Payroll</span>
+                </button>
+              </div>
             </div>
           ) : (
             <>
-              {/* Cycle Selector & Status Header */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                {runs.map((r) => {
-                  const isSelected = r.id === selectedRunId;
-                  return (
-                    <div
-                      key={r.id}
-                      onClick={() => setSelectedRunId(r.id)}
-                      className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
-                        isSelected
-                          ? 'bg-gradient-to-br from-[#0B1F3A] to-[#15345E] text-white border-[#D4AF37]/60 shadow-lg'
-                          : 'bg-white border-slate-200 hover:border-slate-300 text-slate-800'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold uppercase tracking-wider opacity-80">
-                          Cycle {r.period}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
-                            r.status === 'locked'
-                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                              : r.status === 'approved'
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                              : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+              {/* Compact Multi-Cycle Switcher (shown when multiple cycles exist) */}
+              {runs.length > 1 && (
+                <div className="bg-white px-4 py-2.5 rounded-2xl border border-slate-200/90 shadow-[0_1px_4px_rgba(11,31,58,0.04)] flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.07em] text-slate-500">
+                    <CalendarRange size={14} className="text-[#8A6A16]" />
+                    <span>Select Payroll Cycle</span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {runs.map((r) => {
+                      const isSelected = r.id === selectedRunId;
+                      const meta = formatPayrollPeriodMeta(r.period);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => setSelectedRunId(r.id)}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold font-manrope tabular-nums border transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-xs'
+                              : 'bg-slate-50 text-[#0B1F3A] border-slate-200/90 hover:border-slate-300 hover:bg-slate-100/70'
                           }`}
                         >
-                          {r.status}
-                        </span>
-                      </div>
-                      <div className="mt-3">
-                        <div className="text-xl font-bold font-display tracking-tight">
-                          ₹{r.netPayout.toLocaleString('en-IN')}
-                        </div>
-                        <div className="text-xs opacity-75 mt-0.5">
-                          {r.totalEmployees} Employees • Mode: {r.payoutMode}
-                        </div>
-                      </div>
-                      <div className="mt-2.5 text-[10px] opacity-60 flex items-center gap-1">
-                        <span>Maker: {r.initiatedBy.slice(0, 10)}</span>
-                        {r.approvedBy && <span>• Checker: {r.approvedBy.slice(0, 10)}</span>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Action Toolbar for Selected Run */}
-              {selectedRun && (
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-600 font-bold">
-                      {selectedRun.period}
-                    </div>
-                    <div>
-                      <h3 className="font-bold text-slate-900 text-sm">
-                        Payroll Run: {selectedRun.period} ({selectedRun.status.toUpperCase()})
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Gross: ₹{selectedRun.grossPayout.toLocaleString('en-IN')} • Deductions (TDS/PF/ESI/PT): ₹
-                        {selectedRun.totalDeductions.toLocaleString('en-IN')} • Net: ₹
-                        {selectedRun.netPayout.toLocaleString('en-IN')}
-                      </p>
-                      <div className="flex items-center gap-2 mt-1.5 text-[11px] flex-wrap">
-                        <span className="font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                          Fixed Burn: <strong className="text-blue-700">₹{(selectedRun.fixedBurn || (selectedRun.grossPayout - (selectedRun.variableIncentiveTotal || 0))).toLocaleString('en-IN')}</strong>
-                        </span>
-                        <span className="font-semibold text-slate-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                          Variable Incentives: <strong className="text-amber-800">₹{(selectedRun.variableIncentiveTotal || 0).toLocaleString('en-IN')}</strong>
-                        </span>
-                        <span className="text-[10px] text-slate-500">
-                          • One-click pro-rata for joiners/leavers & LOP days integrated
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5">
-                    {selectedRun.status === 'draft' && (
-                      <button
-                        onClick={() => handleApproveRun(selectedRun.id)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
-                        title="Segregated Checker action: Cannot approve if you initiated this draft run"
-                      >
-                        <CheckCircle2 size={15} />
-                        Approve & Post (Checker Step)
-                      </button>
-                    )}
-
-                    {selectedRun.status === 'approved' && (
-                      <>
-                        <button
-                          onClick={() => handleExportBankTransfer(selectedRun.id)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-bold text-xs transition-all cursor-pointer"
-                        >
-                          <Download size={14} />
-                          Export NEFT File
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              r.status === 'locked'
+                                ? isSelected
+                                  ? 'bg-rose-300'
+                                  : 'bg-rose-500'
+                                : r.status === 'approved'
+                                ? isSelected
+                                  ? 'bg-emerald-300'
+                                  : 'bg-emerald-500'
+                                : isSelected
+                                ? 'bg-amber-300'
+                                : 'bg-amber-500'
+                            }`}
+                          />
+                          <span>
+                            {meta.monthShort} {meta.year} · ₹{r.netPayout.toLocaleString('en-IN')}
+                          </span>
                         </button>
-                        <button
-                          onClick={() => handleLockPeriod(selectedRun.period)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-bold text-xs transition-all cursor-pointer"
-                        >
-                          <Lock size={14} />
-                          Hard-Lock Period
-                        </button>
-                      </>
-                    )}
-
-                    {selectedRun.status === 'locked' && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 border border-slate-300 text-xs font-bold">
-                        <Lock size={14} /> Period Sealed & Locked
-                      </span>
-                    )}
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
+              {/* Action Toolbar for Selected Run */}
+              {selectedRun && (() => {
+                const periodMeta = formatPayrollPeriodMeta(selectedRun.period);
+                const fixedBurnAmount =
+                  selectedRun.fixedBurn ||
+                  (selectedRun.grossPayout - (selectedRun.variableIncentiveTotal || 0));
+
+                return (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+                    <div className="px-5 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-14 h-14 rounded-xl border border-[#E6D5A7] bg-[#FAF8F3] overflow-hidden flex flex-col shrink-0">
+                          <div className="bg-[#0B1F3A] text-[#D4AF37] text-[10px] font-bold tracking-[0.14em] uppercase py-0.5 text-center font-manrope tabular-nums leading-tight">
+                            {periodMeta.year}
+                          </div>
+                          <div className="flex-1 flex items-center justify-center text-sm font-extrabold text-[#0B1F3A] tracking-wider font-jakarta">
+                            {periodMeta.monthShort}
+                          </div>
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <h3 className="font-jakarta font-bold text-[#0B1F3A] text-base tracking-tight">
+                              Payroll Run — {periodMeta.monthLong}
+                            </h3>
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider border ${
+                                selectedRun.status === 'approved'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/90'
+                                  : selectedRun.status === 'locked'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300/90'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                              }`}
+                            >
+                              {selectedRun.status === 'approved' ? (
+                                <>
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Approved
+                                </>
+                              ) : selectedRun.status === 'locked' ? (
+                                <>
+                                  <Lock size={11} /> Locked
+                                </>
+                              ) : (
+                                <>
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Draft
+                                </>
+                              )}
+                            </span>
+                            <span className="text-[11px] font-semibold font-manrope tabular-nums text-slate-500 bg-slate-100/90 px-2 py-0.5 rounded-md border border-slate-200/70">
+                              {selectedRun.period}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
+                            <span className="font-manrope tabular-nums font-medium text-slate-600">
+                              {selectedRun.totalEmployees}{' '}
+                              {selectedRun.totalEmployees === 1 ? 'Employee' : 'Employees'} · {selectedRun.payoutMode}
+                            </span>
+                            <span className="text-slate-300">•</span>
+                            <span>One-click pro-rata for joiners/leavers &amp; LOP days integrated</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+                        {selectedRun.status === 'draft' && (
+                          <button
+                            type="button"
+                            onClick={() => handleApproveRun(selectedRun.id)}
+                            className="h-10 inline-flex items-center gap-2 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                            title="Segregated Checker action: Cannot approve if you initiated this draft run"
+                          >
+                            <CheckCircle2 size={15} />
+                            <span>Approve &amp; Post (Checker Step)</span>
+                          </button>
+                        )}
+
+                        {selectedRun.status === 'approved' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleExportBankTransfer(selectedRun.id)}
+                              className="h-10 inline-flex items-center gap-2 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                            >
+                              <Download size={14} className="text-[#D4AF37]" />
+                              <span>Export NEFT File</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleLockPeriod(selectedRun.period)}
+                              className="h-10 inline-flex items-center gap-2 px-4 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 hover:border-rose-300 font-semibold text-xs transition-colors cursor-pointer"
+                            >
+                              <Lock size={14} />
+                              <span>Hard-Lock Period</span>
+                            </button>
+                          </>
+                        )}
+
+                        {selectedRun.status === 'locked' && (
+                          <span className="h-10 inline-flex items-center gap-2 px-4 rounded-xl bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold">
+                            <Lock size={14} /> Period Sealed &amp; Locked
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-slate-200/80 bg-[#FAF8F3]/55 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-slate-200/80">
+                      <div className="px-5 py-3.5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500">
+                          Gross Payroll
+                        </div>
+                        <div className="text-base font-extrabold font-manrope tabular-nums mt-0.5 text-[#0B1F3A]">
+                          ₹{selectedRun.grossPayout.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">Total earnings</div>
+                      </div>
+
+                      <div className="px-5 py-3.5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500">
+                          Statutory Deductions
+                        </div>
+                        <div className="text-base font-extrabold font-manrope tabular-nums mt-0.5 text-rose-700">
+                          ₹{selectedRun.totalDeductions.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">TDS · PF · ESI · PT</div>
+                      </div>
+
+                      <div className="px-5 py-3.5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500">
+                          Net Disbursement
+                        </div>
+                        <div className="text-base font-extrabold font-manrope tabular-nums mt-0.5 text-emerald-700">
+                          ₹{selectedRun.netPayout.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">Bank transfer payable</div>
+                      </div>
+
+                      <div className="px-5 py-3.5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500">
+                          Fixed Burn
+                        </div>
+                        <div className="text-base font-extrabold font-manrope tabular-nums mt-0.5 text-[#0B1F3A]">
+                          ₹{fixedBurnAmount.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">Base &amp; allowances</div>
+                      </div>
+
+                      <div className="px-5 py-3.5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500">
+                          Variable Incentives
+                        </div>
+                        <div className="text-base font-extrabold font-manrope tabular-nums mt-0.5 text-[#7A5A0B]">
+                          ₹{(selectedRun.variableIncentiveTotal || 0).toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">Performance &amp; bonus</div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Payslips Table */}
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                    Payslips & Pro-Rata Deductions ({slips.length})
-                  </h4>
-                  <div className="text-xs text-slate-500">
+              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+                <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <h4 className="font-bold text-xs uppercase tracking-wider text-white font-manrope tabular-nums">
+                      Payslips &amp; Pro-Rata Deductions ({slips.length})
+                    </h4>
+                  </div>
+                  <div className="text-[11px] text-slate-300 font-manrope">
                     Formula: (Gross / 30) × (30 - LOP Days) + Arrears - Statutory Deductions
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                      <tr>
-                        <th className="py-3 px-4">Employee</th>
-                        <th className="py-3 px-4">Cost Center & Type</th>
-                        <th className="py-3 px-4">Designation</th>
-                        <th className="py-3 px-4">Days / LOP</th>
-                        <th className="py-3 px-4">Base + HRA</th>
-                        <th className="py-3 px-4">Variable Pay</th>
-                        <th className="py-3 px-4">Arrears</th>
-                        <th className="py-3 px-4">Deductions (PF/ESI/PT/TDS)</th>
-                        <th className="py-3 px-4 text-right">Net Payout</th>
-                        <th className="py-3 px-4">Bank & IFSC</th>
+                <div className="overflow-x-auto custom-scrollbar">
+                  <table className="w-full text-left text-xs border-collapse min-w-[780px]">
+                    <thead>
+                      <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[10.5px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                        <th className="py-3.5 px-5">Employee</th>
+                        <th className="py-3.5 px-3">Cost Center</th>
+                        <th className="py-3.5 px-3">Days / LOP</th>
+                        <th className="py-3.5 px-3 text-right">Gross &amp; Additions</th>
+                        <th className="py-3.5 px-3 text-right">Statutory Deductions</th>
+                        <th className="py-3.5 px-3 text-right">Net Payout</th>
+                        <th className="py-3.5 px-5 text-right">Bank &amp; IFSC</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {slips.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
+                          <td colSpan={7} className="py-10 text-center text-slate-400 text-xs">
                             No payslips generated for this cycle.
                           </td>
                         </tr>
                       ) : (
-                        slips.map((s) => (
-                          <tr key={s.id} className="hover:bg-slate-50/60 transition-colors">
-                            <td className="py-3 px-4">
-                              <div className="font-bold text-slate-900">{s.employeeName}</div>
-                              <div className="text-[10px] text-slate-400">
-                                {s.employeeId} • {s.branchId}
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="flex flex-col gap-1 items-start">
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                  {s.costCenter || 'Operations'}
-                                </span>
-                                <span className="text-[10px] text-slate-500 uppercase font-semibold">
-                                  {s.employmentType === 'consultant' ? 'Consultant/1099' : s.employmentType === 'intern' ? 'Intern' : 'Full-time'}
-                                </span>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 text-slate-600">{s.designation}</td>
-                            <td className="py-3 px-4">
-                              <span className="font-semibold text-slate-800">{s.workingDays} / 30</span>
-                              {s.lopDays > 0 && (
-                                <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-200">
-                                  {s.lopDays} LOP
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4">
-                              <span className="font-semibold text-slate-800">
-                                ₹{(s.baseMonthly + s.hraMonthly).toLocaleString('en-IN')}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 font-semibold text-amber-800">
-                              {s.variableIncentive && s.variableIncentive > 0 ? (
-                                `₹${s.variableIncentive.toLocaleString('en-IN')}`
-                              ) : (
-                                <span className="text-slate-300 font-normal">—</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4">
-                              {s.arrears > 0 ? (
-                                <span className="text-emerald-600 font-bold">
-                                  +₹{s.arrears.toLocaleString('en-IN')}
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">—</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 text-slate-600">
-                              {s.employmentType === 'consultant' ? (
-                                <span className="text-amber-800 font-medium">Sec 194J TDS: ₹{s.tdsDeduction} (PF/ESI Exempt)</span>
-                              ) : (
-                                <span>PF: ₹{s.pfDeduction} • ESI: ₹{s.esiDeduction} • PT: ₹{s.ptDeduction} • TDS: ₹{s.tdsDeduction}</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 text-right font-bold text-emerald-700 text-sm">
-                              ₹{s.netSalary.toLocaleString('en-IN')}
-                            </td>
-                            <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
-                              {s.bankIfsc} • {s.bankAccountNumber.slice(-4)}
-                            </td>
-                          </tr>
-                        ))
+                        slips.map((s, idx) => {
+                          const totalDed =
+                            (s.pfDeduction || 0) +
+                            (s.esiDeduction || 0) +
+                            (s.ptDeduction || 0) +
+                            (s.tdsDeduction || 0);
+                          const dedParts: string[] = [];
+                          if (s.pfDeduction > 0) dedParts.push(`PF ₹${s.pfDeduction.toLocaleString('en-IN')}`);
+                          if (s.esiDeduction > 0) dedParts.push(`ESI ₹${s.esiDeduction.toLocaleString('en-IN')}`);
+                          if (s.ptDeduction > 0) dedParts.push(`PT ₹${s.ptDeduction.toLocaleString('en-IN')}`);
+                          if (s.tdsDeduction > 0) dedParts.push(`TDS ₹${s.tdsDeduction.toLocaleString('en-IN')}`);
+                          const additionParts: string[] = [];
+                          if (s.variableIncentive && s.variableIncentive > 0) {
+                            additionParts.push(`Var +₹${s.variableIncentive.toLocaleString('en-IN')}`);
+                          }
+                          if (s.arrears > 0) {
+                            additionParts.push(`Arr +₹${s.arrears.toLocaleString('en-IN')}`);
+                          }
+
+                          return (
+                            <tr
+                              key={s.id}
+                              className={`transition-colors ${
+                                idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                              }`}
+                            >
+                              <td className="py-3.5 px-5">
+                                <div className="font-jakarta font-bold text-[13px] text-[#0B1F3A] whitespace-nowrap">
+                                  {s.employeeName}
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-manrope tabular-nums whitespace-nowrap mt-0.5">
+                                  {s.designation} · {s.employeeId} · {s.branchId}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-3 whitespace-nowrap">
+                                <div className="flex flex-col gap-1 items-start">
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]">
+                                    {s.costCenter || 'Operations'}
+                                  </span>
+                                  <span className="text-[10.5px] text-slate-500 font-medium">
+                                    {s.employmentType === 'consultant'
+                                      ? 'Consultant (1099)'
+                                      : s.employmentType === 'intern'
+                                      ? 'Intern'
+                                      : 'Full-Time'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-3 whitespace-nowrap font-manrope tabular-nums">
+                                <div className="font-semibold text-[#0B1F3A]">{s.workingDays} / 30</div>
+                                {s.lopDays > 0 ? (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-200">
+                                    {s.lopDays} LOP
+                                  </span>
+                                ) : (
+                                  <div className="text-[10.5px] text-emerald-700 font-medium mt-0.5">
+                                    Full Attendance
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-3 text-right whitespace-nowrap font-manrope tabular-nums">
+                                <div className="font-semibold text-[#0B1F3A]">
+                                  ₹{(s.baseMonthly + s.hraMonthly).toLocaleString('en-IN')}
+                                </div>
+                                <div className="text-[10.5px] text-slate-400 mt-0.5">
+                                  {additionParts.length > 0 ? (
+                                    <span className="text-amber-800 font-semibold">{additionParts.join(' · ')}</span>
+                                  ) : (
+                                    'Base + HRA'
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-3 text-right whitespace-nowrap font-manrope tabular-nums">
+                                <div className={`font-bold ${totalDed > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+                                  {totalDed > 0 ? `− ₹${totalDed.toLocaleString('en-IN')}` : '₹0'}
+                                </div>
+                                <div className="text-[10.5px] text-slate-500 mt-0.5">
+                                  {s.employmentType === 'consultant' ? (
+                                    <span className="text-amber-800 font-medium">
+                                      194J TDS ₹{(s.tdsDeduction || 0).toLocaleString('en-IN')} (PF/ESI Exempt)
+                                    </span>
+                                  ) : dedParts.length > 0 ? (
+                                    dedParts.join(' · ')
+                                  ) : (
+                                    'Nil deductions'
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-3 text-right whitespace-nowrap font-manrope tabular-nums">
+                                <div className="font-extrabold text-emerald-700 text-sm">
+                                  ₹{s.netSalary.toLocaleString('en-IN')}
+                                </div>
+                                <div className="text-[10.5px] text-slate-400 mt-0.5">Net payable</div>
+                              </td>
+                              <td className="py-3.5 px-5 text-right whitespace-nowrap font-manrope tabular-nums">
+                                <div className="font-semibold text-[#0B1F3A] text-[11.5px]">
+                                  {s.bankIfsc || '—'}
+                                </div>
+                                <div className="text-[10.5px] text-slate-400 mt-0.5">
+                                  {s.bankAccountNumber ? `A/C •••• ${s.bankAccountNumber.slice(-4)}` : 'Not linked'}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -970,58 +1398,76 @@ export const HRPayrollDashboardPage: React.FC = () => {
       {/* TAB 2: CTC & SALARY BUILDER (EFFECTIVE DATING)      */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'ctc' && (
-        <div className="space-y-6">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+        <div className="space-y-5">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-bold text-slate-900 text-sm">
-                CTC Structure Builder & Salary Revisions
+              <h3 className="font-bold text-[#0B1F3A] text-sm">
+                CTC Structure Builder &amp; Salary Revisions
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Manage structured compensation packages and track historical revisions.
+                Manage structured compensation packages and track effective-dated historical revisions.
               </p>
             </div>
             <button
+              type="button"
               onClick={() => setShowSalaryModal(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-bold text-xs shadow-sm cursor-pointer"
+              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
             >
-              <Plus size={15} />
-              Enact Revision
+              <Plus size={15} className="text-[#D4AF37]" />
+              <span>Enact Revision</span>
             </button>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-3 px-4">Employee</th>
-                    <th className="py-3 px-4">Cost Center</th>
-                    <th className="py-3 px-4">Type</th>
-                    <th className="py-3 px-4">Designation</th>
-                    <th className="py-3 px-4">Annual CTC</th>
-                    <th className="py-3 px-4">Monthly Base</th>
-                    <th className="py-3 px-4">HRA + Allowances</th>
-                    <th className="py-3 px-4">Variable Pay</th>
-                    <th className="py-3 px-4">Effective Dates</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Revision Reason</th>
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white">
+                  Effective-Dated Compensation Packages ({salaries.length})
+                </h4>
+              </div>
+              <span className="text-[11px] text-slate-300 font-manrope tabular-nums">
+                Immutable Revision Audit
+              </span>
+            </div>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[980px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                    <th className="py-3.5 px-4">Employee</th>
+                    <th className="py-3.5 px-4">Cost Center</th>
+                    <th className="py-3.5 px-4">Type</th>
+                    <th className="py-3.5 px-4">Designation</th>
+                    <th className="py-3.5 px-4">Annual CTC</th>
+                    <th className="py-3.5 px-4">Monthly Base</th>
+                    <th className="py-3.5 px-4">HRA + Allowances</th>
+                    <th className="py-3.5 px-4">Variable Pay</th>
+                    <th className="py-3.5 px-4">Effective Dates</th>
+                    <th className="py-3.5 px-4">Status</th>
+                    <th className="py-3.5 px-4">Revision Reason</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {salaries.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={11} className="py-10 text-center text-slate-400 text-xs">
                         No effective-dated salary records found. Click &quot;Enact Revision&quot; to configure employee compensation structures.
                       </td>
                     </tr>
                   ) : (
-                    salaries.map((sal) => {
+                    salaries.map((sal, idx) => {
                       const isActive = sal.effectiveTo === null;
                       return (
-                        <tr key={sal.id} className="hover:bg-slate-50/60 transition-colors">
-                          <td className="py-3 px-4 font-bold text-slate-900">{sal.employeeId}</td>
+                        <tr
+                          key={sal.id}
+                          className={`transition-colors ${
+                            idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                          }`}
+                        >
+                          <td className="py-3 px-4 font-bold text-[#0B1F3A] font-manrope tabular-nums">
+                            {sal.employeeId}
+                          </td>
                           <td className="py-3 px-4">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]">
                               {sal.costCenter || 'Operations'}
                             </span>
                           </td>
@@ -1029,17 +1475,19 @@ export const HRPayrollDashboardPage: React.FC = () => {
                             {sal.employmentType === 'consultant' ? 'Consultant' : sal.employmentType === 'intern' ? 'Intern' : 'Full-Time'}
                           </td>
                           <td className="py-3 px-4 text-slate-700">{sal.designation}</td>
-                          <td className="py-3 px-4 font-bold text-slate-900">
+                          <td className="py-3 px-4 font-bold text-[#0B1F3A] font-manrope tabular-nums">
                             ₹{sal.ctcAnnual.toLocaleString('en-IN')}
                           </td>
-                          <td className="py-3 px-4 text-slate-700">₹{sal.baseMonthly.toLocaleString('en-IN')}</td>
-                          <td className="py-3 px-4 text-slate-600">
+                          <td className="py-3 px-4 text-slate-700 font-manrope tabular-nums">
+                            ₹{sal.baseMonthly.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 font-manrope tabular-nums">
                             ₹{(sal.hraMonthly + sal.specialAllowance).toLocaleString('en-IN')}
                           </td>
-                          <td className="py-3 px-4 font-semibold text-amber-800">
+                          <td className="py-3 px-4 font-semibold text-amber-800 font-manrope tabular-nums">
                             ₹{(sal.variablePayMonthly || 0).toLocaleString('en-IN')}
                           </td>
-                          <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
+                          <td className="py-3 px-4 font-manrope tabular-nums text-[11px] text-slate-600">
                             {sal.effectiveFrom} → {sal.effectiveTo || 'Present (Active)'}
                           </td>
                           <td className="py-3 px-4">
@@ -1069,18 +1517,19 @@ export const HRPayrollDashboardPage: React.FC = () => {
       {/* TAB 3: KYC VAULT & BANK MAKER-CHECKER              */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'kyc' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Digital Onboarding Document Vault & BGV Status Tracker */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h3 className="font-bold text-slate-900 text-sm">
-                Digital Onboarding Document Vault & BGV Status Tracker
+              <h3 className="font-bold text-[#0B1F3A] text-sm">
+                Digital Onboarding Document Vault &amp; BGV Status Tracker
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Digital vault for PAN, Aadhaar, Bank Details, and Offer Letter. Background Verification (BGV) status tracking across all corporate branches.
               </p>
             </div>
             <button
+              type="button"
               onClick={() => {
                 if (enrolledEmployees.length > 0) {
                   const first = enrolledEmployees[0];
@@ -1103,61 +1552,68 @@ export const HRPayrollDashboardPage: React.FC = () => {
                 }
                 setShowVaultModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-bold text-xs shadow-sm cursor-pointer"
+              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
             >
-              <Plus size={15} />
-              Onboard Employee / Update Vault
+              <Plus size={15} className="text-[#D4AF37]" />
+              <span>Onboard Employee / Update Vault</span>
             </button>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                Corporate Employee Document Vaults & KYC Registry ({enrolledEmployees.length})
-              </h4>
-              <span className="text-xs text-slate-500">
-                Mandatory for Finance Roles: BGV Verification & Cost Center Tagging
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white font-manrope tabular-nums">
+                  Corporate Employee Document Vaults &amp; KYC Registry ({enrolledEmployees.length})
+                </h4>
+              </div>
+              <span className="text-[11px] text-slate-300">
+                Mandatory for Finance Roles: BGV Verification &amp; Cost Center Tagging
               </span>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-3 px-4">Employee</th>
-                    <th className="py-3 px-4">Cost Center</th>
-                    <th className="py-3 px-4">Employment Type</th>
-                    <th className="py-3 px-4">PAN Details</th>
-                    <th className="py-3 px-4">Aadhaar Details</th>
-                    <th className="py-3 px-4">Offer Letter</th>
-                    <th className="py-3 px-4">BGV Status</th>
-                    <th className="py-3 px-4">Bank Payout Info</th>
-                    <th className="py-3 px-4 text-right">Action</th>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[980px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                    <th className="py-3.5 px-4">Employee</th>
+                    <th className="py-3.5 px-4">Cost Center</th>
+                    <th className="py-3.5 px-4">Employment Type</th>
+                    <th className="py-3.5 px-4">PAN Details</th>
+                    <th className="py-3.5 px-4">Aadhaar Details</th>
+                    <th className="py-3.5 px-4">Offer Letter</th>
+                    <th className="py-3.5 px-4">BGV Status</th>
+                    <th className="py-3.5 px-4">Bank Payout Info</th>
+                    <th className="py-3.5 px-4 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {enrolledEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={9} className="py-10 text-center text-slate-400 text-xs">
                         No enrolled employees found. Onboard employees through Employee Management to initialize vaults.
                       </td>
                     </tr>
                   ) : (
-                    enrolledEmployees.map((emp) => {
+                    enrolledEmployees.map((emp, idx) => {
                       const vault = docVaults[emp.id] || getEmployeeDocVault(emp.id);
                       const bgv = vault?.bgvStatus || 'pending';
                       const costCenter = vault?.costCenter || 'Operations';
                       const empType = vault?.employmentType || 'full_time';
 
                       return (
-                        <tr key={emp.id} className="hover:bg-slate-50/60 transition-colors">
+                        <tr
+                          key={emp.id}
+                          className={`transition-colors ${
+                            idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                          }`}
+                        >
                           <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900">{emp.name}</div>
-                            <div className="text-[10px] text-slate-400">
+                            <div className="font-bold text-[#0B1F3A]">{emp.name}</div>
+                            <div className="text-[10.5px] text-slate-400 font-manrope tabular-nums">
                               {emp.id} • {emp.branchId} • {emp.designation}
                             </div>
                           </td>
                           <td className="py-3 px-4">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]">
                               {costCenter}
                             </span>
                           </td>
@@ -1165,29 +1621,29 @@ export const HRPayrollDashboardPage: React.FC = () => {
                             {empType === 'consultant' ? 'Consultant/1099' : empType === 'intern' ? 'Intern' : 'Full-time'}
                           </td>
                           <td className="py-3 px-4">
-                            <div className="font-mono text-[11px] text-slate-800">
+                            <div className="font-manrope tabular-nums text-[11px] font-semibold text-[#0B1F3A]">
                               {vault?.panNumber || '—'}
                             </div>
                             {vault?.panVerified ? (
-                              <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                              <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
                                 <Check size={10} /> Verified
                               </span>
                             ) : (
-                              <span className="text-[9px] text-amber-600 font-semibold bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
+                              <span className="text-[9.5px] text-amber-700 font-semibold bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
                                 Unverified
                               </span>
                             )}
                           </td>
                           <td className="py-3 px-4">
-                            <div className="font-mono text-[11px] text-slate-800">
+                            <div className="font-manrope tabular-nums text-[11px] font-semibold text-[#0B1F3A]">
                               {vault?.aadhaarNumber ? `•••• •••• ${vault.aadhaarNumber.slice(-4)}` : '—'}
                             </div>
                             {vault?.aadhaarVerified ? (
-                              <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                              <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
                                 <Check size={10} /> Verified
                               </span>
                             ) : (
-                              <span className="text-[9px] text-amber-600 font-semibold bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
+                              <span className="text-[9.5px] text-amber-700 font-semibold bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
                                 Unverified
                               </span>
                             )}
@@ -1198,7 +1654,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                                 Archived
                               </span>
                             ) : (
-                              <span className="text-[10px] text-slate-400 italic">Not Uploaded</span>
+                              <span className="text-[10.5px] text-slate-400 italic">Not Uploaded</span>
                             )}
                           </td>
                           <td className="py-3 px-4">
@@ -1216,20 +1672,21 @@ export const HRPayrollDashboardPage: React.FC = () => {
                               {bgv.replace('_', ' ')}
                             </span>
                           </td>
-                          <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
+                          <td className="py-3 px-4 font-manrope tabular-nums text-[11px] text-slate-600">
                             {vault?.bankDetails?.bankName ? (
                               <div>
-                                <div>{vault.bankDetails.bankName}</div>
+                                <div className="font-semibold text-[#0B1F3A]">{vault.bankDetails.bankName}</div>
                                 <div className="text-[10px] text-slate-400">
                                   {vault.bankDetails.ifscCode} • {vault.bankDetails.accountNumber.slice(-4)}
                                 </div>
                               </div>
                             ) : (
-                              <span className="text-slate-400 italic">No account configured</span>
+                              <span className="text-slate-400 italic font-sans">No account configured</span>
                             )}
                           </td>
                           <td className="py-3 px-4 text-right">
                             <button
+                              type="button"
                               onClick={() => {
                                 setVaultForm({
                                   employeeId: emp.id,
@@ -1248,7 +1705,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                                 });
                                 setShowVaultModal(true);
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] cursor-pointer"
+                              className="h-8 px-3 rounded-lg bg-[#0B1F3A] hover:bg-[#163864] text-white font-semibold text-[11px] cursor-pointer transition-colors"
                             >
                               Edit Vault
                             </button>
@@ -1263,58 +1720,71 @@ export const HRPayrollDashboardPage: React.FC = () => {
           </div>
 
           {/* Secondary Maker-Checker Section: Bank Account Revisions */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-bold text-slate-900 text-sm">
-                Bank Account Revisions & Verification
+              <h3 className="font-bold text-[#0B1F3A] text-sm">
+                Bank Account Revisions &amp; Verification
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Review and verify employee disbursement account change requests.
+                Review and verify employee disbursement account change requests (Maker-Checker enforced).
               </p>
             </div>
             <button
+              type="button"
               onClick={() => setShowBankChangeModal(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-bold text-xs shadow-sm cursor-pointer"
+              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
             >
-              <Plus size={15} />
-              Submit Bank Revision (Maker)
+              <Plus size={15} className="text-[#D4AF37]" />
+              <span>Submit Bank Revision (Maker)</span>
             </button>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-3 px-4">Employee</th>
-                    <th className="py-3 px-4">Current Account</th>
-                    <th className="py-3 px-4">Proposed Account (Diff)</th>
-                    <th className="py-3 px-4">Maker (Requested By)</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Action (Checker)</th>
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white font-manrope tabular-nums">
+                  Disbursement Account Change Queue ({bankRequests.length})
+                </h4>
+              </div>
+            </div>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[820px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                    <th className="py-3.5 px-4">Employee</th>
+                    <th className="py-3.5 px-4">Current Account</th>
+                    <th className="py-3.5 px-4">Proposed Account (Diff)</th>
+                    <th className="py-3.5 px-4">Maker (Requested By)</th>
+                    <th className="py-3.5 px-4">Status</th>
+                    <th className="py-3.5 px-4 text-right">Action (Checker)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {bankRequests.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={6} className="py-10 text-center text-slate-400 text-xs">
                         No bank detail change requests queued. All employee payout accounts are verified and up to date.
                       </td>
                     </tr>
                   ) : (
-                    bankRequests.map((req) => (
-                      <tr key={req.id} className="hover:bg-slate-50/60 transition-colors">
+                    bankRequests.map((req, idx) => (
+                      <tr
+                        key={req.id}
+                        className={`transition-colors ${
+                          idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                        }`}
+                      >
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{req.employeeName}</div>
-                          <div className="text-[10px] text-slate-400">{req.employeeId}</div>
+                          <div className="font-bold text-[#0B1F3A]">{req.employeeName}</div>
+                          <div className="text-[10.5px] text-slate-400 font-manrope tabular-nums">{req.employeeId}</div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
+                        <td className="py-3 px-4 font-manrope tabular-nums text-[11px] text-slate-600">
                           {req.currentBank.bankName} • {req.currentBank.accountNumber} ({req.currentBank.ifscCode})
                         </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-amber-700 bg-amber-50/40 p-2 rounded">
+                        <td className="py-3 px-4 font-manrope tabular-nums text-[11px] text-[#7A5A0B] bg-[#FAF8F3]/60">
                           {req.proposedBank.bankName} • {req.proposedBank.accountNumber} ({req.proposedBank.ifscCode})
                         </td>
-                        <td className="py-3 px-4 text-slate-500">
+                        <td className="py-3 px-4 text-slate-500 font-manrope tabular-nums">
                           {req.requestedBy.slice(0, 10)} on {req.requestedAt.slice(0, 10)}
                         </td>
                         <td className="py-3 px-4">
@@ -1331,15 +1801,18 @@ export const HRPayrollDashboardPage: React.FC = () => {
                         <td className="py-3 px-4 text-right">
                           {req.status === 'pending' && (
                             <button
+                              type="button"
                               onClick={() => handleApproveBankChange(req.id)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] cursor-pointer"
                             >
                               <Check size={12} />
-                              Approve (Checker)
+                              <span>Approve (Checker)</span>
                             </button>
                           )}
                           {req.status === 'approved' && (
-                            <span className="text-[10px] text-slate-400">Approved by {req.approvedBy?.slice(0, 10)}</span>
+                            <span className="text-[10.5px] text-slate-400 font-manrope tabular-nums">
+                              Approved by {req.approvedBy?.slice(0, 10)}
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -1356,7 +1829,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
       {/* TAB 4: STATUTORY TAXES & COMPLIANCE               */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'compliance' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {(() => {
             const tdsSalaryTotal = slips.filter(s => s.employmentType !== 'consultant').reduce((sum, s) => sum + s.tdsDeduction, 0);
             const contractorTdsTotal = slips.filter(s => s.employmentType === 'consultant').reduce((sum, s) => sum + s.tdsDeduction, 0);
@@ -1371,41 +1844,41 @@ export const HRPayrollDashboardPage: React.FC = () => {
               <>
                 {/* Statutory Metric Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       TDS (Sec 192 Salaries)
                     </span>
-                    <div className="text-2xl font-bold font-display text-slate-900 mt-1">
+                    <div className="text-2xl font-extrabold font-manrope tabular-nums text-[#0B1F3A] mt-1.5">
                       ₹{tdsSalaryTotal.toLocaleString('en-IN')}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">Due on 7th of every month</p>
                   </div>
 
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       Contractor Withholding (194J/194C)
                     </span>
-                    <div className="text-2xl font-bold font-display text-amber-800 mt-1">
+                    <div className="text-2xl font-extrabold font-manrope tabular-nums text-[#7A5A0B] mt-1.5">
                       ₹{contractorTdsTotal.toLocaleString('en-IN')}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">10% Professional / 1-2% Contractor</p>
                   </div>
 
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      PF (ECR) & ESI Challan
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      PF (ECR) &amp; ESI Challan
                     </span>
-                    <div className="text-2xl font-bold font-display text-slate-900 mt-1">
+                    <div className="text-2xl font-extrabold font-manrope tabular-nums text-[#0B1F3A] mt-1.5">
                       ₹{pfTotal.toLocaleString('en-IN')}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">Due on 15th of every month</p>
                   </div>
 
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       Professional Tax (Form 5)
                     </span>
-                    <div className="text-2xl font-bold font-display text-slate-900 mt-1">
+                    <div className="text-2xl font-extrabold font-manrope tabular-nums text-[#0B1F3A] mt-1.5">
                       ₹{ptTotal.toLocaleString('en-IN')}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">Due on 20th of every month</p>
@@ -1413,51 +1886,52 @@ export const HRPayrollDashboardPage: React.FC = () => {
                 </div>
 
                 {/* Due-Date Alert Banner */}
-                <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle size={18} className="text-amber-600 shrink-0" />
+                <div className="bg-[#FAF8F3] border border-[#E6D5A7] p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs text-[#0B1F3A]">
+                  <div className="flex items-center gap-2.5">
+                    <AlertTriangle size={17} className="text-[#B8860B] shrink-0" />
                     <div>
                       <strong className="font-bold">Statutory Compliance Due-Date Alerts:</strong>
-                      <span className="ml-2">
-                        Next TDS Challan payment due by <strong>7th</strong> • Next PF/ESI ECR submission due by <strong>15th</strong>.
+                      <span className="ml-2 text-slate-600 font-manrope tabular-nums">
+                        Next TDS Challan payment due by <strong className="text-[#0B1F3A]">7th</strong> • Next PF/ESI ECR submission due by <strong className="text-[#0B1F3A]">15th</strong>.
                       </span>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={handleExportComplianceRegister}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-800 hover:bg-amber-900 text-white font-bold text-xs shadow-xs cursor-pointer"
+                    className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
                   >
-                    <Download size={13} />
-                    Export Audit Compliance Register
+                    <Download size={13} className="text-[#D4AF37]" />
+                    <span>Export Audit Compliance Register</span>
                   </button>
                 </div>
 
                 {/* Balance Sheet Statutory Liabilities Ledger Snapshot */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700 mb-3">
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+                  <h4 className="font-bold text-xs uppercase tracking-wider text-[#0B1F3A] mb-3">
                     Balance Sheet Statutory Liabilities Ledger Snapshot
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-slate-500 text-[11px]">2110 - TDS & Withholding Tax Payable</div>
-                      <div className="text-lg font-bold text-slate-900 mt-0.5">
+                    <div className="p-3.5 rounded-xl bg-[#FAF8F3]/60 border border-[#E6D5A7]/70">
+                      <div className="text-[#7A5A0B] font-semibold text-[11px]">2110 - TDS &amp; Withholding Tax Payable</div>
+                      <div className="text-lg font-extrabold text-[#0B1F3A] font-manrope tabular-nums mt-1">
                         ₹{(tdsSalaryTotal + contractorTdsTotal).toLocaleString('en-IN')} Cr
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-1">Current Liability (Cleared upon Challan 281 payment)</div>
+                      <div className="text-[10.5px] text-slate-500 mt-1">Current Liability (Cleared upon Challan 281 payment)</div>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-slate-500 text-[11px]">2120 - PF & Statutory Dues Payable</div>
-                      <div className="text-lg font-bold text-slate-900 mt-0.5">
+                    <div className="p-3.5 rounded-xl bg-[#FAF8F3]/60 border border-[#E6D5A7]/70">
+                      <div className="text-[#7A5A0B] font-semibold text-[11px]">2120 - PF &amp; Statutory Dues Payable</div>
+                      <div className="text-lg font-extrabold text-[#0B1F3A] font-manrope tabular-nums mt-1">
                         ₹{pfTotal.toLocaleString('en-IN')} Cr
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-1">Employer + Employee Contribution (Cleared via EPFO portal)</div>
+                      <div className="text-[10.5px] text-slate-500 mt-1">Employer + Employee Contribution (Cleared via EPFO portal)</div>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-slate-500 text-[11px]">2100 - Net Salaries Payable (Bank Clearing)</div>
-                      <div className="text-lg font-bold text-slate-900 mt-0.5">
+                    <div className="p-3.5 rounded-xl bg-[#FAF8F3]/60 border border-[#E6D5A7]/70">
+                      <div className="text-[#7A5A0B] font-semibold text-[11px]">2100 - Net Salaries Payable (Bank Clearing)</div>
+                      <div className="text-lg font-extrabold text-[#0B1F3A] font-manrope tabular-nums mt-1">
                         ₹{(selectedRun ? selectedRun.netPayout : 0).toLocaleString('en-IN')} Cr
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-1">Disbursal Clearing Account (Zero balance post-NEFT release)</div>
+                      <div className="text-[10.5px] text-slate-500 mt-1">Disbursal Clearing Account (Zero balance post-NEFT release)</div>
                     </div>
                   </div>
                 </div>
@@ -1466,41 +1940,48 @@ export const HRPayrollDashboardPage: React.FC = () => {
           })()}
 
           {/* Statutory Compliance Calendar & Challans Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                Statutory Compliance Calendar & Challans ({filings.length})
-              </h4>
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white font-manrope tabular-nums">
+                  Statutory Compliance Calendar &amp; Challans ({filings.length})
+                </h4>
+              </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-3 px-4">Statutory Type</th>
-                    <th className="py-3 px-4">Period</th>
-                    <th className="py-3 px-4">Statutory Due Date</th>
-                    <th className="py-3 px-4">Amount</th>
-                    <th className="py-3 px-4">Status</th>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[720px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                    <th className="py-3.5 px-4">Statutory Type</th>
+                    <th className="py-3.5 px-4">Period</th>
+                    <th className="py-3.5 px-4">Statutory Due Date</th>
+                    <th className="py-3.5 px-4">Amount</th>
+                    <th className="py-3.5 px-4">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filings.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={5} className="py-10 text-center text-slate-400 text-xs">
                         No statutory filings or challans logged for this period.
                       </td>
                     </tr>
                   ) : (
-                    filings.map((filing) => (
-                      <tr key={filing.id} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="py-3 px-4 font-bold text-slate-900">{filing.type}</td>
-                        <td className="py-3 px-4 text-slate-600">{filing.period}</td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-slate-700">{filing.dueDate}</td>
-                        <td className="py-3 px-4 font-bold text-slate-900">
+                    filings.map((filing, idx) => (
+                      <tr
+                        key={filing.id}
+                        className={`transition-colors ${
+                          idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                        }`}
+                      >
+                        <td className="py-3 px-4 font-bold text-[#0B1F3A]">{filing.type}</td>
+                        <td className="py-3 px-4 text-slate-600 font-manrope tabular-nums">{filing.period}</td>
+                        <td className="py-3 px-4 font-manrope tabular-nums text-[11.5px] text-slate-700">{filing.dueDate}</td>
+                        <td className="py-3 px-4 font-bold text-[#0B1F3A] font-manrope tabular-nums">
                           ₹{filing.totalAmount.toLocaleString('en-IN')}
                         </td>
                         <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-300">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-50 text-amber-800 border border-amber-300">
                             {filing.status}
                           </span>
                         </td>
@@ -1518,14 +1999,14 @@ export const HRPayrollDashboardPage: React.FC = () => {
       {/* TAB 5: ATTENDANCE, LEAVE & F&F SETTLEMENT          */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'exit' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Leave Accrual & LOP Deduction Intelligence Banner */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Accrued Leave Liability Provision
               </span>
-              <div className="text-2xl font-bold font-display text-slate-900 mt-1">
+              <div className="text-2xl font-extrabold font-manrope tabular-nums text-[#0B1F3A] mt-1.5">
                 ₹{((salaries.filter(s => !s.effectiveTo).reduce((sum, s) => sum + (s.baseMonthly / 30) * 15, 0)) || 145000).toLocaleString('en-IN')}
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
@@ -1533,24 +2014,24 @@ export const HRPayrollDashboardPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 LOP-to-Payroll Deduction Linkage
               </span>
-              <div className="text-lg font-bold text-emerald-700 mt-1.5 flex items-center gap-1.5">
-                <CheckCircle2 size={18} /> Active Auto-Deduction Engine
+              <div className="text-base font-extrabold text-emerald-700 mt-1.5 flex items-center gap-1.5">
+                <CheckCircle2 size={17} /> Active Auto-Deduction Engine
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                Formula: <span className="font-mono text-slate-700 font-bold">(Gross / 30) × Approved LOP Days</span> deducted automatically
+                Formula: <span className="font-manrope text-[#0B1F3A] font-bold">(Gross / 30) × Approved LOP Days</span> deducted automatically
               </p>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Leave Encashment & F&F Calculator
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Leave Encashment &amp; F&amp;F Calculator
               </span>
-              <div className="text-lg font-bold text-blue-900 mt-1.5 flex items-center gap-1.5">
-                <Clock size={18} className="text-blue-600" /> Statutory Terminal Calculator
+              <div className="text-base font-extrabold text-[#0B1F3A] mt-1.5 flex items-center gap-1.5">
+                <Clock size={17} className="text-[#D4AF37]" /> Statutory Terminal Calculator
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
                 Includes Gratuity + Unpaid Salary + Encashment - Notice Recovery
@@ -1558,124 +2039,135 @@ export const HRPayrollDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-bold text-slate-900 text-sm">
-                Full & Final (F&F) Exit Settlements
+              <h3 className="font-bold text-[#0B1F3A] text-sm">
+                Full &amp; Final (F&amp;F) Exit Settlements
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Complete settlement statements, gratuity calculation, and exit clearance verification.
+                Complete settlement statements, gratuity calculation, and 3-step IT/Admin offboarding clearance verification.
               </p>
             </div>
             <button
+              type="button"
               onClick={() => setShowFnFModal(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-bold text-xs shadow-sm cursor-pointer"
+              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
             >
-              <Plus size={15} />
-              Initiate F&F Settlement
+              <Plus size={15} className="text-[#D4AF37]" />
+              <span>Initiate F&amp;F Settlement</span>
             </button>
           </div>
 
           {fnfList.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400 text-xs shadow-xs">
-              No active Full &amp; Final (F&amp;F) exit settlements in progress.
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-10 text-center flex flex-col items-center justify-center shadow-xs">
+              <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7]/80 flex items-center justify-center text-[#8A6A16] mb-3">
+                <Clock size={22} />
+              </div>
+              <h4 className="text-sm font-bold text-[#0B1F3A]">No Active F&amp;F Settlements</h4>
+              <p className="text-xs text-slate-500 max-w-sm mt-1">
+                No Full &amp; Final (F&amp;F) employee exit settlements are currently in progress.
+              </p>
             </div>
           ) : (
             <div className="space-y-4">
-            {fnfList.map((fnf) => {
-              const chk = fnf.offboardingChecklist;
-              const allRevoked = chk.laptopRevoked && chk.dbCredentialsRevoked && chk.financialAccessRevoked;
+              {fnfList.map((fnf) => {
+                const chk = fnf.offboardingChecklist;
+                const allRevoked = chk.laptopRevoked && chk.dbCredentialsRevoked && chk.financialAccessRevoked;
 
-              return (
-                <div
-                  key={fnf.id}
-                  className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h4 className="font-bold text-slate-900 text-sm">{fnf.employeeName}</h4>
-                      <span className="text-xs text-slate-500 font-mono">({fnf.employeeId})</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          fnf.settlementStatus === 'completed'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
-                            : allRevoked
-                            ? 'bg-blue-50 text-blue-700 border border-blue-300'
-                            : 'bg-rose-50 text-rose-700 border border-rose-300'
-                        }`}
-                      >
-                        {fnf.settlementStatus}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">
-                      Resigned: {fnf.resignationDate} • LWD: {fnf.lastWorkingDay} • Net Dues: ₹
-                      {fnf.netSettlementAmount.toLocaleString('en-IN')}
+                return (
+                  <div
+                    key={fnf.id}
+                    className="bg-white p-5 rounded-2xl border border-slate-200/90 hover:border-[#D4AF37]/60 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="font-bold text-[#0B1F3A] text-sm">{fnf.employeeName}</h4>
+                        <span className="text-xs text-slate-500 font-manrope tabular-nums">({fnf.employeeId})</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            fnf.settlementStatus === 'completed'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
+                              : allRevoked
+                              ? 'bg-blue-50 text-blue-700 border border-blue-300'
+                              : 'bg-rose-50 text-rose-700 border border-rose-300'
+                          }`}
+                        >
+                          {fnf.settlementStatus}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 mt-1 font-manrope tabular-nums">
+                        Resigned: {fnf.resignationDate} • LWD: {fnf.lastWorkingDay} • Net Dues: ₹
+                        {fnf.netSettlementAmount.toLocaleString('en-IN')}
+                      </div>
+
+                      {/* IT/Admin Checklist Pills */}
+                      <div className="flex items-center gap-2 mt-3 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleChecklist(fnf.id, chk, 'laptopRevoked')}
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold flex items-center gap-1 border transition-colors cursor-pointer ${
+                            chk.laptopRevoked
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                              : 'bg-slate-100 text-slate-500 border-slate-200'
+                          }`}
+                          title="Click to toggle (Admin permission enforced)"
+                        >
+                          {chk.laptopRevoked ? <Check size={12} /> : <X size={12} />}
+                          <span>Laptop Hardware</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleChecklist(fnf.id, chk, 'dbCredentialsRevoked')}
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold flex items-center gap-1 border transition-colors cursor-pointer ${
+                            chk.dbCredentialsRevoked
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                              : 'bg-slate-100 text-slate-500 border-slate-200'
+                          }`}
+                          title="Click to toggle (Admin permission enforced)"
+                        >
+                          {chk.dbCredentialsRevoked ? <Check size={12} /> : <X size={12} />}
+                          <span>DB Credentials</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleChecklist(fnf.id, chk, 'financialAccessRevoked')}
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold flex items-center gap-1 border transition-colors cursor-pointer ${
+                            chk.financialAccessRevoked
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                              : 'bg-slate-100 text-slate-500 border-slate-200'
+                          }`}
+                          title="Click to toggle (Admin permission enforced)"
+                        >
+                          {chk.financialAccessRevoked ? <Check size={12} /> : <X size={12} />}
+                          <span>Financial Access</span>
+                        </button>
+                      </div>
                     </div>
 
-                    {/* IT/Admin Checklist Pills */}
-                    <div className="flex items-center gap-2 mt-3">
-                      <button
-                        onClick={() => handleToggleChecklist(fnf.id, chk, 'laptopRevoked')}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition-all cursor-pointer ${
-                          chk.laptopRevoked
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                            : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}
-                        title="Click to toggle (Admin permission enforced)"
-                      >
-                        {chk.laptopRevoked ? <Check size={12} /> : <X size={12} />}
-                        Laptop Hardware
-                      </button>
-                      <button
-                        onClick={() => handleToggleChecklist(fnf.id, chk, 'dbCredentialsRevoked')}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition-all cursor-pointer ${
-                          chk.dbCredentialsRevoked
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                            : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}
-                        title="Click to toggle (Admin permission enforced)"
-                      >
-                        {chk.dbCredentialsRevoked ? <Check size={12} /> : <X size={12} />}
-                        DB Credentials
-                      </button>
-                      <button
-                        onClick={() => handleToggleChecklist(fnf.id, chk, 'financialAccessRevoked')}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition-all cursor-pointer ${
-                          chk.financialAccessRevoked
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                            : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}
-                        title="Click to toggle (Admin permission enforced)"
-                      >
-                        {chk.financialAccessRevoked ? <Check size={12} /> : <X size={12} />}
-                        Financial Access
-                      </button>
+                    <div>
+                      {fnf.settlementStatus !== 'completed' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleDisburseFnF(fnf.id)}
+                          disabled={!allRevoked}
+                          className={`h-9 px-4 rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 ${
+                            allRevoked
+                              ? 'bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer'
+                              : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                          }`}
+                        >
+                          <IndianRupee size={14} />
+                          <span>Disburse Settlement</span>
+                        </button>
+                      ) : (
+                        <span className="text-xs font-bold text-emerald-700 flex items-center gap-1 font-manrope tabular-nums">
+                          <CheckCircle2 size={16} /> Disbursed by {fnf.settledBy?.slice(0, 10)}
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  <div>
-                    {fnf.settlementStatus !== 'completed' ? (
-                      <button
-                        onClick={() => handleDisburseFnF(fnf.id)}
-                        disabled={!allRevoked}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 ${
-                          allRevoked
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-                            : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                        }`}
-                      >
-                        <DollarSign size={14} />
-                        Disburse Settlement
-                      </button>
-                    ) : (
-                      <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
-                        <CheckCircle2 size={16} /> Disbursed by {fnf.settledBy?.slice(0, 10)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1685,18 +2177,19 @@ export const HRPayrollDashboardPage: React.FC = () => {
       {/* TAB 6: EXPENSES & REIMBURSEMENTS (TWO-STEP APPROVAL) */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'expenses' && (
-        <div className="space-y-6">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-5">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h3 className="font-bold text-slate-900 text-sm">
-                Corporate Expenses & Reimbursements (Two-Step Approval)
+              <h3 className="font-bold text-[#0B1F3A] text-sm">
+                Corporate Expenses &amp; Reimbursements (Two-Step Approval)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Step 1: Branch Manager approval (own branch only) → Step 2: Final Finance approval with GL code & GST
-                ITC tagging (HR & Payroll Finance Manager).
+                Step 1: Branch Manager approval (own branch only) → Step 2: Final Finance approval with GL code &amp; GST
+                ITC tagging (HR &amp; Payroll Finance Manager).
               </p>
             </div>
             <button
+              type="button"
               onClick={() => {
                 if (enrolledEmployees.length > 0) {
                   setExpenseForm({
@@ -1708,60 +2201,78 @@ export const HRPayrollDashboardPage: React.FC = () => {
                 }
                 setShowExpenseModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-bold text-xs shadow-sm cursor-pointer"
+              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
             >
-              <Plus size={15} />
-              Submit Expense Claim (with Receipt)
+              <Plus size={15} className="text-[#D4AF37]" />
+              <span>Submit Expense Claim (with Receipt)</span>
             </button>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-3 px-4">Employee</th>
-                    <th className="py-3 px-4">Category & GL Account</th>
-                    <th className="py-3 px-4">Amount</th>
-                    <th className="py-3 px-4">GSTIN & Input Tax Credit</th>
-                    <th className="py-3 px-4">Payout Route</th>
-                    <th className="py-3 px-4">Workflow Status</th>
-                    <th className="py-3 px-4 text-right">Finance Clearance</th>
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white font-manrope tabular-nums">
+                  Expense Claims &amp; GST ITC Register ({expenses.length})
+                </h4>
+              </div>
+            </div>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[860px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                    <th className="py-3.5 px-4">Employee</th>
+                    <th className="py-3.5 px-4">Category &amp; GL Account</th>
+                    <th className="py-3.5 px-4">Amount</th>
+                    <th className="py-3.5 px-4">GSTIN &amp; Input Tax Credit</th>
+                    <th className="py-3.5 px-4">Payout Route</th>
+                    <th className="py-3.5 px-4">Workflow Status</th>
+                    <th className="py-3.5 px-4 text-right">Finance Clearance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {expenses.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={7} className="py-10 text-center text-slate-400 text-xs">
                         No employee reimbursement claims submitted. Click &quot;Submit Expense Claim&quot; to log claims with receipts.
                       </td>
                     </tr>
                   ) : (
-                    expenses.map((exp) => (
-                      <tr key={exp.id} className="hover:bg-slate-50/60 transition-colors">
+                    expenses.map((exp, idx) => (
+                      <tr
+                        key={exp.id}
+                        className={`transition-colors ${
+                          idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                        }`}
+                      >
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{exp.employeeName}</div>
-                          <div className="text-[10px] text-slate-400">{exp.branchId} • {exp.date}</div>
+                          <div className="font-bold text-[#0B1F3A]">{exp.employeeName}</div>
+                          <div className="text-[10.5px] text-slate-400 font-manrope tabular-nums">
+                            {exp.branchId} • {exp.date}
+                          </div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="uppercase text-slate-800 font-bold">{exp.category}</div>
-                          <div className="font-mono text-[10px] text-slate-500">{exp.glCode}</div>
+                          <div className="uppercase text-[#0B1F3A] font-bold">{exp.category}</div>
+                          <div className="font-manrope tabular-nums text-[10.5px] text-slate-500">{exp.glCode}</div>
                         </td>
-                        <td className="py-3 px-4 font-bold text-slate-900">₹{exp.amount.toLocaleString('en-IN')}</td>
+                        <td className="py-3 px-4 font-bold text-[#0B1F3A] font-manrope tabular-nums">
+                          ₹{exp.amount.toLocaleString('en-IN')}
+                        </td>
                         <td className="py-3 px-4">
                           {exp.hasGstItc ? (
                             <div>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold font-manrope tabular-nums bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 ITC ₹{exp.itcAmount} (18%)
                               </span>
-                              <div className="font-mono text-[9px] text-slate-400 mt-0.5">GSTIN: {exp.gstin || 'VERIFIED'}</div>
+                              <div className="font-manrope tabular-nums text-[9.5px] text-slate-400 mt-0.5">
+                                GSTIN: {exp.gstin || 'VERIFIED'}
+                              </div>
                             </div>
                           ) : (
-                            <span className="text-[10px] text-slate-400 italic">No ITC / Exempt</span>
+                            <span className="text-[10.5px] text-slate-400 italic">No ITC / Exempt</span>
                           )}
                         </td>
                         <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">
+                          <span className="px-2 py-0.5 rounded text-[10.5px] font-medium bg-slate-100 text-slate-700">
                             Pay via Next Payroll Run
                           </span>
                         </td>
@@ -1772,7 +2283,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
                                 : exp.status === 'manager_approved'
                                 ? 'bg-blue-50 text-blue-700 border border-blue-300'
-                                : 'bg-amber-50 text-amber-700 border border-amber-300'
+                                : 'bg-amber-50 text-amber-800 border border-amber-300'
                             }`}
                           >
                             {exp.status.replace('_', ' ')}
@@ -1781,18 +2292,19 @@ export const HRPayrollDashboardPage: React.FC = () => {
                         <td className="py-3 px-4 text-right">
                           {exp.status === 'manager_approved' && (
                             <button
+                              type="button"
                               onClick={() => handleFinanceApproveExpense(exp.id)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] cursor-pointer"
                             >
                               <Check size={12} />
-                              Finance Approve (Step 2)
+                              <span>Finance Approve (Step 2)</span>
                             </button>
                           )}
                           {exp.status === 'submitted' && (
-                            <span className="text-[10px] text-slate-400 italic">Awaiting Manager 1st Step</span>
+                            <span className="text-[10.5px] text-slate-400 italic">Awaiting Manager 1st Step</span>
                           )}
                           {exp.status === 'finance_approved' && (
-                            <span className="text-[10px] text-emerald-700 font-bold flex items-center justify-end gap-1">
+                            <span className="text-[10.5px] text-emerald-700 font-bold inline-flex items-center justify-end gap-1">
                               <CheckCircle2 size={13} /> Cleared for GL
                             </span>
                           )}
@@ -1811,22 +2323,22 @@ export const HRPayrollDashboardPage: React.FC = () => {
       {/* TAB 7: HIRING SANDBOX & ESOP TRACKING              */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'sandbox' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Interactive Hiring Runway & Burn-Rate Simulator */}
-          <div className="bg-gradient-to-br from-slate-900 via-[#0B1F3A] to-[#15345E] p-6 rounded-2xl text-white shadow-lg border border-[#D4AF37]/30 space-y-5">
+          <div className="bg-gradient-to-br from-[#0B1F3A] via-[#12294A] to-[#19355E] p-6 rounded-2xl text-white shadow-lg border border-[#D4AF37]/40 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <Calculator size={18} className="text-[#D4AF37]" />
                   <h3 className="font-bold text-sm text-white">
-                    Hiring Sandbox & Burn-Rate Runway Modeler
+                    Hiring Sandbox &amp; Burn-Rate Runway Modeler
                   </h3>
                 </div>
                 <p className="text-xs text-slate-300 mt-0.5">
                   Simulate planned headcount additions (salary, benefits, cost center) and instantly forecast institutional cash runway impact.
                 </p>
               </div>
-              <div className="px-3 py-1 rounded-xl bg-amber-500/20 text-[#D4AF37] border border-[#D4AF37]/40 text-xs font-bold">
+              <div className="px-3 py-1 rounded-xl bg-amber-500/20 text-[#F5D061] border border-[#D4AF37]/40 text-xs font-bold">
                 Runway Simulator Engine Active
               </div>
             </div>
@@ -1835,7 +2347,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
               <div className="space-y-3 bg-white/5 p-4 rounded-xl border border-white/10">
                 <div className="flex justify-between text-xs font-semibold">
                   <span className="text-slate-300">Target Additional Headcount:</span>
-                  <span className="text-[#D4AF37] font-bold text-sm">{simHires} Hires</span>
+                  <span className="text-[#F5D061] font-bold text-sm font-manrope tabular-nums">{simHires} Hires</span>
                 </div>
                 <input
                   type="range"
@@ -1845,7 +2357,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                   onChange={(e) => setSimHires(Number(e.target.value))}
                   className="w-full accent-[#D4AF37] cursor-pointer"
                 />
-                <div className="flex justify-between text-[10px] text-slate-400">
+                <div className="flex justify-between text-[10px] text-slate-400 font-manrope tabular-nums">
                   <span>1 hire</span>
                   <span>25 hires</span>
                   <span>50 hires</span>
@@ -1855,7 +2367,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
               <div className="space-y-3 bg-white/5 p-4 rounded-xl border border-white/10">
                 <div className="flex justify-between text-xs font-semibold">
                   <span className="text-slate-300">Avg Monthly CTC / Hire:</span>
-                  <span className="text-[#D4AF37] font-bold text-sm">₹{simSalary.toLocaleString('en-IN')}</span>
+                  <span className="text-[#F5D061] font-bold text-sm font-manrope tabular-nums">₹{simSalary.toLocaleString('en-IN')}</span>
                 </div>
                 <input
                   type="range"
@@ -1866,7 +2378,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                   onChange={(e) => setSimSalary(Number(e.target.value))}
                   className="w-full accent-[#D4AF37] cursor-pointer"
                 />
-                <div className="flex justify-between text-[10px] text-slate-400">
+                <div className="flex justify-between text-[10px] text-slate-400 font-manrope tabular-nums">
                   <span>₹20k/mo</span>
                   <span>₹125k/mo</span>
                   <span>₹250k/mo</span>
@@ -1885,8 +2397,8 @@ export const HRPayrollDashboardPage: React.FC = () => {
                 >
                   <option value="Tech">Tech / Engineering</option>
                   <option value="Operations">Operations</option>
-                  <option value="Compliance">Compliance & Legal</option>
-                  <option value="Sales">Sales & Distribution</option>
+                  <option value="Compliance">Compliance &amp; Legal</option>
+                  <option value="Sales">Sales &amp; Distribution</option>
                 </select>
                 <div className="text-[10px] text-slate-400">
                   Tagged under GL-5100 with departmental cost center segregation
@@ -1903,34 +2415,34 @@ export const HRPayrollDashboardPage: React.FC = () => {
               const runwayReduction = currentRunwayMonths - projectedRunwayMonths;
 
               return (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 font-manrope tabular-nums">
                   <div className="p-3.5 rounded-xl bg-white/10 border border-white/10">
-                    <div className="text-[11px] text-slate-300">Incremental Monthly Burn</div>
-                    <div className="text-lg font-bold text-amber-300 mt-0.5">
+                    <div className="text-[11px] text-slate-300 font-sans">Incremental Monthly Burn</div>
+                    <div className="text-lg font-extrabold text-amber-300 mt-0.5">
                       +₹{addedMonthlyBurn.toLocaleString('en-IN')}
                     </div>
                     <div className="text-[10px] text-slate-400 mt-1">₹{(addedMonthlyBurn * 12).toLocaleString('en-IN')} / year</div>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-white/10 border border-white/10">
-                    <div className="text-[11px] text-slate-300">New Total Monthly Burn</div>
-                    <div className="text-lg font-bold text-white mt-0.5">
+                    <div className="text-[11px] text-slate-300 font-sans">New Total Monthly Burn</div>
+                    <div className="text-lg font-extrabold text-white mt-0.5">
                       ₹{newTotalMonthlyBurn.toLocaleString('en-IN')}
                     </div>
                     <div className="text-[10px] text-slate-400 mt-1">Base ₹{simCurrentBurn.toLocaleString('en-IN')} + Incremental</div>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-white/10 border border-white/10">
-                    <div className="text-[11px] text-slate-300">Baseline Runway</div>
-                    <div className="text-lg font-bold text-emerald-400 mt-0.5">
+                    <div className="text-[11px] text-slate-300 font-sans">Baseline Runway</div>
+                    <div className="text-lg font-extrabold text-emerald-400 mt-0.5">
                       {currentRunwayMonths.toFixed(1)} Months
                     </div>
                     <div className="text-[10px] text-slate-400 mt-1">Reserves: ₹{(simRunwayCash / 100000).toFixed(1)}L</div>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-amber-500/20 border border-amber-500/30">
-                    <div className="text-[11px] text-amber-200">Post-Hiring Projected Runway</div>
-                    <div className="text-lg font-bold text-[#D4AF37] mt-0.5">
+                    <div className="text-[11px] text-amber-200 font-sans">Post-Hiring Projected Runway</div>
+                    <div className="text-lg font-extrabold text-[#F5D061] mt-0.5">
                       {projectedRunwayMonths.toFixed(1)} Months
                     </div>
                     <div className="text-[10px] text-rose-300 mt-1 font-semibold">
@@ -1942,32 +2454,32 @@ export const HRPayrollDashboardPage: React.FC = () => {
             })()}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* Headcount & Burn Rate Sandbox */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <h3 className="font-bold text-slate-900 text-sm mb-3">
-                Corporate Headcount Projections & Cost Center Budget
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+              <h3 className="font-bold text-[#0B1F3A] text-sm mb-3">
+                Corporate Headcount Projections &amp; Cost Center Budget
               </h3>
               <div className="space-y-3">
                 {projections.length === 0 ? (
-                  <div className="p-6 text-center text-slate-400 text-xs">
+                  <div className="p-6 text-center text-slate-400 text-xs bg-[#FAF8F3]/40 rounded-xl border border-slate-200/60">
                     No active headcount burn-rate projections configured.
                   </div>
                 ) : (
                   projections.map((p) => (
-                    <div key={p.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div key={p.id} className="p-3.5 rounded-xl bg-[#FAF8F3]/50 border border-[#E6D5A7]/70">
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900 text-xs">{p.roleName}</span>
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                        <span className="font-bold text-[#0B1F3A] text-xs">{p.roleName}</span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold font-manrope tabular-nums bg-white text-[#7A5A0B] border border-[#E6D5A7]">
                           {p.headcountTarget} Positions
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-1">
+                      <div className="text-[11px] text-slate-500 mt-1 font-manrope tabular-nums">
                         Department: {p.department} • Target: {p.targetHiringMonth}
                       </div>
-                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-200 text-xs font-semibold">
+                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-[#E6D5A7]/50 text-xs font-semibold">
                         <span className="text-slate-600">Projected Annual Burn:</span>
-                        <span className="text-amber-800 font-bold">
+                        <span className="text-[#0B1F3A] font-extrabold font-manrope tabular-nums">
                           ₹{p.projectedAnnualBurn.toLocaleString('en-IN')}
                         </span>
                       </div>
@@ -1978,25 +2490,25 @@ export const HRPayrollDashboardPage: React.FC = () => {
             </div>
 
             {/* Read-Only ESOP Tracking */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <h3 className="font-bold text-slate-900 text-sm mb-3">
-                Institutional Equity & ESOP Tracking (Read-Only)
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+              <h3 className="font-bold text-[#0B1F3A] text-sm mb-3">
+                Institutional Equity &amp; ESOP Tracking (Read-Only)
               </h3>
               <div className="space-y-3">
                 {esops.length === 0 ? (
-                  <div className="p-6 text-center text-slate-400 text-xs">
+                  <div className="p-6 text-center text-slate-400 text-xs bg-[#FAF8F3]/40 rounded-xl border border-slate-200/60">
                     No institutional ESOP grants recorded.
                   </div>
                 ) : (
                   esops.map((esop) => (
-                    <div key={esop.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div key={esop.id} className="p-3.5 rounded-xl bg-[#FAF8F3]/50 border border-[#E6D5A7]/70">
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900 text-xs">{esop.employeeName}</span>
-                        <span className="text-xs font-mono font-bold text-emerald-700">
+                        <span className="font-bold text-[#0B1F3A] text-xs">{esop.employeeName}</span>
+                        <span className="text-xs font-manrope tabular-nums font-bold text-emerald-700">
                           {esop.vestedOptions} / {esop.optionsGranted} Options Vested
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-1">
+                      <div className="text-[11px] text-slate-500 mt-1 font-manrope tabular-nums">
                         Granted: {esop.grantDate} • Vesting: {esop.vestingPeriodYears} Years • Strike: ₹{esop.strikePrice}
                       </div>
                     </div>
@@ -2012,111 +2524,113 @@ export const HRPayrollDashboardPage: React.FC = () => {
       {/* TAB 8: PAYROLL JOURNAL ENTRIES & IMMUTABLE AUDIT   */}
       {/* ────────────────────────────────────────────────── */}
       {activeTab === 'ledger' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Figure 1: 4-Stage Operational Pipeline Diagram */}
-          <div className="bg-gradient-to-r from-slate-900 via-[#0B1F3A] to-[#15345E] p-5 rounded-2xl text-white border border-[#D4AF37]/30 shadow-md">
-            <h4 className="font-bold text-xs uppercase tracking-wider text-[#D4AF37] mb-3">
-              Figure 1: Corporate HR & Payroll Finance Operational Pipeline
+          <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] p-5 rounded-2xl text-white border border-[#D4AF37]/40 shadow-md">
+            <h4 className="font-bold text-xs uppercase tracking-wider text-[#F5D061] mb-3">
+              Figure 1: Corporate HR &amp; Payroll Finance Operational Pipeline
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-              <div className="bg-white/10 p-3 rounded-xl border border-white/10">
+              <div className="bg-white/10 p-3.5 rounded-xl border border-white/10">
                 <div className="font-bold text-white text-xs flex items-center gap-1.5">
-                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-slate-900 flex items-center justify-center text-[10px] font-extrabold">1</span>
-                  Employee Master & KYC
+                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-[#0B1F3A] flex items-center justify-center text-[10px] font-extrabold font-manrope">1</span>
+                  <span>Employee Master &amp; KYC</span>
                 </div>
-                <div className="text-[11px] text-slate-300 mt-1.5">
-                  PAN, Aadhaar, Bank Details Vault, BGV Status & Cost Center Mapping (Tech/Ops/Compliance/Sales).
+                <div className="text-[11px] text-slate-300 mt-1.5 leading-relaxed">
+                  PAN, Aadhaar, Bank Details Vault, BGV Status &amp; Cost Center Mapping (Tech/Ops/Compliance/Sales).
                 </div>
               </div>
 
-              <div className="bg-white/10 p-3 rounded-xl border border-white/10">
+              <div className="bg-white/10 p-3.5 rounded-xl border border-white/10">
                 <div className="font-bold text-white text-xs flex items-center gap-1.5">
-                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-slate-900 flex items-center justify-center text-[10px] font-extrabold">2</span>
-                  Payroll & Comp Engine
+                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-[#0B1F3A] flex items-center justify-center text-[10px] font-extrabold font-manrope">2</span>
+                  <span>Payroll &amp; Comp Engine</span>
                 </div>
-                <div className="text-[11px] text-slate-300 mt-1.5">
+                <div className="text-[11px] text-slate-300 mt-1.5 leading-relaxed">
                   Draft Initiation (Maker), Pro-rata joiner/leaver, LOP integration, Checker Verification (403 block on self-approval).
                 </div>
               </div>
 
-              <div className="bg-white/10 p-3 rounded-xl border border-white/10">
+              <div className="bg-white/10 p-3.5 rounded-xl border border-white/10">
                 <div className="font-bold text-white text-xs flex items-center gap-1.5">
-                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-slate-900 flex items-center justify-center text-[10px] font-extrabold">3</span>
-                  Statutory & GL Posting
+                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-[#0B1F3A] flex items-center justify-center text-[10px] font-extrabold font-manrope">3</span>
+                  <span>Statutory &amp; GL Posting</span>
                 </div>
-                <div className="text-[11px] text-slate-300 mt-1.5">
+                <div className="text-[11px] text-slate-300 mt-1.5 leading-relaxed">
                   Auto-generates 5 General Ledger Accounts (5100, 5120, 2110, 2120, 2100). Period hard-lock freezes edits.
                 </div>
               </div>
 
-              <div className="bg-white/10 p-3 rounded-xl border border-white/10">
+              <div className="bg-white/10 p-3.5 rounded-xl border border-white/10">
                 <div className="font-bold text-white text-xs flex items-center gap-1.5">
-                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-slate-900 flex items-center justify-center text-[10px] font-extrabold">4</span>
-                  Banking & Offboarding
+                  <span className="w-5 h-5 rounded-full bg-[#D4AF37] text-[#0B1F3A] flex items-center justify-center text-[10px] font-extrabold font-manrope">4</span>
+                  <span>Banking &amp; Offboarding</span>
                 </div>
-                <div className="text-[11px] text-slate-300 mt-1.5">
-                  RBI NEFT Batch Transfer File Export. F&F Exit gated by 3-step IT/Admin hardware & credential revocation.
+                <div className="text-[11px] text-slate-300 mt-1.5 leading-relaxed">
+                  RBI NEFT Batch Transfer File Export. F&amp;F Exit gated by 3-step IT/Admin hardware &amp; credential revocation.
                 </div>
               </div>
             </div>
           </div>
 
           {/* Automated General Ledger Posting Template (5 Accounts) */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                Automated General Ledger Posting Template (5 Accounts)
-              </h4>
-              <span className="text-xs text-slate-500 font-mono">
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white">
+                  Automated General Ledger Posting Template (5 Accounts)
+                </h4>
+              </div>
+              <span className="text-[11px] text-slate-300 font-manrope">
                 Triggered upon Checker Approval
               </span>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-2.5 px-4">Account Code & Name</th>
-                    <th className="py-2.5 px-4">Type</th>
-                    <th className="py-2.5 px-4">Ledger Category</th>
-                    <th className="py-2.5 px-4">Posting Amount Formula</th>
-                    <th className="py-2.5 px-4">Corporate Purpose</th>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[820px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                    <th className="py-3 px-4">Account Code &amp; Name</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Ledger Category</th>
+                    <th className="py-3 px-4">Posting Amount Formula</th>
+                    <th className="py-3 px-4">Corporate Purpose</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
-                  <tr className="hover:bg-slate-50/60">
-                    <td className="py-2.5 px-4 font-bold text-blue-800">5100 - Salaries & Wages Expense</td>
+                <tbody className="divide-y divide-slate-100 text-[11.5px]">
+                  <tr className="hover:bg-[#FAF8F3]/60">
+                    <td className="py-2.5 px-4 font-bold font-manrope tabular-nums text-[#0B1F3A]">5100 - Salaries &amp; Wages Expense</td>
                     <td className="py-2.5 px-4 font-bold text-emerald-700">Debit (Dr)</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-700">Operating Expense</td>
-                    <td className="py-2.5 px-4 text-slate-900 font-bold">[GrossCTC]</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-500">Gross employee CTC cost tagged by departmental Cost Center</td>
+                    <td className="py-2.5 px-4 text-slate-700">Operating Expense</td>
+                    <td className="py-2.5 px-4 text-[#0B1F3A] font-bold font-manrope">[GrossCTC]</td>
+                    <td className="py-2.5 px-4 text-slate-500">Gross employee CTC cost tagged by departmental Cost Center</td>
                   </tr>
-                  <tr className="hover:bg-slate-50/60">
-                    <td className="py-2.5 px-4 font-bold text-blue-800">5120 - Employer Statutory Contribution Expense</td>
+                  <tr className="bg-slate-50/35 hover:bg-[#FAF8F3]/60">
+                    <td className="py-2.5 px-4 font-bold font-manrope tabular-nums text-[#0B1F3A]">5120 - Employer Statutory Contribution Expense</td>
                     <td className="py-2.5 px-4 font-bold text-emerald-700">Debit (Dr)</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-700">Operating Expense</td>
-                    <td className="py-2.5 px-4 text-slate-900 font-bold">[EmployerContrib]</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-500">Employer PF (12%) and ESI (3.25%) statutory liability cost</td>
+                    <td className="py-2.5 px-4 text-slate-700">Operating Expense</td>
+                    <td className="py-2.5 px-4 text-[#0B1F3A] font-bold font-manrope">[EmployerContrib]</td>
+                    <td className="py-2.5 px-4 text-slate-500">Employer PF (12%) and ESI (3.25%) statutory liability cost</td>
                   </tr>
-                  <tr className="hover:bg-slate-50/60">
-                    <td className="py-2.5 px-4 font-bold text-purple-800">2110 - TDS / Withholding Income Tax Payable</td>
+                  <tr className="hover:bg-[#FAF8F3]/60">
+                    <td className="py-2.5 px-4 font-bold font-manrope tabular-nums text-[#7A5A0B]">2110 - TDS / Withholding Income Tax Payable</td>
                     <td className="py-2.5 px-4 font-bold text-rose-700">Credit (Cr)</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-700">Current Liability</td>
-                    <td className="py-2.5 px-4 text-slate-900 font-bold">[TaxDeducted]</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-500">Section 192 (Salaries) and Section 194J/194C (Contractors) tax payable</td>
+                    <td className="py-2.5 px-4 text-slate-700">Current Liability</td>
+                    <td className="py-2.5 px-4 text-[#0B1F3A] font-bold font-manrope">[TaxDeducted]</td>
+                    <td className="py-2.5 px-4 text-slate-500">Section 192 (Salaries) and Section 194J/194C (Contractors) tax payable</td>
                   </tr>
-                  <tr className="hover:bg-slate-50/60">
-                    <td className="py-2.5 px-4 font-bold text-purple-800">2120 - Provident Fund & Statutory Dues Payable</td>
+                  <tr className="bg-slate-50/35 hover:bg-[#FAF8F3]/60">
+                    <td className="py-2.5 px-4 font-bold font-manrope tabular-nums text-[#7A5A0B]">2120 - Provident Fund &amp; Statutory Dues Payable</td>
                     <td className="py-2.5 px-4 font-bold text-rose-700">Credit (Cr)</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-700">Current Liability</td>
-                    <td className="py-2.5 px-4 text-slate-900 font-bold">[TotalPF_ESI]</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-500">EPFO & ESIC challan dues (Employee + Employer contributions)</td>
+                    <td className="py-2.5 px-4 text-slate-700">Current Liability</td>
+                    <td className="py-2.5 px-4 text-[#0B1F3A] font-bold font-manrope">[TotalPF_ESI]</td>
+                    <td className="py-2.5 px-4 text-slate-500">EPFO &amp; ESIC challan dues (Employee + Employer contributions)</td>
                   </tr>
-                  <tr className="hover:bg-slate-50/60">
-                    <td className="py-2.5 px-4 font-bold text-purple-800">2100 - Net Salaries Payable (Bank Clearing)</td>
+                  <tr className="hover:bg-[#FAF8F3]/60">
+                    <td className="py-2.5 px-4 font-bold font-manrope tabular-nums text-[#7A5A0B]">2100 - Net Salaries Payable (Bank Clearing)</td>
                     <td className="py-2.5 px-4 font-bold text-rose-700">Credit (Cr)</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-700">Current Liability</td>
-                    <td className="py-2.5 px-4 text-slate-900 font-bold">[NetTakeHome]</td>
-                    <td className="py-2.5 px-4 font-sans text-slate-500">Disbursal clearing account; zeroed upon NEFT batch execution</td>
+                    <td className="py-2.5 px-4 text-slate-700">Current Liability</td>
+                    <td className="py-2.5 px-4 text-[#0B1F3A] font-bold font-manrope">[NetTakeHome]</td>
+                    <td className="py-2.5 px-4 text-slate-500">Disbursal clearing account; zeroed upon NEFT batch execution</td>
                   </tr>
                 </tbody>
               </table>
@@ -2124,40 +2638,49 @@ export const HRPayrollDashboardPage: React.FC = () => {
           </div>
 
           {/* Payroll GL Journal Postings */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                Payroll General Ledger Journal Postings (Read-Only)
-              </h4>
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white">
+                  Payroll General Ledger Journal Postings (Read-Only)
+                </h4>
+              </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-3 px-4">JE ID</th>
-                    <th className="py-3 px-4">Period</th>
-                    <th className="py-3 px-4">Debit Account</th>
-                    <th className="py-3 px-4">Credit Account</th>
-                    <th className="py-3 px-4">Amount</th>
-                    <th className="py-3 px-4">Narration</th>
+            <div className="overflow-x-auto custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[780px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold whitespace-nowrap">
+                    <th className="py-3.5 px-4">JE ID</th>
+                    <th className="py-3.5 px-4">Period</th>
+                    <th className="py-3.5 px-4">Debit Account</th>
+                    <th className="py-3.5 px-4">Credit Account</th>
+                    <th className="py-3.5 px-4">Amount</th>
+                    <th className="py-3.5 px-4">Narration</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                <tbody className="divide-y divide-slate-100 text-[11.5px]">
                   {journalEntries.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-400 font-sans text-xs">
+                      <td colSpan={6} className="py-10 text-center text-slate-400 text-xs">
                         No General Ledger journal entries posted yet. Entries are automatically generated when a draft payroll run is approved by Checker.
                       </td>
                     </tr>
                   ) : (
-                    journalEntries.map((je) => (
-                      <tr key={je.id} className="hover:bg-slate-50/60">
-                        <td className="py-3 px-4 font-bold text-slate-900">{je.id}</td>
-                        <td className="py-3 px-4 text-slate-700">{je.period}</td>
-                        <td className="py-3 px-4 text-blue-700">{je.debitAccount}</td>
-                        <td className="py-3 px-4 text-purple-700">{je.creditAccount}</td>
-                        <td className="py-3 px-4 font-bold text-slate-900">₹{je.amount.toLocaleString('en-IN')}</td>
-                        <td className="py-3 px-4 font-sans text-xs text-slate-600">{je.narration}</td>
+                    journalEntries.map((je, idx) => (
+                      <tr
+                        key={je.id}
+                        className={`transition-colors ${
+                          idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                        }`}
+                      >
+                        <td className="py-3 px-4 font-bold text-[#0B1F3A] font-manrope tabular-nums">{je.id}</td>
+                        <td className="py-3 px-4 text-slate-700 font-manrope tabular-nums">{je.period}</td>
+                        <td className="py-3 px-4 text-emerald-700 font-semibold font-manrope">{je.debitAccount}</td>
+                        <td className="py-3 px-4 text-[#7A5A0B] font-semibold font-manrope">{je.creditAccount}</td>
+                        <td className="py-3 px-4 font-bold text-[#0B1F3A] font-manrope tabular-nums">
+                          ₹{je.amount.toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600">{je.narration}</td>
                       </tr>
                     ))
                   )}
@@ -2167,39 +2690,46 @@ export const HRPayrollDashboardPage: React.FC = () => {
           </div>
 
           {/* Immutable Append-Only Audit Trail */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                Immutable HR & Payroll Audit Trail (Append-Only)
-              </h4>
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.05)] overflow-hidden">
+            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 sm:px-6 py-3.5 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-white">
+                  Immutable HR &amp; Payroll Audit Trail (Append-Only)
+                </h4>
+              </div>
             </div>
-            <div className="overflow-x-auto max-h-[400px]">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase tracking-wider font-semibold sticky top-0">
-                  <tr>
-                    <th className="py-3 px-4">Timestamp (UTC)</th>
-                    <th className="py-3 px-4">User & Role</th>
-                    <th className="py-3 px-4">Action</th>
-                    <th className="py-3 px-4">Entity</th>
-                    <th className="py-3 px-4">IP Address</th>
+            <div className="overflow-x-auto max-h-[400px] custom-scrollbar">
+              <table className="w-full text-left text-xs min-w-[780px]">
+                <thead>
+                  <tr className="bg-[#FAF8F3] text-[#7A5A0B] border-b border-[#E6D5A7]/60 text-[11px] uppercase tracking-[0.06em] font-semibold sticky top-0 whitespace-nowrap">
+                    <th className="py-3.5 px-4">Timestamp (UTC)</th>
+                    <th className="py-3.5 px-4">User &amp; Role</th>
+                    <th className="py-3.5 px-4">Action</th>
+                    <th className="py-3.5 px-4">Entity</th>
+                    <th className="py-3.5 px-4">IP Address</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {auditLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400 font-sans text-xs">
+                      <td colSpan={5} className="py-10 text-center text-slate-400 text-xs">
                         No HR &amp; Payroll audit events logged yet. All actions (revisions, approvals, locks) are immutably recorded here.
                       </td>
                     </tr>
                   ) : (
-                    auditLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50/60 font-mono text-[11px]">
+                    auditLogs.map((log, idx) => (
+                      <tr
+                        key={log.id}
+                        className={`font-manrope tabular-nums text-[11.5px] transition-colors ${
+                          idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
+                        }`}
+                      >
                         <td className="py-3 px-4 text-slate-500">{log.timestamp}</td>
-                        <td className="py-3 px-4">
-                          <span className="font-bold text-slate-900">{log.userId.slice(0, 10)}</span>{' '}
+                        <td className="py-3 px-4 font-sans">
+                          <span className="font-bold text-[#0B1F3A]">{log.userId.slice(0, 10)}</span>{' '}
                           <span className="text-slate-400">({log.userRole})</span>
                         </td>
-                        <td className="py-3 px-4 font-sans font-bold text-slate-800 uppercase text-[10px]">
+                        <td className="py-3 px-4 font-sans font-bold text-[#0B1F3A] uppercase text-[10.5px]">
                           {log.action.replace('_', ' ')}
                         </td>
                         <td className="py-3 px-4 text-slate-600">{log.entity}</td>
@@ -2215,909 +2745,1054 @@ export const HRPayrollDashboardPage: React.FC = () => {
       )}
 
       {/* ────────────────────────────────────────────────── */}
-      {/* MODAL: INITIATE DRAFT PAYROLL                      */}
+      {/* MODAL: INITIATE DRAFT PAYROLL (PORTALED)           */}
       {/* ────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showDraftModal && (
-          <div
-            onClick={() => setShowDraftModal(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-slate-200 w-[min(94vw,480px)] p-6 shadow-2xl space-y-4"
-            >
-              <h3 className="font-bold text-slate-900 text-sm">Initiate Draft Payroll Run</h3>
-              <form onSubmit={handleInitiateDraft} className="space-y-4 text-xs">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Payroll Cycle (YYYY-MM)</label>
-                  <input
-                    type="month"
-                    value={draftPeriod}
-                    onChange={(e) => setDraftPeriod(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37]"
-                    required
-                  />
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 space-y-1">
-                  <div>• Computes pro-rata for joiners and leavers</div>
-                  <div>• Integrates LOP days deduction</div>
-                  <div>• Deducts PF (12%), ESI (0.75%), PT, and TDS</div>
-                  <div>• Segregates Maker: you cannot approve this draft yourself</div>
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowDraftModal(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 font-semibold"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-bold"
-                  >
-                    Initiate Draft
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ────────────────────────────────────────────────── */}
-      {/* MODAL: EFFECTIVE-DATED SALARY REVISION             */}
-      {/* ────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showSalaryModal && (
-          <div
-            onClick={() => setShowSalaryModal(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-slate-200 w-[min(94vw,560px)] p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <h3 className="font-bold text-slate-900 text-sm">Enact Effective-Dated Salary Revision</h3>
-                <span className="text-[10px] font-mono bg-blue-50 text-blue-700 px-2 py-0.5 rounded border border-blue-200">
-                  Immutable Record Versioning
-                </span>
-              </div>
-              <form onSubmit={handleCreateSalaryRevision} className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employee</label>
-                    {enrolledEmployees.length > 0 ? (
-                      <select
-                        value={salaryForm.employeeId}
-                        onChange={(e) => {
-                          const selectedId = e.target.value;
-                          const emp = enrolledEmployees.find((x) => x.id === selectedId);
-                          setSalaryForm({
-                            ...salaryForm,
-                            employeeId: selectedId,
-                            designation: emp?.designation || salaryForm.designation,
-                          });
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                        required
-                      >
-                        <option value="">-- Select Employee --</option>
-                        {enrolledEmployees.map((emp) => (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.name} ({emp.id})
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type="text"
-                        placeholder="e.g. EMP-101"
-                        value={salaryForm.employeeId}
-                        onChange={(e) => setSalaryForm({ ...salaryForm, employeeId: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                        required
-                      />
-                    )}
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Designation</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Credit Manager"
-                      value={salaryForm.designation}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, designation: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Cost Center Mapping</label>
-                    <select
-                      value={salaryForm.costCenter}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, costCenter: e.target.value as CostCenter })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showDraftModal && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Initiate Draft Payroll Run"
+                onClick={() => setShowDraftModal(false)}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer font-sans"
+              >
+                <motion.div
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.96, opacity: 0 }}
+                  className="bg-white rounded-3xl border border-slate-200/90 w-[min(94vw,480px)] shadow-2xl overflow-hidden flex flex-col cursor-default"
+                >
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <h3 className="font-bold text-white text-sm tracking-wide">
+                        Initiate Draft Payroll Run
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowDraftModal(false)}
+                      className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
                     >
-                      <option value="Tech">Tech / Engineering</option>
-                      <option value="Operations">Operations</option>
-                      <option value="Compliance">Compliance & Legal</option>
-                      <option value="Sales">Sales & Distribution</option>
-                    </select>
+                      <X size={16} />
+                    </button>
                   </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employment Type</label>
-                    <select
-                      value={salaryForm.employmentType}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, employmentType: e.target.value as EmploymentType })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                    >
-                      <option value="full_time">Full-Time Employee</option>
-                      <option value="consultant">Consultant / 1099 (Sec 194J)</option>
-                      <option value="intern">Intern / Trainee</option>
-                    </select>
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Annual CTC (₹)</label>
-                    <input
-                      type="number"
-                      value={salaryForm.ctcAnnual}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, ctcAnnual: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Monthly Base (₹)</label>
-                    <input
-                      type="number"
-                      value={salaryForm.baseMonthly}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, baseMonthly: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">HRA Monthly (₹)</label>
-                    <input
-                      type="number"
-                      value={salaryForm.hraMonthly}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, hraMonthly: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Special Allowance (₹)</label>
-                    <input
-                      type="number"
-                      value={salaryForm.specialAllowance}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, specialAllowance: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Variable Pay (₹)</label>
-                    <input
-                      type="number"
-                      value={salaryForm.variablePayMonthly}
-                      onChange={(e) => setSalaryForm({ ...salaryForm, variablePayMonthly: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Revision Reason</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Annual Appraisal, Promotion, Cost Center Realignment"
-                    value={salaryForm.revisionReason}
-                    onChange={(e) => setSalaryForm({ ...salaryForm, revisionReason: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                    required
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowSalaryModal(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 font-semibold"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white font-bold cursor-pointer"
-                  >
-                    Save Revision
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ────────────────────────────────────────────────── */}
-      {/* MODAL: BANK DETAIL CHANGE REQUEST (MAKER)          */}
-      {/* ────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showBankChangeModal && (
-          <div
-            onClick={() => setShowBankChangeModal(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-slate-200 w-[min(94vw,520px)] p-6 shadow-2xl space-y-4"
-            >
-              <h3 className="font-bold text-slate-900 text-sm">Request Bank Detail Revision (Maker Step)</h3>
-              <form onSubmit={handleRequestBankChange} className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employee</label>
-                    {enrolledEmployees.length > 0 ? (
-                      <select
-                        value={bankForm.employeeId}
-                        onChange={(e) => {
-                          const selectedId = e.target.value;
-                          const emp = enrolledEmployees.find((x) => x.id === selectedId);
-                          setBankForm({
-                            ...bankForm,
-                            employeeId: selectedId,
-                            employeeName: emp?.name || bankForm.employeeName,
-                          });
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                        required
-                      >
-                        <option value="">-- Select Employee --</option>
-                        {enrolledEmployees.map((emp) => (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.name} ({emp.id})
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type="text"
-                        placeholder="e.g. EMP-101"
-                        value={bankForm.employeeId}
-                        onChange={(e) => setBankForm({ ...bankForm, employeeId: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                        required
-                      />
-                    )}
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employee Name</label>
-                    <input
-                      type="text"
-                      placeholder="Full Name"
-                      value={bankForm.employeeName}
-                      onChange={(e) => setBankForm({ ...bankForm, employeeName: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-amber-50/50 border border-amber-200 space-y-2">
-                  <div className="font-bold text-amber-900 text-[11px]">Proposed New Bank Details</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      placeholder="Proposed Account Number"
-                      value={bankForm.proposedAccountNumber}
-                      onChange={(e) => setBankForm({ ...bankForm, proposedAccountNumber: e.target.value })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                      required
-                    />
-                    <input
-                      type="text"
-                      placeholder="Proposed IFSC Code"
-                      value={bankForm.proposedIfsc}
-                      onChange={(e) => setBankForm({ ...bankForm, proposedIfsc: e.target.value })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                      required
-                    />
-                    <input
-                      type="text"
-                      placeholder="Bank Name"
-                      value={bankForm.proposedBankName}
-                      onChange={(e) => setBankForm({ ...bankForm, proposedBankName: e.target.value })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                      required
-                    />
-                    <input
-                      type="text"
-                      placeholder="Account Holder Name"
-                      value={bankForm.proposedHolderName}
-                      onChange={(e) => setBankForm({ ...bankForm, proposedHolderName: e.target.value })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowBankChangeModal(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 font-semibold"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white font-bold"
-                  >
-                    Submit for Checker
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ────────────────────────────────────────────────── */}
-      {/* MODAL: INITIATE F&F SETTLEMENT                    */}
-      {/* ────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showFnFModal && (
-          <div
-            onClick={() => setShowFnFModal(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-slate-200 w-[min(94vw,500px)] p-6 shadow-2xl space-y-4"
-            >
-              <h3 className="font-bold text-slate-900 text-sm">Initiate Full & Final (F&F) Settlement</h3>
-              <form onSubmit={handleCreateFnF} className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employee</label>
-                    {enrolledEmployees.length > 0 ? (
-                      <select
-                        value={fnfForm.employeeId}
-                        onChange={(e) => {
-                          const selectedId = e.target.value;
-                          const emp = enrolledEmployees.find((x) => x.id === selectedId);
-                          setFnfForm({
-                            ...fnfForm,
-                            employeeId: selectedId,
-                            employeeName: emp?.name || fnfForm.employeeName,
-                          });
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                        required
-                      >
-                        <option value="">-- Select Employee --</option>
-                        {enrolledEmployees.map((emp) => (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.name} ({emp.id})
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type="text"
-                        placeholder="e.g. EMP-101"
-                        value={fnfForm.employeeId}
-                        onChange={(e) => setFnfForm({ ...fnfForm, employeeId: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                        required
-                      />
-                    )}
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employee Name</label>
-                    <input
-                      type="text"
-                      placeholder="Full Name"
-                      value={fnfForm.employeeName}
-                      onChange={(e) => setFnfForm({ ...fnfForm, employeeName: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Resignation Date</label>
-                    <input
-                      type="date"
-                      value={fnfForm.resignationDate}
-                      onChange={(e) => setFnfForm({ ...fnfForm, resignationDate: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Last Working Day</label>
-                    <input
-                      type="date"
-                      value={fnfForm.lastWorkingDay}
-                      onChange={(e) => setFnfForm({ ...fnfForm, lastWorkingDay: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Gratuity (₹)</label>
-                    <input
-                      type="number"
-                      value={fnfForm.gratuityAmount}
-                      onChange={(e) => setFnfForm({ ...fnfForm, gratuityAmount: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Leave Encashment (₹)</label>
-                    <input
-                      type="number"
-                      value={fnfForm.leaveEncashmentAmount}
-                      onChange={(e) =>
-                        setFnfForm({ ...fnfForm, leaveEncashmentAmount: Number(e.target.value) })
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowFnFModal(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white font-bold cursor-pointer"
-                  >
-                    Initiate Exit
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ────────────────────────────────────────────────── */}
-      {/* MODAL: DIGITAL DOCUMENT VAULT & BGV TRACKER        */}
-      {/* ────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showVaultModal && (
-          <div
-            onClick={() => setShowVaultModal(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-slate-200 w-[min(94vw,580px)] p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <h3 className="font-bold text-slate-900 text-sm">
-                  Digital KYC Vault & Background Verification (BGV)
-                </h3>
-              </div>
-
-              <form onSubmit={handleSaveDocVault} className="space-y-3.5 text-xs">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Employee</label>
-                  {enrolledEmployees.length > 0 ? (
-                    <select
-                      value={vaultForm.employeeId}
-                      onChange={(e) => {
-                        const selectedId = e.target.value;
-                        const emp = enrolledEmployees.find((x) => x.id === selectedId);
-                        const vault = docVaults[selectedId] || getEmployeeDocVault(selectedId);
-                        setVaultForm({
-                          employeeId: selectedId,
-                          panNumber: (vault?.panNumber || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10),
-                          panVerified: vault?.panVerified || false,
-                          aadhaarNumber: (vault?.aadhaarNumber || '').replace(/\D/g, '').slice(0, 12),
-                          aadhaarVerified: vault?.aadhaarVerified || false,
-                          bgvStatus: vault?.bgvStatus || 'pending',
-                          employmentType: vault?.employmentType || 'full_time',
-                          costCenter: vault?.costCenter || 'Operations',
-                          offerLetterUrl: vault?.offerLetterUrl || '',
-                          accountNumber: vault?.bankDetails?.accountNumber || '',
-                          ifscCode: vault?.bankDetails?.ifscCode || '',
-                          bankName: vault?.bankDetails?.bankName || '',
-                          accountHolderName: vault?.bankDetails?.accountHolderName || emp?.name || '',
-                        });
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                      required
-                    >
-                      <option value="">-- Select Employee --</option>
-                      {enrolledEmployees.map((emp) => (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.name} ({emp.id}) • {emp.branchId}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      placeholder="e.g. EMP-101"
-                      value={vaultForm.employeeId}
-                      onChange={(e) => setVaultForm({ ...vaultForm, employeeId: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">BGV Status</label>
-                    <select
-                      value={vaultForm.bgvStatus}
-                      onChange={(e) => setVaultForm({ ...vaultForm, bgvStatus: e.target.value as BgvStatus })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
-                    >
-                      <option value="pending">PENDING</option>
-                      <option value="in_progress">IN PROGRESS</option>
-                      <option value="verified">VERIFIED</option>
-                      <option value="failed">FAILED</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Cost Center</label>
-                    <select
-                      value={vaultForm.costCenter}
-                      onChange={(e) => setVaultForm({ ...vaultForm, costCenter: e.target.value as CostCenter })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                    >
-                      <option value="Tech">Tech</option>
-                      <option value="Operations">Operations</option>
-                      <option value="Compliance">Compliance</option>
-                      <option value="Sales">Sales</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employment Type</label>
-                    <select
-                      value={vaultForm.employmentType}
-                      onChange={(e) => setVaultForm({ ...vaultForm, employmentType: e.target.value as EmploymentType })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                    >
-                      <option value="full_time">Full-Time</option>
-                      <option value="consultant">Consultant/1099</option>
-                      <option value="intern">Intern</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                  <div className="font-bold text-slate-800 text-[11px]">Government ID Documents</div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block font-medium text-slate-600">PAN Number (10 Chars)</label>
-                        <span className={`text-[10px] font-mono ${vaultForm.panNumber.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {vaultForm.panNumber.length}/10
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        maxLength={10}
-                        placeholder="ABCDE1234F"
-                        value={vaultForm.panNumber}
-                        onChange={(e) => {
-                          const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
-                          setVaultForm({ ...vaultForm, panNumber: val });
-                        }}
-                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 uppercase font-mono bg-white focus:border-[#D4AF37] outline-none"
-                      />
-                      <label className="inline-flex items-center gap-1.5 mt-1 text-[10px] text-slate-600 cursor-pointer">
+                  <form onSubmit={handleInitiateDraft} className="flex flex-col">
+                    <div className="p-5 sm:p-6 space-y-4 text-xs">
+                      <div>
+                        <label className="block font-bold text-[#0B1F3A] mb-1">Payroll Cycle (YYYY-MM)</label>
                         <input
-                          type="checkbox"
-                          checked={vaultForm.panVerified}
-                          onChange={(e) => setVaultForm({ ...vaultForm, panVerified: e.target.checked })}
-                          className="rounded text-blue-600"
+                          type="month"
+                          value={draftPeriod}
+                          onChange={(e) => setDraftPeriod(e.target.value)}
+                          className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37] font-manrope tabular-nums"
+                          required
                         />
-                        Verified with NSDL / Income Tax API
-                      </label>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block font-medium text-slate-600">Aadhaar Number (12 Digits)</label>
-                        <span className={`text-[10px] font-mono ${vaultForm.aadhaarNumber.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {vaultForm.aadhaarNumber.length}/12
-                        </span>
                       </div>
-                      <input
-                        type="text"
-                        maxLength={12}
-                        inputMode="numeric"
-                        placeholder="12-digit Aadhaar"
-                        value={vaultForm.aadhaarNumber}
-                        onChange={(e) => {
-                          const val = e.target.value.replace(/\D/g, '').slice(0, 12);
-                          setVaultForm({ ...vaultForm, aadhaarNumber: val });
-                        }}
-                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 font-mono bg-white focus:border-[#D4AF37] outline-none"
-                      />
-                      <label className="inline-flex items-center gap-1.5 mt-1 text-[10px] text-slate-600 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={vaultForm.aadhaarVerified}
-                          onChange={(e) => setVaultForm({ ...vaultForm, aadhaarVerified: e.target.checked })}
-                          className="rounded text-blue-600"
-                        />
-                        UIDAI Biometric / OTP Verified
-                      </label>
+                      <div className="p-3.5 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7]/80 text-[#0B1F3A] space-y-1">
+                        <div>• Computes pro-rata for joiners and leavers</div>
+                        <div>• Integrates LOP days deduction</div>
+                        <div>• Deducts PF (12%), ESI (0.75%), PT, and TDS</div>
+                        <div>• Segregates Maker: you cannot approve this draft yourself</div>
+                      </div>
                     </div>
-                  </div>
 
-                  <div>
-                    <label className="block font-medium text-slate-600 mb-1">Offer Letter Reference</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. docs/vault/offer_letter_emp101.pdf"
-                      value={vaultForm.offerLetterUrl}
-                      onChange={(e) => setVaultForm({ ...vaultForm, offerLetterUrl: e.target.value })}
-                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="font-bold text-slate-800 text-[11px]">Primary Payout Bank Account</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      placeholder="Bank Account Number"
-                      value={vaultForm.accountNumber}
-                      onChange={(e) => setVaultForm({ ...vaultForm, accountNumber: e.target.value })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    />
-                    <input
-                      type="text"
-                      placeholder="IFSC Code (e.g. HDFC0001234)"
-                      value={vaultForm.ifscCode}
-                      onChange={(e) => setVaultForm({ ...vaultForm, ifscCode: e.target.value.toUpperCase() })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 uppercase font-mono bg-white"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Bank Name (e.g. HDFC Bank)"
-                      value={vaultForm.bankName}
-                      onChange={(e) => setVaultForm({ ...vaultForm, bankName: e.target.value })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Account Holder Name"
-                      value={vaultForm.accountHolderName}
-                      onChange={(e) => setVaultForm({ ...vaultForm, accountHolderName: e.target.value })}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowVaultModal(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white font-bold cursor-pointer"
-                  >
-                    Save Vault & KYC
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ────────────────────────────────────────────────── */}
-      {/* MODAL: SUBMIT EXPENSE CLAIM (TWO-STEP WORKFLOW)   */}
-      {/* ────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showExpenseModal && (
-          <div
-            onClick={() => setShowExpenseModal(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-slate-200 w-[min(94vw,520px)] p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <h3 className="font-bold text-slate-900 text-sm">
-                  Submit Employee Reimbursement Claim
-                </h3>
-                <span className="text-[10px] font-mono bg-amber-50 text-amber-800 px-2 py-0.5 rounded border border-amber-200">
-                  GL & GST ITC Engine
-                </span>
-              </div>
-
-              <form onSubmit={handleSubmitExpense} className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Employee</label>
-                    {enrolledEmployees.length > 0 ? (
-                      <select
-                        value={expenseForm.employeeId}
-                        onChange={(e) => {
-                          const selectedId = e.target.value;
-                          const emp = enrolledEmployees.find((x) => x.id === selectedId);
-                          setExpenseForm({
-                            ...expenseForm,
-                            employeeId: selectedId,
-                            employeeName: emp?.name || expenseForm.employeeName,
-                            branchId: emp?.branchId || expenseForm.branchId,
-                          });
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                        required
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#FAF8F3]/60 border-t border-slate-200/80 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowDraftModal(false)}
+                        className="h-9 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0B1F3A] font-semibold text-xs cursor-pointer"
                       >
-                        <option value="">-- Select Employee --</option>
-                        {enrolledEmployees.map((emp) => (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.name} ({emp.id})
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type="text"
-                        placeholder="EMP-101"
-                        value={expenseForm.employeeId}
-                        onChange={(e) => setExpenseForm({ ...expenseForm, employeeId: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                        required
-                      />
-                    )}
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Branch ID</label>
-                    <input
-                      type="text"
-                      value={expenseForm.branchId}
-                      onChange={(e) => setExpenseForm({ ...expenseForm, branchId: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                </div>
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs cursor-pointer"
+                      >
+                        Initiate Draft
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Category & GL Account</label>
-                    <select
-                      value={expenseForm.category}
-                      onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value as any })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                    >
-                      <option value="travel">Travel (GL-6101)</option>
-                      <option value="lodging">Lodging (GL-6101)</option>
-                      <option value="client_entertainment">Client Entertainment (GL-6102)</option>
-                      <option value="meals">Meals (GL-6102)</option>
-                      <option value="software_tools">Software & Tools (GL-6103)</option>
-                      <option value="office_supplies">Office Supplies (GL-6100)</option>
-                    </select>
+      {/* ────────────────────────────────────────────────── */}
+      {/* MODAL: EFFECTIVE-DATED SALARY REVISION (PORTALED)  */}
+      {/* ────────────────────────────────────────────────── */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showSalaryModal && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Enact Effective-Dated Salary Revision"
+                onClick={() => setShowSalaryModal(false)}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer font-sans"
+              >
+                <motion.div
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.96, opacity: 0 }}
+                  className="bg-white rounded-3xl border border-slate-200/90 w-[min(94vw,560px)] shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col cursor-default"
+                >
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-3 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <h3 className="font-bold text-white text-sm tracking-wide truncate">
+                        Enact Effective-Dated Salary Revision
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="hidden sm:inline-block text-[10px] font-manrope font-semibold bg-white/10 text-[#F5D061] px-2 py-0.5 rounded border border-[#D4AF37]/40">
+                        Immutable Versioning
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSalaryModal(false)}
+                        className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Claim Amount (₹)</label>
-                    <input
-                      type="number"
-                      value={expenseForm.amount}
-                      onChange={(e) => setExpenseForm({ ...expenseForm, amount: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      required
-                    />
-                  </div>
-                </div>
 
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Description & Receipt Notes</label>
-                  <textarea
-                    rows={2}
-                    placeholder="Enter claim purpose, vendor name, invoice reference, and receipt notes..."
-                    value={expenseForm.description}
-                    onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                    required
-                  />
-                </div>
+                  <form onSubmit={handleCreateSalaryRevision} className="flex flex-col flex-1 overflow-hidden">
+                    <div className="p-5 sm:p-6 space-y-3 text-xs overflow-y-auto custom-scrollbar flex-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employee</label>
+                          {enrolledEmployees.length > 0 ? (
+                            <select
+                              value={salaryForm.employeeId}
+                              onChange={(e) => {
+                                const selectedId = e.target.value;
+                                const emp = enrolledEmployees.find((x) => x.id === selectedId);
+                                setSalaryForm({
+                                  ...salaryForm,
+                                  employeeId: selectedId,
+                                  designation: emp?.designation || salaryForm.designation,
+                                });
+                              }}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                              required
+                            >
+                              <option value="">-- Select Employee --</option>
+                              {enrolledEmployees.map((emp) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.name} ({emp.id})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              placeholder="e.g. EMP-101"
+                              value={salaryForm.employeeId}
+                              onChange={(e) => setSalaryForm({ ...salaryForm, employeeId: e.target.value })}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                              required
+                            />
+                          )}
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Designation</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Credit Manager"
+                            value={salaryForm.designation}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, designation: e.target.value })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={expenseForm.hasGstItc}
-                      onChange={(e) => setExpenseForm({ ...expenseForm, hasGstItc: e.target.checked })}
-                      className="rounded text-blue-600"
-                    />
-                    Eligible for GST Input Tax Credit (ITC @ 18%)
-                  </label>
-                  {expenseForm.hasGstItc && (
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <input
-                        type="text"
-                        placeholder="Vendor GSTIN (15 chars)"
-                        value={expenseForm.gstin}
-                        onChange={(e) => setExpenseForm({ ...expenseForm, gstin: e.target.value.toUpperCase() })}
-                        className="px-3 py-1.5 rounded-lg border border-slate-200 uppercase font-mono bg-white text-xs"
-                      />
-                      <div className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold flex items-center justify-between text-xs">
-                        <span>Calculated ITC:</span>
-                        <span>₹{Math.round(expenseForm.amount * 0.18).toLocaleString('en-IN')}</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Cost Center Mapping</label>
+                          <select
+                            value={salaryForm.costCenter}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, costCenter: e.target.value as CostCenter })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          >
+                            <option value="Tech">Tech / Engineering</option>
+                            <option value="Operations">Operations</option>
+                            <option value="Compliance">Compliance &amp; Legal</option>
+                            <option value="Sales">Sales &amp; Distribution</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employment Type</label>
+                          <select
+                            value={salaryForm.employmentType}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, employmentType: e.target.value as EmploymentType })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          >
+                            <option value="full_time">Full-Time Employee</option>
+                            <option value="consultant">Consultant / 1099 (Sec 194J)</option>
+                            <option value="intern">Intern / Trainee</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Annual CTC (₹)</label>
+                          <input
+                            type="number"
+                            value={salaryForm.ctcAnnual}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, ctcAnnual: Number(e.target.value) })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Monthly Base (₹)</label>
+                          <input
+                            type="number"
+                            value={salaryForm.baseMonthly}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, baseMonthly: Number(e.target.value) })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">HRA Monthly (₹)</label>
+                          <input
+                            type="number"
+                            value={salaryForm.hraMonthly}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, hraMonthly: Number(e.target.value) })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Special Allowance (₹)</label>
+                          <input
+                            type="number"
+                            value={salaryForm.specialAllowance}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, specialAllowance: Number(e.target.value) })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Variable Pay (₹)</label>
+                          <input
+                            type="number"
+                            value={salaryForm.variablePayMonthly}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, variablePayMonthly: Number(e.target.value) })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-[#0B1F3A] mb-1">Revision Reason</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Annual Appraisal, Promotion, Cost Center Realignment"
+                          value={salaryForm.revisionReason}
+                          onChange={(e) => setSalaryForm({ ...salaryForm, revisionReason: e.target.value })}
+                          className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                          required
+                        />
                       </div>
                     </div>
-                  )}
-                </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowExpenseModal(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white font-bold cursor-pointer"
-                  >
-                    Submit Claim
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#FAF8F3]/60 border-t border-slate-200/80 flex justify-end gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowSalaryModal(false)}
+                        className="h-9 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0B1F3A] font-semibold text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs cursor-pointer"
+                      >
+                        Save Revision
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
+
+      {/* ────────────────────────────────────────────────── */}
+      {/* MODAL: BANK DETAIL CHANGE REQUEST (PORTALED)       */}
+      {/* ────────────────────────────────────────────────── */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showBankChangeModal && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Request Bank Detail Revision"
+                onClick={() => setShowBankChangeModal(false)}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer font-sans"
+              >
+                <motion.div
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.96, opacity: 0 }}
+                  className="bg-white rounded-3xl border border-slate-200/90 w-[min(94vw,520px)] shadow-2xl overflow-hidden flex flex-col cursor-default"
+                >
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <h3 className="font-bold text-white text-sm tracking-wide">
+                        Request Bank Detail Revision (Maker Step)
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowBankChangeModal(false)}
+                      className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleRequestBankChange} className="flex flex-col">
+                    <div className="p-5 sm:p-6 space-y-3 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employee</label>
+                          {enrolledEmployees.length > 0 ? (
+                            <select
+                              value={bankForm.employeeId}
+                              onChange={(e) => {
+                                const selectedId = e.target.value;
+                                const emp = enrolledEmployees.find((x) => x.id === selectedId);
+                                setBankForm({
+                                  ...bankForm,
+                                  employeeId: selectedId,
+                                  employeeName: emp?.name || bankForm.employeeName,
+                                });
+                              }}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                              required
+                            >
+                              <option value="">-- Select Employee --</option>
+                              {enrolledEmployees.map((emp) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.name} ({emp.id})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              placeholder="e.g. EMP-101"
+                              value={bankForm.employeeId}
+                              onChange={(e) => setBankForm({ ...bankForm, employeeId: e.target.value })}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                              required
+                            />
+                          )}
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employee Name</label>
+                          <input
+                            type="text"
+                            placeholder="Full Name"
+                            value={bankForm.employeeName}
+                            onChange={(e) => setBankForm({ ...bankForm, employeeName: e.target.value })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7]/80 space-y-2.5">
+                        <div className="font-bold text-[#7A5A0B] text-[11px] uppercase tracking-wider">
+                          Proposed New Bank Details
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <input
+                            type="text"
+                            placeholder="Proposed Account Number"
+                            value={bankForm.proposedAccountNumber}
+                            onChange={(e) => setBankForm({ ...bankForm, proposedAccountNumber: e.target.value })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white font-manrope tabular-nums outline-none"
+                            required
+                          />
+                          <input
+                            type="text"
+                            placeholder="Proposed IFSC Code"
+                            value={bankForm.proposedIfsc}
+                            onChange={(e) => setBankForm({ ...bankForm, proposedIfsc: e.target.value.toUpperCase() })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white font-manrope tabular-nums uppercase outline-none"
+                            required
+                          />
+                          <input
+                            type="text"
+                            placeholder="Bank Name"
+                            value={bankForm.proposedBankName}
+                            onChange={(e) => setBankForm({ ...bankForm, proposedBankName: e.target.value })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                            required
+                          />
+                          <input
+                            type="text"
+                            placeholder="Account Holder Name"
+                            value={bankForm.proposedHolderName}
+                            onChange={(e) => setBankForm({ ...bankForm, proposedHolderName: e.target.value })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#FAF8F3]/60 border-t border-slate-200/80 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowBankChangeModal(false)}
+                        className="h-9 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0B1F3A] font-semibold text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs cursor-pointer"
+                      >
+                        Submit for Checker
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* ────────────────────────────────────────────────── */}
+      {/* MODAL: INITIATE F&F SETTLEMENT (PORTALED)          */}
+      {/* ────────────────────────────────────────────────── */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showFnFModal && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Initiate Full & Final Settlement"
+                onClick={() => setShowFnFModal(false)}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer font-sans"
+              >
+                <motion.div
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.96, opacity: 0 }}
+                  className="bg-white rounded-3xl border border-slate-200/90 w-[min(94vw,500px)] shadow-2xl overflow-hidden flex flex-col cursor-default"
+                >
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <h3 className="font-bold text-white text-sm tracking-wide">
+                        Initiate Full &amp; Final (F&amp;F) Settlement
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFnFModal(false)}
+                      className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleCreateFnF} className="flex flex-col">
+                    <div className="p-5 sm:p-6 space-y-3 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employee</label>
+                          {enrolledEmployees.length > 0 ? (
+                            <select
+                              value={fnfForm.employeeId}
+                              onChange={(e) => {
+                                const selectedId = e.target.value;
+                                const emp = enrolledEmployees.find((x) => x.id === selectedId);
+                                setFnfForm({
+                                  ...fnfForm,
+                                  employeeId: selectedId,
+                                  employeeName: emp?.name || fnfForm.employeeName,
+                                });
+                              }}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                              required
+                            >
+                              <option value="">-- Select Employee --</option>
+                              {enrolledEmployees.map((emp) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.name} ({emp.id})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              placeholder="e.g. EMP-101"
+                              value={fnfForm.employeeId}
+                              onChange={(e) => setFnfForm({ ...fnfForm, employeeId: e.target.value })}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                              required
+                            />
+                          )}
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employee Name</label>
+                          <input
+                            type="text"
+                            placeholder="Full Name"
+                            value={fnfForm.employeeName}
+                            onChange={(e) => setFnfForm({ ...fnfForm, employeeName: e.target.value })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Resignation Date</label>
+                          <input
+                            type="date"
+                            value={fnfForm.resignationDate}
+                            onChange={(e) => setFnfForm({ ...fnfForm, resignationDate: e.target.value })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Last Working Day</label>
+                          <input
+                            type="date"
+                            value={fnfForm.lastWorkingDay}
+                            onChange={(e) => setFnfForm({ ...fnfForm, lastWorkingDay: e.target.value })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Gratuity (₹)</label>
+                          <input
+                            type="number"
+                            value={fnfForm.gratuityAmount}
+                            onChange={(e) => setFnfForm({ ...fnfForm, gratuityAmount: Number(e.target.value) })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Leave Encashment (₹)</label>
+                          <input
+                            type="number"
+                            value={fnfForm.leaveEncashmentAmount}
+                            onChange={(e) =>
+                              setFnfForm({ ...fnfForm, leaveEncashmentAmount: Number(e.target.value) })
+                            }
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#FAF8F3]/60 border-t border-slate-200/80 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowFnFModal(false)}
+                        className="h-9 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0B1F3A] font-semibold text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs cursor-pointer"
+                      >
+                        Initiate Exit
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* ────────────────────────────────────────────────── */}
+      {/* MODAL: DIGITAL DOCUMENT VAULT & BGV (PORTALED)     */}
+      {/* ────────────────────────────────────────────────── */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showVaultModal && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Digital KYC Vault & BGV"
+                onClick={() => setShowVaultModal(false)}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer font-sans"
+              >
+                <motion.div
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.96, opacity: 0 }}
+                  className="bg-white rounded-3xl border border-slate-200/90 w-[min(94vw,580px)] shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col cursor-default"
+                >
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-3 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <h3 className="font-bold text-white text-sm tracking-wide truncate">
+                        Digital KYC Vault &amp; Background Verification (BGV)
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowVaultModal(false)}
+                      className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSaveDocVault} className="flex flex-col flex-1 overflow-hidden">
+                    <div className="p-5 sm:p-6 space-y-3.5 text-xs overflow-y-auto custom-scrollbar flex-1">
+                      <div>
+                        <label className="block font-bold text-[#0B1F3A] mb-1">Employee</label>
+                        {enrolledEmployees.length > 0 ? (
+                          <select
+                            value={vaultForm.employeeId}
+                            onChange={(e) => {
+                              const selectedId = e.target.value;
+                              const emp = enrolledEmployees.find((x) => x.id === selectedId);
+                              const vault = docVaults[selectedId] || getEmployeeDocVault(selectedId);
+                              setVaultForm({
+                                employeeId: selectedId,
+                                panNumber: (vault?.panNumber || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10),
+                                panVerified: vault?.panVerified || false,
+                                aadhaarNumber: (vault?.aadhaarNumber || '').replace(/\D/g, '').slice(0, 12),
+                                aadhaarVerified: vault?.aadhaarVerified || false,
+                                bgvStatus: vault?.bgvStatus || 'pending',
+                                employmentType: vault?.employmentType || 'full_time',
+                                costCenter: vault?.costCenter || 'Operations',
+                                offerLetterUrl: vault?.offerLetterUrl || '',
+                                accountNumber: vault?.bankDetails?.accountNumber || '',
+                                ifscCode: vault?.bankDetails?.ifscCode || '',
+                                bankName: vault?.bankDetails?.bankName || '',
+                                accountHolderName: vault?.bankDetails?.accountHolderName || emp?.name || '',
+                              });
+                            }}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                            required
+                          >
+                            <option value="">-- Select Employee --</option>
+                            {enrolledEmployees.map((emp) => (
+                              <option key={emp.id} value={emp.id}>
+                                {emp.name} ({emp.id}) • {emp.branchId}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            placeholder="e.g. EMP-101"
+                            value={vaultForm.employeeId}
+                            onChange={(e) => setVaultForm({ ...vaultForm, employeeId: e.target.value })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                            required
+                          />
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">BGV Status</label>
+                          <select
+                            value={vaultForm.bgvStatus}
+                            onChange={(e) => setVaultForm({ ...vaultForm, bgvStatus: e.target.value as BgvStatus })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white font-semibold outline-none"
+                          >
+                            <option value="pending">PENDING</option>
+                            <option value="in_progress">IN PROGRESS</option>
+                            <option value="verified">VERIFIED</option>
+                            <option value="failed">FAILED</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Cost Center</label>
+                          <select
+                            value={vaultForm.costCenter}
+                            onChange={(e) => setVaultForm({ ...vaultForm, costCenter: e.target.value as CostCenter })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          >
+                            <option value="Tech">Tech</option>
+                            <option value="Operations">Operations</option>
+                            <option value="Compliance">Compliance</option>
+                            <option value="Sales">Sales</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employment Type</label>
+                          <select
+                            value={vaultForm.employmentType}
+                            onChange={(e) => setVaultForm({ ...vaultForm, employmentType: e.target.value as EmploymentType })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          >
+                            <option value="full_time">Full-Time</option>
+                            <option value="consultant">Consultant/1099</option>
+                            <option value="intern">Intern</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-[#FAF8F3]/60 border border-[#E6D5A7]/70 space-y-2.5">
+                        <div className="font-bold text-[#0B1F3A] text-[11px] uppercase tracking-wider">
+                          Government ID Documents
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="block font-medium text-slate-600">PAN Number (10 Chars)</label>
+                              <span
+                                className={`text-[10px] font-manrope tabular-nums ${
+                                  vaultForm.panNumber.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'
+                                }`}
+                              >
+                                {vaultForm.panNumber.length}/10
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={10}
+                              placeholder="ABCDE1234F"
+                              value={vaultForm.panNumber}
+                              onChange={(e) => {
+                                const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+                                setVaultForm({ ...vaultForm, panNumber: val });
+                              }}
+                              className="w-full h-9 px-3 rounded-lg border border-slate-200 uppercase font-manrope tabular-nums bg-white focus:border-[#D4AF37] outline-none"
+                            />
+                            <label className="inline-flex items-center gap-1.5 mt-1 text-[10px] text-slate-600 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={vaultForm.panVerified}
+                                onChange={(e) => setVaultForm({ ...vaultForm, panVerified: e.target.checked })}
+                                className="rounded text-[#0B1F3A]"
+                              />
+                              <span>Verified with NSDL / Income Tax API</span>
+                            </label>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="block font-medium text-slate-600">Aadhaar Number (12 Digits)</label>
+                              <span
+                                className={`text-[10px] font-manrope tabular-nums ${
+                                  vaultForm.aadhaarNumber.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'
+                                }`}
+                              >
+                                {vaultForm.aadhaarNumber.length}/12
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={12}
+                              inputMode="numeric"
+                              placeholder="12-digit Aadhaar"
+                              value={vaultForm.aadhaarNumber}
+                              onChange={(e) => {
+                                const val = e.target.value.replace(/\D/g, '').slice(0, 12);
+                                setVaultForm({ ...vaultForm, aadhaarNumber: val });
+                              }}
+                              className="w-full h-9 px-3 rounded-lg border border-slate-200 font-manrope tabular-nums bg-white focus:border-[#D4AF37] outline-none"
+                            />
+                            <label className="inline-flex items-center gap-1.5 mt-1 text-[10px] text-slate-600 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={vaultForm.aadhaarVerified}
+                                onChange={(e) => setVaultForm({ ...vaultForm, aadhaarVerified: e.target.checked })}
+                                className="rounded text-[#0B1F3A]"
+                              />
+                              <span>UIDAI Biometric / OTP Verified</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block font-medium text-slate-600 mb-1">Offer Letter Reference</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. docs/vault/offer_letter_emp101.pdf"
+                            value={vaultForm.offerLetterUrl}
+                            onChange={(e) => setVaultForm({ ...vaultForm, offerLetterUrl: e.target.value })}
+                            className="w-full h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div className="font-bold text-[#0B1F3A] text-[11px] uppercase tracking-wider">
+                          Primary Payout Bank Account
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <input
+                            type="text"
+                            placeholder="Bank Account Number"
+                            value={vaultForm.accountNumber}
+                            onChange={(e) => setVaultForm({ ...vaultForm, accountNumber: e.target.value })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white font-manrope tabular-nums outline-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="IFSC Code (e.g. HDFC0001234)"
+                            value={vaultForm.ifscCode}
+                            onChange={(e) => setVaultForm({ ...vaultForm, ifscCode: e.target.value.toUpperCase() })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] uppercase font-manrope tabular-nums bg-white outline-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Bank Name (e.g. HDFC Bank)"
+                            value={vaultForm.bankName}
+                            onChange={(e) => setVaultForm({ ...vaultForm, bankName: e.target.value })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Account Holder Name"
+                            value={vaultForm.accountHolderName}
+                            onChange={(e) => setVaultForm({ ...vaultForm, accountHolderName: e.target.value })}
+                            className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#FAF8F3]/60 border-t border-slate-200/80 flex justify-end gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowVaultModal(false)}
+                        className="h-9 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0B1F3A] font-semibold text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs cursor-pointer"
+                      >
+                        Save Vault &amp; KYC
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* ────────────────────────────────────────────────── */}
+      {/* MODAL: SUBMIT EXPENSE CLAIM (PORTALED)             */}
+      {/* ────────────────────────────────────────────────── */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showExpenseModal && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Submit Employee Reimbursement Claim"
+                onClick={() => setShowExpenseModal(false)}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer font-sans"
+              >
+                <motion.div
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.96, opacity: 0 }}
+                  className="bg-white rounded-3xl border border-slate-200/90 w-[min(94vw,520px)] shadow-2xl overflow-hidden flex flex-col cursor-default"
+                >
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <h3 className="font-bold text-white text-sm tracking-wide truncate">
+                        Submit Employee Reimbursement Claim
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="hidden sm:inline-block text-[10px] font-manrope font-semibold bg-white/10 text-[#F5D061] px-2 py-0.5 rounded border border-[#D4AF37]/40">
+                        GL &amp; GST ITC
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowExpenseModal(false)}
+                        className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleSubmitExpense} className="flex flex-col">
+                    <div className="p-5 sm:p-6 space-y-3 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Employee</label>
+                          {enrolledEmployees.length > 0 ? (
+                            <select
+                              value={expenseForm.employeeId}
+                              onChange={(e) => {
+                                const selectedId = e.target.value;
+                                const emp = enrolledEmployees.find((x) => x.id === selectedId);
+                                setExpenseForm({
+                                  ...expenseForm,
+                                  employeeId: selectedId,
+                                  employeeName: emp?.name || expenseForm.employeeName,
+                                  branchId: emp?.branchId || expenseForm.branchId,
+                                });
+                              }}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                              required
+                            >
+                              <option value="">-- Select Employee --</option>
+                              {enrolledEmployees.map((emp) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.name} ({emp.id})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              placeholder="EMP-101"
+                              value={expenseForm.employeeId}
+                              onChange={(e) => setExpenseForm({ ...expenseForm, employeeId: e.target.value })}
+                              className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none"
+                              required
+                            />
+                          )}
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Branch ID</label>
+                          <input
+                            type="text"
+                            value={expenseForm.branchId}
+                            onChange={(e) => setExpenseForm({ ...expenseForm, branchId: e.target.value })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Category &amp; GL Account</label>
+                          <select
+                            value={expenseForm.category}
+                            onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value as ExpenseClaim['category'] })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] bg-white outline-none"
+                          >
+                            <option value="travel">Travel (GL-6101)</option>
+                            <option value="lodging">Lodging (GL-6101)</option>
+                            <option value="client_entertainment">Client Entertainment (GL-6102)</option>
+                            <option value="meals">Meals (GL-6102)</option>
+                            <option value="software_tools">Software &amp; Tools (GL-6103)</option>
+                            <option value="office_supplies">Office Supplies (GL-6100)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#0B1F3A] mb-1">Claim Amount (₹)</label>
+                          <input
+                            type="number"
+                            value={expenseForm.amount}
+                            onChange={(e) => setExpenseForm({ ...expenseForm, amount: Number(e.target.value) })}
+                            className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-[#0B1F3A] mb-1">Description &amp; Receipt Notes</label>
+                        <textarea
+                          rows={2}
+                          placeholder="Enter claim purpose, vendor name, invoice reference, and receipt notes..."
+                          value={expenseForm.description}
+                          onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })}
+                          className="w-full p-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] outline-none resize-none"
+                          required
+                        />
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-[#FAF8F3]/60 border border-[#E6D5A7]/70 space-y-2">
+                        <label className="flex items-center gap-2 font-semibold text-[#0B1F3A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={expenseForm.hasGstItc}
+                            onChange={(e) => setExpenseForm({ ...expenseForm, hasGstItc: e.target.checked })}
+                            className="rounded text-[#0B1F3A]"
+                          />
+                          <span>Eligible for GST Input Tax Credit (ITC @ 18%)</span>
+                        </label>
+                        {expenseForm.hasGstItc && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            <input
+                              type="text"
+                              placeholder="Vendor GSTIN (15 chars)"
+                              value={expenseForm.gstin}
+                              onChange={(e) => setExpenseForm({ ...expenseForm, gstin: e.target.value.toUpperCase() })}
+                              className="h-9 px-3 rounded-lg border border-slate-200 focus:border-[#D4AF37] uppercase font-manrope tabular-nums bg-white text-xs outline-none"
+                            />
+                            <div className="h-9 px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold flex items-center justify-between text-xs font-manrope tabular-nums">
+                              <span>Calculated ITC:</span>
+                              <span>₹{Math.round(expenseForm.amount * 0.18).toLocaleString('en-IN')}</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#FAF8F3]/60 border-t border-slate-200/80 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowExpenseModal(false)}
+                        className="h-9 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0B1F3A] font-semibold text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white font-bold text-xs cursor-pointer"
+                      >
+                        Submit Claim
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 };

@@ -26,6 +26,10 @@ import {
   isValid22KRate,
   shouldAutoSyncGoldRate,
 } from '../utils/goldRateCalculations';
+import {
+  computeGoldLoanTotals,
+  normalizeGoldLoanRecord,
+} from '../utils/goldLoanCalculations';
 
 const RATE_STORAGE_KEY = 'glf_gold_rate_master_v1';
 const RATE_HISTORY_STORAGE_KEY = 'glf_gold_rate_history_v1';
@@ -70,6 +74,19 @@ export class GoldLoanService {
         window.dispatchEvent(new CustomEvent(GOLD_RATE_UPDATED_EVENT, { detail: this.getRateMaster() }));
       } else if (typeof Event === 'function') {
         window.dispatchEvent(new Event(GOLD_RATE_UPDATED_EVENT));
+      }
+    } catch {
+      // Ignore event dispatch errors in headless test runners
+    }
+  }
+
+  private emitCollectionsUpdated() {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    try {
+      if (typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+      } else if (typeof Event === 'function') {
+        window.dispatchEvent(new Event('glf-collections-updated'));
       }
     } catch {
       // Ignore event dispatch errors in headless test runners
@@ -127,88 +144,7 @@ export class GoldLoanService {
       const storedLoans = localStorage.getItem(LOANS_STORAGE_KEY);
       const rawLoans = storedLoans ? JSON.parse(storedLoans) : [];
       this.loans = Array.isArray(rawLoans)
-        ? rawLoans.map((l: any) => {
-            const bothSigned =
-              Boolean(l.dualCustodySignoff?.isCreditManagerAppraised) &&
-              Boolean(l.dualCustodySignoff?.isBranchManagerVaultLocked);
-            const status = (l.status === 'APPRAISED_AWAITING_VAULT' && bothSigned)
-              ? 'VAULT_LOCKED_PENDING_UTR'
-              : l.status;
-
-            const rate22 = Number(this.rateMaster?.daily22KRatePerGram) || 5850;
-            const items = Array.isArray(l.items)
-              ? l.items.map((i: any) => {
-                  const gross = Number(i.grossWeightGrams) || 0;
-                  const stone = Number(i.stoneDeductionGrams) || 0;
-                  const net = Number(i.netWeightGrams) || Math.max(0, Math.round((gross - stone) * 1000) / 1000);
-                  const purity = i.caratPurity || '22K';
-                  const ratePerG = Number(i.ratePerGram) || (purity === '24K' ? Math.round(rate22 * (24 / 22)) : purity === '20K' ? Math.round(rate22 * (20 / 22)) : purity === '18K' ? Math.round(rate22 * (18 / 22)) : rate22);
-                  const mVal = Number(i.eligibleMarketValue) || Math.round(net * ratePerG);
-                  return {
-                    ...i,
-                    quantity: Number(i.quantity) || 1,
-                    grossWeightGrams: gross,
-                    stoneDeductionGrams: stone,
-                    netWeightGrams: net,
-                    caratPurity: purity,
-                    ratePerGram: ratePerG,
-                    eligibleMarketValue: mVal,
-                  };
-                })
-              : [];
-
-            const totalQty = Number(l.totalQuantity) || items.reduce((acc: number, it: any) => acc + (it.quantity || 1), 0) || 1;
-            const totalGross = Number(l.totalGrossWeightGrams) || items.reduce((acc: number, it: any) => acc + (it.grossWeightGrams || 0), 0);
-            const totalStone = Number(l.totalStoneDeductionGrams) || items.reduce((acc: number, it: any) => acc + (it.stoneDeductionGrams || 0), 0);
-            const totalNet = Number(l.totalNetWeightGrams) || items.reduce((acc: number, it: any) => acc + (it.netWeightGrams || 0), 0);
-
-            let totalAppraised = Number(l.totalAppraisedEligibleValue) || 0;
-            if (totalAppraised <= 0) {
-              const sumItems = items.reduce((acc: number, it: any) => acc + (it.eligibleMarketValue || 0), 0);
-              totalAppraised = sumItems > 0 ? sumItems : Math.round(totalNet * rate22);
-            }
-
-            let maxEligible = Number(l.maxEligibleLoanAmount) || 0;
-            if (maxEligible <= 0 && totalAppraised > 0) {
-              maxEligible = Math.round((totalAppraised * (this.rateMaster?.maxPermittedLtvPercent || 75)) / 100);
-            }
-
-            // Heal 0 sanction amount from maxEligible LTV cap
-            let sanctioned = Number(l.sanctionedLoanAmount) || 0;
-            if (sanctioned <= 0 && Number(l.loanAmount) > 0) {
-              sanctioned = Number(l.loanAmount);
-            }
-            if (sanctioned <= 0 && maxEligible > 0) {
-              sanctioned = maxEligible;
-            }
-
-            const interestRate = Number(l.interestRateAnnual) || 12.0;
-            let monthlyInterest = Number(l.monthlyInterestAmount) || 0;
-            if (monthlyInterest <= 0 && sanctioned > 0) {
-              monthlyInterest = Math.round((sanctioned * (interestRate / 100)) / 12);
-            }
-
-            let netDisbursed = Number(l.netDisbursedAmount) || 0;
-            if (netDisbursed <= 0 && sanctioned > 0) {
-              netDisbursed = Math.max(0, sanctioned - (Number(l.appraiserFeeAmount) || 500));
-            }
-
-            return {
-              ...l,
-              status,
-              totalQuantity: totalQty,
-              totalGrossWeightGrams: totalGross,
-              totalStoneDeductionGrams: totalStone,
-              totalNetWeightGrams: totalNet,
-              totalAppraisedEligibleValue: totalAppraised,
-              maxEligibleLoanAmount: maxEligible,
-              sanctionedLoanAmount: sanctioned,
-              monthlyInterestAmount: monthlyInterest,
-              netDisbursedAmount: netDisbursed,
-              interestRateAnnual: interestRate,
-              items,
-            };
-          })
+        ? rawLoans.map((l: any) => normalizeGoldLoanRecord(l, this.rateMaster))
         : [];
 
       // Heal corrupt localStorage entries immediately
@@ -242,7 +178,9 @@ export class GoldLoanService {
               .map((r: any) => r.data)
               .filter((h: any) => h && typeof h.dateKey === 'string' && isValid22KRate(Number(h.rate22KPerGram)));
 
-            if (cloudLoans.length > 0) this.loans = cloudLoans;
+            if (cloudLoans.length > 0) {
+              void this.applyCloudLoans(cloudLoans);
+            }
             if (cloudRefs.length > 0) this.referrals = cloudRefs;
 
             if (cloudHistory.length > 0) {
@@ -535,6 +473,36 @@ export class GoldLoanService {
   }
 
   // ─── Gold Loans Core Operations ───
+  private async applyCloudLoans(cloudLoans: any[]): Promise<void> {
+    const normalizedCloudLoans = cloudLoans.map((l: any) => normalizeGoldLoanRecord(l, this.rateMaster));
+    const prevSerialized = JSON.stringify(this.loans);
+    const nextSerialized = JSON.stringify(normalizedCloudLoans);
+    this.loans = normalizedCloudLoans;
+
+    if (prevSerialized !== nextSerialized) {
+      try {
+        localStorage.setItem(LOANS_STORAGE_KEY, nextSerialized);
+      } catch {}
+      this.emitCollectionsUpdated();
+    }
+
+    if (isSupabaseConfigured() && supabase && nextSerialized !== JSON.stringify(cloudLoans)) {
+      try {
+        const nowIso = new Date().toISOString();
+        const healedRows = normalizedCloudLoans.map((l) => ({
+          collection: 'gold_loans',
+          id: l.id,
+          data: l,
+          is_deleted: false,
+          updated_at: nowIso,
+        }));
+        await supabase.from('documents').upsert(healedRows);
+      } catch (err) {
+        console.warn('[Supabase] Failed to persist healed gold loans:', err);
+      }
+    }
+  }
+
   public async syncFromSupabase(): Promise<GoldLoanRecord[]> {
     if (!isSupabaseConfigured() || !supabase) return this.loans;
     try {
@@ -545,17 +513,7 @@ export class GoldLoanService {
         .eq('is_deleted', false);
       if (!error && Array.isArray(rows) && rows.length > 0) {
         const cloudLoans = rows.map((r: any) => r.data).filter(Boolean);
-        const prevSerialized = JSON.stringify(this.loans);
-        const nextSerialized = JSON.stringify(cloudLoans);
-        this.loans = cloudLoans;
-        if (prevSerialized !== nextSerialized) {
-          try {
-            localStorage.setItem(LOANS_STORAGE_KEY, nextSerialized);
-          } catch {}
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('glf-collections-updated'));
-          }
-        }
+        await this.applyCloudLoans(cloudLoans);
       }
     } catch (e: unknown) {
       console.warn('[Supabase] Failed to sync gold loans:', e);
@@ -595,97 +553,65 @@ export class GoldLoanService {
     const initialStatus: GoldLoanStatus =
       data.status || (bothSigned ? 'VAULT_LOCKED_PENDING_UTR' : 'APPRAISED_AWAITING_VAULT');
 
-    const newRecord: GoldLoanRecord = {
-      id: newId,
-      branchId: data.branchId || 'BR-01',
-      branchName: data.branchName || 'Main Branch',
-      status: initialStatus,
-      createdAt: new Date().toLocaleString('en-IN'),
-      updatedAt: new Date().toLocaleString('en-IN'),
+    const newRecord: GoldLoanRecord = normalizeGoldLoanRecord(
+      {
+        id: newId,
+        branchId: data.branchId || 'BR-01',
+        branchName: data.branchName || 'Main Branch',
+        status: initialStatus,
+        createdAt: new Date().toLocaleString('en-IN'),
+        updatedAt: new Date().toLocaleString('en-IN'),
 
-      croReferralId: data.croReferralId,
-      referringEmployeeId: data.referringEmployeeId,
+        croReferralId: data.croReferralId,
+        referringEmployeeId: data.referringEmployeeId,
 
-      customerName: data.customerName || '',
-      customerMobile: data.customerMobile || '',
-      customerAddress: data.customerAddress || '',
-      aadhaarNumber: data.aadhaarNumber || '',
-      panNumber: data.panNumber || '',
-      nomineeName: data.nomineeName || '',
-      nomineeRelationship: data.nomineeRelationship || 'Spouse',
-      legalOwnershipDeclared: data.legalOwnershipDeclared ?? true,
+        customerName: data.customerName || '',
+        customerMobile: data.customerMobile || '',
+        customerAddress: data.customerAddress || '',
+        aadhaarNumber: data.aadhaarNumber || '',
+        panNumber: data.panNumber || '',
+        nomineeName: data.nomineeName || '',
+        nomineeRelationship: data.nomineeRelationship || 'Spouse',
+        legalOwnershipDeclared: data.legalOwnershipDeclared ?? true,
 
-      items: (data.items || []).map((item) => {
-        const gross = Number(item.grossWeightGrams) || 0;
-        const stone = Number(item.stoneDeductionGrams) || 0;
-        const net = Math.max(0, Math.round((gross - stone) * 1000) / 1000);
-        const rate = Number(item.ratePerGram) || 0;
-        return {
-          ...item,
-          quantity: Number(item.quantity) || 1,
-          grossWeightGrams: gross,
-          stoneDeductionGrams: stone,
-          netWeightGrams: Number(item.netWeightGrams) || net,
-          ratePerGram: rate,
-          eligibleMarketValue: Number(item.eligibleMarketValue) || Math.round(net * rate),
-        };
-      }),
-      totalQuantity: Number(data.totalQuantity) || 0,
-      totalGrossWeightGrams: Number(data.totalGrossWeightGrams) || 0,
-      totalStoneDeductionGrams: Number(data.totalStoneDeductionGrams) || 0,
-      totalNetWeightGrams: Number(data.totalNetWeightGrams) || 0,
-      totalAppraisedEligibleValue: Number(data.totalAppraisedEligibleValue) || 0,
+        items: data.items || [],
+        totalQuantity: data.totalQuantity,
+        totalGrossWeightGrams: data.totalGrossWeightGrams,
+        totalStoneDeductionGrams: data.totalStoneDeductionGrams,
+        totalNetWeightGrams: data.totalNetWeightGrams,
+        totalAppraisedEligibleValue: data.totalAppraisedEligibleValue,
 
-      liveOrnamentTrayPhotoUrl: data.liveOrnamentTrayPhotoUrl,
-      liveCustomerCounterPhotoUrl: data.liveCustomerCounterPhotoUrl,
+        liveOrnamentTrayPhotoUrl: data.liveOrnamentTrayPhotoUrl,
+        liveCustomerCounterPhotoUrl: data.liveCustomerCounterPhotoUrl,
 
-      maxEligibleLoanAmount: (() => {
-        const m = Number(data.maxEligibleLoanAmount) || 0;
-        if (m > 0) return m;
-        const appVal = Number(data.totalAppraisedEligibleValue) || 0;
-        return appVal > 0 ? Math.round(appVal * 0.75) : 0;
-      })(),
-      sanctionedLoanAmount: (() => {
-        const s = Number(data.sanctionedLoanAmount) || 0;
-        if (s > 0) return s;
-        const m = Number(data.maxEligibleLoanAmount) || (Number(data.totalAppraisedEligibleValue) ? Math.round(Number(data.totalAppraisedEligibleValue) * 0.75) : 0);
-        return m > 0 ? m : 0;
-      })(),
-      repaymentScheme: data.repaymentScheme || 'Monthly Interest Servicing',
-      tenureMonths: data.tenureMonths || 12,
-      interestRateAnnual: data.interestRateAnnual || 12.0,
-      monthlyInterestAmount: (() => {
-        const mi = Number(data.monthlyInterestAmount) || 0;
-        if (mi > 0) return mi;
-        const s = Number(data.sanctionedLoanAmount) || Number(data.maxEligibleLoanAmount) || 0;
-        const r = Number(data.interestRateAnnual) || 12.0;
-        return s > 0 ? Math.round((s * (r / 100)) / 12) : 0;
-      })(),
-      appraiserFeeAmount: data.appraiserFeeAmount || 500,
-      netDisbursedAmount: (() => {
-        const nd = Number(data.netDisbursedAmount) || 0;
-        if (nd > 0) return nd;
-        const s = Number(data.sanctionedLoanAmount) || Number(data.maxEligibleLoanAmount) || 0;
-        return Math.max(0, s - (Number(data.appraiserFeeAmount) || 500));
-      })(),
-      maturityDate: data.maturityDate || new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+        maxEligibleLoanAmount: data.maxEligibleLoanAmount,
+        sanctionedLoanAmount: data.sanctionedLoanAmount,
+        repaymentScheme: data.repaymentScheme || 'Monthly Interest Servicing',
+        tenureMonths: data.tenureMonths || 12,
+        interestRateAnnual: data.interestRateAnnual || 12.0,
+        monthlyInterestAmount: data.monthlyInterestAmount,
+        appraiserFeeAmount: data.appraiserFeeAmount ?? 500,
+        netDisbursedAmount: data.netDisbursedAmount,
+        maturityDate: data.maturityDate || new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
 
-      tamperProofPacketSerialNo: pktNo,
-      safeVaultLocation: data.safeVaultLocation || {
-        safeNumber: 'SAFE-01',
-        rackCabinet: 'RACK-A',
-        traySlot: 'TRAY-01',
+        tamperProofPacketSerialNo: pktNo,
+        safeVaultLocation: data.safeVaultLocation || {
+          safeNumber: 'SAFE-01',
+          rackCabinet: 'RACK-A',
+          traySlot: 'TRAY-01',
+        },
+
+        dualCustodySignoff: data.dualCustodySignoff || {
+          isCreditManagerAppraised: false,
+          isBranchManagerVaultLocked: false,
+        },
+
+        interestPayments: [],
+        totalInterestCollected: 0,
+        overdueNotices: [],
       },
-
-      dualCustodySignoff: data.dualCustodySignoff || {
-        isCreditManagerAppraised: false,
-        isBranchManagerVaultLocked: false,
-      },
-
-      interestPayments: [],
-      totalInterestCollected: 0,
-      overdueNotices: [],
-    };
+      this.rateMaster
+    );
 
     if (data.croReferralId) {
       this.markReferralConverted(data.croReferralId, newId);
@@ -777,9 +703,7 @@ export class GoldLoanService {
       interestPayments: [receipt, ...loan.interestPayments],
       totalInterestCollected: loan.totalInterestCollected + amount,
     });
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('glf-collections-updated'));
-    }
+    this.emitCollectionsUpdated();
     return updated;
   }
 
@@ -843,9 +767,7 @@ export class GoldLoanService {
       status: 'REDEEMED_PACKET_RELEASED',
       redemption,
     });
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('glf-collections-updated'));
-    }
+    this.emitCollectionsUpdated();
     return updated;
   }
 
@@ -870,9 +792,10 @@ export class GoldLoanService {
     let totalPacketsInSafe = active.length;
 
     active.forEach((l) => {
-      totalGrossWeight += l.totalGrossWeightGrams;
-      totalNetWeight += l.totalNetWeightGrams;
-      totalDisbursedCorpus += l.sanctionedLoanAmount;
+      const totals = computeGoldLoanTotals(l, this.rateMaster.daily22KRatePerGram);
+      totalGrossWeight += totals.totalGrossWeightGrams;
+      totalNetWeight += totals.totalNetWeightGrams;
+      totalDisbursedCorpus += Number(l.sanctionedLoanAmount) || 0;
     });
 
     return {

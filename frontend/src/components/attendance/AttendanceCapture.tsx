@@ -216,7 +216,6 @@ export const AttendanceCapture: React.FC<AttendanceCaptureProps> = ({
         {/* Header */}
         <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between text-white flex-shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className={`w-1.5 h-4 rounded-full ${isPunchIn ? 'bg-[#D4AF37]' : 'bg-emerald-400'}`} />
             <h3 className="text-sm font-semibold uppercase tracking-wider">{title}</h3>
           </div>
           {onCancel && (

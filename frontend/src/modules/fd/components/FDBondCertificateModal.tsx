@@ -3,15 +3,19 @@
 // Admin Auto-Generated Official Legal Document (Section 9)
 // ──────────────────────────────────────────────────
 
-import React, { useState } from 'react';
-import { Printer, Download, X, Shield, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { Printer, Download, X, Shield, Loader2, ShieldCheck, FileText } from 'lucide-react';
 import type { FixedDeposit, FDCustomer } from '../../../types/fd.types';
 import type { Investor } from '../../../types/investor.types';
 import { numberToWords } from '../../../utils/fdCalculations';
 import { getCertificateTitleSetting } from '../../../services/fdService';
 import { generateFDBondPDF } from '../../../utils/pdfLazy';
 import { openBondCertificatePrintWindow, escapeBondHtml } from '../../../utils/bondPrintTemplate';
+import { OFFICIAL_SEAL_URL } from '../../../utils/officialSealDataUrl';
 const goldenLeafLogo = '/logo-icon.png';
+
+export type FDBondSealMode = 'seal' | 'non-seal';
 
 interface FDBondCertificateModalProps {
   fd: FixedDeposit;
@@ -24,8 +28,38 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
   investor,
   onClose,
 }) => {
+  const [sealMode, setSealMode] = useState<FDBondSealMode | null>(null);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const certTitle = getCertificateTitleSetting();
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    setSealMode(null);
+  }, [fd.id]);
+
+  useEffect(() => {
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const includeSeal = sealMode !== 'non-seal';
+  const sigRightSubText = includeSeal
+    ? 'For Goldenleaf Finance (Official Seal)'
+    : 'For Goldenleaf Finance';
 
   const fullAddress = (() => {
     if (!investor?.address) return 'Registered Depositor Address on File';
@@ -52,7 +86,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
   const handleDownloadPDF = async () => {
     setIsDownloadingPdf(true);
     try {
-      await generateFDBondPDF(fd, investor, certTitle);
+      await generateFDBondPDF(fd, investor, certTitle, undefined, { includeSeal });
     } finally {
       setIsDownloadingPdf(false);
     }
@@ -63,7 +97,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
       windowTitle: `${certTitle} - ${fd.fdNumber}`,
       branchName: fd.branchName || 'Main Branch',
       documentTitle: `Official ${certTitle}`,
-      watermarkText: 'GOLDENLEAF FINANCE',
+      watermarkText: 'GOLDEN LEAF FINANCE',
       metaLeftLabel: 'FD Bond / Receipt No:',
       metaLeftValue: fd.fdNumber,
       metaCenterLabel: 'Customer ID:',
@@ -145,7 +179,8 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
       sigCenterTitle: 'Verified By (Branch Manager)',
       sigCenterSub: fd.branchName || 'Main Branch',
       sigRightTitle: 'Authorized Signatory',
-      sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+      sigRightSub: sigRightSubText,
+      includeSeal,
       termsHeading: 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
       termsParagraphsHtml: [
         '<strong>Non-Transferable Instrument:</strong> This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.',
@@ -154,48 +189,233 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
     });
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full max-h-[92dvh] flex flex-col overflow-hidden border border-[#D4AF37]/40 my-auto">
-        {/* Top Control Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-6 py-4 bg-[#0B1F3A] text-white shrink-0">
-          <div className="flex items-center gap-2.5">
-            <Shield size={18} className="text-[#D4AF37] shrink-0" />
-            <span className="font-display font-bold text-sm sm:text-base tracking-wide">
-              Official FD Bond Certificate Preview
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
+  if (sealMode === null) {
+    const promptModal = (
+      <div
+        className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/65 backdrop-blur-sm"
+        onClick={onClose}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Select FD Bond Certificate Format"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="bg-white rounded-2xl shadow-[0_28px_70px_-15px_rgba(11,31,58,0.5)] max-w-lg w-full overflow-hidden border border-slate-900/15 animate-fade-in"
+        >
+          <div className="flex items-center justify-between gap-3 px-5 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] text-white border-b-2 border-[#D4AF37]/75">
+            <div className="flex items-center gap-2.5">
+              <Shield size={20} className="text-[#D4AF37] shrink-0" />
+              <div>
+                <h3 className="font-display font-bold text-sm sm:text-base tracking-wide">
+                  Select FD Bond Certificate Format
+                </h3>
+                <p className="text-[11px] text-[#94A3B8]">
+                  {fd.investorName} · <span className="font-mono text-[#D4AF37]">{fd.fdNumber}</span>
+                </p>
+              </div>
+            </div>
             <button
-              onClick={handlePrint}
-              className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-xl bg-[#D4AF37] hover:bg-[#C9A227] text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98]"
-            >
-              <Printer size={14} /> Print Certificate
-            </button>
-            <button
-              onClick={handleDownloadPDF}
-              disabled={isDownloadingPdf}
-              className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-60 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
-            >
-              {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-              {isDownloadingPdf ? 'Generating PDF...' : 'Download PDF'}
-            </button>
-            <button
+              type="button"
               onClick={onClose}
-              className="p-2 min-h-[38px] min-w-[38px] rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-colors cursor-pointer flex items-center justify-center shrink-0 ml-auto sm:ml-2"
+              aria-label="Close FD Bond Format Selector"
+              className="p-2 rounded-xl hover:bg-white/10 text-white/75 hover:text-white transition-colors cursor-pointer"
             >
               <X size={18} />
             </button>
+          </div>
+
+          <div className="p-5 sm:p-6 bg-[#F8FAFC] space-y-4">
+            <p className="text-xs text-[#475569] leading-relaxed">
+              Choose whether to issue this Official FD Bond Certificate with the printed{' '}
+              <strong className="text-[#0B1F3A]">Official Golden Leaf Finance Seal</strong> or leave the Authorized Signatory seal space blank for physical stamping.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <button
+                type="button"
+                onClick={() => setSealMode('seal')}
+                className="text-left p-4 rounded-2xl bg-white hover:bg-[#FFFDF7] border-2 border-[#D4AF37]/60 hover:border-[#D4AF37] shadow-sm transition-all cursor-pointer group flex flex-col justify-between gap-2"
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="p-1 rounded-xl bg-[#FAF7F0] border border-[#D4AF37]/40 inline-flex items-center justify-center">
+                      <img src={OFFICIAL_SEAL_URL} alt="Official Seal Preview" className="w-9 h-9 object-contain" />
+                    </span>
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
+                      Official Stamp
+                    </span>
+                  </div>
+                  <h4 className="font-display font-bold text-sm text-[#0B1F3A] group-hover:text-[#8C6808]">
+                    Seal
+                  </h4>
+                  <p className="text-[11px] text-[#64748B] mt-1 leading-relaxed">
+                    Standard certificate with embossed <strong className="text-[#8C6808]">Official Golden Leaf Finance Seal</strong> above Authorized Signatory.
+                  </p>
+                </div>
+                <span className="text-[11px] font-bold text-[#8C6808] mt-1">
+                  Open with Seal →
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSealMode('non-seal')}
+                className="text-left p-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-[#E2E8F0] hover:border-[#0B1F3A] shadow-sm transition-all cursor-pointer group flex flex-col justify-between gap-2"
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="p-2 rounded-xl bg-slate-100 text-[#0B1F3A] border border-slate-200">
+                      <FileText size={18} />
+                    </span>
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-[#475569] border border-slate-200">
+                      Blank Seal Zone
+                    </span>
+                  </div>
+                  <h4 className="font-display font-bold text-sm text-[#0B1F3A]">
+                    Non-Seal
+                  </h4>
+                  <p className="text-[11px] text-[#64748B] mt-1 leading-relaxed">
+                    Leaves the seal space above Authorized Signatory completely empty for wet-ink stamp.
+                  </p>
+                </div>
+                <span className="text-[11px] font-bold text-[#0B1F3A] mt-1">
+                  Open Non-Seal →
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="px-5 py-3 bg-white border-t border-[#E2E8F0] flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+
+    return typeof document !== 'undefined' ? createPortal(promptModal, document.body) : promptModal;
+  }
+
+  const renderToolbarControls = () => (
+    <>
+      {/* Segmented Seal / Non-Seal Toggle */}
+      <div
+        role="group"
+        aria-label="FD Bond seal format"
+        className="inline-flex items-center rounded-lg bg-slate-950/45 border border-white/15 p-0.5 h-9 shrink-0 gap-0.5"
+      >
+        <button
+          type="button"
+          onClick={() => setSealMode('seal')}
+          className={`h-full px-2.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+            includeSeal
+              ? 'bg-[#D4AF37]/20 text-[#F5D061] border border-[#D4AF37]/50 shadow-2xs'
+              : 'text-slate-300 hover:text-white border border-transparent'
+          }`}
+        >
+          <ShieldCheck size={12} />
+          <span>Seal</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSealMode('non-seal')}
+          className={`h-full px-2.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+            !includeSeal
+              ? 'bg-white/15 text-white border border-white/25 shadow-2xs'
+              : 'text-slate-300 hover:text-white border border-transparent'
+          }`}
+        >
+          <FileText size={12} />
+          <span>Non-Seal</span>
+        </button>
+      </div>
+
+      <button
+        type="button"
+        onClick={handleDownloadPDF}
+        disabled={isDownloadingPdf}
+        className="h-9 px-3.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-60 text-slate-100 border border-white/15 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] whitespace-nowrap"
+      >
+        {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+        <span>{isDownloadingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={handlePrint}
+        className="h-9 px-4 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-[0.98] whitespace-nowrap"
+      >
+        <Printer size={14} />
+        <span>Print Certificate</span>
+      </button>
+    </>
+  );
+
+  const certificateModal = (
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/65 backdrop-blur-sm overflow-y-auto"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Official FD Bond Certificate"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-[0_28px_70px_-15px_rgba(11,31,58,0.5)] max-w-5xl w-full max-h-[94dvh] flex flex-col overflow-hidden border border-slate-900/15 my-auto animate-fade-in"
+      >
+        {/* Top Executive Control Bar */}
+        <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] text-white border-b-2 border-[#D4AF37]/75 shrink-0">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center shrink-0">
+                <Shield size={18} className="text-[#F5D061]" />
+              </div>
+              <div className="min-w-0">
+                <span className="font-display font-bold text-sm sm:text-base tracking-normal text-white block truncate">
+                  Official FD Bond Certificate
+                </span>
+                <span className="text-[11px] text-slate-300/90 font-medium block truncate mt-0.5">
+                  Fixed Deposit Instrument · <span className="font-mono text-[#F5D061]/95">{fd.fdNumber}</span> · {fd.branchName || 'Main Branch'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden lg:flex items-center gap-2.5 shrink-0 flex-nowrap">
+                {renderToolbarControls()}
+              </div>
+
+              <span className="hidden lg:block w-px h-5 bg-white/15 mx-0.5" aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close FD Bond Certificate"
+                className="p-1.5 h-9 w-9 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex lg:hidden items-center justify-between gap-2 flex-wrap pt-3 mt-3 border-t border-white/10">
+            {renderToolbarControls()}
           </div>
         </div>
 
         {/* Certificate Container */}
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-[#F8FAFC] custom-scrollbar">
-          <div className="cert-outer bg-[#FFFDF9] border-[3px] border-double border-[#8C6808] p-6 sm:p-8 rounded-xl shadow-lg relative max-w-3xl mx-auto text-[#1A1A1A] font-serif">
+          <div className="cert-outer bg-[#FFFDF9] border-[3px] border-double border-[#8C6808] p-6 sm:p-8 rounded-xl shadow-lg relative overflow-hidden max-w-3xl mx-auto text-[#1A1A1A] font-serif">
             {/* Watermark */}
-            <div className="watermark absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-30 text-5xl sm:text-7xl font-extrabold text-[#D4AF37]/[0.07] uppercase tracking-[8px] pointer-events-none select-none whitespace-nowrap">
-              GOLDENLEAF FINANCE
+            <div className="watermark absolute inset-0 flex items-center justify-center pointer-events-none select-none overflow-hidden z-0">
+              <span className="rotate-[-28deg] text-4xl sm:text-[54px] font-extrabold text-[#8C6808]/[0.10] uppercase tracking-[0.14em] whitespace-nowrap font-serif">
+                GOLDEN LEAF FINANCE
+              </span>
             </div>
 
             {/* Header */}
@@ -325,7 +545,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
             </div>
 
             {/* Three Signatures */}
-            <div className="sig-row flex items-end justify-between mt-10 pt-4 text-center text-xs font-sans">
+            <div className="sig-row flex items-end justify-between mt-14 pt-6 text-center text-xs font-sans">
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
                 <p className="font-semibold text-[#0B1F3A]">Depositor / Customer</p>
                 <p className="text-[10px] text-[#64748B]">{fd.investorName}</p>
@@ -337,12 +557,16 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
               </div>
 
               <div className="sig-box w-[34%] border-t border-[#475569] pt-1.5 relative">
-                {/* Simulated Stamp Seal */}
-                <div className="absolute -top-10 right-4 w-16 h-16 rounded-full border-2 border-dashed border-[#8C6808]/40 flex items-center justify-center text-[8px] font-bold text-[#8C6808]/60 uppercase rotate-12 pointer-events-none">
-                  GLF SEAL
-                </div>
+                {/* Official Corporate Stamp Seal (omitted in Non-Seal mode leaving space clean) */}
+                {includeSeal && (
+                  <img
+                    src={OFFICIAL_SEAL_URL}
+                    alt="Golden Leaf Finance Official Seal"
+                    className="absolute -top-[76px] left-1/2 -translate-x-1/2 w-20 h-20 object-contain pointer-events-none select-none drop-shadow-xs"
+                  />
+                )}
                 <p className="font-semibold text-[#0B1F3A]">Authorized Signatory</p>
-                <p className="text-[10px] text-[#64748B]">For Goldenleaf Finance (Official Seal)</p>
+                <p className="text-[10px] text-[#64748B]">{sigRightSubText}</p>
               </div>
             </div>
 
@@ -360,7 +584,31 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Institutional Footer Bar */}
+        <div className="px-5 sm:px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            {includeSeal ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px]">
+                <ShieldCheck size={12} /> Official Seal Included
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-semibold text-[11px]">
+                <FileText size={12} /> Non-Seal · Blank Stamp Zone
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-bold transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(certificateModal, document.body) : certificateModal;
 };

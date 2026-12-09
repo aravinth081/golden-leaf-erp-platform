@@ -36,7 +36,6 @@ export const CompanyListPage: React.FC = () => {
           {/* Top Navy Header */}
           <div className="bg-[#0B1F3A] px-6 py-4 flex items-center justify-between border-b border-white/10 min-h-[58px]">
             <div className="flex items-center gap-3">
-              <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
               <h2 className="text-sm font-bold text-[#FFFFFF] tracking-wider uppercase font-sans">
                 Company Administration
               </h2>
@@ -108,7 +107,6 @@ export const CompanyListPage: React.FC = () => {
         <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden flex flex-col justify-between">
           <div className="bg-[#0B1F3A] px-6 py-4 flex items-center justify-between border-b border-white/10 min-h-[58px]">
             <div className="flex items-center gap-3">
-              <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
               <h2 className="text-sm font-bold text-[#FFFFFF] tracking-wider uppercase font-sans">
                 Company Profile
               </h2>

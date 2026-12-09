@@ -3,7 +3,7 @@ import { EODSettlementPanel } from './EODSettlementPanel';
 
 export const EODPage: React.FC = () => {
   return (
-    <div className="p-3 sm:p-5 lg:p-7 max-w-7xl mx-auto pb-24">
+    <div className="p-3 sm:p-5 lg:p-6 max-w-[1440px] mx-auto pb-20">
       <EODSettlementPanel />
     </div>
   );

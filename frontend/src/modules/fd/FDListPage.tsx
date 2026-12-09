@@ -5,9 +5,9 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Shield, Clock, CalendarCheck, AlertTriangle,
+  Landmark, Clock, CalendarCheck, AlertTriangle,
   Lock, Printer, Download, Plus, CheckCircle, RefreshCw,
-  Search, Eye, Filter, ArrowUpRight, BarChart3, PiggyBank, UserPlus
+  Search, Eye, BarChart3, X
 } from 'lucide-react';
 import type { FixedDeposit, FDCustomer } from '../../types/fd.types';
 import {
@@ -32,6 +32,14 @@ import { Investor360Drawer } from '../investor/components/Investor360Drawer';
 import { useAuthStore } from '../../store';
 
 type TabKey = 'active' | 'pending' | 'payouts' | 'maturing' | 'preclose';
+
+const TAB_TITLES: Record<TabKey, string> = {
+  active: 'Active Fixed Deposits',
+  pending: 'Pending Approval Queue',
+  payouts: 'Monthly Interest Payouts',
+  maturing: 'Maturing in 30 Days',
+  preclose: 'Premature Closure & Lien',
+};
 
 export const FDListPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
@@ -165,6 +173,15 @@ export const FDListPage: React.FC = () => {
     return list;
   }, [activeTab, fds, searchFilter]);
 
+  const { tabPrincipalTotal, tabMonthlyPayout } = useMemo(() => {
+    const principalTotal = currentTabFDs.reduce((sum, f) => sum + (Number(f.principal) || 0), 0);
+    const monthlyPayout = currentTabFDs.reduce((sum, f) => {
+      if (f.scheme !== 'non-cumulative' || f.status !== 'Active') return sum;
+      return sum + (Number(f.monthlyPayout || f.periodicPayoutAmount) || 0);
+    }, 0);
+    return { tabPrincipalTotal: principalTotal, tabMonthlyPayout: monthlyPayout };
+  }, [currentTabFDs]);
+
   // Checker Approval Action (Admin Only)
   const handleApproveFD = async (fd: FixedDeposit) => {
     if (!window.confirm(`Confirm verification that deposit funds of ₹${fd.principal.toLocaleString('en-IN')} are realized in Goldenleaf Finance bank account and issue official FD Bond Certificate?`)) {
@@ -230,24 +247,29 @@ export const FDListPage: React.FC = () => {
     <div className="space-y-6 animate-fade-in pb-12">
       {/* Page Title & Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-display font-bold text-[#0B1F3A]">
-            Fixed Deposit (FD) Module Workspace
-          </h1>
-          <p className="text-xs text-[#64748B] mt-1">
-            {isAdmin
-              ? 'Central Admin Checker Oversight · Multi-Branch Portfolio, Realization Verification & Bond Issuance'
-              : `Branch Operations & Maker Bookings · ${user?.customClaims?.branchId || 'Assigned Branch Records Isolated'}`}
-          </p>
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-[#0B1F3A] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shadow-sm shrink-0">
+            <Landmark size={20} />
+          </div>
+          <div>
+            <h1 className="text-2xl font-display font-bold text-[#0B1F3A] tracking-tight">
+              Fixed Deposit (FD) Portfolio
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {isAdmin
+                ? 'Central Admin Checker Oversight · Multi-Branch Portfolio, Realization Verification & Bond Issuance'
+                : `Branch Operations & Maker Bookings · ${user?.customClaims?.branchId || 'Assigned Branch Records Isolated'}`}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5">
           {isAdmin && (
             <button
               onClick={() => setShowHeatmap(!showHeatmap)}
-              className="px-3.5 py-2 rounded-xl bg-white border border-[#CBD5E1] text-[#334155] font-semibold text-xs hover:bg-[#F8FAFC] transition-colors flex items-center gap-1.5 shadow-sm"
+              className="px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 text-[#0B1F3A] font-semibold text-xs hover:bg-slate-50 transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
             >
-              <BarChart3 size={14} className="text-[#D4AF37]" />
+              <BarChart3 size={14} className="text-[#9A7209]" />
               {showHeatmap ? 'Hide Liquidity Heatmap' : '12-Month Liquidity Heatmap'}
             </button>
           )}
@@ -257,9 +279,10 @@ export const FDListPage: React.FC = () => {
               setPrefilledInvestor(null);
               setIsBookingOpen(true);
             }}
-            className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs transition-colors flex items-center gap-1.5 shadow-md cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
           >
-            <UserPlus size={15} /> + Create New FD Customer & Booking
+            <Plus size={15} strokeWidth={2.5} />
+            <span>New FD Booking</span>
           </button>
         </div>
       </div>
@@ -289,39 +312,39 @@ export const FDListPage: React.FC = () => {
       />
 
       {/* 5-Tab Operational Workspace (Section 7) */}
-      <div className="bg-white rounded-3xl border border-[#E2E8F0] shadow-sm overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
         {/* Tab Headers */}
-        <div className="flex items-center overflow-x-auto custom-scrollbar sm:grid sm:grid-cols-5 border-b border-[#E2E8F0] bg-[#FAF7F0] text-xs font-bold">
+        <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:grid lg:grid-cols-5 p-1.5 border-b border-slate-200/90 bg-slate-50/90 text-xs font-semibold">
           {[
             {
               id: 'active',
-              label: 'Tab 1: Active FDs',
+              label: 'Active FDs',
               count: fds.filter((f) => f.status === 'Active').length,
-              icon: PiggyBank,
+              icon: Landmark,
             },
             {
               id: 'pending',
-              label: 'Tab 2: Pending Approval',
+              label: 'Pending Approval',
               count: fds.filter((f) => f.status === 'Pending Approval').length,
               icon: Clock,
               alert: fds.filter((f) => f.status === 'Pending Approval').length > 0,
             },
             {
               id: 'payouts',
-              label: 'Tab 3: Monthly Payout Queue',
+              label: 'Monthly Payouts',
               count: fds.filter((f) => f.status === 'Active' && f.scheme === 'non-cumulative').length,
               icon: CalendarCheck,
             },
             {
               id: 'maturing',
-              label: 'Tab 4: Maturing Soon (30d)',
+              label: 'Maturing Soon (30d)',
               count: fds.filter((f) => isFDMaturingSoon(f, 30)).length,
               icon: AlertTriangle,
               warning: fds.filter((f) => isFDMaturingSoon(f, 30)).length > 0,
             },
             {
               id: 'preclose',
-              label: 'Tab 5: Premature & Lien',
+              label: 'Premature & Lien',
               count: fds.filter((f) => f.status === 'Lien Marked' || f.status === 'Pre-Close Requested').length,
               icon: Lock,
             },
@@ -332,32 +355,32 @@ export const FDListPage: React.FC = () => {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as TabKey)}
-                className={`py-4 px-3 flex items-center justify-center gap-2 border-b-2 transition-all cursor-pointer ${
+                className={`py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'border-[#D4AF37] text-[#0B1F3A] bg-white'
-                    : 'border-transparent text-[#64748B] hover:text-[#0B1F3A]'
+                    ? 'bg-white text-[#0B1F3A] font-bold shadow-xs ring-1 ring-slate-200/90'
+                    : 'text-slate-500 hover:text-[#0B1F3A] hover:bg-white/60'
                 }`}
               >
                 <Icon
                   size={15}
                   className={
                     isActive
-                      ? 'text-[#D4AF37]'
+                      ? 'text-[#9A7209]'
                       : tab.alert
-                      ? 'text-[#EAB308]'
+                      ? 'text-amber-600'
                       : tab.warning
-                      ? 'text-[#F59E0B]'
-                      : 'text-[#94A3B8]'
+                      ? 'text-amber-500'
+                      : 'text-slate-400'
                   }
                 />
                 <span className="truncate">{tab.label}</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                  className={`font-manrope tabular-nums px-2 py-0.5 rounded-full text-[11px] font-bold ${
                     isActive
-                      ? 'bg-[#D4AF37] text-white'
-                      : tab.alert
-                      ? 'bg-[#FEF9C3] text-[#A16207] font-bold'
-                      : 'bg-[#E2E8F0] text-[#475569]'
+                      ? 'bg-[#0B1F3A] text-[#F5D77F]'
+                      : tab.alert || tab.warning
+                      ? 'bg-amber-100 text-amber-800 border border-amber-200/80'
+                      : 'bg-slate-200/75 text-slate-600'
                   }`}
                 >
                   {tab.count}
@@ -368,14 +391,17 @@ export const FDListPage: React.FC = () => {
         </div>
 
         {/* Tab Sub-Header Actions */}
-        <div className="p-4 bg-white border-b border-[#F1F5F9] flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-[#0B1F3A]">
-              Showing {currentTabFDs.length} record(s) in {activeTab.toUpperCase()} queue
+        <div className="px-5 py-3.5 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="font-display font-bold text-[15px] tracking-tight text-[#0B1F3A]">
+              {TAB_TITLES[activeTab]}
+            </h2>
+            <span className="font-manrope tabular-nums px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
+              {currentTabFDs.length} {currentTabFDs.length === 1 ? 'record' : 'records'}
             </span>
             {userBranchId && (
-              <span className="text-[10px] font-bold text-[#D4AF37] bg-[#FFFDF7] px-2 py-0.5 rounded border border-[#D4AF37]/40">
-                BRANCH ISOLATED
+              <span className="text-[10px] font-bold text-[#8C6808] bg-[#FAF7EE] px-2 py-0.5 rounded-md border border-[#E6D5A7]">
+                Branch Isolated
               </span>
             )}
           </div>
@@ -385,112 +411,145 @@ export const FDListPage: React.FC = () => {
               <button
                 onClick={handleBulkNEFTExport}
                 disabled={currentTabFDs.length === 0}
-                className="px-3 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#1E3A8A] text-white font-bold transition-colors flex items-center gap-1 shadow-sm cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-semibold transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
               >
-                <Download size={13} /> 1-Click Bulk NEFT Export
+                <Download size={13} className="text-[#D4AF37]" /> 1-Click Bulk NEFT Export
               </button>
             )}
 
-            <input
-              type="text"
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-              placeholder="Filter tab table..."
-              className="px-3 py-1.5 rounded-xl border border-[#CBD5E1] text-xs outline-none w-44"
-            />
+            <div className="relative flex items-center">
+              <Search size={14} className="absolute left-3 text-slate-400 pointer-events-none" />
+              <input
+                type="text"
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                placeholder="Filter current queue..."
+                className="w-60 sm:w-64 pl-8 pr-7 py-1.5 rounded-xl border border-slate-200/90 text-xs font-medium text-[#0B1F3A] placeholder:text-slate-400 outline-none focus:border-[#0B1F3A]/40 focus:ring-2 focus:ring-[#0B1F3A]/5 bg-slate-50/70 focus:bg-white transition-all"
+              />
+              {searchFilter && (
+                <button
+                  type="button"
+                  onClick={() => setSearchFilter('')}
+                  className="absolute right-2 p-0.5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                  title="Clear queue filter"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Tab 1-5 Operational Table */}
         <div className="overflow-x-auto w-full custom-scrollbar">
-          <table className="w-full text-left text-xs border-collapse min-w-[950px]">
-            <thead className="bg-[#FAF7F0] border-b border-[#E2E8F0] text-[#8C6808] font-bold uppercase tracking-wider">
+          <table className="w-full text-left text-xs border-collapse min-w-[860px]">
+            <thead className="bg-slate-50/90 border-b border-slate-200/90 text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] whitespace-nowrap">
               <tr>
-                <th className="p-3.5">Bond / Application No</th>
-                <th className="p-3.5">Customer / Depositor</th>
-                <th className="p-3.5">Branch</th>
-                <th className="p-3.5">Scheme & Payout</th>
-                <th className="p-3.5 text-right">Principal</th>
-                <th className="p-3.5 text-right">Effective Rate</th>
-                <th className="p-3.5">Value Date</th>
-                <th className="p-3.5">Maturity Date</th>
-                <th className="p-3.5 text-center">Status Badge</th>
-                <th className="p-3.5 text-center">Actions</th>
+                <th className="px-4 py-3">Bond &amp; Branch</th>
+                <th className="px-3 py-3">Depositor</th>
+                <th className="px-3 py-3">Scheme &amp; Payout</th>
+                <th className="px-3 py-3 text-right">Principal &amp; Rate</th>
+                <th className="px-3 py-3">Deposit Period</th>
+                <th className="px-3 py-3 text-center">Status</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
 
-            <tbody className="divide-y divide-[#F1F5F9]">
+            <tbody className="divide-y divide-slate-100">
               {currentTabFDs.length > 0 ? (
                 currentTabFDs.map((fd) => {
                   const inv = findCustomerForFD(fd);
+                  const daysLeft = getDaysToMaturity(fd.maturityDate);
 
                   return (
                     <tr
                       key={fd.id}
                       onClick={() => setSelectedBondFD(fd)}
-                      className="hover:bg-[#FFFDF7] transition-colors cursor-pointer group"
+                      className="bg-white hover:bg-[#FAF8F3]/75 transition-colors cursor-pointer group"
                     >
-                      {/* Bond Number */}
-                      <td className="p-3.5 font-mono font-bold text-[#8C6808] whitespace-nowrap">
-                        {fd.fdNumber}
+                      {/* Bond & Branch */}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <div className="font-manrope font-bold text-[12.5px] tracking-[0.01em] text-[#8C6808] tabular-nums">
+                          {fd.fdNumber}
+                        </div>
+                        <div
+                          className="text-[11px] font-medium text-slate-500 mt-0.5 truncate max-w-[165px]"
+                          title={fd.branchName}
+                        >
+                          {fd.branchName}
+                        </div>
                       </td>
 
-                      {/* Customer */}
-                      <td className="p-3.5 whitespace-nowrap min-w-[200px]">
-                        <div className="font-display font-bold text-[#0B1F3A] group-hover:text-[#D4AF37] transition-colors leading-tight">
-                          {fd.investorName}
+                      {/* Depositor */}
+                      <td className="px-3 py-3.5 whitespace-nowrap">
+                        <div
+                          className="font-display font-semibold text-[13px] leading-snug text-[#0B1F3A] group-hover:text-[#9A7209] transition-colors truncate max-w-[180px]"
+                          title={inv?.fullName || fd.investorName}
+                        >
+                          {inv?.fullName || fd.investorName}
                         </div>
-                        <div className="text-[11px] text-[#64748B] flex items-center gap-2 mt-1 font-mono leading-none">
+                        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 font-manrope tabular-nums whitespace-nowrap">
                           <span>{fd.investorMobile}</span>
-                          <span className="text-[#CBD5E1]">|</span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#475569] font-medium text-[10px] border border-[#E2E8F0]">
+                          <span className="text-slate-300">·</span>
+                          <span className="px-1.5 py-0.5 rounded-md bg-slate-100/90 text-slate-600 font-semibold text-[10px] border border-slate-200/70">
                             {(fd.investorId || '').replace('GLF-INV-', 'GLF-CUST-')}
                           </span>
                         </div>
                       </td>
 
-                      {/* Branch */}
-                      <td className="p-3.5 text-[#334155] whitespace-nowrap">
-                        {fd.branchName}
-                      </td>
-
                       {/* Scheme & Payout */}
-                      <td className="p-3.5">
-                        <div className="font-semibold text-[#0B1F3A] capitalize">
-                          {fd.scheme}
+                      <td className="px-3 py-3.5 whitespace-nowrap">
+                        <div className="text-[12px] font-semibold text-[#0B1F3A]">
+                          {fd.scheme === 'cumulative' ? 'Cumulative' : 'Non-Cumulative'}
                         </div>
-                        <div className="text-[10px] text-[#64748B]">
+                        <div className="text-[11px] text-slate-500 mt-0.5">
                           {fd.scheme === 'cumulative' ? 'At Maturity' : `${fd.payoutFrequency} (${fd.payoutDate})`}
                         </div>
                       </td>
 
-                      {/* Principal */}
-                      <td className="p-3.5 text-right font-mono font-bold text-[#0B1F3A]">
-                        {formatINR(fd.principal)}
+                      {/* Principal & Effective Rate */}
+                      <td className="px-3 py-3.5 text-right whitespace-nowrap">
+                        <div className="font-manrope font-bold text-[13.5px] text-[#0B1F3A] tabular-nums">
+                          {formatINR(fd.principal)}
+                        </div>
+                        <div className="font-manrope font-bold text-[11px] text-emerald-700 tabular-nums mt-0.5">
+                          {fd.effectiveRate.toFixed(2)}%{' '}
+                          <span className="font-medium text-slate-400">p.a.</span>
+                        </div>
                       </td>
 
-                      {/* Effective Rate */}
-                      <td className="p-3.5 text-right font-mono font-bold text-[#059669]">
-                        {fd.effectiveRate.toFixed(2)}% p.a.
-                      </td>
-
-                      {/* Value Date */}
-                      <td className="p-3.5 font-mono text-[#475569] whitespace-nowrap">
-                        {fd.valueDate}
-                      </td>
-
-                      {/* Maturity Date */}
-                      <td className="p-3.5 font-mono font-semibold text-[#0B1F3A] whitespace-nowrap">
-                        {fd.maturityDate}
+                      {/* Deposit Period (Maturity + Start Date) */}
+                      <td className="px-3 py-3.5 whitespace-nowrap">
+                        <div className="font-manrope font-semibold text-[12px] text-[#0B1F3A] tabular-nums">
+                          {fd.maturityDate}
+                        </div>
+                        <div className="font-manrope text-[11px] text-slate-500 tabular-nums mt-0.5">
+                          Start: {fd.valueDate}
+                        </div>
                       </td>
 
                       {/* Status Badge */}
-                      <td className="p-3.5 text-center whitespace-nowrap">
+                      <td className="px-3 py-3.5 text-center whitespace-nowrap">
                         {isFDMaturingSoon(fd, 30) ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-pulse" />
-                            Maturing Soon ({getDaysToMaturity(fd.maturityDate)}d)
-                          </span>
+                          daysLeft < 0 ? (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/90 whitespace-nowrap"
+                              title={`Matured ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} ago`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                              Matured Due
+                            </span>
+                          ) : daysLeft === 0 ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300/80 whitespace-nowrap">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                              Matures Today
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300/80 whitespace-nowrap">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                              Maturing ({daysLeft}d)
+                            </span>
+                          )
                         ) : (
                           <StatusBadge status={fd.status} />
                         )}
@@ -498,15 +557,15 @@ export const FDListPage: React.FC = () => {
 
                       {/* Action buttons per tab */}
                       <td
-                        className="p-3.5 text-center whitespace-nowrap"
+                        className="px-4 py-3.5 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex items-center justify-center gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5">
                           {/* Checker approve in pending tab */}
                           {activeTab === 'pending' && isAdmin && (
                             <button
                               onClick={() => handleApproveFD(fd)}
-                              className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold transition-colors shadow-sm flex items-center gap-1"
+                              className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors shadow-xs inline-flex items-center justify-center gap-1 cursor-pointer"
                             >
                               <CheckCircle size={12} /> Approve FD
                             </button>
@@ -516,10 +575,10 @@ export const FDListPage: React.FC = () => {
                           {fd.bondIssued && (
                             <button
                               onClick={() => setSelectedBondFD(fd)}
-                              className="px-2.5 py-1 rounded-lg bg-[#FAF7F0] hover:bg-[#F3EAD3] text-[#8C6808] border border-[#D4AF37]/40 text-xs font-bold transition-colors inline-flex items-center gap-1"
+                              className="h-7 px-2.5 rounded-lg bg-[#0B1F3A] hover:bg-[#15345E] text-white border border-[#D4AF37]/30 text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 cursor-pointer"
                               title="Print Official FD Bond Certificate"
                             >
-                              <Printer size={12} /> Bond
+                              <Printer size={12} className="text-[#E5C158]" /> Bond
                             </button>
                           )}
 
@@ -527,7 +586,7 @@ export const FDListPage: React.FC = () => {
                           {activeTab === 'maturing' && (
                             <button
                               onClick={() => handleRollover(fd)}
-                              className="px-2.5 py-1 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white text-xs font-bold transition-colors flex items-center gap-1 shadow-sm"
+                              className="h-7 px-2.5 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-[11px] font-bold transition-all inline-flex items-center justify-center gap-1 shadow-xs cursor-pointer"
                             >
                               <RefreshCw size={12} /> Rollover
                             </button>
@@ -537,11 +596,12 @@ export const FDListPage: React.FC = () => {
                           {(activeTab === 'active' || activeTab === 'preclose') && (
                             <button
                               onClick={() => setLienFD(fd)}
-                              className={`px-2 py-1 rounded-lg text-xs font-semibold border ${
+                              className={`h-7 w-7 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center justify-center cursor-pointer ${
                                 fd.status === 'Lien Marked'
-                                  ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FCA5A5]'
-                                  : 'bg-[#F8FAFC] text-[#334155] border-[#CBD5E1] hover:bg-[#F1F5F9]'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200/90 hover:bg-rose-100'
+                                  : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-100 hover:text-[#0B1F3A]'
                               }`}
+                              title="Manage LAFD Lien"
                             >
                               <Lock size={12} />
                             </button>
@@ -551,9 +611,9 @@ export const FDListPage: React.FC = () => {
                           {(activeTab === 'active' || activeTab === 'preclose' || activeTab === 'maturing') && (
                             <button
                               onClick={() => setPrecloseFD(fd)}
-                              className="px-2.5 py-1 rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FCA5A5] text-xs font-bold transition-colors"
+                              className="h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1 cursor-pointer"
                             >
-                              {activeTab === 'maturing' ? 'Settle / Close' : 'Pre-Close'}
+                              {activeTab === 'maturing' ? 'Settle' : 'Pre-Close'}
                             </button>
                           )}
 
@@ -561,8 +621,8 @@ export const FDListPage: React.FC = () => {
                           {inv && (
                             <button
                               onClick={() => setDrawerInvestor(inv)}
-                              className="p-1 rounded-lg hover:bg-[#F1F5F9] text-[#64748B]"
-                              title="View Customer 360° Drawer"
+                              className="h-7 w-7 rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/90 transition-colors inline-flex items-center justify-center cursor-pointer"
+                              title="View Depositor 360°"
                             >
                               <Eye size={13} />
                             </button>
@@ -574,14 +634,48 @@ export const FDListPage: React.FC = () => {
                 })
               ) : (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-[#64748B]">
-                    <PiggyBank size={32} className="mx-auto mb-2 text-[#CBD5E1]" />
-                    <p className="font-semibold text-sm">No Fixed Deposit records found in this queue.</p>
+                  <td colSpan={7} className="py-14 text-center text-slate-500">
+                    <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 mx-auto mb-3 flex items-center justify-center">
+                      <Landmark size={20} className="text-slate-400" />
+                    </div>
+                    <p className="font-display font-semibold text-sm text-[#0B1F3A]">
+                      No Fixed Deposit records found
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Adjust your queue tab or filter criteria to view deposits.
+                    </p>
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Summary Footer */}
+        <div className="px-5 py-3.5 bg-[#FAF8F3]/80 border-t border-slate-200/90 flex flex-wrap items-center justify-between text-xs text-slate-600 gap-4">
+          <div className="flex items-center gap-2">
+            <span>
+              Deposits Shown:{' '}
+              <strong className="font-manrope font-bold text-[13px] text-[#0B1F3A] tabular-nums">
+                {currentTabFDs.length}
+              </strong>
+            </span>
+          </div>
+          <div className="flex items-center flex-wrap gap-5">
+            <span>
+              Queue Principal Total:{' '}
+              <strong className="font-manrope font-bold text-[13px] text-[#0B1F3A] tabular-nums">
+                {formatINR(tabPrincipalTotal)}
+              </strong>
+            </span>
+            <span className="h-3.5 w-px bg-slate-300/80 hidden sm:block" />
+            <span>
+              Monthly Payout Obligation:{' '}
+              <strong className="font-manrope font-bold text-[13px] text-[#1E40AF] tabular-nums">
+                {formatINR(tabMonthlyPayout)}
+              </strong>
+            </span>
+          </div>
         </div>
       </div>
 

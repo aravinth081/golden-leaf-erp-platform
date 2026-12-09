@@ -1026,7 +1026,6 @@ export const WeeklyCollectionPage: React.FC = () => {
         {/* Dark Navy Section Header (Section 15: Weekly Schedule Context) */}
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 border-b border-[#E5E7EB]/10 flex flex-col md:flex-row md:items-center justify-between gap-4 text-white">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-5 bg-[#D4AF37] rounded-full shrink-0" />
             <div>
               <h2 className="text-sm font-semibold text-[#FFFFFF] tracking-wide uppercase">
                 Weekly Collection Schedule
@@ -1505,7 +1504,6 @@ export const WeeklyCollectionPage: React.FC = () => {
               {/* Modal Header */}
               <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between text-white border-b border-[#D4AF37]/30 rounded-t-2xl">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <div>
                     <h3 className="text-sm font-semibold uppercase tracking-wide">
                       Collect EMI — {selectedBorrower.customerName}

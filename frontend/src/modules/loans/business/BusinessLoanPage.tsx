@@ -4,18 +4,26 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import {
-  Store, Search, Plus, Filter, RotateCcw, AlertTriangle,
-  CheckCircle2, Clock, DollarSign, FileText, ChevronRight,
-  TrendingUp, Award, ShieldCheck, User, Building, MapPin,
-  Calendar, Layers, Sparkles, Receipt
+  Home,
+  Store,
+  Search,
+  Plus,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  FileText,
+  ChevronRight,
+  ShieldCheck,
+  Receipt,
+  IndianRupee,
+  Briefcase,
+  X,
 } from 'lucide-react';
 import { businessLoanService } from '../../../services/businessLoanService';
-import {
-  type BusinessLoanRecord,
-  type BusinessLoanStatus,
-} from '../../../types/businessLoan.types';
+import { type BusinessLoanRecord } from '../../../types/businessLoan.types';
 import { BusinessLoanApplicationModal } from './components/BusinessLoanApplicationModal';
 import { BusinessLoanDetailModal } from './components/BusinessLoanDetailModal';
 import { BusinessLoanSanctionLetterModal } from './components/BusinessLoanSanctionLetterModal';
@@ -32,19 +40,27 @@ type BusinessQueueTab =
   | 'today_collection'
   | 'pre_closure';
 
+function getBorrowerInitials(name: string): string {
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'BL';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export const BusinessLoanPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const rawRole = (currentUser?.customClaims?.role || '').toLowerCase();
   const isCRO = rawRole === 'collection_agent' || rawRole === 'recovery_officer';
   const isCM = rawRole === 'credit_manager' || rawRole === 'admin';
-  const isBM = rawRole === 'branch_manager' || rawRole === 'admin';
-  const isAdmin = rawRole === 'admin';
-  const { addToast } = useUIStore();
+  const { addToast: _addToast } = useUIStore();
 
   // Search & Active Tab
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<BusinessQueueTab>(() => {
-    return isCM ? 'pending_cm' : 'active';
+    if (isCM && businessLoanService.getLoans().some((l) => l.status === 'SUBMITTED_BY_CRO')) {
+      return 'pending_cm';
+    }
+    return 'active';
   });
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -100,13 +116,6 @@ export const BusinessLoanPage: React.FC = () => {
     };
   }, [allLoans]);
 
-  // For Credit Manager: default view to pending applications if available
-  useEffect(() => {
-    if (isCM && tabCounts.pending_cm > 0 && activeTab === 'active') {
-      setActiveTab('pending_cm');
-    }
-  }, [isCM, tabCounts.pending_cm, activeTab]);
-
   // Filtered List according to Search and Active Tab
   const filteredList = useMemo(() => {
     let list = allLoans;
@@ -142,149 +151,255 @@ export const BusinessLoanPage: React.FC = () => {
   }, [allLoans, activeTab, searchTerm]);
 
   return (
-    <div className="space-y-6 pb-16 font-body text-gray-900">
-      {/* ─── Hero Banner ─── */}
-      <div className="bg-gradient-to-r from-[#0B1F3A] via-[#132c4e] to-[#0B1F3A] text-white rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-emerald-300 text-xs font-bold tracking-wide uppercase">
-              <Store size={14} className="text-[#D4AF37]" />
-              Business Loan Management • Retail Trade & Working Capital
+    <div className="space-y-6 pb-16 font-body text-[#0B1F3A]">
+      {/* ─── Breadcrumb & Open-Canvas Executive Header ─── */}
+      <div className="space-y-3">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center hover:text-[#0B1F3A] transition-colors"
+            aria-label="Dashboard Home"
+          >
+            <Home size={12.5} />
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span>Loans</span>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span className="font-semibold text-[#0B1F3A]">Business Loans</span>
+        </nav>
+
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#0B1F3A] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0 shadow-xs mt-0.5">
+              <Store size={20} />
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight font-serif text-white">
-              Business Loan Portfolio & Field Operations
-            </h1>
-            <p className="text-gray-300 text-xs sm:text-sm max-w-2xl leading-relaxed">
-              Originate 4-Box field applications, verify live nameboard photos, track daily/weekly/monthly repayments, and manage 3-step pre-closures with official NOCs.
-            </p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight leading-tight">
+                  Business Loan Portfolio &amp; Operations
+                </h1>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#FAF8F3] border border-[#E6D5A7] text-[#7A5A0B] text-[10.5px] font-semibold whitespace-nowrap">
+                  Retail Trade &amp; Working Capital
+                </span>
+              </div>
+              <p className="text-slate-500 text-xs sm:text-[13px] mt-0.5 leading-relaxed max-w-2xl">
+                Field origination, nameboard verification, scheduled repayments &amp; NOC pre-closures
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setIsNewApplicationOpen(true)}
-              className="px-5 py-3 rounded-2xl bg-[#D4AF37] hover:bg-[#c49f27] text-[#0B1F3A] font-extrabold text-xs uppercase tracking-wider shadow-lg flex items-center gap-2 cursor-pointer transition-all"
-            >
-              <Plus size={16} />
-              <span>New Business Loan Form</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setIsNewApplicationOpen(true)}
+            className="h-10 px-4 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-semibold text-xs shadow-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all shrink-0 self-start lg:self-auto"
+          >
+            <Plus size={15} strokeWidth={2.5} />
+            <span>New Business Loan</span>
+          </button>
         </div>
       </div>
 
-      {/* ─── Top KPI Ribbon (Admin & Live Collection Sequence) ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-2xs space-y-1">
-          <span className="text-[10px] uppercase font-bold text-gray-500 block">Total Active Portfolio</span>
-          <div className="flex items-baseline justify-between">
-            <span className="text-xl font-black text-[#0B1F3A]">{kpiStats.activeLoansCount} Loans</span>
-            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+      {/* ─── Uniform Executive 4-Card KPI Ribbon ─── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Active Portfolio
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-slate-100 text-[#0B1F3A] border border-slate-200 flex items-center justify-center shrink-0">
+              <Briefcase size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
+              {kpiStats.activeLoansCount}
+              <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">
+                {kpiStats.activeLoansCount === 1 ? 'Loan' : 'Loans'}
+              </span>
+            </span>
+            <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
               Active Pool
             </span>
           </div>
-          <p className="text-[10px] text-gray-400">Daily, Weekly & Monthly Collections</p>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+            <span className="truncate">Daily, weekly &amp; monthly collections</span>
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-2xs space-y-1">
-          <span className="text-[10px] uppercase font-bold text-gray-500 block">Today's Total Collection</span>
-          <div className="flex items-baseline justify-between">
-            <span className="text-xl font-black text-emerald-700 font-mono">
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Today&apos;s Collection
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center justify-center shrink-0">
+              <IndianRupee size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
               ₹{kpiStats.todayCollected.toLocaleString('en-IN')}
             </span>
-            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+            <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
               Live Day Total
             </span>
           </div>
-          <p className="text-[10px] text-gray-400">Step 1 in Admin Sequence</p>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+            <span className="truncate">Reconciled daily field inflow</span>
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-2xs space-y-1">
-          <span className="text-[10px] uppercase font-bold text-gray-500 block">Total Collected Till Time</span>
-          <div className="flex items-baseline justify-between">
-            <span className="text-xl font-black text-blue-900 font-mono">
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Total Collected
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-amber-50 text-[#996515] border border-amber-200/70 flex items-center justify-center shrink-0">
+              <CheckCircle2 size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
               ₹{kpiStats.totalCollectedTillTime.toLocaleString('en-IN')}
             </span>
-            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
+            <span className="text-[10.5px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
               Realized
             </span>
           </div>
-          <p className="text-[10px] text-gray-400">Step 2 in Admin Sequence</p>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#C9A227] shrink-0" />
+            <span className="truncate">Cumulative realized repayments</span>
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-2xs space-y-1">
-          <span className="text-[10px] uppercase font-bold text-gray-500 block">Pending Collection Balance</span>
-          <div className="flex items-baseline justify-between">
-            <span className="text-xl font-black text-amber-700 font-mono">
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Pending Balance
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/70 flex items-center justify-center shrink-0">
+              <AlertTriangle size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
               ₹{kpiStats.pendingCollection.toLocaleString('en-IN')}
             </span>
-            <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
+            <span className="text-[10.5px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
               Outstanding
             </span>
           </div>
-          <p className="text-[10px] text-gray-400">Step 3 in Admin Sequence</p>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+            <span className="truncate">Remaining principal &amp; interest due</span>
+          </div>
         </div>
       </div>
 
-      {/* ─── INSTANT CUSTOMER IDENTIFICATION BAR ─── */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="relative w-full sm:w-96">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+      {/* ─── Instant Search Bar & Operational Queue Tabs ─── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_4px_rgba(11,31,58,0.04)] p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-xl">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9A7209]" size={15} />
             <input
               type="text"
-              placeholder="Enter 10-Digit Mobile No., Customer Name, or Business Loan ID..."
+              placeholder="Search mobile, borrower, business, or loan ID..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium focus:bg-white focus:border-[#0B1F3A] outline-none transition-all"
+              className="w-full h-10 pl-10 pr-9 bg-slate-50/70 border border-slate-200/90 rounded-xl text-xs font-medium text-[#0B1F3A] placeholder:text-slate-400 focus:bg-white focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 outline-none transition-all"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                title="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
 
-          <div className="text-xs text-gray-500 font-medium">
-            Showing <strong className="text-[#0B1F3A]">{filteredList.length}</strong> matching loans
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 font-medium whitespace-nowrap self-start sm:self-auto">
+            <span>Showing</span>
+            <strong className="font-manrope font-bold text-[#0B1F3A] tabular-nums">
+              {filteredList.length}
+            </strong>
+            <span>{filteredList.length === 1 ? 'loan' : 'loans'}</span>
           </div>
         </div>
 
         {/* ─── Operational Queue Tabs ─── */}
-        <div className="pt-2 border-t border-gray-100 flex items-center gap-1.5 overflow-x-auto text-xs pb-1">
+        <div className="pt-3 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden text-xs">
           {[
-            { id: 'active', label: 'Active Loans', count: tabCounts.active, color: 'text-emerald-700' },
-            { id: 'pending_cm', label: 'Pending CM Verification', count: tabCounts.pending_cm, color: 'text-blue-700' },
-            { id: 'returned_cro', label: 'Returned to CRO', count: tabCounts.returned_cro, color: 'text-amber-700' },
-            { id: 'pending_admin', label: 'Pending Admin Disbursement', count: tabCounts.pending_admin, color: 'text-purple-700' },
-            { id: 'today_collection', label: "Today's Collection", count: tabCounts.today_collection, color: 'text-emerald-700' },
-            { id: 'pre_closure', label: 'Pre-Closure Queue', count: tabCounts.pre_closure, color: 'text-red-700' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id as BusinessQueueTab)}
-              className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === tab.id
-                  ? 'bg-[#0B1F3A] text-white shadow-xs'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                activeTab === tab.id ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
-              }`}>
-                {tab.count}
-              </span>
-            </button>
-          ))}
+            { id: 'active', label: 'Active Loans', count: tabCounts.active },
+            { id: 'pending_cm', label: 'Pending CM Verification', count: tabCounts.pending_cm },
+            { id: 'returned_cro', label: 'Returned to CRO', count: tabCounts.returned_cro },
+            { id: 'pending_admin', label: 'Pending Admin Disbursement', count: tabCounts.pending_admin },
+            { id: 'today_collection', label: "Today's Collection", count: tabCounts.today_collection },
+            { id: 'pre_closure', label: 'Pre-Closure Queue', count: tabCounts.pre_closure },
+          ].map((tab) => {
+            const isActive = activeTab === tab.id;
+            const isActionQueue =
+              tab.id === 'pending_cm' ||
+              tab.id === 'returned_cro' ||
+              tab.id === 'pending_admin' ||
+              tab.id === 'pre_closure';
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id as BusinessQueueTab)}
+                className={`h-9 px-3 rounded-xl font-semibold text-xs transition-all cursor-pointer whitespace-nowrap inline-flex items-center gap-2 shrink-0 ${
+                  isActive
+                    ? 'bg-[#0B1F3A] text-white shadow-xs'
+                    : 'bg-slate-50/80 text-slate-600 border border-slate-200/80 hover:bg-slate-100 hover:text-[#0B1F3A]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-manrope font-bold tabular-nums ${
+                    isActive
+                      ? 'bg-white/15 text-[#F5D061]'
+                      : isActionQueue && tab.count > 0
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                        : 'bg-white text-slate-700 border border-slate-200/80'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* ─── LOANS LISTING CARDS ─── */}
-      <div className="space-y-3">
+      <div className="space-y-4">
         {filteredList.length === 0 ? (
-          <div className="p-12 text-center bg-white rounded-3xl border border-gray-200 space-y-3">
-            <Store className="mx-auto text-gray-300" size={42} />
-            <h3 className="font-bold text-[#0B1F3A] text-sm">No Business Loans in this queue</h3>
-            <p className="text-gray-500 text-xs max-w-md mx-auto">
-              There are no loan applications matching your search or active filter tab.
-            </p>
+          <div className="p-12 text-center bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_4px_rgba(11,31,58,0.04)] space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] text-[#9A7209] flex items-center justify-center mx-auto">
+              <Store size={22} />
+            </div>
+            <div>
+              <h3 className="font-display font-semibold text-[#0B1F3A] text-sm">
+                No Business Loans in this queue
+              </h3>
+              <p className="text-slate-500 text-xs max-w-md mx-auto mt-1">
+                There are no loan applications matching your search or active filter tab.
+              </p>
+            </div>
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <X size={13} />
+                <span>Clear Search</span>
+              </button>
+            )}
           </div>
         ) : (
           filteredList.map((loan) => (
@@ -292,52 +407,73 @@ export const BusinessLoanPage: React.FC = () => {
               key={loan.id}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 shadow-2xs hover:border-[#D4AF37]/50 transition-all space-y-3"
+              className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-slate-300 transition-all overflow-hidden"
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h3 className="font-extrabold text-[#0B1F3A] text-sm sm:text-base">
-                      {loan.customerName}
-                    </h3>
-                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200">
-                      {loan.id}
-                    </span>
-                    {/* Status Badge */}
-                    {loan.status === 'ACTIVE_COLLECTING' && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
-                        ✓ ACTIVE – COLLECTING
-                      </span>
-                    )}
-                    {loan.status === 'SUBMITTED_BY_CRO' && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
-                        ● SUBMITTED BY CRO
-                      </span>
-                    )}
-                    {loan.status === 'RETURNED_TO_CRO' && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
-                        ⚠ RETURNED TO CRO
-                      </span>
-                    )}
-                    {loan.status === 'BRANCH_VERIFIED' && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200">
-                        ★ BRANCH VERIFIED
-                      </span>
-                    )}
-                    {loan.status === 'PRE_CLOSURE_REQUESTED' && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-800 border border-red-300">
-                        ⧗ PRE-CLOSURE REQUESTED
-                      </span>
-                    )}
-                    {loan.status === 'CLOSED_NOC_ISSUED' && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-300">
-                        ✔ CLOSED & NOC ISSUED
-                      </span>
-                    )}
+              {/* Tier 1: Borrower Identity & Operations */}
+              <div className="px-5 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-[#0B1F3A] border border-[#D4AF37]/30 text-[#D4AF37] flex items-center justify-center font-jakarta font-bold text-sm tracking-wide shrink-0 shadow-2xs mt-0.5">
+                    {getBorrowerInitials(loan.customerName)}
                   </div>
-                  <p className="text-gray-500 text-xs">
-                    <strong className="text-gray-800">{loan.businessName}</strong> ({loan.businessCategory}) • {loan.branchName} • Originated by {loan.originatingCroName}
-                  </p>
+
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h3 className="font-jakarta font-bold text-[#0B1F3A] text-base tracking-tight capitalize leading-snug">
+                        {loan.customerName}
+                      </h3>
+                      <span className="font-manrope text-[11.5px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-[#0B1F3A] border border-slate-200/80 tabular-nums">
+                        {loan.id}
+                      </span>
+                      {/* Status Badge */}
+                      {loan.status === 'ACTIVE_COLLECTING' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          Active · Collecting
+                        </span>
+                      )}
+                      {loan.status === 'SUBMITTED_BY_CRO' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                          Submitted by CRO
+                        </span>
+                      )}
+                      {loan.status === 'RETURNED_TO_CRO' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                          Returned to CRO
+                        </span>
+                      )}
+                      {loan.status === 'BRANCH_VERIFIED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                          Branch Verified
+                        </span>
+                      )}
+                      {loan.status === 'PRE_CLOSURE_REQUESTED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                          Pre-Closure Requested
+                        </span>
+                      )}
+                      {loan.status === 'CLOSED_NOC_ISSUED' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                          Closed &amp; NOC Issued
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500 leading-relaxed">
+                      <span className="font-semibold text-[#0B1F3A] capitalize">{loan.businessName}</span>
+                      <span>({loan.businessCategory})</span>
+                      <span className="text-slate-300">•</span>
+                      <span>{loan.branchName}</span>
+                      <span className="text-slate-300">•</span>
+                      <span>
+                        Originated by <strong className="font-semibold text-slate-700">{loan.originatingCroName}</strong>
+                      </span>
+                    </p>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
@@ -345,9 +481,9 @@ export const BusinessLoanPage: React.FC = () => {
                     type="button"
                     onClick={() => setSanctionModalState({ loan, section: 'all' })}
                     title="Open Sanction Letter, Repayment Schedule & Terms & Conditions"
-                    className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[#0B1F3A] font-bold text-xs flex items-center gap-1 cursor-pointer transition-all"
+                    className="h-9 px-3.5 rounded-xl bg-white hover:bg-[#FAF8F3] border border-slate-200/90 hover:border-[#D4AF37]/60 text-[#0B1F3A] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    <FileText size={13} className="text-[#D4AF37]" />
+                    <FileText size={13.5} className="text-[#9A7209]" />
                     <span>Sanction &amp; Docs</span>
                   </button>
 
@@ -357,27 +493,27 @@ export const BusinessLoanPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setSelectedLoan(loan)}
-                        className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                        className="h-9 px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                         title="Click to view submitted details"
                       >
-                        <Clock size={13} className="text-blue-600" />
+                        <Clock size={13.5} className="text-blue-600" />
                         <span>Submitted (View Only)</span>
                       </button>
                     ) : loan.status === 'RETURNED_TO_CRO' ? (
                       <button
                         type="button"
                         onClick={() => setSelectedLoan(loan)}
-                        className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-md animate-pulse transition-all"
+                        className="h-9 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
                         title="Credit Manager flagged a discrepancy - click to fix and resubmit"
                       >
                         <AlertTriangle size={14} />
-                        <span>Fix Mistakes & Resubmit</span>
+                        <span>Fix Mistakes &amp; Resubmit</span>
                       </button>
                     ) : loan.status === 'ACTIVE_COLLECTING' ? (
                       <button
                         type="button"
                         onClick={() => setSelectedLoan(loan)}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
+                        className="h-9 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
                       >
                         <Receipt size={14} />
                         <span>Collect Installment</span>
@@ -386,53 +522,76 @@ export const BusinessLoanPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setSelectedLoan(loan)}
-                        className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs flex items-center gap-1 cursor-pointer transition-all"
+                        className="h-9 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold text-xs inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                       >
                         <span>View Details</span>
-                        <ChevronRight size={13} />
+                        <ChevronRight size={13.5} />
                       </button>
                     )
                   ) : (
                     <button
                       type="button"
                       onClick={() => setSelectedLoan(loan)}
-                      className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#132c4e] text-white font-extrabold text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
+                      className="h-9 px-3.5 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
                     >
                       <span>Manage / Review</span>
-                      <ChevronRight size={14} />
+                      <ChevronRight size={14} className="text-[#D4AF37]" />
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Card Metrics Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs pt-1">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block mb-0.5">Sanctioned Amount</span>
-                  <strong className="text-emerald-800 text-sm font-bold">₹{loan.sanctionedAmount.toLocaleString('en-IN')}</strong>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block mb-0.5">Installment (Mode)</span>
-                  <strong className="text-[#0B1F3A]">
-                    ₹{loan.exactEmiPerPeriod.toLocaleString('en-IN')} / {loan.collectionFrequency === 'Daily' ? 'Day' : loan.collectionFrequency === 'Weekly' ? 'Wk' : 'Mo'}
+              {/* Tier 2: Warm-Ivory 5-Column Financial Strip */}
+              <div className="border-t border-slate-200/80 bg-[#FAF8F3]/55 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 lg:divide-x divide-slate-200/80">
+                <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.07em] text-slate-500">
+                    Sanctioned Amount
+                  </span>
+                  <strong className="font-manrope text-[#0B1F3A] text-[15px] font-extrabold tabular-nums">
+                    ₹{loan.sanctionedAmount.toLocaleString('en-IN')}
                   </strong>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block mb-0.5">Tenure</span>
-                  <strong className="text-gray-800">
-                    {loan.tenureUnits} {loan.collectionFrequency === 'Daily' ? 'Days' : loan.collectionFrequency === 'Weekly' ? 'Weeks' : 'Months'}
+
+                <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.07em] text-slate-500">
+                    Installment
+                  </span>
+                  <strong className="font-manrope text-[#0B1F3A] text-[14px] font-bold tabular-nums">
+                    ₹{loan.exactEmiPerPeriod.toLocaleString('en-IN')}
+                    <span className="text-slate-500 font-semibold text-xs ml-1">
+                      / {loan.collectionFrequency === 'Daily' ? 'Day' : loan.collectionFrequency === 'Weekly' ? 'Wk' : 'Mo'}
+                    </span>
                   </strong>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block mb-0.5">Collected / Balance</span>
-                  <strong className="text-gray-900 font-mono">
-                    ₹{loan.totalCollectedTillDate.toLocaleString('en-IN')} / <span className="text-red-700">₹{loan.pendingOutstandingBalance.toLocaleString('en-IN')}</span>
+
+                <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.07em] text-slate-500">
+                    Tenure
+                  </span>
+                  <strong className="font-manrope text-slate-700 text-[14px] font-bold tabular-nums">
+                    {loan.tenureUnits}{' '}
+                    {loan.collectionFrequency === 'Daily' ? 'Days' : loan.collectionFrequency === 'Weekly' ? 'Weeks' : 'Months'}
                   </strong>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block mb-0.5">5-Doc Verification</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[10px] font-bold">
-                    <ShieldCheck size={11} /> 5/5 Attached
+
+                <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.07em] text-slate-500">
+                    Collected / Balance
+                  </span>
+                  <strong className="font-manrope text-[#0B1F3A] text-[14px] font-bold tabular-nums">
+                    <span className="text-emerald-700">₹{loan.totalCollectedTillDate.toLocaleString('en-IN')}</span>
+                    <span className="text-slate-400 mx-1">/</span>
+                    <span className="text-rose-700">₹{loan.pendingOutstandingBalance.toLocaleString('en-IN')}</span>
+                  </strong>
+                </div>
+
+                <div className="px-5 py-3.5 flex flex-col justify-between gap-1 col-span-2 sm:col-span-1">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.07em] text-slate-500">
+                    Documentation
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[11px] font-semibold w-fit">
+                    <ShieldCheck size={12} />
+                    <span>5/5 Attached</span>
                   </span>
                 </div>
               </div>

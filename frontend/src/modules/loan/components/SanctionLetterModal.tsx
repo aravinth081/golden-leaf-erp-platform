@@ -2,9 +2,10 @@
 // Golden Leaf Finance — Sanction Letter Modal Dialog
 // ──────────────────────────────────────────────────
 
-import React from 'react';
+import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, FileText } from 'lucide-react';
 import { SanctionLetterViewer } from './SanctionLetterViewer';
 import { type SanctionLetterRecord } from '../../../types/sanctionLetter.types';
 
@@ -19,38 +20,60 @@ export const SanctionLetterModal: React.FC<SanctionLetterModalProps> = ({
   onClose,
   loanData,
 }) => {
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
-  return (
+  if (!isOpen || typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print:p-0 print:bg-white print:static print:z-auto">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Official Sanction Letter Modal"
+        onClick={onClose}
+        className="fixed inset-0 z-[100] overflow-y-auto bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:p-0 print:bg-white print:static print:z-auto"
+      >
         <motion.div
+          onClick={(e) => e.stopPropagation()}
           initial={{ opacity: 0, scale: 0.98, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.98, y: 10 }}
-          className="relative bg-gray-50 rounded-3xl w-full max-w-6xl shadow-2xl overflow-hidden max-h-[96vh] flex flex-col print:max-h-none print:shadow-none print:rounded-none"
+          className="relative bg-slate-50 rounded-3xl w-full max-w-6xl shadow-2xl border border-slate-200/90 overflow-hidden max-h-[96dvh] flex flex-col print:max-h-none print:shadow-none print:rounded-none print:border-none print:bg-white"
         >
           {/* Modal Header */}
-          <div className="print:hidden px-6 py-4 bg-white border-b border-gray-200 flex items-center justify-between shrink-0">
-            <div>
-              <h2 className="text-base font-extrabold text-[#0B1F3A] flex items-center gap-2">
-                <span>📄</span> Official Sanction Letter & Terms and Conditions
-              </h2>
-              <p className="text-xs text-gray-500">
-                Schedule of Charges (MID) • 28 Legal Clauses • Information Technology Act 2000
-              </p>
+          <div className="print:hidden px-5 sm:px-6 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] border-b-2 border-[#D4AF37]/75 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-white/10 border border-[#D4AF37]/40 text-[#F5D061] flex items-center justify-center shrink-0">
+                <FileText size={18} />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-white uppercase tracking-wider font-display truncate">
+                  Official Sanction Letter &amp; Terms Agreement
+                </h2>
+                <p className="text-[11px] text-slate-300 font-sans truncate">
+                  Schedule of Charges (MID) • 28 Legal Clauses • Information Technology Act, 2000
+                </p>
+              </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl hover:bg-gray-100 text-gray-500 hover:text-gray-900 transition-all cursor-pointer"
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0"
+              title="Close (Esc)"
             >
-              <X size={20} />
+              <X size={18} />
             </button>
           </div>
 
           {/* Modal Body */}
-          <div className="p-4 sm:p-6 overflow-y-auto grow">
+          <div className="p-4 sm:p-6 overflow-y-auto grow print:p-0 print:overflow-visible">
             <SanctionLetterViewer
               initialData={loanData}
               isModal={true}
@@ -59,6 +82,7 @@ export const SanctionLetterModal: React.FC<SanctionLetterModalProps> = ({
           </div>
         </motion.div>
       </div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

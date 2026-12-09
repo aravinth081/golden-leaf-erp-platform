@@ -429,7 +429,6 @@ const ClientEnrollmentPage: React.FC = () => {
       className="flex flex-col gap-6 pb-10 overflow-y-auto pr-2 custom-scrollbar font-body [&_label]:!text-[#0B1F3A] [&_label]:!font-semibold [&_label]:!uppercase [&_label]:!tracking-wide [&_label]:!text-[0.85rem] [&_label]:!font-body"
     >
       <div className="bg-[#0B1F3A] px-8 py-4 rounded-2xl border border-[#E5E7EB]/10 flex items-center gap-3 shadow-[0_2px_10px_rgba(11,31,58,0.04)]">
-        <div className="w-1 h-4 bg-[#D4AF37] rounded-full"></div>
         <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
           Client Enrollment & Registration
         </h2>
@@ -438,7 +437,6 @@ const ClientEnrollmentPage: React.FC = () => {
       {/* KYC Verification */}
       <Card className="p-7 shadow-sm border border-[#E5E7EB] rounded-2xl">
         <h3 className="text-[#0B1F3A] font-semibold text-sm mb-6 flex items-center gap-2 uppercase tracking-wide">
-          <span className="w-1 h-4 bg-[#D4AF37] rounded-full inline-block"></span>
           KYC Verification
         </h3>
 
@@ -505,7 +503,6 @@ const ClientEnrollmentPage: React.FC = () => {
       {/* Client / Applicant Details */}
       <Card className="p-7 shadow-sm border border-[#E5E7EB]">
         <h3 className="text-[#0B1F3A] font-semibold text-lg mb-6 flex items-center gap-2">
-          <span className="w-1.5 h-6 bg-[#C9A227] rounded-full inline-block"></span>
           Client / Applicant Details
         </h3>
 
@@ -634,7 +631,6 @@ const ClientEnrollmentPage: React.FC = () => {
       {/* Nominee / Co Applicant Details */}
       <Card className="p-7 shadow-sm border border-[#E5E7EB]">
         <h3 className="text-[#0B1F3A] font-semibold text-lg mb-6 flex items-center gap-2">
-          <span className="w-1.5 h-6 bg-[#C9A227] rounded-full inline-block"></span>
           Nominee / Co Applicant Details
         </h3>
 

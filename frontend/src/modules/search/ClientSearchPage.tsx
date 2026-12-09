@@ -265,7 +265,6 @@ const ClientSearchPage: React.FC = () => {
         {/* Section Header: Dark Navy with Gold Accent */}
         <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-5 bg-[#D4AF37] rounded-full shrink-0" />
             <div>
               <h2 className="text-sm font-semibold text-[#FFFFFF] tracking-wide uppercase">
                 Customer Search
@@ -442,7 +441,6 @@ const ClientSearchPage: React.FC = () => {
           {/* Results Header with Dynamic Count (Section 19: Result Count) */}
           <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-1 h-4 bg-[#D4AF37] rounded-full shrink-0" />
               <h2 className="text-sm font-semibold text-[#FFFFFF] tracking-wide uppercase">
                 Search Results
               </h2>

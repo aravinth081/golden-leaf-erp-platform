@@ -7,6 +7,7 @@ import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Printer, Award, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { type BusinessLoanRecord } from '../../../../types/businessLoan.types';
+import { OFFICIAL_SEAL_URL } from '../../../../utils/officialSealDataUrl';
 
 interface BusinessLoanNOCModalProps {
   isOpen: boolean;
@@ -150,10 +151,15 @@ export const BusinessLoanNOCModal: React.FC<BusinessLoanNOCModalProps> = ({
                 <strong className="text-gray-800 block text-xs">{loan.customerName}</strong>
               </div>
 
-              <div className="p-3 border-2 border-emerald-700 bg-emerald-50/50 rounded-2xl inline-block text-center">
-                <span className="text-[9px] uppercase font-black text-emerald-900 block">GOLDENLEAF FINANCE</span>
-                <span className="text-[10px] font-bold text-emerald-800">OFFICIAL NOC SEAL</span>
-                <span className="text-[8px] font-mono block text-gray-500">{new Date().toLocaleDateString('en-IN')}</span>
+              <div className="flex flex-col items-center text-center">
+                <img
+                  src={OFFICIAL_SEAL_URL}
+                  alt="Golden Leaf Finance Official Seal"
+                  className="w-24 h-24 object-contain pointer-events-none select-none"
+                />
+                <span className="text-[9px] font-mono text-slate-500 mt-0.5">
+                  {new Date().toLocaleDateString('en-IN')}
+                </span>
               </div>
 
               <div>

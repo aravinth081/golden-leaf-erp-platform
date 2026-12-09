@@ -29,6 +29,7 @@ import {
   type BusinessLoanDocumentSection,
 } from '../../../../utils/businessLoanSchedule';
 import { printBusinessLoanDocument } from '../../../../utils/businessLoanPrintTemplate';
+import { OFFICIAL_SEAL_URL } from '../../../../utils/officialSealDataUrl';
 
 interface BusinessLoanSanctionLetterModalProps {
   isOpen: boolean;
@@ -736,7 +737,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
 
             {/* Signature Blocks */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6 pt-5 border-t-2 border-[#0B1F3A] text-center">
-              <div className="border border-gray-300 rounded-xl p-3 h-28 flex flex-col justify-between bg-gray-50/40">
+              <div className="border border-gray-300 rounded-xl p-3 min-h-[148px] flex flex-col justify-between bg-gray-50/40">
                 <span className="text-[9px] font-bold uppercase text-gray-500">
                   Borrower Acceptance Signature
                 </span>
@@ -746,7 +747,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 <strong className="text-[#0B1F3A] truncate">{loan.customerName}</strong>
               </div>
 
-              <div className="border border-gray-300 rounded-xl p-3 h-28 flex flex-col justify-between bg-gray-50/40">
+              <div className="border border-gray-300 rounded-xl p-3 min-h-[148px] flex flex-col justify-between bg-gray-50/40">
                 <span className="text-[9px] font-bold uppercase text-gray-500">
                   Co-Applicant / Guarantor Signature
                 </span>
@@ -758,16 +759,16 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 </strong>
               </div>
 
-              <div className="border-2 border-[#0B1F3A] rounded-xl p-3 h-28 flex flex-col justify-between bg-blue-50/40">
+              <div className="border-2 border-[#0B1F3A] rounded-xl p-3 min-h-[148px] flex flex-col justify-between items-center bg-[#FFFDF7]">
                 <span className="text-[9px] font-bold uppercase text-[#0B1F3A]">
                   Authorized Signatory
                 </span>
-                <div className="my-auto py-1">
-                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
-                    SANCTIONED &amp; VERIFIED
-                  </span>
-                </div>
-                <strong className="text-[#0B1F3A] truncate">
+                <img
+                  src={OFFICIAL_SEAL_URL}
+                  alt="Golden Leaf Finance Official Seal"
+                  className="w-20 h-20 object-contain my-1 pointer-events-none select-none"
+                />
+                <strong className="text-[#0B1F3A] truncate max-w-full">
                   For Goldenleaf Finance Limited
                 </strong>
               </div>

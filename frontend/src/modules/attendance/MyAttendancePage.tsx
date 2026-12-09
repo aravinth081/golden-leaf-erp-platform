@@ -88,7 +88,6 @@ export const MyAttendancePage: React.FC = () => {
       {hasPunchedIn && todayRecord && (
         <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
           <div className="bg-[#0B1F3A] px-4 sm:px-6 py-3 flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full" />
             <h2 className="text-sm font-semibold text-white uppercase tracking-wide">Today's Attendance</h2>
           </div>
           <div className="p-4 sm:p-5 flex flex-wrap items-center gap-4 sm:gap-6">
@@ -167,7 +166,6 @@ export const MyAttendancePage: React.FC = () => {
       <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
         <div className="bg-[#0B1F3A] px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full" />
             <h2 className="text-sm font-semibold text-white uppercase tracking-wide">Attendance History</h2>
           </div>
           <div className="flex items-center gap-2">

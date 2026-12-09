@@ -856,179 +856,185 @@ export function subscribeToLiveCollectionUpdates(onUpdate: () => void): () => vo
     return () => {};
   }
 
-  const channelName = `realtime:collections:${++collectionRealtimeSeq}`;
-  const channel = supabase.channel(channelName);
+  const channelName = `monitoring:collections:${Date.now()}:${++collectionRealtimeSeq}:${Math.random().toString(36).slice(2, 7)}`;
 
-  channel
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.collections',
-      },
-      (payload: any) => {
-        const incoming = payload?.new?.data as MonitoredCollection | undefined;
-        if (incoming?.id) {
-          const current = readLocalMonitoredCollections();
-          const idx = current.findIndex((c) => c.id === incoming.id);
-          if (idx >= 0) {
-            current[idx] = { ...current[idx], ...incoming };
-          } else {
-            current.unshift(incoming);
-          }
-          const changed = writeLocalMonitoredCollectionsIfChanged(current);
-          if (changed && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('glf-collections-updated'));
-          }
-        }
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.business_loans',
-      },
-      () => {
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.gold_loans',
-      },
-      () => {
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.loans',
-      },
-      (payload: any) => {
-        const incoming = payload?.new?.data as MonitoredLoan | undefined;
-        if (incoming?.id) {
-          const current = readLocalMonitoredLoans();
-          const idx = current.findIndex((l) => l.id === incoming.id);
-          if (idx >= 0) {
-            current[idx] = { ...current[idx], ...incoming };
-          } else {
-            current.unshift(incoming);
-          }
-          const changed = writeLocalMonitoredLoansIfChanged(current);
-          if (changed && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('glf-loans-updated'));
-          }
-        }
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.customers',
-      },
-      (payload: any) => {
-        const incoming = payload?.new?.data as MonitoredCustomer | undefined;
-        if (incoming?.id) {
-          const current = readLocalMonitoredCustomers();
-          const idx = current.findIndex((c) => c.id === incoming.id);
-          if (idx >= 0) {
-            current[idx] = { ...current[idx], ...incoming };
-          } else {
-            current.unshift(incoming);
-          }
-          const changed = writeLocalMonitoredCustomersIfChanged(current);
-          if (changed && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('glf-customers-updated'));
-          }
-        }
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.fixed_deposits',
-      },
-      () => {
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.eod_settlements',
-      },
-      () => {
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.branches',
-      },
-      () => {
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.daily_closings',
-      },
-      () => {
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.daily_branch_eod_reports',
-      },
-      () => {
-        onUpdate();
-      }
-    )
-    .subscribe();
+  try {
+    const channel = supabase.channel(channelName);
 
-  return () => {
-    try {
-      void supabase?.removeChannel?.(channel);
-    } catch {}
-  };
+    channel
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.collections',
+        },
+        (payload: any) => {
+          const incoming = payload?.new?.data as MonitoredCollection | undefined;
+          if (incoming?.id) {
+            const current = readLocalMonitoredCollections();
+            const idx = current.findIndex((c) => c.id === incoming.id);
+            if (idx >= 0) {
+              current[idx] = { ...current[idx], ...incoming };
+            } else {
+              current.unshift(incoming);
+            }
+            const changed = writeLocalMonitoredCollectionsIfChanged(current);
+            if (changed && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('glf-collections-updated'));
+            }
+          }
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.business_loans',
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.gold_loans',
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.loans',
+        },
+        (payload: any) => {
+          const incoming = payload?.new?.data as MonitoredLoan | undefined;
+          if (incoming?.id) {
+            const current = readLocalMonitoredLoans();
+            const idx = current.findIndex((l) => l.id === incoming.id);
+            if (idx >= 0) {
+              current[idx] = { ...current[idx], ...incoming };
+            } else {
+              current.unshift(incoming);
+            }
+            const changed = writeLocalMonitoredLoansIfChanged(current);
+            if (changed && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('glf-loans-updated'));
+            }
+          }
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.customers',
+        },
+        (payload: any) => {
+          const incoming = payload?.new?.data as MonitoredCustomer | undefined;
+          if (incoming?.id) {
+            const current = readLocalMonitoredCustomers();
+            const idx = current.findIndex((c) => c.id === incoming.id);
+            if (idx >= 0) {
+              current[idx] = { ...current[idx], ...incoming };
+            } else {
+              current.unshift(incoming);
+            }
+            const changed = writeLocalMonitoredCustomersIfChanged(current);
+            if (changed && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('glf-customers-updated'));
+            }
+          }
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.fixed_deposits',
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.eod_settlements',
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.branches',
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.daily_closings',
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.daily_branch_eod_reports',
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      try {
+        void supabase?.removeChannel?.(channel);
+      } catch {}
+    };
+  } catch (err) {
+    console.warn('[Supabase] Collection realtime subscribe warning:', err);
+    return () => {};
+  }
 }
 
 export function getMonitoredCollections(

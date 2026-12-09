@@ -808,7 +808,6 @@ export const CustomerListPage: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#0B1F3A] rounded-2xl px-6 py-5 border border-[#243E66] shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
         <div>
           <div className="flex items-center gap-3">
-            <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full shrink-0" />
             <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight font-jakarta">
               Manage Customers
             </h1>

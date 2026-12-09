@@ -12,9 +12,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Users, ShieldCheck, FileCheck, TrendingUp, CheckCircle2,
   Check, X, Clock, AlertCircle, Eye, Download, FileText,
-  Search, RotateCcw, AlertTriangle, ArrowRight, ShieldAlert,
+  Search, RotateCcw, AlertTriangle, ArrowLeft, ArrowRight, ShieldAlert,
   Building, Phone, MapPin, DollarSign, Calendar, ZoomIn, ZoomOut,
-  RotateCw, ExternalLink, Maximize2, Minimize2, IndianRupee,
+  RotateCw, ExternalLink, Maximize2, Minimize2,
   Image as ImageIcon, Edit2, Save
 } from 'lucide-react';
 import {
@@ -834,42 +834,48 @@ export const CreditVerificationPage: React.FC = () => {
   });
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6 font-body pb-16 w-full min-w-0 max-w-full">
-      {/* Top Header Card */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
-        <div className="bg-[#0B1F3A] px-4 sm:px-8 py-5 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white">
-          <div>
-            <div className="flex items-center gap-3">
-              <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full shrink-0"></div>
-              <h1 className="text-sm sm:text-base font-bold !text-white text-[#FFFFFF] tracking-wide uppercase font-body">
-                {activeTab === 'customer' && 'CUSTOMER VERIFICATION'}
-                {activeTab === 'kyc' && 'KYC VERIFICATION'}
-                {activeTab === 'docs' && 'DOCUMENT VERIFICATION'}
-                {activeTab === 'recommend' && 'LOAN RECOMMENDATION'}
-                {activeTab === 'approval' && 'CUSTOMER APPROVAL'}
-              </h1>
-            </div>
-            <p className="text-xs text-gray-300 mt-1 pl-4">
-              {activeTab === 'customer'
-                ? 'Review and verify customer profiles before continuing the approval workflow'
-                : 'Golden Leaf Finance • Verification and approval workflow'}
-            </p>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4 font-body pb-16 w-full min-w-0 max-w-full">
+      {/* Top Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight">
+              {activeTab === 'customer' && 'Customer Verification'}
+              {activeTab === 'kyc' && 'KYC Verification'}
+              {activeTab === 'docs' && 'Document Verification'}
+              {activeTab === 'recommend' && 'Loan Recommendation'}
+              {activeTab === 'approval' && 'Customer Approval'}
+            </h1>
+            <span className="font-manrope tabular-nums px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
+              {filteredApplicants.length} {filteredApplicants.length === 1 ? 'Customer' : 'Customers'}
+            </span>
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => navigate('/dashboard')}
-              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center touch-target"
-            >
-              ← Back to Dashboard Overview
-            </button>
-          </div>
+          <p className="text-[13px] text-slate-500 mt-0.5">
+            {activeTab === 'customer'
+              ? 'Review and verify customer profiles before continuing the approval workflow'
+              : activeTab === 'kyc'
+              ? 'Validate Aadhaar, PAN, and identity proofs for credit underwriting'
+              : activeTab === 'docs'
+              ? 'Audit signed application forms, income proofs, and group center records'
+              : activeTab === 'recommend'
+              ? 'Appraise loan eligibility, repayment capacity, and recommended terms'
+              : 'Final Credit Manager verification and stage sign-off for sanctioning'}
+          </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => navigate('/dashboard')}
+          className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200/90 text-xs font-semibold shadow-2xs transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer self-start sm:self-center shrink-0"
+        >
+          <ArrowLeft size={14} className="text-slate-500" />
+          <span>Back to Dashboard</span>
+        </button>
       </div>
 
-      {/* Contextual Navigation Tabs (Real Routes) */}
-      <div className="w-full overflow-x-auto no-scrollbar scrollbar-none py-1 -mx-1 px-1 touch-pan-x">
-        <div className="flex items-center gap-2 min-w-max">
+      {/* Unified 5-Stage Workflow Navigation + Search Card */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+        <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:grid lg:grid-cols-5 p-1.5 border-b border-slate-200/80 bg-slate-50/90 text-xs font-semibold">
           {[
             { id: 'customer', label: 'Customer Verification', icon: Users },
             { id: 'kyc', label: 'KYC Verification', icon: ShieldCheck },
@@ -884,54 +890,49 @@ export const CreditVerificationPage: React.FC = () => {
                 key={t.id}
                 type="button"
                 onClick={() => handleTabChange(t.id as VerificationTab)}
-                className={`shrink-0 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all touch-target min-h-[44px] flex items-center gap-2 cursor-pointer active:scale-95 shadow-2xs select-none ${
+                className={`py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 select-none ${
                   isActive
-                    ? 'bg-[#0B1F3A] text-white shadow-sm ring-1 ring-[#0B1F3A]'
-                    : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                    ? 'bg-white text-[#0B1F3A] font-bold shadow-xs ring-1 ring-slate-200/90'
+                    : 'text-slate-500 hover:text-[#0B1F3A] hover:bg-white/60'
                 }`}
               >
-                <Icon size={14} className={isActive ? 'text-[#D4AF37]' : 'text-slate-400 shrink-0'} />
-                <span>{t.label}</span>
+                <Icon size={14} className={isActive ? 'text-[#9A7209] shrink-0' : 'text-slate-400 shrink-0'} />
+                <span className="truncate">{t.label}</span>
               </button>
             );
           })}
         </div>
-      </div>
 
-      {/* Search & Active Module Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-        <div className="flex items-center gap-3">
-          <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full shrink-0" />
-          <span className="text-xs sm:text-sm font-extrabold uppercase text-[#0B1F3A] tracking-wider font-body">
-            {activeTab === 'customer' && 'Customer Verification'}
-            {activeTab === 'kyc' && 'KYC Verification'}
-            {activeTab === 'docs' && 'Document Verification'}
-            {activeTab === 'recommend' && 'Loan Recommendation'}
-            {activeTab === 'approval' && 'Customer Approval'}
-          </span>
-          <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">
-            {filteredApplicants.length} Customers
-          </span>
-        </div>
+        <div className="px-4 py-3 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="font-manrope tabular-nums px-2.5 py-1 rounded-lg bg-[#FAF7EE] text-[#8C6808] border border-[#E6D5A7] text-[11px] font-bold">
+              Stage {activeTab === 'customer' ? 1 : activeTab === 'kyc' ? 2 : activeTab === 'docs' ? 3 : activeTab === 'recommend' ? 4 : 5} of 5
+            </span>
+            <span className="text-xs text-slate-500 font-medium">
+              CRO Intake → Credit Verification → Branch Sanction
+            </span>
+          </div>
 
-        <div className="relative w-full sm:w-80">
-          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-          <input
-            type="text"
-            placeholder="Search by name, customer ID, center/group..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-[#0B1F3A] placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600/30 focus:bg-white transition-all shadow-2xs"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-            >
-              <X size={14} />
-            </button>
-          )}
+          <div className="relative w-full sm:w-80">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Search by name, customer ID, center/group..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50/70 border border-slate-200/90 text-xs font-medium text-[#0B1F3A] placeholder:text-slate-400 focus:outline-none focus:border-[#0B1F3A]/40 focus:ring-2 focus:ring-[#0B1F3A]/5 focus:bg-white transition-all"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full hover:bg-slate-200/70 transition-colors cursor-pointer"
+                title="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -944,79 +945,100 @@ export const CreditVerificationPage: React.FC = () => {
             // Skeleton Loading State
             <div className="space-y-4">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm animate-pulse space-y-4">
+                <div key={i} className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-2xs animate-pulse space-y-4">
                   <div className="flex items-center justify-between">
-                    <div className="h-5 bg-gray-200 rounded w-48"></div>
-                    <div className="h-5 bg-gray-200 rounded w-24"></div>
+                    <div className="h-5 bg-slate-200 rounded w-48" />
+                    <div className="h-5 bg-slate-200 rounded w-24" />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="h-4 bg-gray-200 rounded w-36"></div>
-                    <div className="h-4 bg-gray-200 rounded w-48"></div>
-                    <div className="h-4 bg-gray-200 rounded w-32"></div>
+                    <div className="h-4 bg-slate-200 rounded w-36" />
+                    <div className="h-4 bg-slate-200 rounded w-48" />
+                    <div className="h-4 bg-slate-200 rounded w-32" />
                   </div>
                 </div>
               ))}
             </div>
           ) : hasError ? (
             // Error State with Retry
-            <div className="bg-white p-8 rounded-2xl border border-red-200 text-center space-y-3">
-              <AlertCircle size={36} className="text-red-500 mx-auto" />
-              <h3 className="text-sm font-bold text-[#0B1F3A]">Unable to load customer verification records</h3>
-              <p className="text-xs text-gray-500">There was an issue fetching the latest customer verification data.</p>
+            <div className="bg-white p-8 rounded-2xl border border-rose-200/90 text-center space-y-3 shadow-2xs">
+              <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-500 mx-auto flex items-center justify-center">
+                <AlertCircle size={20} />
+              </div>
+              <h3 className="font-display text-base font-bold text-[#0B1F3A]">Unable to load customer verification records</h3>
+              <p className="text-xs text-slate-500">There was an issue fetching the latest customer verification data.</p>
               <button
+                type="button"
                 onClick={refreshList}
-                className="px-5 py-2.5 bg-[#0B1F3A] hover:bg-[#162D4A] text-white rounded-xl text-xs font-bold transition-all touch-target min-h-[44px]"
+                className="px-4 py-2 bg-[#0B1F3A] hover:bg-[#15345E] text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
               >
                 Retry
               </button>
             </div>
           ) : filteredApplicants.length === 0 ? (
             // Empty State
-            <div className="bg-white p-12 rounded-2xl border border-gray-200 text-center space-y-3">
-              <Users size={40} className="text-gray-300 mx-auto" />
-              <h3 className="text-sm font-bold text-[#0B1F3A]">No customer verification records</h3>
-              <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                {searchQuery ? 'No customers match your search criteria. Try a different search term.' : 'There are currently no customer profiles available for verification.'}
+            <div className="bg-white p-12 rounded-2xl border border-slate-200/90 text-center space-y-3 shadow-2xs">
+              <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
+                <Users size={20} />
+              </div>
+              <h3 className="font-display text-base font-bold text-[#0B1F3A]">No customer verification records</h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                {searchQuery
+                  ? 'No customers match your search criteria. Try a different search term.'
+                  : 'There are currently no customer profiles available for verification.'}
               </p>
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="px-4 py-2 bg-[#0B1F3A] hover:bg-[#15345E] text-white rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw size={13} /> Clear Search
+                </button>
+              )}
             </div>
           ) : (
             filteredApplicants.map((app) => (
               <div
                 key={app.id}
-                className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-[0_2px_12px_rgba(11,31,58,0.04)] hover:shadow-lg hover:border-slate-300 transition-all flex flex-col md:flex-row md:items-center justify-between gap-5"
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-slate-300 transition-all overflow-hidden"
               >
-                <div className="space-y-3.5 flex-1 min-w-0">
+                {/* Card Header */}
+                <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 bg-white">
                   <div className="flex items-center gap-3.5 min-w-0">
                     <Avatar
                       name={app.customerName}
                       size="md"
-                      className="!w-12 !h-12 !rounded-full ring-2 ring-slate-100 shadow-sm shrink-0"
+                      className="!w-11 !h-11 !rounded-full ring-1 ring-slate-200 shrink-0"
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-base sm:text-lg font-black text-[#0B1F3A] font-body leading-tight tracking-tight">
+                        <h3 className="font-display font-bold text-[15px] sm:text-base text-[#0B1F3A] leading-tight tracking-tight">
                           {app.customerName}
                         </h3>
-                        <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200/90">
+                        <span className="text-[11px] font-manrope tabular-nums font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">
                           {app.customerId}
                         </span>
-                        <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-lg bg-slate-50 text-slate-600 border border-slate-200/80">
+                        <span className="text-[11px] font-manrope tabular-nums font-semibold px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-200/75">
                           App ID: {app.id}
                         </span>
-                        <span className={`text-[11px] font-extrabold px-3 py-0.5 rounded-full border flex items-center gap-1.5 shadow-2xs ${
-                          app.customerVerificationStatus === 'Verified'
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
-                            : app.customerVerificationStatus === 'Rejected'
-                            ? 'bg-rose-50 text-rose-800 border-rose-200/90'
-                            : 'bg-amber-50 text-amber-800 border-amber-200/90'
-                        }`}>
-                          <span className={`w-2 h-2 rounded-full shrink-0 ${
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
                             app.customerVerificationStatus === 'Verified'
-                              ? 'bg-[#16A37A]'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
                               : app.customerVerificationStatus === 'Rejected'
-                              ? 'bg-[#DC3F3F]'
-                              : 'bg-[#D99A19]'
-                          }`} />
+                              ? 'bg-rose-50 text-rose-800 border-rose-200/90'
+                              : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              app.customerVerificationStatus === 'Verified'
+                                ? 'bg-[#16A37A]'
+                                : app.customerVerificationStatus === 'Rejected'
+                                ? 'bg-[#DC3F3F]'
+                                : 'bg-[#D99A19]'
+                            }`}
+                          />
                           {app.customerVerificationStatus}
                         </span>
                       </div>
@@ -1024,27 +1046,27 @@ export const CreditVerificationPage: React.FC = () => {
                       {/* Subline */}
                       <div className="text-xs text-slate-500 mt-1 flex items-center gap-2.5 font-medium flex-wrap">
                         {app.centerName && (
-                          <span className="flex items-center gap-1 text-slate-600">
-                            <MapPin size={12} className="text-blue-600 shrink-0" />
+                          <span className="flex items-center gap-1.5 text-slate-600">
+                            <MapPin size={13} className="text-slate-400 shrink-0" />
                             <span>{app.centerName}</span>
                           </span>
                         )}
                         {app.groupName && (
                           <>
-                            <span className="text-slate-300">•</span>
-                            <span className="flex items-center gap-1 text-slate-600">
-                              <Users size={12} className="text-indigo-600 shrink-0" />
+                            <span className="text-slate-300">·</span>
+                            <span className="flex items-center gap-1.5 text-slate-600">
+                              <Users size={13} className="text-slate-400 shrink-0" />
                               <span>{app.groupName}</span>
                             </span>
                           </>
                         )}
                         {app.phone && (
                           <>
-                            <span className="text-slate-300">•</span>
+                            <span className="text-slate-300">·</span>
                             <a
                               href={`tel:${app.phone.replace(/[^0-9+]/g, '')}`}
                               onClick={(e) => e.stopPropagation()}
-                              className="flex items-center gap-1 text-slate-600 hover:text-blue-600 font-mono text-[11px] transition-colors"
+                              className="flex items-center gap-1.5 text-slate-600 hover:text-[#0B1F3A] font-manrope tabular-nums transition-colors"
                               title={`Click to call ${app.phone}`}
                             >
                               <Phone size={12} className="text-slate-400 shrink-0" />
@@ -1056,43 +1078,80 @@ export const CreditVerificationPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Profile Details Mini-Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block mb-0.5">Mobile Contact</span>
-                      <strong className="text-xs font-mono font-bold text-[#0B1F3A] block truncate">{app.phone || '—'}</strong>
+                  {/* Header Actions */}
+                  <div className="flex items-center gap-2 shrink-0 self-start sm:self-center w-full sm:w-auto flex-wrap sm:flex-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditModal(app)}
+                      className="flex-1 sm:flex-initial h-9 px-3.5 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200/90 text-xs font-semibold shadow-2xs transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Edit or correct applicant details if a mistake was made"
+                    >
+                      <Edit2 size={13} className="text-slate-500" />
+                      <span>Edit Details</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openActionModal(app, 'customer_verify');
+                      }}
+                      className="flex-1 sm:flex-initial h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white border border-[#0B1F3A] text-xs font-semibold shadow-xs transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Users size={14} className="text-[#E5C158]" />
+                      <span>Verify Customer</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Card Body: Flat 3-Column Profile Summary Strip */}
+                <div className="px-5 py-4 bg-white">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 bg-slate-50/70 rounded-xl border border-slate-200/80 overflow-hidden text-xs">
+                    <div className="px-4 py-3 min-w-0">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                        Mobile Contact
+                      </span>
+                      <strong className="font-manrope font-bold text-[13px] text-[#0B1F3A] tabular-nums mt-0.5 block truncate">
+                        {app.phone || '—'}
+                      </strong>
                     </div>
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block mb-0.5">Residential Address</span>
-                      <strong className="text-xs font-bold text-[#0B1F3A] block truncate" title={app.address}>{app.address || '—'}</strong>
+                    <div className="px-4 py-3 min-w-0">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                        Residential Address
+                      </span>
+                      <strong
+                        className="text-[12.5px] font-semibold text-slate-700 mt-0.5 block truncate"
+                        title={app.address}
+                      >
+                        {app.address || '—'}
+                      </strong>
                     </div>
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block mb-0.5">Assigned Group</span>
-                      <strong className="text-xs font-bold text-[#0B1F3A] block truncate">{app.groupName || 'Not Assigned'}</strong>
+                    <div className="px-4 py-3 min-w-0">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                        Assigned Group
+                      </span>
+                      <strong
+                        className="text-[12.5px] font-semibold text-[#0B1F3A] mt-0.5 block truncate"
+                        title={app.groupName || 'Not Assigned'}
+                      >
+                        {app.groupName || 'Not Assigned'}
+                      </strong>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0 w-full sm:w-auto self-end md:self-center flex-wrap sm:flex-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEditModal(app)}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-extrabold text-xs uppercase tracking-wider transition-all shadow-xs cursor-pointer min-h-[42px] flex items-center justify-center gap-1.5 touch-target active:scale-95"
-                    title="Edit or correct applicant details if a mistake was made"
-                  >
-                    <Edit2 size={13} className="text-amber-700" />
-                    <span>Edit Details</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openActionModal(app, 'customer_verify');
-                    }}
-                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-extrabold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer min-h-[42px] flex items-center justify-center gap-1.5 touch-target active:scale-95"
-                  >
-                    <span>VERIFY CUSTOMER DETAILS →</span>
-                  </button>
+                {/* Integrated Footer Strip */}
+                <div className="px-5 py-2.5 bg-slate-50/80 border-t border-slate-200/80 flex items-center justify-between gap-3 text-xs">
+                  <span className="text-[11.5px] text-slate-500 font-medium">
+                    {app.customerVerificationStatus === 'Verified'
+                      ? 'Customer profile verified · Ready for KYC verification'
+                      : app.customerVerificationStatus === 'Rejected'
+                      ? 'Profile verification rejected · Requires CRO revision'
+                      : 'Verify contact, residential address, and group assignment'}
+                  </span>
+                  <span className="font-manrope tabular-nums text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-slate-600 shrink-0">
+                    Stage 1 of 5
+                  </span>
                 </div>
               </div>
             ))
@@ -1105,35 +1164,63 @@ export const CreditVerificationPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════ */}
       {activeTab === 'kyc' && (
         <div className="space-y-4">
-          {/* KYC Status Filter Chips (PDF-Compliant Dynamic Filtering) */}
-          <div className="w-full overflow-x-auto no-scrollbar scrollbar-none py-1 -mx-1 px-1 touch-pan-x">
-            <div className="flex items-center gap-2 min-w-max">
-              <span className="text-xs font-black uppercase text-slate-800 mr-1 shrink-0">KYC Status:</span>
-              {(['all', 'Pending', 'Verified', 'Rejected'] as const).map((st) => {
-                const count = st === 'all'
-                  ? applicants.length
-                  : applicants.filter(a => (a.kycStatus || 'Pending') === st).length;
-                const isActive = kycStatusFilter === st;
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setKycStatusFilter(st)}
-                    className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 touch-target min-h-[36px] cursor-pointer active:scale-95 ${
-                      isActive
-                        ? 'bg-[#0B1F3A] text-white shadow-xs'
-                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{st === 'all' ? 'All Records' : st}</span>
-                    <span className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-mono font-black ${
-                      isActive ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-700'
-                    }`}>
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
+          {/* KYC Status Filter Chips Bar */}
+          <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scrollbar-none -mx-1 px-1 touch-pan-x">
+              <div className="flex items-center gap-2 min-w-max">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 mr-1 shrink-0">
+                  Queue Status
+                </span>
+                {(['all', 'Pending', 'Verified', 'Rejected'] as const).map((st) => {
+                  const count = st === 'all'
+                    ? applicants.length
+                    : applicants.filter(a => (a.kycStatus || 'Pending') === st).length;
+                  const isActive = kycStatusFilter === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setKycStatusFilter(st)}
+                      className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer active:scale-95 ${
+                        isActive
+                          ? 'bg-[#0B1F3A] text-white'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/80'
+                      }`}
+                    >
+                      <span>{st === 'all' ? 'All Records' : st}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-manrope tabular-nums font-bold ${
+                          isActive
+                            ? 'bg-[#D4AF37]/20 text-[#F5D77F]'
+                            : 'bg-white text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 text-xs text-slate-500 shrink-0 pl-1">
+              <span className="font-medium font-manrope tabular-nums">
+                Showing <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong> of{' '}
+                <strong className="text-[#0B1F3A] font-bold">{applicants.length}</strong>{' '}
+                {applicants.length === 1 ? 'customer' : 'customers'}
+              </span>
+              {(searchQuery || kycStatusFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setKycStatusFilter('all');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1 transition-colors cursor-pointer border border-slate-200/80"
+                >
+                  <RotateCcw size={12} /> Clear
+                </button>
+              )}
             </div>
           </div>
 
@@ -1141,51 +1228,57 @@ export const CreditVerificationPage: React.FC = () => {
             // Skeleton Loading State
             <div className="space-y-4">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm animate-pulse space-y-4">
+                <div key={i} className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-2xs animate-pulse space-y-4">
                   <div className="flex items-center justify-between">
-                    <div className="h-5 bg-gray-200 rounded w-48"></div>
-                    <div className="h-5 bg-gray-200 rounded w-24"></div>
+                    <div className="h-5 bg-slate-200 rounded w-48" />
+                    <div className="h-5 bg-slate-200 rounded w-24" />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="h-4 bg-gray-200 rounded w-36"></div>
-                    <div className="h-4 bg-gray-200 rounded w-36"></div>
-                    <div className="h-4 bg-gray-200 rounded w-36"></div>
+                    <div className="h-4 bg-slate-200 rounded w-36" />
+                    <div className="h-4 bg-slate-200 rounded w-36" />
+                    <div className="h-4 bg-slate-200 rounded w-36" />
                   </div>
                 </div>
               ))}
             </div>
           ) : hasError ? (
             // Error State with Retry
-            <div className="bg-white p-8 rounded-2xl border border-red-200 text-center space-y-3">
-              <AlertCircle size={36} className="text-red-500 mx-auto" />
-              <h3 className="text-sm font-bold text-[#0B1F3A]">Unable to load KYC records</h3>
-              <p className="text-xs text-gray-500">There was an issue fetching the latest KYC verification data.</p>
+            <div className="bg-white p-8 rounded-2xl border border-rose-200/90 text-center space-y-3 shadow-2xs">
+              <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-500 mx-auto flex items-center justify-center">
+                <AlertCircle size={20} />
+              </div>
+              <h3 className="font-display text-base font-bold text-[#0B1F3A]">Unable to load KYC records</h3>
+              <p className="text-xs text-slate-500">There was an issue fetching the latest KYC verification data.</p>
               <button
+                type="button"
                 onClick={refreshList}
-                className="px-5 py-2.5 bg-[#0B1F3A] hover:bg-[#162D4A] text-white rounded-xl text-xs font-bold transition-all touch-target min-h-[44px]"
+                className="px-4 py-2 bg-[#0B1F3A] hover:bg-[#15345E] text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
               >
                 Retry
               </button>
             </div>
           ) : filteredApplicants.length === 0 ? (
             // Empty State
-            <div className="bg-white p-12 rounded-2xl border border-gray-200 text-center space-y-3">
-              <ShieldCheck size={40} className="text-gray-300 mx-auto" />
-              <h3 className="text-sm font-bold text-[#0B1F3A]">No KYC verification records available</h3>
-              <p className="text-xs text-gray-500 max-w-sm mx-auto">
+            <div className="bg-white p-12 rounded-2xl border border-slate-200/90 text-center space-y-3 shadow-2xs">
+              <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
+                <ShieldCheck size={20} />
+              </div>
+              <h3 className="font-display text-base font-bold text-[#0B1F3A]">No KYC verification records available</h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
                 {searchQuery || kycStatusFilter !== 'all'
                   ? 'No KYC records match your search or filter criteria.'
                   : 'There are currently no customer KYC records pending verification.'}
               </p>
               {(searchQuery || kycStatusFilter !== 'all') && (
                 <button
+                  type="button"
                   onClick={() => {
                     setSearchQuery('');
                     setKycStatusFilter('all');
                   }}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-bold text-xs rounded-xl transition-all touch-target min-h-[36px]"
+                  className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-semibold text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  Reset Search & Filters
+                  <RotateCcw size={13} /> Reset Filters
                 </button>
               )}
             </div>
@@ -1194,40 +1287,45 @@ export const CreditVerificationPage: React.FC = () => {
             filteredApplicants.map((app) => (
               <div
                 key={app.id}
-                className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-[0_2px_12px_rgba(11,31,58,0.04)] hover:shadow-lg hover:border-slate-300 transition-all flex flex-col md:flex-row md:items-center justify-between gap-5"
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-slate-300 transition-all overflow-hidden"
               >
-                <div className="space-y-3.5 flex-1 min-w-0">
+                {/* Card Header */}
+                <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 bg-white">
                   <div className="flex items-center gap-3.5 min-w-0">
                     <Avatar
                       name={app.customerName}
                       size="md"
-                      className="!w-12 !h-12 !rounded-full ring-2 ring-slate-100 shadow-sm shrink-0"
+                      className="!w-11 !h-11 !rounded-full ring-1 ring-slate-200 shrink-0"
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-base sm:text-lg font-black text-[#0B1F3A] font-body leading-tight tracking-tight">
+                        <h3 className="font-display font-bold text-[15px] sm:text-base text-[#0B1F3A] leading-tight tracking-tight">
                           {app.customerName}
                         </h3>
-                        <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200/90">
+                        <span className="text-[11px] font-manrope tabular-nums font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">
                           {app.customerId}
                         </span>
-                        <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-lg bg-slate-50 text-slate-600 border border-slate-200/80">
+                        <span className="text-[11px] font-manrope tabular-nums font-semibold px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-200/75">
                           App ID: {app.id}
                         </span>
-                        <span className={`text-[11px] font-extrabold px-3 py-0.5 rounded-full border flex items-center gap-1.5 shadow-2xs ${
-                          app.kycStatus === 'Verified'
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
-                            : app.kycStatus === 'Rejected'
-                            ? 'bg-rose-50 text-rose-800 border-rose-200/90'
-                            : 'bg-amber-50 text-amber-800 border-amber-200/90'
-                        }`}>
-                          <span className={`w-2 h-2 rounded-full shrink-0 ${
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
                             app.kycStatus === 'Verified'
-                              ? 'bg-[#16A37A]'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
                               : app.kycStatus === 'Rejected'
-                              ? 'bg-[#DC3F3F]'
-                              : 'bg-[#D99A19]'
-                          }`} />
+                              ? 'bg-rose-50 text-rose-800 border-rose-200/90'
+                              : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              app.kycStatus === 'Verified'
+                                ? 'bg-[#16A37A]'
+                                : app.kycStatus === 'Rejected'
+                                ? 'bg-[#DC3F3F]'
+                                : 'bg-[#D99A19]'
+                            }`}
+                          />
                           {app.kycStatus}
                         </span>
                       </div>
@@ -1235,27 +1333,27 @@ export const CreditVerificationPage: React.FC = () => {
                       {/* Subline */}
                       <div className="text-xs text-slate-500 mt-1 flex items-center gap-2.5 font-medium flex-wrap">
                         {app.centerName && (
-                          <span className="flex items-center gap-1 text-slate-600">
-                            <MapPin size={12} className="text-blue-600 shrink-0" />
+                          <span className="flex items-center gap-1.5 text-slate-600">
+                            <MapPin size={13} className="text-slate-400 shrink-0" />
                             <span>{app.centerName}</span>
                           </span>
                         )}
                         {app.groupName && (
                           <>
-                            <span className="text-slate-300">•</span>
-                            <span className="flex items-center gap-1 text-slate-600">
-                              <Users size={12} className="text-indigo-600 shrink-0" />
+                            <span className="text-slate-300">·</span>
+                            <span className="flex items-center gap-1.5 text-slate-600">
+                              <Users size={13} className="text-slate-400 shrink-0" />
                               <span>{app.groupName}</span>
                             </span>
                           </>
                         )}
                         {app.phone && (
                           <>
-                            <span className="text-slate-300">•</span>
+                            <span className="text-slate-300">·</span>
                             <a
                               href={`tel:${app.phone.replace(/[^0-9+]/g, '')}`}
                               onClick={(e) => e.stopPropagation()}
-                              className="flex items-center gap-1 text-slate-600 hover:text-blue-600 font-mono text-[11px] transition-colors"
+                              className="flex items-center gap-1.5 text-slate-600 hover:text-[#0B1F3A] font-manrope tabular-nums transition-colors"
                               title={`Click to call ${app.phone}`}
                             >
                               <Phone size={12} className="text-slate-400 shrink-0" />
@@ -1267,72 +1365,104 @@ export const CreditVerificationPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Aadhaar, PAN, Voter ID Elevated Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs bg-[#FAFBFD] p-3 rounded-xl border border-slate-200/80">
+                  {/* Review Action Button */}
+                  <div className="shrink-0 self-start sm:self-center w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openActionModal(app, 'kyc_verify');
+                      }}
+                      className="w-full sm:w-auto h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white border border-[#0B1F3A] text-xs font-semibold transition-colors shadow-xs cursor-pointer inline-flex items-center justify-center gap-1.5"
+                    >
+                      <ShieldCheck size={14} className="text-[#E5C158]" />
+                      <span>Review KYC Proofs</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Card Body: Flat 3-Column Identity Proof Strip */}
+                <div className="px-5 py-4 bg-white">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 bg-slate-50/70 rounded-xl border border-slate-200/80 overflow-hidden text-xs">
                     {/* Aadhaar Number */}
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2 hover:border-blue-200 transition-colors">
+                    <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
                       <div className="min-w-0 flex-1">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block mb-0.5">Aadhaar Number</span>
-                        <strong className="text-xs font-mono font-black text-[#0B1F3A] block truncate">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block mb-0.5">
+                          Aadhaar Number
+                        </span>
+                        <strong className="font-manrope font-bold text-[13px] text-[#0B1F3A] tabular-nums block truncate">
                           {maskAadhaar(app.aadhaarNumber)}
                         </strong>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleViewKycDocument(app, 'aadhaar', 'front')}
-                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200/70 font-extrabold text-[11px] transition-all cursor-pointer shadow-2xs active:scale-95 touch-target min-h-[30px]"
+                        className="shrink-0 h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-[#0B1F3A] border border-slate-200/90 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
                         title={`View ${app.customerName}'s Aadhaar Document`}
                       >
-                        <Eye size={12} className="text-blue-600 shrink-0" />
+                        <Eye size={12} className="text-slate-500 shrink-0" />
                         <span>View</span>
                       </button>
                     </div>
 
                     {/* PAN Card Number */}
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2 hover:border-blue-200 transition-colors">
+                    <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
                       <div className="min-w-0 flex-1">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block mb-0.5">PAN Card Number</span>
-                        <strong className="text-xs font-mono font-black text-[#0B1F3A] uppercase block truncate">
-                          {app.panNumber ? app.panNumber.toUpperCase() : 'NOT SUBMITTED'}
-                        </strong>
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block mb-0.5">
+                          PAN Card Number
+                        </span>
+                        {app.panNumber ? (
+                          <strong className="font-manrope font-bold text-[13px] text-[#0B1F3A] uppercase tabular-nums block truncate">
+                            {app.panNumber.toUpperCase()}
+                          </strong>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400 block">Not Submitted</span>
+                        )}
                       </div>
                       {app.panNumber ? (
                         <button
                           type="button"
                           onClick={() => handleViewKycDocument(app, 'pan')}
-                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200/70 font-extrabold text-[11px] transition-all cursor-pointer shadow-2xs active:scale-95 touch-target min-h-[30px]"
+                          className="shrink-0 h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-[#0B1F3A] border border-slate-200/90 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
                           title={`View ${app.customerName}'s PAN Card`}
                         >
-                          <Eye size={12} className="text-blue-600 shrink-0" />
+                          <Eye size={12} className="text-slate-500 shrink-0" />
                           <span>View</span>
                         </button>
                       ) : (
-                        <span className="text-[10px] font-bold text-slate-400 px-2 py-1 bg-slate-100 rounded-md">
+                        <span className="text-[10.5px] font-semibold text-slate-400 px-2 py-0.5 bg-white border border-slate-200/80 rounded-md shrink-0">
                           N/A
                         </span>
                       )}
                     </div>
 
                     {/* Voter ID */}
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2 hover:border-blue-200 transition-colors">
+                    <div className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
                       <div className="min-w-0 flex-1">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block mb-0.5">Voter ID</span>
-                        <strong className="text-xs font-mono font-black text-[#0B1F3A] uppercase block truncate">
-                          {app.voterId ? app.voterId.toUpperCase() : 'NOT SUBMITTED'}
-                        </strong>
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block mb-0.5">
+                          Voter ID
+                        </span>
+                        {app.voterId ? (
+                          <strong className="font-manrope font-bold text-[13px] text-[#0B1F3A] uppercase tabular-nums block truncate">
+                            {app.voterId.toUpperCase()}
+                          </strong>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400 block">Not Submitted</span>
+                        )}
                       </div>
                       {app.voterId ? (
                         <button
                           type="button"
                           onClick={() => handleViewKycDocument(app, 'voter')}
-                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200/70 font-extrabold text-[11px] transition-all cursor-pointer shadow-2xs active:scale-95 touch-target min-h-[30px]"
+                          className="shrink-0 h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-[#0B1F3A] border border-slate-200/90 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
                           title={`View ${app.customerName}'s Voter ID`}
                         >
-                          <Eye size={12} className="text-blue-600 shrink-0" />
+                          <Eye size={12} className="text-slate-500 shrink-0" />
                           <span>View</span>
                         </button>
                       ) : (
-                        <span className="text-[10px] font-bold text-slate-400 px-2 py-1 bg-slate-100 rounded-md">
+                        <span className="text-[10.5px] font-semibold text-slate-400 px-2 py-0.5 bg-white border border-slate-200/80 rounded-md shrink-0">
                           N/A
                         </span>
                       )}
@@ -1340,18 +1470,17 @@ export const CreditVerificationPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* REVIEW KYC PROOFS Button */}
-                <div className="flex items-center gap-3 shrink-0 w-full sm:w-auto self-end md:self-center">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openActionModal(app, 'kyc_verify');
-                    }}
-                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-extrabold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer min-h-[42px] flex items-center justify-center gap-1.5 touch-target active:scale-95"
-                  >
-                    <span>REVIEW KYC PROOFS →</span>
-                  </button>
+                {/* Integrated Footer Strip */}
+                <div className="px-5 py-2.5 bg-slate-50/80 border-t border-slate-200/80 flex items-center justify-between gap-3 text-xs">
+                  <span className="text-[11.5px] text-slate-500 font-medium font-manrope tabular-nums">
+                    <strong className="text-[#0B1F3A] font-semibold">
+                      {[app.aadhaarNumber, app.panNumber, app.voterId].filter(Boolean).length} of 3
+                    </strong>{' '}
+                    identity proofs on file
+                  </span>
+                  <span className="font-manrope tabular-nums text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-slate-600">
+                    Stage 2 of 5
+                  </span>
                 </div>
               </div>
             ))
@@ -1366,13 +1495,13 @@ export const CreditVerificationPage: React.FC = () => {
       {/* 3. DOCUMENT VERIFICATION VIEW (Strict PDF Module 5) */}
       {/* ══════════════════════════════════════════════════════ */}
       {activeTab === 'docs' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* Status Filter Chips & Summary Bar */}
-          <div className="bg-white px-4 sm:px-6 py-3 sm:py-3.5 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+          <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200/90 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="w-full md:w-auto overflow-x-auto no-scrollbar scrollbar-none -mx-1 px-1 touch-pan-x">
               <div className="flex items-center gap-2 min-w-max">
-                <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider shrink-0 mr-1.5">
-                  STATUS:
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 mr-1 shrink-0">
+                  Queue Status
                 </span>
                 {[
                   { id: 'all', label: 'All Records', count: applicants.length },
@@ -1381,26 +1510,26 @@ export const CreditVerificationPage: React.FC = () => {
                   { id: 'Rejected', label: 'Rejected', count: applicants.filter(a => a.documentStatus === 'Rejected').length },
                 ].map((chip) => {
                   const isSelected = docStatusFilter === chip.id;
-                  let activeClass = 'bg-[#0B1F3A] text-white shadow-xs';
-                  if (chip.id === 'Pending') activeClass = 'bg-amber-600 text-white shadow-xs';
-                  if (chip.id === 'Verified') activeClass = 'bg-emerald-600 text-white shadow-xs';
-                  if (chip.id === 'Rejected') activeClass = 'bg-rose-600 text-white shadow-xs';
 
                   return (
                     <button
                       key={chip.id}
                       type="button"
                       onClick={() => setDocStatusFilter(chip.id as any)}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer min-h-[36px] active:scale-95 ${
+                      className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer active:scale-95 ${
                         isSelected
-                          ? activeClass
-                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                          ? 'bg-[#0B1F3A] text-white'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/80'
                       }`}
                     >
                       <span>{chip.label}</span>
-                      <span className={`px-1.5 py-0.2 rounded-md text-[11px] font-mono tabular-nums font-bold ${
-                        isSelected ? 'bg-black/20 text-white' : 'bg-slate-100 text-slate-700 border border-slate-200/80'
-                      }`}>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-manrope tabular-nums font-bold ${
+                          isSelected
+                            ? 'bg-[#D4AF37]/20 text-[#F5D77F]'
+                            : 'bg-white text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
                         {chip.count}
                       </span>
                     </button>
@@ -1409,17 +1538,20 @@ export const CreditVerificationPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-slate-500 shrink-0">
-              <span className="font-medium">
-                Showing <strong className="text-[#0B1F3A] font-extrabold">{filteredApplicants.length}</strong> of <strong className="text-[#0B1F3A] font-extrabold">{applicants.length}</strong> customers
+            <div className="flex items-center gap-3 text-xs text-slate-500 shrink-0 pl-1">
+              <span className="font-medium font-manrope tabular-nums">
+                Showing <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong> of{' '}
+                <strong className="text-[#0B1F3A] font-bold">{applicants.length}</strong>{' '}
+                {applicants.length === 1 ? 'customer' : 'customers'}
               </span>
               {(searchQuery || docStatusFilter !== 'all') && (
                 <button
+                  type="button"
                   onClick={() => {
                     setSearchQuery('');
                     setDocStatusFilter('all');
                   }}
-                  className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer border border-slate-200"
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1 transition-colors cursor-pointer border border-slate-200/80"
                 >
                   <RotateCcw size={12} /> Clear
                 </button>
@@ -1429,12 +1561,12 @@ export const CreditVerificationPage: React.FC = () => {
 
           {/* Customer Records List */}
           {filteredApplicants.length === 0 ? (
-            <div className="bg-white p-12 rounded-2xl border border-slate-200 shadow-sm text-center space-y-4">
-              <div className="w-16 h-16 mx-auto bg-amber-50 rounded-2xl flex items-center justify-center text-[#D99A19] border border-amber-200">
-                <FileCheck size={32} />
+            <div className="bg-white p-12 rounded-2xl border border-slate-200/90 shadow-2xs text-center space-y-3">
+              <div className="w-11 h-11 mx-auto rounded-2xl bg-slate-100 border border-slate-200/80 flex items-center justify-center text-slate-400">
+                <FileCheck size={20} />
               </div>
               <div className="space-y-1">
-                <h3 className="text-base font-bold text-[#0B1F3A]">No document verification records available.</h3>
+                <h3 className="font-display text-base font-bold text-[#0B1F3A]">No document verification records available</h3>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
                   {searchQuery || docStatusFilter !== 'all'
                     ? 'No customer records match the selected filter criteria.'
@@ -1443,10 +1575,11 @@ export const CreditVerificationPage: React.FC = () => {
               </div>
               {(searchQuery || docStatusFilter !== 'all') && (
                 <button
+                  type="button"
                   onClick={() => { setSearchQuery(''); setDocStatusFilter('all'); }}
-                  className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs uppercase tracking-wider transition-all min-h-[44px] inline-flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-semibold text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <RotateCcw size={14} /> Reset Search & Filters
+                  <RotateCcw size={13} /> Reset Filters
                 </button>
               )}
             </div>
@@ -1458,64 +1591,78 @@ export const CreditVerificationPage: React.FC = () => {
                 : createPdfCompliantDocuments(app, app.documents);
 
               const overallStatus = app.documentStatus || 'Pending';
+              const verifiedDocsCount = docs.filter((d) => d.status === 'verified').length;
 
               return (
-                <div key={app.id} className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:shadow-md hover:border-slate-300 transition-all overflow-hidden space-y-0">
+                <div
+                  key={app.id}
+                  className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-slate-300 transition-all overflow-hidden"
+                >
                   {/* Customer Card Header */}
-                  <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-white via-white to-slate-50/60">
-                    <div className="flex items-center gap-3.5 flex-wrap">
-                      <Avatar name={app.customerName} size="md" className="!w-11 !h-11 !rounded-2xl shadow-xs shrink-0 border border-slate-200" />
-                      <div>
+                  <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 bg-white">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <Avatar
+                        name={app.customerName}
+                        size="md"
+                        className="!w-11 !h-11 !rounded-full ring-1 ring-slate-200 shrink-0"
+                      />
+                      <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base font-extrabold text-[#0B1F3A] font-body leading-tight">{app.customerName}</h3>
-                          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                          <h3 className="font-display font-bold text-[15px] sm:text-base text-[#0B1F3A] leading-tight tracking-tight">
+                            {app.customerName}
+                          </h3>
+                          <span className="text-[11px] font-manrope tabular-nums font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">
                             {app.customerId}
                           </span>
-                          {/* Overall Document Status */}
-                          <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1.5 shadow-2xs ${
-                            overallStatus === 'Verified'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/90'
-                              : overallStatus === 'Rejected'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200/90'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200/90'
-                          }`}>
-                            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0"></span>
+                          <span
+                            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
+                              overallStatus === 'Verified'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
+                                : overallStatus === 'Rejected'
+                                ? 'bg-rose-50 text-rose-800 border-rose-200/90'
+                                : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                            }`}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
                             Overall: {overallStatus}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500 mt-1 flex items-center gap-2 font-medium">
-                          <span className="flex items-center gap-1">
-                            <MapPin size={12} className="text-blue-500 shrink-0" />
-                            {app.centerName}
+                        <p className="text-xs text-slate-500 mt-1 flex items-center gap-2.5 font-medium flex-wrap">
+                          <span className="flex items-center gap-1.5 text-slate-600">
+                            <MapPin size={13} className="text-slate-400 shrink-0" />
+                            <span>{app.centerName}</span>
                           </span>
-                          <span className="text-slate-300">•</span>
-                          <span className="flex items-center gap-1">
-                            <Users size={12} className="text-slate-400 shrink-0" />
-                            {app.groupName}
+                          <span className="text-slate-300">·</span>
+                          <span className="flex items-center gap-1.5 text-slate-600">
+                            <Users size={13} className="text-slate-400 shrink-0" />
+                            <span>{app.groupName}</span>
                           </span>
                         </p>
                       </div>
                     </div>
 
-                    {/* Secondary Actions: Download All & Loan Reference */}
+                    {/* Secondary Actions: Loan Reference & Download All */}
                     <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
+                      <span className="h-8 px-3 rounded-lg bg-slate-50 border border-slate-200/80 text-xs font-medium text-slate-500 inline-flex items-center gap-1.5">
+                        Loan:{' '}
+                        <strong className="text-[#0B1F3A] font-manrope font-bold tabular-nums">
+                          ₹{app.loanAmount.toLocaleString('en-IN')}
+                        </strong>
+                      </span>
                       <button
                         type="button"
                         onClick={() => handleDownloadAllDocuments(app.customerName, docs)}
-                        className="px-3.5 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer min-h-[36px] active:scale-95"
+                        className="h-8 px-3.5 rounded-lg bg-[#0B1F3A] hover:bg-[#15345E] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
                         title="Download all 4 documents for this customer"
                       >
-                        <Download size={13} />
+                        <Download size={13} className="text-[#E5C158]" />
                         <span>Download All (4)</span>
                       </button>
-                      <span className="text-xs font-bold text-slate-600 bg-slate-50 px-3.5 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1">
-                        Loan: <strong className="text-[#0B1F3A] font-extrabold text-xs">₹{app.loanAmount.toLocaleString('en-IN')}</strong>
-                      </span>
                     </div>
                   </div>
 
                   {/* 4-Column Responsive Document Grid */}
-                  <div className="p-4 sm:p-5 bg-[#FAFBFD] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="p-4 sm:p-5 bg-slate-50/50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                     {docs.map((doc) => {
                       const isVerified = doc.status === 'verified';
                       const isRejected = doc.status === 'rejected';
@@ -1523,25 +1670,27 @@ export const CreditVerificationPage: React.FC = () => {
                       return (
                         <div
                           key={doc.id}
-                          className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-[0_2px_8px_rgba(11,31,58,0.03)] flex flex-col justify-between space-y-3 hover:shadow-md hover:border-slate-300 transition-all"
+                          className="bg-white p-3.5 rounded-xl border border-slate-200/85 hover:border-slate-300 transition-all flex flex-col justify-between gap-3"
                         >
                           {/* Document Title & Status Badge */}
                           <div className="space-y-1">
                             <div className="flex items-start justify-between gap-2">
-                              <span className="text-xs font-extrabold text-[#0B1F3A] uppercase tracking-wider leading-snug">
+                              <span className="font-display text-[12.5px] font-bold text-[#0B1F3A] leading-snug">
                                 {doc.name}
                               </span>
-                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 border shadow-2xs ${
-                                isVerified
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : isRejected
-                                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
-                              }`}>
-                                {doc.status.toUpperCase()}
+                              <span
+                                className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0 border ${
+                                  isVerified
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/90'
+                                    : isRejected
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200/90'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                                }`}
+                              >
+                                {isVerified ? 'Verified' : isRejected ? 'Rejected' : 'Pending'}
                               </span>
                             </div>
-                            <p className="text-[10.5px] text-slate-500 font-mono truncate" title={doc.fileName}>
+                            <p className="text-[11px] text-slate-400 font-manrope truncate" title={doc.fileName}>
                               {doc.fileName}
                             </p>
                           </div>
@@ -1579,7 +1728,11 @@ export const CreditVerificationPage: React.FC = () => {
                                 });
                               }
                             }}
-                            className="h-36 w-full rounded-xl bg-slate-50 border border-slate-200/90 overflow-hidden relative group cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]/30 transition-all hover:border-slate-300"
+                            className={`h-32 w-full rounded-xl overflow-hidden relative group cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]/20 transition-all ${
+                              doc.fileUrl
+                                ? 'border border-slate-200/90 bg-slate-50 hover:border-slate-300'
+                                : 'border border-dashed border-slate-200/90 bg-slate-50/70 hover:border-slate-300'
+                            }`}
                             title={`Click to view ${doc.name} image separately`}
                           >
                             {doc.fileUrl ? (
@@ -1589,18 +1742,18 @@ export const CreditVerificationPage: React.FC = () => {
                                   alt={doc.name}
                                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 />
-                                <div className="absolute inset-0 bg-gradient-to-t from-[#0B1F3A]/85 via-[#0B1F3A]/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col items-center justify-center gap-1.5 text-white">
-                                  <ZoomIn size={22} className="text-[#D4AF37]" />
-                                  <span className="text-[11px] font-bold uppercase tracking-wider">Click to Zoom</span>
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#0B1F3A]/80 via-[#0B1F3A]/35 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col items-center justify-center gap-1 text-white">
+                                  <ZoomIn size={18} className="text-[#E5C158]" />
+                                  <span className="text-[11px] font-semibold">View Full Size</span>
                                 </div>
                               </>
                             ) : (
-                              <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-2 p-3 text-center">
-                                <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
-                                  <ImageIcon size={20} />
+                              <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-3 text-center">
+                                <div className="w-9 h-9 rounded-xl bg-white border border-slate-200/80 shadow-2xs flex items-center justify-center text-slate-400">
+                                  <ImageIcon size={17} />
                                 </div>
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                  Not Uploaded
+                                <span className="text-[11px] font-medium text-slate-400">
+                                  No file uploaded
                                 </span>
                               </div>
                             )}
@@ -1608,30 +1761,30 @@ export const CreditVerificationPage: React.FC = () => {
 
                           {/* Rejection Remarks Note */}
                           {doc.remarks && (
-                            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-1.5">
+                            <div className="p-2.5 rounded-lg bg-rose-50/80 border border-rose-200/80 text-rose-700 text-xs flex items-start gap-1.5">
                               <AlertCircle size={13} className="shrink-0 text-rose-600 mt-0.5" />
                               <div className="min-w-0">
-                                <span className="font-extrabold uppercase text-[10px] tracking-wider block">Rejection Reason:</span>
+                                <span className="font-semibold text-[10.5px] block">Rejection Reason:</span>
                                 <p className="text-[11px] font-medium leading-tight mt-0.5">{doc.remarks}</p>
                               </div>
                             </div>
                           )}
 
-                          {/* Action Buttons: 2x2 Grid */}
-                          <div className="space-y-2 pt-2 border-t border-slate-100">
-                            {/* Row 1: Decision (Verify & Reject) */}
+                          {/* Action Controls */}
+                          <div className="space-y-2 pt-2.5 border-t border-slate-100">
+                            {/* Row 1: Verify & Reject */}
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => handleToggleDocItem(app.id, doc.id, isVerified ? 'pending' : 'verified')}
-                                className={`flex-1 h-[34px] rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 ${
+                                className={`flex-1 h-8 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                                   isVerified
-                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
-                                    : 'bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 hover:border-emerald-400'
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                    : 'bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200/90'
                                 }`}
                                 title={isVerified ? "Marked as Verified (Click to unmark / Reset to Pending)" : "Mark as Verified"}
                               >
-                                <Check size={14} className="stroke-[2.5]" />
+                                <Check size={13} className="stroke-[2.5]" />
                                 <span>{isVerified ? 'Verified' : 'Verify'}</span>
                               </button>
                               <button
@@ -1647,19 +1800,19 @@ export const CreditVerificationPage: React.FC = () => {
                                   });
                                   setDocRejectReason(doc.remarks || 'Back side is blurred. Please re-upload.');
                                 }}
-                                className={`flex-1 h-[34px] rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 ${
+                                className={`flex-1 h-8 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                                   isRejected
-                                    ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-xs'
-                                    : 'bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 hover:border-rose-400'
+                                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                                    : 'bg-white hover:bg-rose-50 text-rose-700 border border-rose-200/90'
                                 }`}
                                 title={isRejected ? "View / Edit Rejection Reason" : "Reject Document with Reason"}
                               >
-                                <X size={14} className="stroke-[2.5]" />
+                                <X size={13} className="stroke-[2.5]" />
                                 <span>{isRejected ? 'Rejected' : 'Reject'}</span>
                               </button>
                             </div>
 
-                            {/* Row 2: Inspection & Download (View & Download) */}
+                            {/* Row 2: View & Download */}
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
@@ -1676,7 +1829,7 @@ export const CreditVerificationPage: React.FC = () => {
                                     status: doc.status,
                                   });
                                 }}
-                                className="flex-1 h-[32px] rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-white text-slate-700 font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 border border-slate-200/90 shadow-2xs"
+                                className="flex-1 h-8 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/80 text-[11.5px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                 title="View Document Image"
                               >
                                 <Eye size={13} />
@@ -1688,7 +1841,7 @@ export const CreditVerificationPage: React.FC = () => {
                                   ...doc,
                                   fileUrl: doc.fileUrl || '',
                                 }, app.customerName)}
-                                className="flex-1 h-[32px] rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+                                className="flex-1 h-8 rounded-lg bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200/90 text-[11.5px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                 title="Download Document File"
                               >
                                 <Download size={13} />
@@ -1699,6 +1852,19 @@ export const CreditVerificationPage: React.FC = () => {
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* Integrated Footer Strip */}
+                  <div className="px-5 py-2.5 bg-slate-50/80 border-t border-slate-200/80 flex items-center justify-between gap-3 text-xs">
+                    <span className="text-[11.5px] text-slate-500 font-medium font-manrope tabular-nums">
+                      <strong className="text-[#0B1F3A] font-semibold">
+                        {verifiedDocsCount} of {docs.length}
+                      </strong>{' '}
+                      documents verified
+                    </span>
+                    <span className="font-manrope tabular-nums text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-slate-600">
+                      Stage 3 of 5
+                    </span>
                   </div>
                 </div>
               );
@@ -1713,12 +1879,11 @@ export const CreditVerificationPage: React.FC = () => {
       {activeTab === 'recommend' && (
         <div className="space-y-4">
           {/* Status Filter Chips Bar */}
-          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scrollbar-none -mx-1 px-1 touch-pan-x">
               <div className="flex items-center gap-2 min-w-max">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A] mr-1 flex items-center gap-1.5 shrink-0">
-                  <span className="w-1.5 h-3.5 bg-[#D4AF37] rounded-full inline-block" />
-                  Filter Queue:
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 mr-1 shrink-0">
+                  Queue Status
                 </span>
                 {[
                   { id: 'all', label: 'All Applications', count: applicants.length },
@@ -1744,18 +1909,18 @@ export const CreditVerificationPage: React.FC = () => {
                       key={chip.id}
                       type="button"
                       onClick={() => setRecommendStatusFilter(chip.id as any)}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer touch-target active:scale-95 ${
+                      className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer active:scale-95 ${
                         isActive
-                          ? 'bg-[#0B1F3A] text-white shadow-xs'
-                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'
+                          ? 'bg-[#0B1F3A] text-white'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/80'
                       }`}
                     >
                       <span>{chip.label}</span>
                       <span
-                        className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full ${
+                        className={`text-[10.5px] font-manrope tabular-nums font-bold px-1.5 py-0.5 rounded-full ${
                           isActive
-                            ? 'bg-[#D4AF37] text-[#0B1F3A]'
-                            : 'bg-white text-slate-700 border border-slate-200'
+                            ? 'bg-[#D4AF37]/20 text-[#F5D77F]'
+                            : 'bg-white text-slate-600 border border-slate-200/80'
                         }`}
                       >
                         {chip.count}
@@ -1766,18 +1931,19 @@ export const CreditVerificationPage: React.FC = () => {
               </div>
             </div>
 
-            <span className="text-[11px] text-slate-500 font-medium shrink-0 pl-1">
-              Showing <strong className="text-[#0B1F3A] font-extrabold">{filteredApplicants.length}</strong> loan applications
+            <span className="text-xs text-slate-500 font-medium tabular-nums shrink-0 pl-1">
+              Showing <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong>{' '}
+              {filteredApplicants.length === 1 ? 'application' : 'applications'}
             </span>
           </div>
 
           {/* Queue List */}
           {filteredApplicants.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center space-y-3 shadow-xs">
-              <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
-                <FileText size={24} />
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center space-y-3 shadow-2xs">
+              <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
+                <FileText size={20} />
               </div>
-              <h3 className="text-base font-extrabold text-[#0B1F3A]">No loan recommendations pending</h3>
+              <h3 className="font-display text-base font-bold text-[#0B1F3A]">No loan recommendations pending</h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
                 There are currently no loan applications matching your selected filter. When new applications are submitted by Customer Relationship Officers (CROs), they will appear here for Credit Manager recommendation.
               </p>
@@ -1785,9 +1951,9 @@ export const CreditVerificationPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRecommendStatusFilter('all')}
-                  className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#162D4A] transition-all cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#15345E] transition-colors cursor-pointer"
                 >
-                  Reset Status Filter
+                  Reset Filter
                 </button>
               )}
             </div>
@@ -1806,30 +1972,30 @@ export const CreditVerificationPage: React.FC = () => {
               return (
                 <div
                   key={app.id}
-                  className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:shadow-md hover:border-slate-300 transition-all overflow-hidden space-y-0"
+                  className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-slate-300 transition-all overflow-hidden"
                 >
-                  {/* Card Header (Matching Customer Relationship Officer (CRO) & Document Verification Panel Style) */}
-                  <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-white via-white to-slate-50/60">
-                    <div className="flex items-center gap-3.5 flex-wrap min-w-0">
+                  {/* Card Header */}
+                  <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 bg-white">
+                    <div className="flex items-center gap-3.5 min-w-0">
                       <Avatar
                         name={app.customerName}
                         size="md"
-                        className="!w-11 !h-11 !rounded-2xl shadow-xs shrink-0 border border-slate-200"
+                        className="!w-11 !h-11 !rounded-full ring-1 ring-slate-200 shrink-0"
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base font-extrabold text-[#0B1F3A] font-body leading-tight">
+                          <h3 className="font-display font-bold text-[15px] sm:text-base text-[#0B1F3A] leading-tight tracking-tight">
                             {app.customerName}
                           </h3>
-                          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                          <span className="text-[11px] font-manrope tabular-nums font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">
                             {app.customerId}
                           </span>
-                          <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-200">
+                          <span className="text-[11px] font-manrope tabular-nums font-semibold px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-200/75">
                             App ID: {app.id}
                           </span>
                           {/* Recommendation Status Badge */}
                           <span
-                            className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border flex items-center gap-1.5 shadow-2xs ${
+                            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
                               isRecommended
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
                                 : isNotRecommended
@@ -1838,7 +2004,7 @@ export const CreditVerificationPage: React.FC = () => {
                             }`}
                           >
                             <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                 isRecommended ? 'bg-[#16A37A]' : isNotRecommended ? 'bg-[#DC3F3F]' : 'bg-[#D99A19]'
                               }`}
                             />
@@ -1851,32 +2017,37 @@ export const CreditVerificationPage: React.FC = () => {
                         </div>
 
                         {/* Subline: Location, Group, Phone */}
-                        <p className="text-xs text-slate-500 mt-1 flex items-center gap-2 font-medium flex-wrap">
+                        <div className="text-xs text-slate-500 mt-1 flex items-center gap-2.5 font-medium flex-wrap">
                           {app.centerName && (
-                            <span className="flex items-center gap-1 text-slate-600">
-                              <MapPin size={12} className="text-blue-500 shrink-0" />
-                              {app.centerName}
+                            <span className="flex items-center gap-1.5 text-slate-600">
+                              <MapPin size={13} className="text-slate-400 shrink-0" />
+                              <span>{app.centerName}</span>
                             </span>
                           )}
                           {app.groupName && (
                             <>
-                              <span className="text-slate-300">•</span>
-                              <span className="flex items-center gap-1 text-slate-600">
-                                <Users size={12} className="text-slate-400 shrink-0" />
-                                {app.groupName}
+                              <span className="text-slate-300">·</span>
+                              <span className="flex items-center gap-1.5 text-slate-600">
+                                <Users size={13} className="text-slate-400 shrink-0" />
+                                <span>{app.groupName}</span>
                               </span>
                             </>
                           )}
                           {app.phone && (
                             <>
-                              <span className="text-slate-300">•</span>
-                              <span className="flex items-center gap-1 text-slate-500 font-mono text-[11px]">
+                              <span className="text-slate-300">·</span>
+                              <a
+                                href={`tel:${app.phone.replace(/[^0-9+]/g, '')}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="flex items-center gap-1.5 text-slate-600 hover:text-[#0B1F3A] font-manrope tabular-nums transition-colors"
+                                title={`Click to call ${app.phone}`}
+                              >
                                 <Phone size={12} className="text-slate-400 shrink-0" />
-                                {app.phone}
-                              </span>
+                                <span>{app.phone}</span>
+                              </a>
                             </>
                           )}
-                        </p>
+                        </div>
                       </div>
                     </div>
 
@@ -1888,213 +2059,229 @@ export const CreditVerificationPage: React.FC = () => {
                           e.stopPropagation();
                           openActionModal(app, 'loan_recommend');
                         }}
-                        className={`w-full sm:w-auto px-5 py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer min-h-[42px] flex items-center justify-center gap-2 active:scale-95 ${
+                        className={`w-full sm:w-auto h-9 px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                           isPending
-                            ? 'bg-[#0B1F3A] hover:bg-[#162D4A] text-white'
-                            : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border-2 border-[#0B1F3A]'
+                            ? 'bg-[#0B1F3A] hover:bg-[#15345E] text-white border border-[#0B1F3A] shadow-xs'
+                            : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-300 shadow-2xs'
                         }`}
                       >
-                        <TrendingUp size={14} className={isPending ? 'text-[#D4AF37]' : 'text-[#0B1F3A]'} />
-                        <span>{isPending ? 'Submit Recommendation →' : 'Update Recommendation →'}</span>
+                        <TrendingUp size={14} className={isPending ? 'text-[#E5C158]' : 'text-[#9A7209]'} />
+                        <span>{isPending ? 'Submit Recommendation' : 'Update Recommendation'}</span>
+                        <ArrowRight size={13} />
                       </button>
                     </div>
                   </div>
 
                   {/* Card Body */}
-                  <div className="p-4 sm:p-5 bg-white space-y-3.5">
-                    {/* 1. Loan Details Metrics (5 Distinct High-Finish Cards) */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 p-3.5 bg-[#FAFBFD] rounded-2xl border border-slate-200/90">
-                      {/* Loan Plan */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Loan Plan</span>
-                          <FileText size={13} className="text-blue-600 shrink-0" />
-                        </div>
-                        <strong className="text-xs sm:text-[13px] font-extrabold text-[#0B1F3A] block truncate" title={app.loanProduct || 'Weekly Microloan'}>
+                  <div className="px-5 py-4 bg-white space-y-3.5">
+                    {/* 1. Flat 5-Column Loan Metrics Strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 bg-slate-50/70 rounded-xl border border-slate-200/80 overflow-hidden">
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Loan Plan
+                        </span>
+                        <strong
+                          className="text-[12.5px] font-semibold text-[#0B1F3A] mt-0.5 block truncate"
+                          title={app.loanProduct || 'Weekly Microloan'}
+                        >
                           {app.loanProduct || 'Weekly Microloan'}
                         </strong>
                       </div>
 
-                      {/* Requested Amount */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Requested Amount</span>
-                          <IndianRupee size={13} className="text-[#0B1F3A] shrink-0" />
-                        </div>
-                        <strong className="text-sm sm:text-base font-black text-[#0B1F3A] block">
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Requested Amount
+                        </span>
+                        <strong className="font-manrope text-[14px] font-bold text-[#0B1F3A] tabular-nums mt-0.5 block">
                           ₹{app.loanAmount.toLocaleString('en-IN')}
                         </strong>
                       </div>
 
-                      {/* Tenor */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Tenor</span>
-                          <Calendar size={13} className="text-indigo-600 shrink-0" />
-                        </div>
-                        <strong className="text-xs sm:text-[13px] font-extrabold text-slate-800 block">
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Tenor
+                        </span>
+                        <strong className="font-manrope text-[13px] font-bold text-slate-700 tabular-nums mt-0.5 block">
                           {app.tenorWeeks} Weeks
                         </strong>
                       </div>
 
-                      {/* Weekly Schedule / EMI */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Weekly Schedule / EMI</span>
-                          <TrendingUp size={13} className="text-[#D4AF37] shrink-0" />
-                        </div>
-                        <strong className="text-xs sm:text-[13px] font-black text-[#B89320] block truncate">
-                          {app.proposedEmi ? `₹${app.proposedEmi.toLocaleString('en-IN')}/week` : 'Not available'}
-                        </strong>
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Weekly EMI
+                        </span>
+                        {app.proposedEmi ? (
+                          <strong className="font-manrope text-[13px] font-bold text-[#0B1F3A] tabular-nums mt-0.5 block truncate">
+                            ₹{app.proposedEmi.toLocaleString('en-IN')}
+                            <span className="font-medium text-slate-400 text-xs">/wk</span>
+                          </strong>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400 mt-0.5 block">Not available</span>
+                        )}
                       </div>
 
-                      {/* Monthly Income */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs col-span-2 sm:col-span-1">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Monthly Income</span>
-                          <ShieldCheck size={13} className="text-emerald-600 shrink-0" />
-                        </div>
-                        <strong className="text-xs sm:text-[13px] font-extrabold text-emerald-700 block">
+                      <div className="px-3.5 py-2.5 min-w-0 col-span-2 sm:col-span-1">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Monthly Income
+                        </span>
+                        <strong className="font-manrope text-[13px] font-bold text-emerald-700 tabular-nums mt-0.5 block">
                           ₹{app.monthlyIncome.toLocaleString('en-IN')}
                         </strong>
                       </div>
                     </div>
 
-                    {/* 2. Preceding Stages Audit Bar */}
-                    <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/90 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                    {/* 2. Clean Preceding Stages Audit Bar */}
+                    <div className="px-3.5 py-2.5 rounded-xl bg-white border border-slate-200/85 flex flex-col md:flex-row md:items-center justify-between gap-2.5 text-xs">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 mr-1 flex items-center gap-1.5">
-                          <ShieldCheck size={13} className="text-blue-600 shrink-0" />
-                          Preceding Stages:
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 mr-1 flex items-center gap-1.5">
+                          <ShieldCheck size={13} className="text-slate-400 shrink-0" />
+                          Preceding Stages
                         </span>
 
                         {/* Customer */}
                         <span
-                          className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] flex items-center gap-1.5 shadow-2xs ${
+                          className={`px-2.5 py-1 rounded-lg border font-semibold text-[11px] inline-flex items-center gap-1.5 ${
                             isCustomerVerified
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
+                              ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200/80'
                               : app.customerVerificationStatus === 'Rejected'
-                              ? 'bg-rose-50 text-rose-800 border-rose-200/90'
-                              : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                              ? 'bg-rose-50/70 text-rose-800 border-rose-200/80'
+                              : 'bg-slate-50 text-slate-700 border-slate-200/80'
                           }`}
                         >
-                          {isCustomerVerified ? <Check size={12} className="stroke-[3] text-emerald-600" /> : app.customerVerificationStatus === 'Rejected' ? <X size={12} className="stroke-[3] text-rose-600" /> : <Clock size={12} className="text-amber-600" />}
+                          {isCustomerVerified ? (
+                            <Check size={12} className="stroke-[2.5] text-emerald-600" />
+                          ) : app.customerVerificationStatus === 'Rejected' ? (
+                            <X size={12} className="stroke-[2.5] text-rose-600" />
+                          ) : (
+                            <Clock size={12} className="text-amber-600" />
+                          )}
                           Customer: {app.customerVerificationStatus}
                         </span>
 
                         {/* KYC */}
                         <span
-                          className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] flex items-center gap-1.5 shadow-2xs ${
+                          className={`px-2.5 py-1 rounded-lg border font-semibold text-[11px] inline-flex items-center gap-1.5 ${
                             isKycVerified
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
+                              ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200/80'
                               : app.kycStatus === 'Rejected'
-                              ? 'bg-rose-50 text-rose-800 border-rose-200/90'
-                              : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                              ? 'bg-rose-50/70 text-rose-800 border-rose-200/80'
+                              : 'bg-slate-50 text-slate-700 border-slate-200/80'
                           }`}
                         >
-                          {isKycVerified ? <Check size={12} className="stroke-[3] text-emerald-600" /> : app.kycStatus === 'Rejected' ? <X size={12} className="stroke-[3] text-rose-600" /> : <Clock size={12} className="text-amber-600" />}
+                          {isKycVerified ? (
+                            <Check size={12} className="stroke-[2.5] text-emerald-600" />
+                          ) : app.kycStatus === 'Rejected' ? (
+                            <X size={12} className="stroke-[2.5] text-rose-600" />
+                          ) : (
+                            <Clock size={12} className="text-amber-600" />
+                          )}
                           KYC: {app.kycStatus}
                         </span>
 
                         {/* Documents */}
                         <span
-                          className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] flex items-center gap-1.5 shadow-2xs ${
+                          className={`px-2.5 py-1 rounded-lg border font-semibold text-[11px] inline-flex items-center gap-1.5 ${
                             isDocVerified
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
+                              ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200/80'
                               : app.documentStatus === 'Rejected'
-                              ? 'bg-rose-50 text-rose-800 border-rose-200/90'
-                              : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                              ? 'bg-rose-50/70 text-rose-800 border-rose-200/80'
+                              : 'bg-slate-50 text-slate-700 border-slate-200/80'
                           }`}
                         >
-                          {isDocVerified ? <Check size={12} className="stroke-[3] text-emerald-600" /> : app.documentStatus === 'Rejected' ? <X size={12} className="stroke-[3] text-rose-600" /> : <Clock size={12} className="text-amber-600" />}
+                          {isDocVerified ? (
+                            <Check size={12} className="stroke-[2.5] text-emerald-600" />
+                          ) : app.documentStatus === 'Rejected' ? (
+                            <X size={12} className="stroke-[2.5] text-rose-600" />
+                          ) : (
+                            <Clock size={12} className="text-amber-600" />
+                          )}
                           Documents: {app.documentStatus}
                         </span>
                       </div>
 
                       <div>
                         {isPrecedingVerified ? (
-                          <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/60 px-2.5 py-1 rounded-lg border border-emerald-200/80 flex items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50/80 px-2.5 py-1 rounded-lg border border-emerald-200/80 inline-flex items-center gap-1.5">
                             <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
                             All preceding stages verified
                           </span>
                         ) : (
-                          <span className="text-[11px] font-bold text-amber-700 bg-amber-100/60 px-2.5 py-1 rounded-lg border border-amber-200/80 flex items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-amber-800 bg-amber-50/70 px-2.5 py-1 rounded-lg border border-amber-200/80 inline-flex items-center gap-1.5">
                             <AlertCircle size={13} className="text-amber-600 shrink-0" />
-                            Preceding verification pending
+                            Prerequisites pending
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* 3. Recommendation Remarks Card */}
+                    {/* 3. Clean Recommendation Remarks Block */}
                     {app.recommendationNotes && (
-                      <div className="p-4 rounded-xl bg-gradient-to-r from-slate-50 via-white to-slate-50 border border-slate-200/90 shadow-2xs space-y-1.5">
+                      <div className="px-3.5 py-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px]">
-                          <div className="flex items-center gap-2">
-                            <div className="w-1.5 h-3.5 bg-[#D4AF37] rounded-full shrink-0" />
-                            <strong className="text-[#0B1F3A] font-extrabold uppercase tracking-wide">
-                              Credit Manager Recommendation Remarks:
-                            </strong>
-                          </div>
-                          <span className="text-slate-500 font-medium font-mono text-[10.5px]">
+                          <strong className="text-[#0B1F3A] font-semibold uppercase tracking-[0.05em]">
+                            Credit Manager Remarks
+                          </strong>
+                          <span className="text-slate-500 font-medium font-manrope tabular-nums text-[10.5px]">
                             Recorded by {app.recommendedBy || 'Credit Manager'}{' '}
-                            {app.recommendedAt ? `• ${app.recommendedAt}` : ''}
+                            {app.recommendedAt ? `· ${app.recommendedAt}` : ''}
                           </span>
                         </div>
-                        <p className="text-slate-700 text-xs font-medium leading-relaxed pl-3.5 border-l-2 border-[#D4AF37]/60">
+                        <p className="text-slate-700 text-xs font-medium leading-relaxed">
                           {app.recommendationNotes}
                         </p>
                       </div>
                     )}
+                  </div>
 
-                    {/* 4. Workflow Stage Status Strip */}
-                    <div
-                      className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 flex-wrap ${
-                        isRecommended
-                          ? 'bg-emerald-50/80 border-emerald-200/90 text-emerald-950'
-                          : isNotRecommended
-                          ? 'bg-rose-50/80 border-rose-200/90 text-rose-950'
-                          : 'bg-slate-50 border-slate-200/90 text-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                  {/* 4. Integrated Card Footer Status Strip */}
+                  <div
+                    className={`px-5 py-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                      isRecommended
+                        ? 'bg-emerald-50/45 border-emerald-200/70'
+                        : isNotRecommended
+                        ? 'bg-rose-50/45 border-rose-200/70'
+                        : 'bg-slate-50/80 border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <div
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                           isRecommended
-                            ? 'bg-emerald-100 text-emerald-700'
+                            ? 'bg-emerald-100/80 text-emerald-700'
                             : isNotRecommended
-                            ? 'bg-rose-100 text-rose-700'
+                            ? 'bg-rose-100/80 text-rose-700'
                             : 'bg-amber-100/80 text-amber-700'
-                        }`}>
-                          {isRecommended ? (
-                            <CheckCircle2 size={17} className="text-emerald-700 stroke-[2.5]" />
-                          ) : isNotRecommended ? (
-                            <AlertTriangle size={17} className="text-rose-700 stroke-[2.5]" />
-                          ) : (
-                            <Clock size={17} className="text-amber-700 stroke-[2.5]" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <strong className="font-extrabold text-xs block text-[#0B1F3A] truncate">
-                            {isRecommended
-                              ? 'Submitted to Branch Manager for Sanction Approval'
-                              : isNotRecommended
-                              ? 'Not Recommended • Application Held at Credit Manager Stage'
-                              : 'Awaiting Credit Manager Loan Recommendation'}
-                          </strong>
-                          <span className="block text-[11px] text-slate-500 font-medium mt-0.5">
-                            {isRecommended
-                              ? 'Application forwarded to Branch Manager queue in accordance with PDF approval workflow (Customer Relationship Officer (CRO) → Credit Manager → Branch Manager → Loan Disbursement).'
-                              : isNotRecommended
-                              ? 'Application will not proceed automatically to Branch Manager approval or loan disbursement.'
-                              : 'Review loan plan details and preceding verification stages, then submit recommendation.'}
-                          </span>
-                        </div>
+                        }`}
+                      >
+                        {isRecommended ? (
+                          <CheckCircle2 size={15} />
+                        ) : isNotRecommended ? (
+                          <AlertTriangle size={15} />
+                        ) : (
+                          <Clock size={15} />
+                        )}
                       </div>
-
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 shadow-2xs shrink-0">
-                        Workflow Stage 4 of 5
-                      </span>
+                      <div className="min-w-0">
+                        <strong className="font-semibold text-[12.5px] block text-[#0B1F3A]">
+                          {isRecommended
+                            ? 'Submitted to Branch Manager for Sanction Approval'
+                            : isNotRecommended
+                            ? 'Not Recommended · Application Held at Credit Manager Stage'
+                            : 'Awaiting Credit Manager Loan Recommendation'}
+                        </strong>
+                        <span className="block text-[11.5px] text-slate-500 font-normal mt-0.5">
+                          {isRecommended
+                            ? 'Application forwarded to Branch Manager queue in accordance with approval workflow (CRO → Credit Manager → Branch Manager → Loan Disbursement).'
+                            : isNotRecommended
+                            ? 'Application will not proceed automatically to Branch Manager approval or loan disbursement.'
+                            : 'Review loan plan details and preceding verification stages, then submit recommendation.'}
+                        </span>
+                      </div>
                     </div>
+
+                    <span className="font-manrope tabular-nums text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-slate-600 shrink-0 self-start sm:self-center">
+                      Stage 4 of 5
+                    </span>
                   </div>
                 </div>
               );
@@ -2109,12 +2296,11 @@ export const CreditVerificationPage: React.FC = () => {
       {activeTab === 'approval' && (
         <div className="space-y-4">
           {/* Status Filter Chips Bar */}
-          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scrollbar-none -mx-1 px-1 touch-pan-x">
               <div className="flex items-center gap-2 min-w-max">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A] mr-1 flex items-center gap-1.5 shrink-0">
-                  <span className="w-1.5 h-3.5 bg-[#D4AF37] rounded-full inline-block" />
-                  Filter Queue:
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 mr-1 shrink-0">
+                  Queue Status
                 </span>
                 {[
                   { id: 'all', label: 'All Applications', count: applicants.length },
@@ -2140,18 +2326,18 @@ export const CreditVerificationPage: React.FC = () => {
                       key={chip.id}
                       type="button"
                       onClick={() => setApprovalStatusFilter(chip.id as any)}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer touch-target active:scale-95 ${
+                      className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer active:scale-95 ${
                         isActive
-                          ? 'bg-[#0B1F3A] text-white shadow-xs'
-                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'
+                          ? 'bg-[#0B1F3A] text-white'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/80'
                       }`}
                     >
                       <span>{chip.label}</span>
                       <span
-                        className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full ${
+                        className={`text-[10.5px] font-manrope tabular-nums font-bold px-1.5 py-0.5 rounded-full ${
                           isActive
-                            ? 'bg-[#D4AF37] text-[#0B1F3A]'
-                            : 'bg-white text-slate-700 border border-slate-200'
+                            ? 'bg-[#D4AF37]/20 text-[#F5D77F]'
+                            : 'bg-white text-slate-600 border border-slate-200/80'
                         }`}
                       >
                         {chip.count}
@@ -2162,18 +2348,19 @@ export const CreditVerificationPage: React.FC = () => {
               </div>
             </div>
 
-            <span className="text-[11px] text-slate-500 font-medium shrink-0 pl-1">
-              Showing <strong className="text-[#0B1F3A] font-extrabold">{filteredApplicants.length}</strong> customer approval records
+            <span className="text-xs text-slate-500 font-medium tabular-nums shrink-0 pl-1">
+              Showing <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong>{' '}
+              {filteredApplicants.length === 1 ? 'record' : 'records'}
             </span>
           </div>
 
           {/* Queue List */}
           {filteredApplicants.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center space-y-3 shadow-xs">
-              <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
-                <FileCheck size={24} />
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center space-y-3 shadow-2xs">
+              <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
+                <FileCheck size={20} />
               </div>
-              <h3 className="text-base font-extrabold text-[#0B1F3A]">No customer approvals pending</h3>
+              <h3 className="font-display text-base font-bold text-[#0B1F3A]">No customer approvals pending</h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
                 There are currently no customer approval records matching your selected filter. When loan recommendations are completed, eligible applications will appear here for Credit Manager customer approval.
               </p>
@@ -2181,9 +2368,9 @@ export const CreditVerificationPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setApprovalStatusFilter('all')}
-                  className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#162D4A] transition-all cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#15345E] transition-colors cursor-pointer"
                 >
-                  Reset Status Filter
+                  Reset Filter
                 </button>
               )}
             </div>
@@ -2210,32 +2397,31 @@ export const CreditVerificationPage: React.FC = () => {
               return (
                 <div
                   key={app.id}
-                  className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_12px_rgba(11,31,58,0.04)] hover:shadow-lg hover:border-slate-300 transition-all overflow-hidden space-y-0"
+                  className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-slate-300 transition-all overflow-hidden"
                 >
-                  {/* Top Row Header (Matching Customer Relationship Officer (CRO) & Document Verification Panel Style) */}
-                  <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-white via-white to-slate-50/60">
+                  {/* Top Row Header */}
+                  <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 bg-white">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <Avatar
                         name={app.customerName}
                         size="md"
-                        className="!w-12 !h-12 !rounded-full ring-2 ring-slate-100 shadow-sm shrink-0"
+                        className="!w-11 !h-11 !rounded-full ring-1 ring-slate-200 shrink-0"
                       />
                       <div className="min-w-0">
                         {/* Row 1: Name, Customer ID, App ID, Status Badge */}
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base sm:text-lg font-black text-[#0B1F3A] font-body leading-tight tracking-tight">
+                          <h3 className="font-display font-bold text-[15px] sm:text-base text-[#0B1F3A] leading-tight tracking-tight">
                             {app.customerName}
                           </h3>
-                          <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200/90">
+                          <span className="text-[11px] font-manrope tabular-nums font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">
                             {app.customerId}
                           </span>
-                          <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-lg bg-slate-50 text-slate-600 border border-slate-200/80">
+                          <span className="text-[11px] font-manrope tabular-nums font-semibold px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-200/75">
                             App ID: {app.id}
                           </span>
 
-                          {/* Dynamic Approval Status Badge with animated/glowing dot */}
                           <span
-                            className={`text-[11px] font-extrabold px-3 py-1 rounded-full border flex items-center gap-1.5 shadow-2xs ${
+                            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
                               isApproved
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
                                 : isRejected
@@ -2246,7 +2432,7 @@ export const CreditVerificationPage: React.FC = () => {
                             }`}
                           >
                             <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                 isApproved
                                   ? 'bg-[#16A37A]'
                                   : isRejected
@@ -2266,30 +2452,30 @@ export const CreditVerificationPage: React.FC = () => {
                           </span>
                         </div>
 
-                        {/* Row 2 Subline: Location, Group, Phone with Call Link */}
-                        <div className="text-xs text-slate-500 mt-1.5 flex items-center gap-2.5 font-medium flex-wrap">
+                        {/* Row 2 Subline: Location, Group, Phone */}
+                        <div className="text-xs text-slate-500 mt-1 flex items-center gap-2.5 font-medium flex-wrap">
                           {app.centerName && (
                             <span className="flex items-center gap-1.5 text-slate-600">
-                              <MapPin size={13} className="text-blue-600 shrink-0" />
+                              <MapPin size={13} className="text-slate-400 shrink-0" />
                               <span>{app.centerName}</span>
                             </span>
                           )}
                           {app.groupName && (
                             <>
-                              <span className="text-slate-300">•</span>
+                              <span className="text-slate-300">·</span>
                               <span className="flex items-center gap-1.5 text-slate-600">
-                                <Users size={13} className="text-indigo-600 shrink-0" />
+                                <Users size={13} className="text-slate-400 shrink-0" />
                                 <span>{app.groupName}</span>
                               </span>
                             </>
                           )}
                           {app.phone && (
                             <>
-                              <span className="text-slate-300">•</span>
+                              <span className="text-slate-300">·</span>
                               <a
                                 href={`tel:${app.phone.replace(/[^0-9+]/g, '')}`}
                                 onClick={(e) => e.stopPropagation()}
-                                className="flex items-center gap-1.5 text-slate-600 hover:text-blue-600 font-mono text-[11px] transition-colors"
+                                className="flex items-center gap-1.5 text-slate-600 hover:text-[#0B1F3A] font-manrope tabular-nums transition-colors"
                                 title={`Click to call ${app.phone}`}
                               >
                                 <Phone size={12} className="text-slate-400 shrink-0" />
@@ -2310,10 +2496,10 @@ export const CreditVerificationPage: React.FC = () => {
                             e.stopPropagation();
                             openActionModal(app, 'final_approval');
                           }}
-                          className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-xs uppercase tracking-wider transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2 min-h-[42px] active:scale-95"
+                          className="w-full sm:w-auto h-9 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/90 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
                         >
-                          <CheckCircle2 size={16} className="text-emerald-700 stroke-[2.5]" />
-                          <span>View Approval Details</span>
+                          <CheckCircle2 size={14} className="text-emerald-700" />
+                          <span>Approval Details</span>
                         </button>
                       ) : isPending && isReadyForApproval ? (
                         <button
@@ -2322,10 +2508,11 @@ export const CreditVerificationPage: React.FC = () => {
                             e.stopPropagation();
                             openActionModal(app, 'final_approval');
                           }}
-                          className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-black text-xs uppercase tracking-wider transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 min-h-[42px] active:scale-95 ring-2 ring-[#D4AF37]/50"
+                          className="w-full sm:w-auto h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white border border-[#0B1F3A] text-xs font-semibold transition-colors shadow-xs cursor-pointer inline-flex items-center justify-center gap-1.5"
                         >
-                          <CheckCircle2 size={16} className="text-[#D4AF37] stroke-[2.5]" />
-                          <span>COMPLETE CUSTOMER APPROVAL →</span>
+                          <CheckCircle2 size={14} className="text-[#E5C158]" />
+                          <span>Complete Approval</span>
+                          <ArrowRight size={13} />
                         </button>
                       ) : isPending && !isReadyForApproval ? (
                         <button
@@ -2334,10 +2521,10 @@ export const CreditVerificationPage: React.FC = () => {
                             e.stopPropagation();
                             openActionModal(app, 'final_approval');
                           }}
-                          className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-white hover:bg-amber-50/50 text-amber-800 border-2 border-amber-300 font-extrabold text-xs uppercase tracking-wider transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2 min-h-[42px] active:scale-95"
+                          className="w-full sm:w-auto h-9 px-4 rounded-xl bg-amber-50/80 hover:bg-amber-100/80 text-amber-900 border border-amber-200/90 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
                         >
-                          <AlertCircle size={16} className="text-amber-600" />
-                          <span>View Pending Requirements</span>
+                          <AlertCircle size={14} className="text-amber-600" />
+                          <span>Review Requirements</span>
                         </button>
                       ) : (
                         <button
@@ -2346,241 +2533,340 @@ export const CreditVerificationPage: React.FC = () => {
                             e.stopPropagation();
                             openActionModal(app, 'final_approval');
                           }}
-                          className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-extrabold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 min-h-[42px] active:scale-95"
+                          className="w-full sm:w-auto h-9 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/90 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
                         >
-                          <X size={16} />
-                          <span>View Rejection Details</span>
+                          <X size={14} />
+                          <span>Rejection Details</span>
                         </button>
                       )}
                     </div>
                   </div>
 
                   {/* Card Body */}
-                  <div className="p-4 sm:p-5 bg-white space-y-4">
-                    {/* 1. Main Loan Information Grid (4 Distinct Elevated Metric Cards) */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 bg-[#FAFBFD] rounded-2xl border border-slate-200/90">
-                      {/* Applied Date */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Applied Date</span>
-                          <div className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                            <Calendar size={13} />
-                          </div>
-                        </div>
-                        <strong className="text-xs sm:text-[13px] font-black text-[#0B1F3A] block">
+                  <div className="px-5 py-4 bg-white space-y-3.5">
+                    {/* 1. Flat 4-Column Loan Summary Strip */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 bg-slate-50/70 rounded-xl border border-slate-200/80 overflow-hidden">
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Applied Date
+                        </span>
+                        <strong className="font-manrope text-[13px] font-bold text-[#0B1F3A] tabular-nums mt-0.5 block">
                           {app.appliedDate || '—'}
                         </strong>
                       </div>
 
-                      {/* Loan Purpose */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Loan Purpose</span>
-                          <div className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                            <Building size={13} />
-                          </div>
-                        </div>
-                        <strong className="text-xs sm:text-[13px] font-extrabold text-slate-700 block truncate" title={app.loanPurpose || 'General Business / Micro-enterprise'}>
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Loan Purpose
+                        </span>
+                        <strong
+                          className="text-[12.5px] font-semibold text-slate-700 mt-0.5 block truncate"
+                          title={app.loanPurpose || 'General Business / Micro-enterprise'}
+                        >
                           {app.loanPurpose || 'General Business / Micro-enterprise'}
                         </strong>
                       </div>
 
-                      {/* Loan Plan */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Loan Plan</span>
-                          <div className="w-6 h-6 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center">
-                            <FileText size={13} />
-                          </div>
-                        </div>
-                        <strong className="text-xs sm:text-[13px] font-extrabold text-[#0B1F3A] block truncate" title={app.loanProduct || 'Weekly Micro-Loan (JLG)'}>
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Loan Plan
+                        </span>
+                        <strong
+                          className="text-[12.5px] font-semibold text-[#0B1F3A] mt-0.5 block truncate"
+                          title={app.loanProduct || 'Weekly Micro-Loan (JLG)'}
+                        >
                           {app.loanProduct || 'Weekly Micro-Loan (JLG)'}
                         </strong>
                       </div>
 
-                      {/* Requested Amount & Schedule */}
-                      <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Requested & Schedule</span>
-                          <div className="w-6 h-6 rounded-lg bg-amber-50 text-[#B89320] flex items-center justify-center">
-                            <IndianRupee size={13} />
-                          </div>
+                      <div className="px-3.5 py-2.5 min-w-0">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-400 block">
+                          Requested &amp; Schedule
+                        </span>
+                        <div className="mt-0.5 truncate font-manrope tabular-nums text-[12.5px]">
+                          <strong className="font-bold text-[#0B1F3A]">
+                            ₹{app.loanAmount.toLocaleString('en-IN')}
+                          </strong>{' '}
+                          <span className="text-slate-500 font-medium">
+                            · {app.tenorWeeks} Wks ({app.proposedEmi ? `₹${app.proposedEmi}/wk` : 'EMI TBD'})
+                          </span>
                         </div>
-                        <strong className="text-xs sm:text-[13px] font-black text-[#B89320] block truncate">
-                          ₹{app.loanAmount.toLocaleString('en-IN')} • {app.tenorWeeks} Wks ({app.proposedEmi ? `₹${app.proposedEmi}/wk` : 'EMI TBD'})
-                        </strong>
                       </div>
                     </div>
 
-                    {/* 2. 4-Stage Verification Summary Cards */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {/* 2. Clean 4-Stage Audit Checklist Strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       {/* Stage 1: Customer Info */}
-                      <div className={`p-3 rounded-xl border flex items-center gap-3 transition-all shadow-2xs ${
-                        isCustomerVerified
-                          ? 'bg-emerald-50/70 border-emerald-200/90 text-emerald-950'
-                          : app.customerVerificationStatus === 'Rejected'
-                          ? 'bg-rose-50/70 border-rose-200/90 text-rose-950'
-                          : 'bg-amber-50/70 border-amber-200/90 text-amber-950'
-                      }`}>
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                          isCustomerVerified ? 'bg-emerald-100 text-emerald-700' : app.customerVerificationStatus === 'Rejected' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {isCustomerVerified ? <CheckCircle2 size={17} className="text-emerald-700 stroke-[2.5]" /> : app.customerVerificationStatus === 'Rejected' ? <X size={17} className="text-rose-700 stroke-[2.5]" /> : <Clock size={17} className="text-amber-700 stroke-[2.5]" />}
+                      <div
+                        className={`px-3 py-2.5 rounded-xl border flex items-center gap-2.5 ${
+                          isCustomerVerified
+                            ? 'bg-emerald-50/35 border-emerald-200/80'
+                            : app.customerVerificationStatus === 'Rejected'
+                            ? 'bg-rose-50/35 border-rose-200/80'
+                            : 'bg-white border-slate-200/85'
+                        }`}
+                      >
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            isCustomerVerified
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : app.customerVerificationStatus === 'Rejected'
+                              ? 'bg-rose-50 text-rose-600'
+                              : 'bg-amber-50 text-amber-600'
+                          }`}
+                        >
+                          {isCustomerVerified ? (
+                            <CheckCircle2 size={14} />
+                          ) : app.customerVerificationStatus === 'Rejected' ? (
+                            <X size={14} />
+                          ) : (
+                            <Clock size={14} />
+                          )}
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] uppercase font-extrabold block text-slate-500 tracking-wider">
+                          <span className="text-[10.5px] font-semibold block text-slate-500">
                             1. Customer Info
                           </span>
-                          <strong className="text-xs font-extrabold block truncate">
-                            {isCustomerVerified ? 'Verified ✓' : app.customerVerificationStatus === 'Rejected' ? 'Rejected ✕' : 'Pending Audit'}
+                          <strong
+                            className={`text-xs font-bold block truncate ${
+                              isCustomerVerified
+                                ? 'text-emerald-800'
+                                : app.customerVerificationStatus === 'Rejected'
+                                ? 'text-rose-800'
+                                : 'text-slate-700'
+                            }`}
+                          >
+                            {isCustomerVerified
+                              ? 'Verified'
+                              : app.customerVerificationStatus === 'Rejected'
+                              ? 'Rejected'
+                              : 'Pending Audit'}
                           </strong>
                         </div>
                       </div>
 
                       {/* Stage 2: KYC Proofs */}
-                      <div className={`p-3 rounded-xl border flex items-center gap-3 transition-all shadow-2xs ${
-                        isKycVerified
-                          ? 'bg-emerald-50/70 border-emerald-200/90 text-emerald-950'
-                          : app.kycStatus === 'Rejected'
-                          ? 'bg-rose-50/70 border-rose-200/90 text-rose-950'
-                          : 'bg-amber-50/70 border-amber-200/90 text-amber-950'
-                      }`}>
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                          isKycVerified ? 'bg-emerald-100 text-emerald-700' : app.kycStatus === 'Rejected' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {isKycVerified ? <ShieldCheck size={17} className="text-emerald-700 stroke-[2.5]" /> : app.kycStatus === 'Rejected' ? <X size={17} className="text-rose-700 stroke-[2.5]" /> : <Clock size={17} className="text-amber-700 stroke-[2.5]" />}
+                      <div
+                        className={`px-3 py-2.5 rounded-xl border flex items-center gap-2.5 ${
+                          isKycVerified
+                            ? 'bg-emerald-50/35 border-emerald-200/80'
+                            : app.kycStatus === 'Rejected'
+                            ? 'bg-rose-50/35 border-rose-200/80'
+                            : 'bg-white border-slate-200/85'
+                        }`}
+                      >
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            isKycVerified
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : app.kycStatus === 'Rejected'
+                              ? 'bg-rose-50 text-rose-600'
+                              : 'bg-amber-50 text-amber-600'
+                          }`}
+                        >
+                          {isKycVerified ? (
+                            <ShieldCheck size={14} />
+                          ) : app.kycStatus === 'Rejected' ? (
+                            <X size={14} />
+                          ) : (
+                            <Clock size={14} />
+                          )}
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] uppercase font-extrabold block text-slate-500 tracking-wider">
+                          <span className="text-[10.5px] font-semibold block text-slate-500">
                             2. KYC Proofs
                           </span>
-                          <strong className="text-xs font-extrabold block truncate">
-                            {isKycVerified ? 'Verified ✓' : app.kycStatus === 'Rejected' ? 'Rejected ✕' : 'Pending Audit'}
+                          <strong
+                            className={`text-xs font-bold block truncate ${
+                              isKycVerified
+                                ? 'text-emerald-800'
+                                : app.kycStatus === 'Rejected'
+                                ? 'text-rose-800'
+                                : 'text-slate-700'
+                            }`}
+                          >
+                            {isKycVerified
+                              ? 'Verified'
+                              : app.kycStatus === 'Rejected'
+                              ? 'Rejected'
+                              : 'Pending Audit'}
                           </strong>
                         </div>
                       </div>
 
                       {/* Stage 3: Documents */}
-                      <div className={`p-3 rounded-xl border flex items-center gap-3 transition-all shadow-2xs ${
-                        isDocVerified
-                          ? 'bg-emerald-50/70 border-emerald-200/90 text-emerald-950'
-                          : app.documentStatus === 'Rejected'
-                          ? 'bg-rose-50/70 border-rose-200/90 text-rose-950'
-                          : 'bg-amber-50/70 border-amber-200/90 text-amber-950'
-                      }`}>
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                          isDocVerified ? 'bg-emerald-100 text-emerald-700' : app.documentStatus === 'Rejected' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {isDocVerified ? <FileCheck size={17} className="text-emerald-700 stroke-[2.5]" /> : app.documentStatus === 'Rejected' ? <X size={17} className="text-rose-700 stroke-[2.5]" /> : <Clock size={17} className="text-amber-700 stroke-[2.5]" />}
+                      <div
+                        className={`px-3 py-2.5 rounded-xl border flex items-center gap-2.5 ${
+                          isDocVerified
+                            ? 'bg-emerald-50/35 border-emerald-200/80'
+                            : app.documentStatus === 'Rejected'
+                            ? 'bg-rose-50/35 border-rose-200/80'
+                            : 'bg-white border-slate-200/85'
+                        }`}
+                      >
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            isDocVerified
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : app.documentStatus === 'Rejected'
+                              ? 'bg-rose-50 text-rose-600'
+                              : 'bg-amber-50 text-amber-600'
+                          }`}
+                        >
+                          {isDocVerified ? (
+                            <FileCheck size={14} />
+                          ) : app.documentStatus === 'Rejected' ? (
+                            <X size={14} />
+                          ) : (
+                            <Clock size={14} />
+                          )}
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] uppercase font-extrabold block text-slate-500 tracking-wider">
+                          <span className="text-[10.5px] font-semibold block text-slate-500">
                             3. Documents
                           </span>
-                          <strong className="text-xs font-extrabold block truncate">
-                            {isDocVerified ? 'Verified ✓' : app.documentStatus === 'Rejected' ? 'Rejected ✕' : 'Pending Audit'}
+                          <strong
+                            className={`text-xs font-bold block truncate ${
+                              isDocVerified
+                                ? 'text-emerald-800'
+                                : app.documentStatus === 'Rejected'
+                                ? 'text-rose-800'
+                                : 'text-slate-700'
+                            }`}
+                          >
+                            {isDocVerified
+                              ? 'Verified'
+                              : app.documentStatus === 'Rejected'
+                              ? 'Rejected'
+                              : 'Pending Audit'}
                           </strong>
                         </div>
                       </div>
 
                       {/* Stage 4: Loan Appraisal */}
-                      <div className={`p-3 rounded-xl border flex items-center gap-3 transition-all shadow-2xs ${
-                        isRecommendApproved
-                          ? 'bg-emerald-50/70 border-emerald-200/90 text-emerald-950'
-                          : app.recommendationStatus === 'Rejected'
-                          ? 'bg-rose-50/70 border-rose-200/90 text-rose-950'
-                          : 'bg-amber-50/70 border-amber-200/90 text-amber-950'
-                      }`}>
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                          isRecommendApproved ? 'bg-emerald-100 text-emerald-700' : app.recommendationStatus === 'Rejected' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {isRecommendApproved ? <TrendingUp size={17} className="text-emerald-700 stroke-[2.5]" /> : app.recommendationStatus === 'Rejected' ? <X size={17} className="text-rose-700 stroke-[2.5]" /> : <Clock size={17} className="text-amber-700 stroke-[2.5]" />}
+                      <div
+                        className={`px-3 py-2.5 rounded-xl border flex items-center gap-2.5 ${
+                          isRecommendApproved
+                            ? 'bg-emerald-50/35 border-emerald-200/80'
+                            : app.recommendationStatus === 'Rejected'
+                            ? 'bg-rose-50/35 border-rose-200/80'
+                            : 'bg-white border-slate-200/85'
+                        }`}
+                      >
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            isRecommendApproved
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : app.recommendationStatus === 'Rejected'
+                              ? 'bg-rose-50 text-rose-600'
+                              : 'bg-amber-50 text-amber-600'
+                          }`}
+                        >
+                          {isRecommendApproved ? (
+                            <TrendingUp size={14} />
+                          ) : app.recommendationStatus === 'Rejected' ? (
+                            <X size={14} />
+                          ) : (
+                            <Clock size={14} />
+                          )}
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] uppercase font-extrabold block text-slate-500 tracking-wider">
+                          <span className="text-[10.5px] font-semibold block text-slate-500">
                             4. Loan Appraisal
                           </span>
-                          <strong className="text-xs font-extrabold block truncate">
+                          <strong
+                            className={`text-xs font-bold block truncate ${
+                              isRecommendApproved
+                                ? 'text-emerald-800'
+                                : app.recommendationStatus === 'Rejected'
+                                ? 'text-rose-800'
+                                : 'text-slate-700'
+                            }`}
+                          >
                             {isRecommendApproved
-                              ? 'Recommended ✓'
+                              ? 'Recommended'
                               : app.recommendationStatus === 'Rejected'
-                              ? 'Not Recommended ✕'
+                              ? 'Not Recommended'
                               : 'Pending Audit'}
                           </strong>
                         </div>
                       </div>
                     </div>
+                  </div>
 
-                    {/* 3. Customer Approval Decision & Next Stage Workflow Banner */}
-                    <div
-                      className={`p-4 rounded-xl border text-xs flex items-center justify-between gap-4 flex-wrap border-l-4 ${
-                        isApproved
-                          ? 'bg-emerald-50/80 border-emerald-200/90 border-l-emerald-600 text-emerald-950'
-                          : isRejected
-                          ? 'bg-rose-50/80 border-rose-200/90 border-l-rose-600 text-rose-950'
-                          : isReadyForApproval
-                          ? 'bg-blue-50/80 border-blue-200/90 border-l-blue-600 text-blue-950'
-                          : 'bg-amber-50/80 border-amber-200/90 border-l-amber-500 text-amber-950'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3.5 min-w-0">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs ${
+                  {/* 3. Integrated Card Footer Status Strip */}
+                  <div
+                    className={`px-5 py-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                      isApproved
+                        ? 'bg-emerald-50/45 border-emerald-200/70'
+                        : isRejected
+                        ? 'bg-rose-50/45 border-rose-200/70'
+                        : isReadyForApproval
+                        ? 'bg-blue-50/45 border-blue-200/70'
+                        : 'bg-slate-50/80 border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <div
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                           isApproved
-                            ? 'bg-emerald-600 text-white'
+                            ? 'bg-emerald-100/80 text-emerald-700'
                             : isRejected
-                            ? 'bg-rose-600 text-white'
+                            ? 'bg-rose-100/80 text-rose-700'
                             : isReadyForApproval
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-amber-500 text-white'
-                        }`}>
-                          {isApproved ? (
-                            <CheckCircle2 size={20} className="text-white stroke-[2.5]" />
-                          ) : isRejected ? (
-                            <AlertTriangle size={20} className="text-white stroke-[2.5]" />
-                          ) : isReadyForApproval ? (
-                            <Clock size={20} className="text-white stroke-[2.5]" />
-                          ) : (
-                            <AlertCircle size={20} className="text-white stroke-[2.5]" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <strong className="font-extrabold text-sm block text-[#0B1F3A]">
-                            {isApproved
-                              ? 'Customer Approval Completed • Submitted to Branch Manager'
-                              : isRejected
-                              ? 'Application Rejected at Customer Approval Stage'
-                              : isReadyForApproval
-                              ? 'Ready for Credit Manager Customer Approval'
-                              : 'Customer Approval Blocked • Pending Requirements'}
-                          </strong>
-                          <p className="text-[11px] text-slate-600 font-medium mt-1 leading-relaxed">
-                            {isApproved
-                              ? `Approved by Credit Manager (${app.approvedBy || 'Credit Manager'})${
-                                  app.approvedAt ? ` on ${app.approvedAt}` : ''
-                                }. Application forwarded to Branch Manager for final sanction approval. (Approval workflow: Customer Relationship Officer (CRO) → Credit Manager → Branch Manager → Loan Disbursement).`
-                              : isRejected
-                              ? `Application held at Credit Manager stage. Will not proceed to Branch Manager or Loan Disbursement.${
-                                  app.finalApprovalRemarks ? ` Remarks: ${app.finalApprovalRemarks}` : ''
-                                }`
-                              : isReadyForApproval
-                              ? 'All 4 preceding verification stages have been completed. Credit Manager can now complete customer approval to forward this file to the Branch Manager.'
-                              : `Approval cannot be completed until all preceding stages are verified. Missing: ${missingStages.join(
-                                  ', '
-                                )}.`}
-                          </p>
-                          {isApproved && app.finalApprovalRemarks && (
-                            <div className="mt-2 p-2 rounded-lg bg-white/90 border border-emerald-200/90 text-[11px] font-semibold text-emerald-950 flex items-center gap-1.5">
-                              <FileText size={13} className="text-emerald-700 shrink-0" />
-                              <span>Credit Manager Remarks: <strong className="font-bold">{app.finalApprovalRemarks}</strong></span>
-                            </div>
-                          )}
-                        </div>
+                            ? 'bg-blue-100/80 text-blue-700'
+                            : 'bg-amber-100/80 text-amber-700'
+                        }`}
+                      >
+                        {isApproved ? (
+                          <CheckCircle2 size={15} />
+                        ) : isRejected ? (
+                          <AlertTriangle size={15} />
+                        ) : isReadyForApproval ? (
+                          <Clock size={15} />
+                        ) : (
+                          <AlertCircle size={15} />
+                        )}
                       </div>
-
-                      <span className="text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-700 shadow-2xs shrink-0 self-start sm:self-center">
-                        {isApproved ? 'Workflow Stage 5 of 5 • Completed' : 'Workflow Stage 5 of 5'}
-                      </span>
+                      <div className="min-w-0">
+                        <strong className="font-semibold text-[12.5px] block text-[#0B1F3A]">
+                          {isApproved
+                            ? 'Customer Approval Completed · Forwarded to Branch Manager'
+                            : isRejected
+                            ? 'Application Rejected at Customer Approval Stage'
+                            : isReadyForApproval
+                            ? 'Ready for Credit Manager Customer Approval'
+                            : 'Customer Approval Blocked · Pending Requirements'}
+                        </strong>
+                        <p className="text-[11.5px] text-slate-500 mt-0.5 leading-relaxed">
+                          {isApproved
+                            ? `Approved by Credit Manager (${app.approvedBy || 'Credit Manager'})${
+                                app.approvedAt ? ` on ${app.approvedAt}` : ''
+                              }. Application forwarded to Branch Manager for final sanction approval. (Approval workflow: CRO → Credit Manager → Branch Manager → Loan Disbursement).`
+                            : isRejected
+                            ? `Application held at Credit Manager stage. Will not proceed to Branch Manager or Loan Disbursement.${
+                                app.finalApprovalRemarks ? ` Remarks: ${app.finalApprovalRemarks}` : ''
+                              }`
+                            : isReadyForApproval
+                            ? 'All 4 preceding verification stages have been completed. Credit Manager can now complete customer approval to forward this file to the Branch Manager.'
+                            : `Approval cannot be completed until all preceding stages are verified. Missing: ${missingStages.join(
+                                ', '
+                              )}.`}
+                        </p>
+                        {isApproved && app.finalApprovalRemarks && (
+                          <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200/80 text-[11px] font-medium text-emerald-950 inline-flex items-center gap-1.5">
+                            <FileText size={13} className="text-emerald-700 shrink-0" />
+                            <span>
+                              Credit Manager Remarks: <strong className="font-semibold">{app.finalApprovalRemarks}</strong>
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     </div>
+
+                    <span className="font-manrope tabular-nums text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-slate-600 shrink-0 self-start sm:self-center">
+                      {isApproved ? 'Stage 5 of 5 · Completed' : 'Stage 5 of 5'}
+                    </span>
                   </div>
                 </div>
               );
@@ -2681,7 +2967,6 @@ export const CreditVerificationPage: React.FC = () => {
                     <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
                       <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                         <span className="text-xs font-black uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5">
-                          <span className="w-1.5 h-3.5 bg-[#D4AF37] rounded-full inline-block"></span>
                           KYC VERIFICATION
                         </span>
                         <span className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full flex items-center gap-1 border ${
@@ -3203,7 +3488,6 @@ export const CreditVerificationPage: React.FC = () => {
                     <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
                       <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                         <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5">
-                          <span className="w-1.5 h-3.5 bg-[#D4AF37] rounded-full inline-block"></span>
                           Customer Profile
                         </span>
                         <span className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full flex items-center gap-1 border ${
@@ -3368,7 +3652,6 @@ export const CreditVerificationPage: React.FC = () => {
                     <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
                       <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                         <span className="text-xs font-black uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5">
-                          <span className="w-1.5 h-3.5 bg-[#D4AF37] rounded-full inline-block"></span>
                           Loan Application Overview
                         </span>
                         <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
@@ -3593,7 +3876,6 @@ export const CreditVerificationPage: React.FC = () => {
                           />
                           <div>
                             <span className="text-xs font-black uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5">
-                              <span className="w-1.5 h-3.5 bg-[#D4AF37] rounded-full inline-block"></span>
                               Customer Approval Verification
                             </span>
                             <span className="text-[11px] font-bold text-slate-700 block mt-0.5">
@@ -3989,7 +4271,6 @@ export const CreditVerificationPage: React.FC = () => {
               <div className="bg-[#0B1F3A] text-white px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0">
                 {/* Left: Document details */}
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full shrink-0" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-xs font-black uppercase tracking-wider truncate text-white">
@@ -4209,7 +4490,6 @@ export const CreditVerificationPage: React.FC = () => {
             >
               <div className="bg-[#0B1F3A] px-6 py-4 flex items-center justify-between text-white border-b border-white/10">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#DC3F3F] rounded-full shrink-0"></div>
                   <span className="text-sm font-extrabold uppercase tracking-wider">
                     {docRejectModal.isCurrentlyRejected ? 'Edit Document Rejection' : 'Reject Document'}
                   </span>

@@ -110,7 +110,6 @@ export const AgentDashboard: React.FC = () => {
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 sm:py-5 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-3">
-              <div className="w-1 h-4 bg-[#D4AF37] rounded-full"></div>
               <h1 className="text-base font-bold text-white tracking-wide uppercase font-body">
                 Customer Relationship Officer (CRO) Field Overview
               </h1>
@@ -281,7 +280,6 @@ export const AgentDashboard: React.FC = () => {
         {/* Table Banner with Filter Tabs */}
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full"></div>
             <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
               Today's Field Collection Stops ({filteredStops.length})
             </h2>
@@ -466,7 +464,6 @@ export const AgentDashboard: React.FC = () => {
             >
               <div className="bg-[#0B1F3A] px-4 sm:px-6 py-4 border-b border-white/10 flex items-center justify-between text-white">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1 h-4 bg-[#D4AF37] rounded-full"></div>
                   <h3 className="text-sm font-bold tracking-wide uppercase">
                     Collect EMI Payment
                   </h3>

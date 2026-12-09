@@ -501,7 +501,6 @@ export const PrintingPage: React.FC = () => {
             
             {/* Title & PDF Responsibility */}
             <div className="flex items-start sm:items-center gap-3">
-              <div className="w-1.5 h-8 bg-[#D4AF37] rounded-full shrink-0 mt-0.5 sm:mt-0" />
               <div>
                 <h1 className="text-base sm:text-lg font-bold text-white tracking-wide uppercase font-body">
                   PRINT COLLECTION SHEETS

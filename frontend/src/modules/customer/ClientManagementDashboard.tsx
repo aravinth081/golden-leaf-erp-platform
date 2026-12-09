@@ -341,7 +341,6 @@ export const ClientManagementDashboard: React.FC = () => {
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="bg-[#0B1F3A] px-4 sm:px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full"></div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider font-body">
               Client Directory & Onboarding Records ({filtered.length})
             </h3>

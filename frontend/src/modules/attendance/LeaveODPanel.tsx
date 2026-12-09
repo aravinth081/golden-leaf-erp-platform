@@ -18,7 +18,7 @@ import {
   Plus,
   Send,
   X,
-  Palmtree,
+  CalendarOff,
   Car,
   Briefcase,
   User,
@@ -484,7 +484,7 @@ export const LeaveODPanel: React.FC = () => {
             <div className="flex items-center justify-between text-slate-500">
               <span className="text-[11px] font-bold uppercase tracking-wider font-sans">Casual Leave (CL)</span>
               <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-200/70">
-                <Palmtree size={16} />
+                <CalendarOff size={16} />
               </div>
             </div>
             <div className="mt-3">
@@ -702,7 +702,7 @@ export const LeaveODPanel: React.FC = () => {
                                 : 'bg-amber-100 text-amber-800 border border-amber-200'
                             }`}
                           >
-                            {req.category === 'OD' ? <Car size={11} /> : <Palmtree size={11} />}
+                            {req.category === 'OD' ? <Car size={11} /> : <CalendarOff size={11} />}
                             {req.category}
                           </span>
                           <span className="text-xs font-bold text-slate-800">{req.leaveType}</span>
@@ -957,7 +957,7 @@ export const LeaveODPanel: React.FC = () => {
               <div className="bg-[#0B1F3A] text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-white/10 text-[#D4AF37] flex items-center justify-center shrink-0">
-                    {category === 'LEAVE' ? <Palmtree size={20} /> : <Car size={20} />}
+                    {category === 'LEAVE' ? <CalendarOff size={20} /> : <Car size={20} />}
                   </div>
                   <div>
                     <h3 className="text-base font-bold text-white leading-tight">
@@ -993,7 +993,7 @@ export const LeaveODPanel: React.FC = () => {
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      <Palmtree size={15} className={category === 'LEAVE' ? 'text-amber-500' : ''} />
+                      <CalendarOff size={15} className={category === 'LEAVE' ? 'text-amber-500' : ''} />
                       <span>Leave (Personal / Medical)</span>
                     </button>
                     <button

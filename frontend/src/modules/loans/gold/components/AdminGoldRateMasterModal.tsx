@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Sparkles, Check, ShieldCheck, RefreshCw, Globe, Clock } from 'lucide-react';
+import { X, Coins, Check, ShieldCheck, RefreshCw, Globe, Clock } from 'lucide-react';
 import { goldLoanService, GOLD_RATE_UPDATED_EVENT } from '../../../../services/goldLoanService';
 import { deriveCaratRatesFrom22K } from '../../../../utils/goldRateCalculations';
 import { useAuthStore, useUIStore } from '../../../../store';
@@ -131,7 +131,7 @@ export const AdminGoldRateMasterModal: React.FC<AdminGoldRateMasterModalProps> =
           <div className="px-5 sm:px-6 py-4 bg-[#0B1F3A] text-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
               <span className="p-2 rounded-xl bg-white/10 text-[#D4AF37] shrink-0">
-                <Sparkles size={16} />
+                <Coins size={16} />
               </span>
               <div>
                 <h3 className="font-extrabold text-sm leading-tight">Centralized Daily Gold Rate Master</h3>

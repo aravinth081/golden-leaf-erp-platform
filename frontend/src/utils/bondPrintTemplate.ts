@@ -3,6 +3,8 @@
 // Self-contained pure CSS HTML generator (no Tailwind dependency, no oversized logo)
 // ──────────────────────────────────────────────────
 
+import { OFFICIAL_SEAL_DATA_URL } from './officialSealDataUrl';
+
 export interface PrintBondRow {
   leftLabel: string;
   leftValue: string;
@@ -35,6 +37,7 @@ export interface PrintBondData {
   sigCenterSub: string;
   sigRightTitle: string;
   sigRightSub: string;
+  includeSeal?: boolean;
   termsHeading: string;
   termsParagraphsHtml: string[];
 }
@@ -48,9 +51,8 @@ export function escapeBondHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function openBondCertificatePrintWindow(data: PrintBondData): void {
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) return;
+export function buildBondCertificatePrintHtml(data: PrintBondData): string {
+  const showSeal = data.includeSeal !== false;
 
   const rowsHtml = data.rows
     .map((row) => {
@@ -81,7 +83,7 @@ export function openBondCertificatePrintWindow(data: PrintBondData): void {
     .map((p, idx) => `<p${idx > 0 ? ' style="margin-top: 4px;"' : ''}>${p}</p>`)
     .join('');
 
-  printWindow.document.write(`
+  return `
     <!DOCTYPE html>
     <html>
       <head>
@@ -127,11 +129,11 @@ export function openBondCertificatePrintWindow(data: PrintBondData): void {
             top: 52%;
             left: 50%;
             transform: translate(-50%, -50%) rotate(-30deg);
-            font-size: 46px;
+            font-size: 48px;
             font-weight: 800;
-            color: rgba(212, 175, 55, 0.08);
+            color: rgba(140, 104, 8, 0.10);
             text-transform: uppercase;
-            letter-spacing: 6px;
+            letter-spacing: 5px;
             white-space: nowrap;
             pointer-events: none;
             z-index: 0;
@@ -220,7 +222,7 @@ export function openBondCertificatePrintWindow(data: PrintBondData): void {
             display: flex;
             justify-content: space-between;
             align-items: flex-end;
-            margin-top: 38px;
+            margin-top: 54px;
             font-family: Arial, Helvetica, sans-serif;
           }
           .sig-box {
@@ -244,23 +246,16 @@ export function openBondCertificatePrintWindow(data: PrintBondData): void {
             font-size: 9.5px;
             color: #64748B;
           }
-          .seal-stamp {
+          .seal-stamp-img {
             position: absolute;
-            top: -48px;
-            right: 12px;
-            width: 58px;
-            height: 58px;
-            border-radius: 50%;
-            border: 2px dashed rgba(140, 104, 8, 0.45);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 8px;
-            font-weight: 700;
-            color: rgba(140, 104, 8, 0.65);
-            text-transform: uppercase;
-            transform: rotate(12deg);
+            top: -68px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 78px;
+            height: 78px;
+            object-fit: contain;
             pointer-events: none;
+            user-select: none;
           }
           .terms-box {
             margin-top: 16px;
@@ -330,7 +325,7 @@ export function openBondCertificatePrintWindow(data: PrintBondData): void {
                 <p class="sig-sub">${escapeBondHtml(data.sigCenterSub)}</p>
               </div>
               <div class="sig-box right">
-                <div class="seal-stamp">GLF SEAL</div>
+                ${showSeal ? `<img class="seal-stamp-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />` : ''}
                 <p class="sig-title">${escapeBondHtml(data.sigRightTitle)}</p>
                 <p class="sig-sub">${escapeBondHtml(data.sigRightSub)}</p>
               </div>
@@ -343,8 +338,14 @@ export function openBondCertificatePrintWindow(data: PrintBondData): void {
         </div>
       </body>
     </html>
-  `);
+  `;
+}
 
+export function openBondCertificatePrintWindow(data: PrintBondData): void {
+  const printWindow = window.open('', '_blank');
+  if (!printWindow) return;
+
+  printWindow.document.write(buildBondCertificatePrintHtml(data));
   printWindow.document.close();
   printWindow.focus();
   setTimeout(() => {

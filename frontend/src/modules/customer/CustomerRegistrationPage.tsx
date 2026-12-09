@@ -1261,7 +1261,6 @@ const CustomerRegistrationPage: React.FC = () => {
                 <Home size={14} className="text-[#D4AF37]" />
                 <span>Main Page</span>
               </button>
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full hidden sm:block"></div>
               <h1 className="text-base font-bold text-white tracking-wide uppercase font-body">
                 Customer Registration & KYC Portal
               </h1>

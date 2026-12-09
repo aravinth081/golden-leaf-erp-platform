@@ -186,56 +186,78 @@ function ensureRealtimeChannel(): RealtimeChannel | null {
   if (!isSupabaseConfigured() || !supabase) return null;
   if (sharedChannel) return sharedChannel;
 
-  const channel = supabase.channel(PRESENCE_CHANNEL_NAME, {
-    config: {
-      presence: {
-        key: getTabSessionId(),
-      },
-    },
-  });
+  try {
+    const existingChannels = (supabase as any).getChannels?.();
+    if (Array.isArray(existingChannels)) {
+      existingChannels.forEach((existing: any) => {
+        if (
+          existing &&
+          (existing.topic === PRESENCE_CHANNEL_NAME ||
+            existing.topic === `realtime:${PRESENCE_CHANNEL_NAME}`)
+        ) {
+          try {
+            void (supabase as any).removeChannel?.(existing);
+          } catch {
+            // Ignore stale channel cleanup error
+          }
+        }
+      });
+    }
 
-  channel
-    .on('presence', { event: 'sync' }, () => {
-      realtimeOnlineMap = extractRealtimeOnlineKeys();
-      notifyAllSubscribers();
-    })
-    .on('presence', { event: 'join' }, () => {
-      realtimeOnlineMap = extractRealtimeOnlineKeys();
-      notifyAllSubscribers();
-    })
-    .on('presence', { event: 'leave' }, () => {
-      realtimeOnlineMap = extractRealtimeOnlineKeys();
-      notifyAllSubscribers();
-    })
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: `collection=eq.${PRESENCE_COLLECTION}`,
+    const channel = supabase.channel(PRESENCE_CHANNEL_NAME, {
+      config: {
+        presence: {
+          key: getTabSessionId(),
+        },
       },
-      (payload: any) => {
-        const row = payload?.new;
-        if (row?.data && row.data.userId) {
-          upsertCachedRecord(row.data as UserPresenceRecord);
-          notifyAllSubscribers();
-        }
-      }
-    )
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        sharedChannelSubscribed = true;
-        if (activeSessionUser) {
-          void trackCurrentUserOnChannel(activeSessionUser);
-        }
-      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
-        sharedChannelSubscribed = false;
-      }
     });
 
-  sharedChannel = channel;
-  return channel;
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        realtimeOnlineMap = extractRealtimeOnlineKeys();
+        notifyAllSubscribers();
+      })
+      .on('presence', { event: 'join' }, () => {
+        realtimeOnlineMap = extractRealtimeOnlineKeys();
+        notifyAllSubscribers();
+      })
+      .on('presence', { event: 'leave' }, () => {
+        realtimeOnlineMap = extractRealtimeOnlineKeys();
+        notifyAllSubscribers();
+      })
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: `collection=eq.${PRESENCE_COLLECTION}`,
+        },
+        (payload: any) => {
+          const row = payload?.new;
+          if (row?.data && row.data.userId) {
+            upsertCachedRecord(row.data as UserPresenceRecord);
+            notifyAllSubscribers();
+          }
+        }
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          sharedChannelSubscribed = true;
+          if (activeSessionUser) {
+            void trackCurrentUserOnChannel(activeSessionUser);
+          }
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+          sharedChannelSubscribed = false;
+        }
+      });
+
+    sharedChannel = channel;
+    return channel;
+  } catch (err) {
+    console.warn('[Presence] Realtime channel setup warning:', err);
+    return null;
+  }
 }
 
 function teardownChannelIfIdle(): void {

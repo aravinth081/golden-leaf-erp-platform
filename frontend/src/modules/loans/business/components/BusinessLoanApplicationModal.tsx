@@ -6,7 +6,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X, Check, Sparkles, Building, User, Store, Calculator,
+  X, Check, UserCheck, Building, User, Store, Calculator,
   Upload, Camera, ShieldCheck, AlertCircle, FileText,
   DollarSign, MapPin, Search, Loader2, CheckCircle2, Cloud
 } from 'lucide-react';
@@ -490,7 +490,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
           {/* Quick Repeat Customer Autofill Strip */}
           <div className="px-6 py-3 bg-amber-50/90 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-1.5 text-amber-900 font-bold">
-              <Sparkles size={14} className="text-[#D4AF37]" />
+              <UserCheck size={14} className="text-[#D4AF37]" />
               <span>Fast Auto-Fill for Repeat Customers:</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">

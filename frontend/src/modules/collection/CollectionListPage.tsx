@@ -530,7 +530,6 @@ export const CollectionListPage: React.FC = () => {
       >
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 border-b border-gray-200/10 flex items-center justify-between gap-3 text-white">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full" />
             <h2 className="text-sm font-semibold tracking-wide uppercase font-body">
               Collection Management
             </h2>
@@ -734,7 +733,6 @@ export const CollectionListPage: React.FC = () => {
         {/* Table Top Header */}
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 border-b border-gray-200/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-white">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full" />
             <h2 className="text-sm font-semibold tracking-wide font-body">
               Collection Records ({filteredRecords.length})
             </h2>

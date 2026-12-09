@@ -235,7 +235,6 @@ const ResetPasswordPage: React.FC = () => {
         className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden flex-shrink-0"
       >
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 border-b border-[#E5E7EB]/10 flex items-center gap-3">
-          <div className="w-1 h-4 bg-[#D4AF37] rounded-full"></div>
           <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide">
             Account Credentials
           </h2>

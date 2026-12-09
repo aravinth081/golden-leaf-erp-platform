@@ -355,7 +355,6 @@ export const BranchDashboard: React.FC = () => {
         <div className="bg-[#0B1F3A] rounded-t-2xl px-4 py-3 sm:px-6 sm:py-3.5 border-b border-[#243E66] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
-              <div className="w-1.5 h-4 sm:h-5 bg-[#D4AF37] rounded-full shrink-0" />
               <h1 className="text-base sm:text-lg lg:text-xl font-bold text-white tracking-tight font-jakarta whitespace-nowrap">
                 Branch Manager Dashboard
               </h1>
@@ -636,7 +635,6 @@ export const BranchDashboard: React.FC = () => {
       <div className="bg-[#FFFFFF] rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden">
         <div className="bg-[#0B1F3A] px-5 py-4 border-b border-[#243E66] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full shrink-0" />
             <h2 className="text-sm font-bold text-white uppercase tracking-wider font-jakarta">
               Customer Relationship Officer (CRO) Performance
             </h2>
@@ -811,7 +809,6 @@ export const BranchDashboard: React.FC = () => {
                       <tr>
                         <td colSpan={2} className="py-4 px-6 text-left">
                           <div className="flex items-center gap-2.5">
-                            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                             <span className="text-xs font-black text-[#0B1F3A] uppercase tracking-wider">
                               Branch Field Total
                             </span>
@@ -864,7 +861,6 @@ export const BranchDashboard: React.FC = () => {
       <div className="space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-1">
           <div className="flex items-center gap-2.5">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full shrink-0" />
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider font-jakarta">

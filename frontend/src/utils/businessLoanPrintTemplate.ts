@@ -16,6 +16,7 @@ import {
   type BusinessLoanDocLanguage,
   type BusinessLoanDocumentSection,
 } from './businessLoanSchedule';
+import { OFFICIAL_SEAL_DATA_URL } from './officialSealDataUrl';
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -65,7 +66,9 @@ function renderSignatureBlock(loan: BusinessLoanRecord, headingNote?: string): s
       </div>
       <div class="sig-card sig-card-auth">
         <div class="sig-role sig-role-auth">Authorized Signatory</div>
-        <div class="sig-stamp"><span>SANCTIONED &amp; VERIFIED</span></div>
+        <div class="sig-seal-wrap">
+          <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
+        </div>
         <div class="sig-name sig-name-auth">For Goldenleaf Finance Limited</div>
       </div>
     </div>
@@ -862,7 +865,7 @@ export function buildBusinessLoanPrintHtml(
       background: #F8FAFC;
       border-radius: 8px;
       padding: 8px 10px;
-      height: 82px;
+      height: 110px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -870,7 +873,7 @@ export function buildBusinessLoanPrintHtml(
     }
     .sig-card-auth {
       border: 2px solid #0B1F3A;
-      background: #EFF6FF;
+      background: #FFFDF7;
     }
     .sig-role {
       font-size: 8px;
@@ -886,14 +889,16 @@ export function buildBusinessLoanPrintHtml(
       color: #94A3B8;
       font-style: italic;
     }
-    .sig-stamp span {
-      display: inline-block;
-      padding: 2px 6px;
-      border-radius: 4px;
-      background: #D1FAE5;
-      color: #065F46;
-      font-size: 8px;
-      font-weight: 800;
+    .sig-seal-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 2px 0;
+    }
+    .sig-seal-img {
+      width: 66px;
+      height: 66px;
+      object-fit: contain;
     }
     .sig-name {
       font-size: 9.5px;

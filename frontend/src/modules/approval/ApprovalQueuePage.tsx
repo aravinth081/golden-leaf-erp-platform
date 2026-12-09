@@ -498,7 +498,6 @@ export const ApprovalQueuePage: React.FC = () => {
         <div className="bg-[#0B1F3A] rounded-t-2xl px-4 sm:px-6 lg:px-8 py-4 sm:py-5 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative z-30">
           <div>
             <div className="flex items-center gap-3">
-              <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
               <h1 className="text-sm sm:text-base font-bold !text-white text-white tracking-wide uppercase font-body">
                 Branch Manager • Loan Approval Queue
               </h1>
@@ -988,7 +987,6 @@ export const ApprovalQueuePage: React.FC = () => {
               {/* Details Header */}
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white border-b border-white/10 flex-shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full shrink-0" />
                   <h3 className="text-sm font-bold !text-white text-white tracking-wide uppercase font-body truncate">
                     Application Dossier • {viewDetailsApp.id}
                   </h3>

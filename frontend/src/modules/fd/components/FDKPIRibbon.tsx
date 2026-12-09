@@ -4,7 +4,7 @@
 // ──────────────────────────────────────────────────
 
 import React from 'react';
-import { DollarSign, ShieldCheck, CalendarCheck, AlertTriangle } from 'lucide-react';
+import { IndianRupee, ShieldCheck, CalendarCheck, AlertTriangle } from 'lucide-react';
 import { formatINR } from '../../../utils/fdCalculations';
 import { useAuthStore } from '../../../store';
 
@@ -26,112 +26,109 @@ export const FDKPIRibbon: React.FC<FDKPIRibbonProps> = ({ metrics, onCardClick }
   const isAdmin = role === 'admin' || role === 'area_manager';
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
-      {/* 1. TOTAL FD CORPUS */}
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* TOTAL FD CORPUS */}
       <div
         onClick={() => onCardClick?.('all')}
-        className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-sm hover:shadow-md transition-all cursor-pointer relative overflow-hidden group"
+        className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-2xs hover:shadow-sm p-4 sm:p-5 flex flex-col justify-between transition-all cursor-pointer"
       >
-        <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-[#D4AF37]/10 to-transparent rounded-bl-full pointer-events-none" />
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
-            1. Total FD Corpus
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+            Total FD Corpus
           </span>
-          <div className="w-8 h-8 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-center text-[#B45309]">
-            <DollarSign size={16} />
+          <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/70 flex items-center justify-center text-[#996515] shrink-0">
+            <IndianRupee size={16} />
           </div>
         </div>
-        <div className="text-2xl font-display font-bold text-[#0B1F3A] tracking-tight">
+        <div className="text-2xl font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums mt-2">
           {formatINR(metrics.totalCorpus)}
         </div>
-        <div className="mt-1 flex items-center justify-between text-xs">
-          <span className="text-[#64748B]">Active + Cumulative Pool</span>
-          <span className="font-semibold text-[#D4AF37] bg-[#FFFBEB] px-1.5 py-0.5 rounded text-[10px]">
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-500 font-medium truncate">Active &amp; Cumulative Pool</span>
+          <span className="font-semibold bg-[#FAF7EE] text-[#8C6808] border border-[#E6D5A7] px-2 py-0.5 rounded-md text-[10px] whitespace-nowrap">
             {isAdmin ? 'Company-Wide' : 'Own Branch'}
           </span>
         </div>
       </div>
 
-      {/* 2. ACTIVE FD BONDS */}
+      {/* ACTIVE FD BONDS */}
       <div
         onClick={() => onCardClick?.('active')}
-        className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-sm hover:shadow-md transition-all cursor-pointer relative overflow-hidden group"
+        className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-2xs hover:shadow-sm p-4 sm:p-5 flex flex-col justify-between transition-all cursor-pointer"
       >
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
-            2. Active FD Bonds
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+            Active FD Bonds
           </span>
-          <div className="w-8 h-8 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#059669]">
+          <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-emerald-700 shrink-0">
             <ShieldCheck size={16} />
           </div>
         </div>
-        <div className="flex items-baseline gap-2">
-          <div className="text-2xl font-display font-bold text-[#065F46] tracking-tight">
-            {metrics.activeBondsCount}
-          </div>
-          <span className="text-xs font-semibold text-[#047857]">Active Bonds</span>
+        <div className="text-2xl font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums mt-2">
+          {metrics.activeBondsCount}
+          <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">Active Bonds</span>
         </div>
-        <div className="mt-2 flex items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-            Bonds Verified
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-500 font-medium truncate">Issued Deposit Certificates</span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+            Verified
           </span>
         </div>
       </div>
 
-      {/* 3. THIS MONTH PAYOUT */}
+      {/* THIS MONTH PAYOUT */}
       <div
         onClick={() => onCardClick?.('payouts')}
-        className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-sm hover:shadow-md transition-all cursor-pointer relative overflow-hidden group"
+        className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-2xs hover:shadow-sm p-4 sm:p-5 flex flex-col justify-between transition-all cursor-pointer"
       >
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
-            3. This Month Payout
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+            This Month Payout
           </span>
-          <div className="w-8 h-8 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#2563EB]">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-[#0B1F3A] shrink-0">
             <CalendarCheck size={16} />
           </div>
         </div>
-        <div className="text-2xl font-display font-bold text-[#1E40AF] tracking-tight">
+        <div className="text-2xl font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums mt-2">
           {formatINR(metrics.monthlyPayoutCommitment)}
         </div>
-        <div className="mt-1 flex items-center justify-between text-xs">
-          <span className="text-[#64748B]">1st & 5th Payout Queue</span>
-          <span className="text-[10px] font-bold text-[#2563EB] bg-[#DBEAFE] px-1.5 py-0.5 rounded">
-            NEFT / IMPS Ready
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-500 font-medium truncate">1st &amp; 5th Payout Queue</span>
+          <span className="text-[10px] font-semibold text-[#1E40AF] bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-md whitespace-nowrap">
+            NEFT / IMPS
           </span>
         </div>
       </div>
 
-      {/* 4. MATURING IN 30 DAYS */}
+      {/* MATURING IN 30 DAYS */}
       <div
         onClick={() => onCardClick?.('maturing')}
-        className="bg-white rounded-2xl p-4 border border-[#E2E8F0] shadow-sm hover:shadow-md transition-all cursor-pointer relative overflow-hidden group"
+        className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-2xs hover:shadow-sm p-4 sm:p-5 flex flex-col justify-between transition-all cursor-pointer"
       >
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
-            4. Maturing in 30 Days
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+            Maturing in 30 Days
           </span>
-          <div className="w-8 h-8 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-center text-[#D97706]">
+          <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/70 flex items-center justify-center text-amber-700 shrink-0">
             <AlertTriangle size={16} />
           </div>
         </div>
-        <div className="flex items-baseline gap-2">
-          <div className="text-2xl font-display font-bold text-[#B45309] tracking-tight">
-            {metrics.maturingCount}
-          </div>
-          <span className="text-xs font-semibold text-[#92400E]">Maturing Soon</span>
+        <div className="text-2xl font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums mt-2">
+          {metrics.maturingCount}
+          <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">Maturing Soon</span>
         </div>
-        <div className="mt-2 flex items-center gap-1.5">
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-500 font-medium truncate">Upcoming Renewals</span>
           {metrics.maturingCount > 0 ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFFBEB] text-[#B45309] border border-[#FCD34D]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/90 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
               Renewal Alert
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#94A3B8]" />
-              No Renewals Due
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+              All Clear
             </span>
           )}
         </div>

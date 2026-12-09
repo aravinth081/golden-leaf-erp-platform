@@ -16,7 +16,7 @@ import {
   Clock, Search, ArrowRight, X, AlertCircle, Eye, Download,
   Building, Phone, MapPin, DollarSign, Calendar,
   FileText, Check, AlertTriangle, ChevronRight, UserCheck,
-  RefreshCw, User, Image as ImageIcon, Sparkles, Filter, CheckCircle,
+  RefreshCw, Image as ImageIcon, CheckCircle,
   ZoomIn, ZoomOut, RotateCw, ExternalLink
 } from 'lucide-react';
 import {
@@ -473,395 +473,309 @@ export const CreditDashboard: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 font-body pb-14 pr-1 max-w-full overflow-x-hidden">
+    <div className="space-y-5 font-body pb-14 max-w-full overflow-x-hidden">
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 1. TOP HEADER (Sophisticated Executive Banking Header)      */}
+      {/* 1. CLEAN LIGHT EXECUTIVE HEADER                           */}
       {/* ────────────────────────────────────────────────────────── */}
-      <div className="rounded-2xl border border-slate-800/40 shadow-[0_4px_25px_rgba(11,31,58,0.12)] overflow-hidden bg-gradient-to-r from-[#071326] via-[#0B1F3A] to-[#122B4D] border-t-2 border-t-[#D4AF37]">
-        <div className="px-6 sm:px-8 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-3">
-              <div className="w-1.5 h-6 bg-gradient-to-b from-[#F3D375] via-[#D4AF37] to-[#AA8214] rounded-full shadow-xs shrink-0"></div>
-              <div className="flex items-center">
-                <h1 className="text-xl sm:text-2xl font-black text-white tracking-wide uppercase font-body leading-none">
-                  Credit Manager Dashboard
-                </h1>
-              </div>
-            </div>
-            <p className="text-xs text-slate-300/90 pl-4.5 font-normal leading-relaxed">
-              Customer Verification <span className="text-[#D4AF37]/70 mx-1.5">•</span> 
-              KYC Verification <span className="text-[#D4AF37]/70 mx-1.5">•</span> 
-              Document Verification <span className="text-[#D4AF37]/70 mx-1.5">•</span> 
-              Loan Recommendation <span className="text-[#D4AF37]/70 mx-1.5">•</span> 
-              Customer Approval
-            </p>
-          </div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight">
+            Credit Manager Dashboard
+          </h1>
+          <p className="text-[13px] text-slate-500 mt-0.5">
+            Customer, KYC, Document Verification, Loan Recommendation &amp; Approval
+          </p>
+        </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="h-10 bg-white/10 backdrop-blur-md px-4 rounded-xl border border-white/15 text-xs text-slate-200 hidden md:flex items-center gap-2.5 shadow-xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse"></span>
-              <span>Credit Manager: <strong className="text-white capitalize">{currentUser?.displayName || 'Credit Manager'}</strong></span>
-            </div>
-            <button
-              onClick={() => loadData(false)}
-              title="Refresh Data"
-              className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center border border-white/15 transition-all cursor-pointer shadow-xs active:scale-95 hover:rotate-180 duration-300"
-            >
-              <RefreshCw size={15} />
-            </button>
-            <button
-              onClick={() => navigate('/verification/customer')}
-              className="h-10 px-5 rounded-xl bg-gradient-to-r from-[#E5C158] via-[#D4AF37] to-[#B89220] text-[#071326] font-bold text-xs uppercase tracking-wider transition-all shadow-[0_2px_10px_rgba(212,175,55,0.3)] hover:shadow-[0_4px_16px_rgba(212,175,55,0.45)] active:scale-[0.98] cursor-pointer flex items-center gap-2"
-            >
-              <UserCheck size={16} className="text-[#071326]" />
-              <span>Open Verifications →</span>
-            </button>
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          <div className="h-9 bg-white px-3.5 rounded-xl border border-slate-200/90 text-xs text-slate-600 hidden md:inline-flex items-center gap-2 shadow-2xs">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span>
+              Credit Manager:{' '}
+              <strong className="text-[#0B1F3A] font-semibold capitalize">
+                {currentUser?.displayName || 'Credit Manager'}
+              </strong>
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={() => loadData(false)}
+            title="Refresh Data"
+            className="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-600 hover:text-[#0B1F3A] flex items-center justify-center border border-slate-200/90 transition-colors cursor-pointer shadow-2xs"
+          >
+            <RefreshCw size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/verification/customer')}
+            className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white font-semibold text-xs transition-colors shadow-xs cursor-pointer inline-flex items-center gap-2"
+          >
+            <UserCheck size={14} className="text-[#E5C158]" />
+            <span>Open Verifications</span>
+            <ArrowRight size={13} />
+          </button>
         </div>
       </div>
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 2. WORKFLOW STEPPER PIPELINE (Interactive & Dynamic)        */}
+      {/* 2. WORKFLOW STEPPER PIPELINE (Clean 4-Column Strip)       */}
       {/* ────────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 shadow-[0_2px_12px_rgba(11,31,58,0.04)]">
-        <div className="flex items-center justify-between gap-2 sm:gap-3 overflow-x-auto pb-1 text-xs font-semibold custom-scrollbar">
-          {/* Step 1: Customer Relationship Officer (CRO) */}
-          <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex-1 min-w-[200px] h-[58px]">
-            <div className="w-7 h-7 rounded-full bg-white border border-slate-300 text-slate-700 flex items-center justify-center text-xs font-bold font-mono shrink-0 shadow-2xs">
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-[0_2px_10px_rgba(11,31,58,0.04)]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          {/* Step 01: CRO Intake */}
+          <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200/80 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-600 flex items-center justify-center text-[11px] font-bold font-manrope tabular-nums shrink-0 shadow-2xs">
               01
             </div>
-            <div className="flex flex-col min-w-0">
-              <span className="text-xs font-bold text-slate-800 truncate leading-tight">Customer Relationship Officer (CRO)</span>
-              <span className="text-[11px] text-slate-500 font-medium truncate leading-tight mt-0.5">Application Intake</span>
+            <div className="min-w-0">
+              <span className="text-xs font-bold text-[#0B1F3A] block truncate">CRO Intake</span>
+              <span className="text-[11px] text-slate-500 font-medium block truncate mt-0.5">
+                Application Intake
+              </span>
             </div>
           </div>
 
-          <ChevronRight size={18} className="text-slate-300 shrink-0 mx-0.5" />
-
-          {/* Step 2: Credit Manager (Active Stage) */}
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-50/90 via-indigo-50/40 to-blue-50/90 border border-blue-500/60 ring-2 ring-blue-500/15 flex-1 min-w-[220px] h-[58px] shadow-xs">
+          {/* Step 02: Credit Manager (Active Stage) */}
+          <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#FAF8F3] border border-[#D4AF37]/70 min-w-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-[#0B1F3A] text-[#D4AF37] flex items-center justify-center text-xs font-bold font-mono shrink-0 shadow-2xs">
+              <div className="w-7 h-7 rounded-full bg-[#0B1F3A] text-[#F5D77F] flex items-center justify-center text-[11px] font-bold font-manrope tabular-nums shrink-0">
                 02
               </div>
-              <div className="flex flex-col min-w-0">
-                <div className="flex items-center gap-1.5 leading-tight">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
                   <span className="text-xs font-bold text-[#0B1F3A] truncate">Credit Manager</span>
-                  <span className="text-[9px] bg-blue-600 text-white px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">Active</span>
+                  <span className="text-[9.5px] bg-[#0B1F3A] text-[#F5D77F] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0">
+                    Active
+                  </span>
                 </div>
-                <span className="text-[11px] text-blue-800/90 font-medium truncate leading-tight mt-0.5">
-                  {counts.creditManagerActive} Awaiting Credit Action
+                <span className="text-[11px] text-[#8C6808] font-medium block truncate mt-0.5 font-manrope tabular-nums">
+                  {counts.creditManagerActive} awaiting action
                 </span>
               </div>
             </div>
-            <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold font-mono flex items-center justify-center shrink-0 shadow-2xs">
+            <span className="bg-white border border-[#E6D5A7] text-[#8C6808] font-manrope tabular-nums font-bold text-xs px-2 py-0.5 rounded-full shrink-0">
               {counts.creditManagerActive}
             </span>
           </div>
 
-          <ChevronRight size={18} className="text-slate-300 shrink-0 mx-0.5" />
-
-          {/* Step 3: Branch Manager */}
-          <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex-1 min-w-[200px] h-[58px]">
-            <div className="w-7 h-7 rounded-full bg-white border border-slate-300 text-slate-700 flex items-center justify-center text-xs font-bold font-mono shrink-0 shadow-2xs">
+          {/* Step 03: Branch Manager */}
+          <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200/80 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-600 flex items-center justify-center text-[11px] font-bold font-manrope tabular-nums shrink-0 shadow-2xs">
               03
             </div>
-            <div className="flex flex-col min-w-0">
-              <span className="text-xs font-bold text-slate-800 truncate leading-tight">Branch Manager</span>
-              <span className="text-[11px] text-slate-500 font-medium truncate leading-tight mt-0.5">Final Sanction ({counts.branchManagerPending})</span>
+            <div className="min-w-0">
+              <span className="text-xs font-bold text-[#0B1F3A] block truncate">Branch Manager</span>
+              <span className="text-[11px] text-slate-500 font-medium block truncate mt-0.5 font-manrope tabular-nums">
+                Final Sanction ({counts.branchManagerPending})
+              </span>
             </div>
           </div>
 
-          <ChevronRight size={18} className="text-slate-300 shrink-0 mx-0.5" />
-
-          {/* Step 4: Loan Disbursement */}
-          <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex-1 min-w-[200px] h-[58px]">
-            <div className="w-7 h-7 rounded-full bg-white border border-slate-300 text-slate-700 flex items-center justify-center text-xs font-bold font-mono shrink-0 shadow-2xs">
+          {/* Step 04: Loan Disbursement */}
+          <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200/80 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-600 flex items-center justify-center text-[11px] font-bold font-manrope tabular-nums shrink-0 shadow-2xs">
               04
             </div>
-            <div className="flex flex-col min-w-0">
-              <span className="text-xs font-bold text-slate-800 truncate leading-tight">Loan Disbursement</span>
-              <span className="text-[11px] text-slate-500 font-medium truncate leading-tight mt-0.5">Disbursement Ready ({counts.readyForDisbursement})</span>
+            <div className="min-w-0">
+              <span className="text-xs font-bold text-[#0B1F3A] block truncate">Loan Disbursement</span>
+              <span className="text-[11px] text-slate-500 font-medium block truncate mt-0.5 font-manrope tabular-nums">
+                Disbursement Ready ({counts.readyForDisbursement})
+              </span>
             </div>
           </div>
         </div>
       </div>
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 3. FIVE OPERATIONAL SUMMARY CARDS (Dynamic & Tabular)      */}
+      {/* 3. FIVE UNIFORM OPERATIONAL KPI CARDS                     */}
       {/* ────────────────────────────────────────────────────────── */}
       {isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
           {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="bg-white rounded-2xl border border-slate-200 p-5 min-h-[130px] animate-pulse space-y-3">
-              <div className="h-4 bg-slate-200 rounded w-2/3"></div>
-              <div className="h-8 bg-slate-200 rounded w-1/3"></div>
-              <div className="h-3 bg-slate-200 rounded w-1/2"></div>
+            <div key={i} className="bg-white rounded-2xl border border-slate-200/90 p-4 min-h-[126px] animate-pulse space-y-3">
+              <div className="h-3.5 bg-slate-200 rounded w-2/3" />
+              <div className="h-7 bg-slate-200 rounded w-1/3" />
+              <div className="h-3 bg-slate-200 rounded w-1/2" />
             </div>
           ))}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-          {/* CARD 1: Customer Verification */}
-          <div
-            onClick={() => setFilterStage((prev) => (prev === 'customer_verification' ? 'all' : 'customer_verification'))}
-            className="bg-white rounded-2xl p-4.5 sm:p-5 h-[152px] border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between hover:shadow-md transition-shadow cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-2 min-h-[38px]">
-              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider leading-snug">
-                Customer Verification
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shadow-2xs shrink-0">
-                <Users size={18} />
+          {[
+            {
+              id: 'customer_verification' as const,
+              label: 'Customer Verification',
+              count: counts.pendingCustomer,
+              caption: 'Awaiting customer review',
+              icon: Users,
+              iconWrap: 'bg-blue-50 text-blue-600',
+              dotColor: 'bg-blue-500',
+            },
+            {
+              id: 'kyc_verification' as const,
+              label: 'KYC Verification',
+              count: counts.pendingKyc,
+              caption: 'Awaiting KYC review',
+              icon: ShieldCheck,
+              iconWrap: 'bg-amber-50 text-amber-600',
+              dotColor: 'bg-amber-500',
+            },
+            {
+              id: 'doc_verification' as const,
+              label: 'Document Verification',
+              count: counts.pendingDocs,
+              caption: 'Awaiting document check',
+              icon: FileCheck,
+              iconWrap: 'bg-purple-50 text-purple-600',
+              dotColor: 'bg-purple-500',
+            },
+            {
+              id: 'loan_recommendation' as const,
+              label: 'Loan Recommendation',
+              count: counts.pendingRecommend,
+              caption: 'Awaiting recommendation',
+              icon: TrendingUp,
+              iconWrap: 'bg-indigo-50 text-indigo-600',
+              dotColor: 'bg-indigo-500',
+            },
+            {
+              id: 'customer_approval' as const,
+              label: 'Customer Approval',
+              count: counts.pendingApproval,
+              caption: 'Awaiting final approval',
+              icon: CheckCircle2,
+              iconWrap: 'bg-emerald-50 text-emerald-600',
+              dotColor: 'bg-emerald-500',
+            },
+          ].map((card) => {
+            const Icon = card.icon;
+            const isSelected = filterStage === card.id;
+            return (
+              <div
+                key={card.id}
+                onClick={() => setFilterStage((prev) => (prev === card.id ? 'all' : card.id))}
+                className={`min-h-[126px] rounded-2xl p-4 sm:p-4.5 border shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between transition-all cursor-pointer ${
+                  isSelected
+                    ? 'border-[#0B1F3A]/40 bg-[#FAF8F3]/60 ring-1 ring-[#0B1F3A]/10'
+                    : 'bg-white border-slate-200/90 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500 leading-snug">
+                    {card.label}
+                  </span>
+                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${card.iconWrap}`}>
+                    <Icon size={17} />
+                  </div>
+                </div>
+                <p className="font-manrope tabular-nums text-[28px] font-bold text-[#0B1F3A] leading-none my-2">
+                  {card.count}
+                </p>
+                <p className="text-[11.5px] text-slate-500 font-medium leading-tight flex items-center gap-1.5">
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${card.dotColor}`} />
+                  <span className="truncate">{card.caption}</span>
+                </p>
               </div>
-            </div>
-            <div className="my-auto py-1">
-              <p className="text-3xl sm:text-4xl font-black text-[#0B1F3A] tracking-tight tabular-nums font-mono leading-none" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {counts.pendingCustomer}
-              </p>
-            </div>
-            <div className="min-h-[32px] flex items-center">
-              <p className="text-[11px] text-blue-700 font-medium leading-tight flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0"></span>
-                <span>Awaiting customer verification</span>
-              </p>
-            </div>
-          </div>
-
-          {/* CARD 2: KYC Verification */}
-          <div
-            onClick={() => setFilterStage((prev) => (prev === 'kyc_verification' ? 'all' : 'kyc_verification'))}
-            className="bg-white rounded-2xl p-4.5 sm:p-5 h-[152px] border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between hover:shadow-md transition-shadow cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-2 min-h-[38px]">
-              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider leading-snug">
-                KYC Verification
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shadow-2xs shrink-0">
-                <ShieldCheck size={18} />
-              </div>
-            </div>
-            <div className="my-auto py-1">
-              <p className="text-3xl sm:text-4xl font-black text-[#0B1F3A] tracking-tight tabular-nums font-mono leading-none" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {counts.pendingKyc}
-              </p>
-            </div>
-            <div className="min-h-[32px] flex items-center">
-              <p className="text-[11px] text-amber-700 font-medium leading-tight flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-600 shrink-0"></span>
-                <span>Awaiting KYC verification</span>
-              </p>
-            </div>
-          </div>
-
-          {/* CARD 3: Document Verification */}
-          <div
-            onClick={() => setFilterStage((prev) => (prev === 'doc_verification' ? 'all' : 'doc_verification'))}
-            className="bg-white rounded-2xl p-4.5 sm:p-5 h-[152px] border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between hover:shadow-md transition-shadow cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-2 min-h-[38px]">
-              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider leading-snug">
-                Document Verification
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shadow-2xs shrink-0">
-                <FileCheck size={18} />
-              </div>
-            </div>
-            <div className="my-auto py-1">
-              <p className="text-3xl sm:text-4xl font-black text-[#0B1F3A] tracking-tight tabular-nums font-mono leading-none" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {counts.pendingDocs}
-              </p>
-            </div>
-            <div className="min-h-[32px] flex items-center">
-              <p className="text-[11px] text-purple-700 font-medium leading-tight flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-purple-600 shrink-0"></span>
-                <span>Awaiting document verification</span>
-              </p>
-            </div>
-          </div>
-
-          {/* CARD 4: Loan Recommendation */}
-          <div
-            onClick={() => setFilterStage((prev) => (prev === 'loan_recommendation' ? 'all' : 'loan_recommendation'))}
-            className="bg-white rounded-2xl p-4.5 sm:p-5 h-[152px] border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between hover:shadow-md transition-shadow cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-2 min-h-[38px]">
-              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider leading-snug">
-                Loan Recommendation
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shadow-2xs shrink-0">
-                <TrendingUp size={18} />
-              </div>
-            </div>
-            <div className="my-auto py-1">
-              <p className="text-3xl sm:text-4xl font-black text-[#0B1F3A] tracking-tight tabular-nums font-mono leading-none" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {counts.pendingRecommend}
-              </p>
-            </div>
-            <div className="min-h-[32px] flex items-center">
-              <p className="text-[11px] text-indigo-700 font-medium leading-tight flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0"></span>
-                <span>Awaiting loan recommendation</span>
-              </p>
-            </div>
-          </div>
-
-          {/* CARD 5: Customer Approval */}
-          <div
-            onClick={() => setFilterStage((prev) => (prev === 'customer_approval' ? 'all' : 'customer_approval'))}
-            className="bg-white rounded-2xl p-4.5 sm:p-5 h-[152px] border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between hover:shadow-md transition-shadow cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-2 min-h-[38px]">
-              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider leading-snug">
-                Customer Approval
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-2xs shrink-0">
-                <CheckCircle2 size={18} />
-              </div>
-            </div>
-            <div className="my-auto py-1">
-              <p className="text-3xl sm:text-4xl font-black text-emerald-700 tracking-tight tabular-nums font-mono leading-none" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {counts.pendingApproval}
-              </p>
-            </div>
-            <div className="min-h-[32px] flex items-center">
-              <p className="text-[11px] text-emerald-700 font-medium leading-tight flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0"></span>
-                <span>Awaiting customer approval</span>
-              </p>
-            </div>
-          </div>
+            );
+          })}
         </div>
       )}
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 4. CREDIT MANAGER WORK QUEUE (Elevated Visual Layout)       */}
+      {/* 4. CREDIT MANAGER WORK QUEUE (Clean Light + Zero-Clip)    */}
       {/* ────────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_4px_20px_rgba(11,31,58,0.06)] overflow-hidden">
-        {/* Queue Top Header */}
-        <div className="bg-gradient-to-r from-[#071326] via-[#0B1F3A] to-[#122B4D] px-6 sm:px-8 py-5 border-b border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-1.5 h-7 bg-gradient-to-b from-[#E5C158] to-[#D4AF37] rounded-full shrink-0 shadow-xs"></div>
-            <div>
-              <div className="flex items-center">
-                <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-body">
-                  Verification & Approval Queue
-                </h2>
-              </div>
-              <p className="text-xs text-slate-200 font-normal mt-1 leading-normal">
-                Operational queue for Customer Verification, KYC, Documents, Recommendation & Approval
-              </p>
-            </div>
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+        {/* Light Executive Queue Header */}
+        <div className="px-5 py-4 bg-white border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-[15px] text-[#0B1F3A]">
+              Verification &amp; Approval Queue
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Operational queue for Customer Verification, KYC, Documents, Recommendation &amp; Approval
+            </p>
           </div>
 
-          {/* Real-time Search Input */}
-          <div className="relative w-full sm:w-80 shrink-0">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-300 pointer-events-none" />
+          <div className="relative w-full sm:w-72 shrink-0">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
               type="text"
               placeholder="Search customer name, ID, loan ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 focus:bg-white/20 border border-white/25 focus:border-[#D4AF37] text-xs text-white placeholder-slate-300 focus:outline-none transition-all shadow-inner"
+              className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50/70 border border-slate-200/90 text-xs font-medium text-[#0B1F3A] placeholder:text-slate-400 focus:outline-none focus:border-[#0B1F3A]/40 focus:ring-2 focus:ring-[#0B1F3A]/5 focus:bg-white transition-all"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white p-1 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full hover:bg-slate-200/70 transition-colors cursor-pointer"
+                title="Clear search"
               >
-                <X size={14} />
+                <X size={13} />
               </button>
             )}
           </div>
         </div>
 
         {/* Queue Stage Filter Pills (Sub-bar) */}
-        <div className="bg-slate-50 border-b border-slate-200 px-5 sm:px-8 py-3 flex items-center justify-between gap-3 flex-wrap">
+        <div className="bg-slate-50/70 border-b border-slate-200/80 px-5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap text-xs">
-            <button
-              onClick={() => setFilterStage('all')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all min-h-[34px] cursor-pointer tabular-nums flex items-center gap-1.5 ${
-                filterStage === 'all'
-                  ? 'bg-[#0B1F3A] text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>All</span>
-              <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[11px]">{counts.total}</span>
-            </button>
-            <button
-              onClick={() => setFilterStage('customer_verification')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all min-h-[34px] cursor-pointer tabular-nums flex items-center gap-1.5 ${
-                filterStage === 'customer_verification'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>Customer</span>
-              <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[11px]">{counts.pendingCustomer}</span>
-            </button>
-            <button
-              onClick={() => setFilterStage('kyc_verification')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all min-h-[34px] cursor-pointer tabular-nums flex items-center gap-1.5 ${
-                filterStage === 'kyc_verification'
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>KYC</span>
-              <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[11px]">{counts.pendingKyc}</span>
-            </button>
-            <button
-              onClick={() => setFilterStage('doc_verification')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all min-h-[34px] cursor-pointer tabular-nums flex items-center gap-1.5 ${
-                filterStage === 'doc_verification'
-                  ? 'bg-purple-600 text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>Docs</span>
-              <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[11px]">{counts.pendingDocs}</span>
-            </button>
-            <button
-              onClick={() => setFilterStage('loan_recommendation')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all min-h-[34px] cursor-pointer tabular-nums flex items-center gap-1.5 ${
-                filterStage === 'loan_recommendation'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>Recommend</span>
-              <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[11px]">{counts.pendingRecommend}</span>
-            </button>
-            <button
-              onClick={() => setFilterStage('customer_approval')}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition-all min-h-[34px] cursor-pointer tabular-nums flex items-center gap-1.5 ${
-                filterStage === 'customer_approval'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>Approval</span>
-              <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[11px]">{counts.pendingApproval}</span>
-            </button>
+            {[
+              { id: 'all' as const, label: 'All', count: counts.total },
+              { id: 'customer_verification' as const, label: 'Customer', count: counts.pendingCustomer },
+              { id: 'kyc_verification' as const, label: 'KYC', count: counts.pendingKyc },
+              { id: 'doc_verification' as const, label: 'Docs', count: counts.pendingDocs },
+              { id: 'loan_recommendation' as const, label: 'Recommend', count: counts.pendingRecommend },
+              { id: 'customer_approval' as const, label: 'Approval', count: counts.pendingApproval },
+            ].map((chip) => {
+              const isSelected = filterStage === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setFilterStage(chip.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-[#0B1F3A] text-white'
+                      : 'bg-white border border-slate-200/80 text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-manrope tabular-nums font-bold ${
+                      isSelected
+                        ? 'bg-[#D4AF37]/20 text-[#F5D77F]'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {chip.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
-            Showing <strong>{filteredApplicants.length}</strong> of <strong>{applicants.length}</strong> applicants
+          <span className="font-manrope tabular-nums text-xs text-slate-500 font-medium hidden sm:inline">
+            Showing <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong> of{' '}
+            <strong className="text-[#0B1F3A] font-bold">{applicants.length}</strong>{' '}
+            {applicants.length === 1 ? 'applicant' : 'applicants'}
           </span>
         </div>
 
         {/* Error State */}
         {loadError && (
-          <div className="p-10 text-center space-y-3 bg-red-50/50">
-            <AlertCircle size={36} className="mx-auto text-red-500" />
-            <p className="text-sm font-bold text-red-800">{loadError}</p>
+          <div className="p-10 text-center space-y-3 bg-rose-50/40">
+            <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-500 mx-auto flex items-center justify-center">
+              <AlertCircle size={20} />
+            </div>
+            <p className="font-display text-sm font-bold text-[#0B1F3A]">{loadError}</p>
             <button
+              type="button"
               onClick={() => loadData()}
-              className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-2 shadow-xs"
+              className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={13} />
               <span>Retry</span>
             </button>
           </div>
@@ -869,9 +783,9 @@ export const CreditDashboard: React.FC = () => {
 
         {/* Loading State */}
         {isLoading && !loadError && (
-          <div className="p-8 space-y-4">
+          <div className="p-6 space-y-3">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-14 bg-slate-100 rounded-xl animate-pulse"></div>
+              <div key={i} className="h-14 bg-slate-100 rounded-xl animate-pulse" />
             ))}
           </div>
         )}
@@ -880,164 +794,161 @@ export const CreditDashboard: React.FC = () => {
         {!isLoading && !loadError && (
           <div className="overflow-x-auto custom-scrollbar">
             {filteredApplicants.length === 0 ? (
-              <div className="py-16 text-center text-xs text-slate-500 space-y-3">
-                <FileText size={36} className="mx-auto text-slate-300 stroke-[1.5]" />
-                <p className="text-sm font-bold text-slate-800 uppercase tracking-wide">
-                  No Pending Verification in this Queue
+              <div className="py-14 text-center text-xs text-slate-500 space-y-2.5">
+                <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
+                  <FileText size={20} />
+                </div>
+                <p className="font-display text-sm font-bold text-[#0B1F3A]">
+                  No pending verification in this queue
                 </p>
                 <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
                   There are currently no applicant records requiring action for the selected filter or search query.
                 </p>
               </div>
             ) : (
-              <table className="w-full text-left text-xs font-body border-collapse min-w-[1550px]">
-                <thead className="bg-[#F8FAFC] border-b border-slate-200">
-                  <tr className="text-slate-500 font-bold uppercase tracking-wider text-[10.5px]">
-                    <th className="py-3.5 px-4 sm:px-5 text-left whitespace-nowrap min-w-[200px]">Customer</th>
-                    <th className="py-3.5 px-3 sm:px-4 text-left whitespace-nowrap min-w-[125px]">Applied Date</th>
-                    <th className="py-3.5 px-3 sm:px-4 text-left whitespace-nowrap min-w-[170px]">Center</th>
-                    <th className="py-3.5 px-3 sm:px-4 text-left whitespace-nowrap min-w-[165px]">Customer Verification</th>
-                    <th className="py-3.5 px-3 sm:px-4 text-left whitespace-nowrap min-w-[145px]">KYC Status</th>
-                    <th className="py-3.5 px-3 sm:px-4 text-left whitespace-nowrap min-w-[145px]">Document Status</th>
-                    <th className="py-3.5 px-3 sm:px-4 text-left whitespace-nowrap min-w-[210px]">Loan Information</th>
-                    <th className="py-3.5 px-3 sm:px-4 text-left whitespace-nowrap min-w-[165px]">Current Stage</th>
-                    <th className="py-3.5 px-4 sm:px-5 text-right whitespace-nowrap min-w-[260px]">Action</th>
+              <table className="w-full text-left text-xs font-body border-collapse min-w-[880px]">
+                <thead className="bg-slate-50/90 border-b border-slate-200/90 text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] whitespace-nowrap">
+                  <tr>
+                    <th className="py-3 px-4 text-left">Applicant &amp; Center</th>
+                    <th className="py-3 px-3 text-left">Loan Summary</th>
+                    <th className="py-3 px-3 text-left">Customer &amp; KYC</th>
+                    <th className="py-3 px-3 text-left">Documents</th>
+                    <th className="py-3 px-3 text-left">Current Stage</th>
+                    <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredApplicants.map((app) => {
                     const activeInfo = getActiveStage(app);
+                    const verifiedDocs = app.documents.filter((d) => d.status === 'verified').length;
 
                     return (
-                      <tr key={app.id} className="hover:bg-blue-50/30 transition-colors group">
-                        {/* 1. Customer Column */}
-                        <td className="py-4 px-4 sm:px-5 align-middle whitespace-nowrap min-w-[200px]">
-                          <div className="flex items-center gap-3">
-                            <Avatar name={app.customerName} size="sm" className="!rounded-xl !w-10 !h-10 shadow-2xs shrink-0" />
+                      <tr key={app.id} className="bg-white hover:bg-[#FAF8F3]/75 transition-colors group">
+                        {/* 1. Applicant & Center */}
+                        <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Avatar
+                              name={app.customerName}
+                              size="sm"
+                              className="!rounded-full !w-9 !h-9 ring-1 ring-slate-200 shrink-0"
+                            />
                             <div className="min-w-0">
-                              <div className="font-extrabold text-[#0B1F3A] text-sm group-hover:text-blue-600 transition-colors whitespace-nowrap leading-tight">
-                                {app.customerName}
-                              </div>
-                              <div className="text-slate-500 text-[11px] font-mono tabular-nums mt-1 whitespace-nowrap">
-                                <span className="bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-bold text-[10px] border border-slate-200/90">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-display font-semibold text-[13px] text-[#0B1F3A] group-hover:text-[#9A7209] transition-colors truncate max-w-[140px]">
+                                  {app.customerName}
+                                </span>
+                                <span className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-manrope tabular-nums font-bold text-[10px] border border-slate-200/80 shrink-0">
                                   {app.customerId}
                                 </span>
                               </div>
+                              <div
+                                className="text-[11px] text-slate-500 font-manrope tabular-nums truncate max-w-[215px] mt-0.5"
+                                title={`${app.centerName}${app.groupName ? ` · ${app.groupName}` : ''}`}
+                              >
+                                {app.centerName} · {app.appliedDate}
+                              </div>
                             </div>
                           </div>
                         </td>
 
-                        {/* 2. Applied Date Column */}
-                        <td className="py-4 px-3 sm:px-4 align-middle whitespace-nowrap min-w-[125px]">
-                          <div className="inline-flex items-center gap-1.5 text-slate-700 font-mono text-[11.5px] font-semibold tabular-nums">
-                            <Calendar size={12} className="text-slate-400 shrink-0" />
-                            <span>{app.appliedDate}</span>
-                          </div>
-                        </td>
-
-                        {/* 3. Center Column */}
-                        <td className="py-4 px-3 sm:px-4 align-middle whitespace-nowrap min-w-[170px]">
+                        {/* 2. Loan Summary */}
+                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            <MapPin size={12} className="text-blue-500 shrink-0" />
-                            <span className="text-xs font-bold text-slate-800 whitespace-nowrap">{app.centerName}</span>
+                            <span className="font-manrope font-bold text-[13.5px] text-[#0B1F3A] tabular-nums">
+                              ₹{app.loanAmount.toLocaleString('en-IN')}
+                            </span>
+                            <span className="text-[10px] font-manrope tabular-nums text-slate-400">
+                              {app.id}
+                            </span>
                           </div>
-                          {app.groupName && (
-                            <div className="text-[10.5px] text-slate-500 font-medium mt-0.5 pl-4 whitespace-nowrap truncate max-w-[160px]">
-                              {app.groupName}
-                            </div>
-                          )}
+                          <div
+                            className="text-[11px] text-slate-500 truncate max-w-[180px] mt-0.5 font-manrope tabular-nums"
+                            title={app.loanProduct}
+                          >
+                            {app.loanProduct}
+                            {app.proposedEmi ? ` · ₹${app.proposedEmi.toLocaleString('en-IN')}/wk` : ''}
+                          </div>
                         </td>
 
-                        {/* 4. Customer Verification */}
-                        <td className="py-4 px-3 sm:px-4 align-middle whitespace-nowrap min-w-[165px]">
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap shadow-2xs ${
-                              app.customerVerificationStatus === 'Verified'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/90'
+                        {/* 3. Customer & KYC */}
+                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${
+                                app.customerVerificationStatus === 'Verified'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/90'
+                                  : app.customerVerificationStatus === 'Rejected'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200/90'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                              }`}
+                            >
+                              {app.customerVerificationStatus === 'Verified' ? (
+                                <Check size={10} className="stroke-[2.5]" />
+                              ) : app.customerVerificationStatus === 'Rejected' ? (
+                                <X size={10} className="stroke-[2.5]" />
+                              ) : (
+                                <Clock size={10} className="stroke-[2.5]" />
+                              )}
+                              <span>{app.customerVerificationStatus}</span>
+                            </span>
+                            <span className="text-[11px] text-slate-400 font-medium">
+                              {app.customerVerificationStatus === 'Verified'
+                                ? app.customerVerifiedBy
+                                  ? `by ${app.customerVerifiedBy.split(' ')[0]}`
+                                  : 'Verified'
                                 : app.customerVerificationStatus === 'Rejected'
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200/90'
-                                : 'bg-amber-50 text-amber-700 border border-amber-200/90'
-                            }`}
-                          >
-                            {app.customerVerificationStatus === 'Verified' ? <Check size={11} className="stroke-[2.5]" /> : <Clock size={11} className="stroke-[2.5]" />}
-                            <span>{app.customerVerificationStatus}</span>
-                          </span>
-                          {app.customerVerificationStatus === 'Verified' && app.customerVerifiedBy ? (
-                            <div className="text-[11px] text-slate-500 font-medium mt-1 flex items-center gap-1 whitespace-nowrap">
-                              <User size={11} className="text-slate-400 shrink-0" />
-                              <span>by {app.customerVerifiedBy.split(' ')[0]}</span>
-                            </div>
-                          ) : (
-                            <div className="text-[11px] text-slate-400 font-medium mt-1 whitespace-nowrap">
-                              {app.customerVerificationStatus === 'Pending' ? 'Awaiting review' : 'Disapproved'}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* 5. KYC Status */}
-                        <td className="py-4 px-3 sm:px-4 align-middle whitespace-nowrap min-w-[145px]">
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap shadow-2xs ${
-                              app.kycStatus === 'Verified'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/90'
-                                : app.kycStatus === 'Rejected'
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200/90'
-                                : 'bg-amber-50 text-amber-700 border border-amber-200/90'
-                            }`}
-                          >
-                            {app.kycStatus === 'Verified' ? <Check size={11} className="stroke-[2.5]" /> : <Clock size={11} className="stroke-[2.5]" />}
-                            <span>{app.kycStatus}</span>
-                          </span>
-                          <div className="text-[11px] font-mono text-slate-600 font-semibold mt-1 tabular-nums whitespace-nowrap">
-                            {formatAadhaar(app.aadhaarNumber)}
+                                ? 'Rejected'
+                                : 'Pending'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-manrope tabular-nums text-slate-500 mt-1 flex items-center gap-1.5">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                app.kycStatus === 'Verified'
+                                  ? 'bg-emerald-500'
+                                  : app.kycStatus === 'Rejected'
+                                  ? 'bg-rose-500'
+                                  : 'bg-amber-500'
+                              }`}
+                            />
+                            <span>
+                              KYC: {app.kycStatus} · {formatAadhaar(app.aadhaarNumber)}
+                            </span>
                           </div>
                         </td>
 
-                        {/* 6. Document Status */}
-                        <td className="py-4 px-3 sm:px-4 align-middle whitespace-nowrap min-w-[145px]">
+                        {/* 4. Documents */}
+                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center gap-1.5 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap shadow-2xs ${
+                            className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border ${
                               app.documentStatus === 'Verified'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/90'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/90'
                                 : app.documentStatus === 'Rejected'
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200/90'
-                                : 'bg-purple-50 text-purple-700 border border-purple-200/90'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200/90'
+                                : 'bg-amber-50 text-amber-800 border-amber-200/90'
                             }`}
                           >
-                            <FileText size={11} className="stroke-[2.5]" />
+                            <FileText size={10} className="stroke-[2.2]" />
                             <span>{app.documentStatus}</span>
                           </span>
-                          <div className="text-[11px] text-slate-500 font-medium mt-1 tabular-nums whitespace-nowrap">
-                            {app.documents.filter((d) => d.status === 'verified').length} of {app.documents.length} Docs
+                          <div className="text-[11px] text-slate-500 font-manrope tabular-nums mt-1">
+                            {verifiedDocs} of {app.documents.length} Docs
                           </div>
                         </td>
 
-                        {/* 7. Loan Information */}
-                        <td className="py-4 px-3 sm:px-4 align-middle whitespace-nowrap min-w-[210px]">
-                          <div className="font-mono text-slate-400 text-[10px] tabular-nums font-semibold tracking-wider uppercase whitespace-nowrap leading-none">
-                            {app.id}
-                          </div>
-                          <div className="font-extrabold text-[#0B1F3A] text-[15px] tabular-nums whitespace-nowrap my-0.5 leading-snug">
-                            ₹{app.loanAmount.toLocaleString('en-IN')}
-                          </div>
-                          <div className="text-slate-500 text-[11px] font-medium tabular-nums whitespace-nowrap truncate flex items-center gap-1">
-                            <span>{app.loanProduct}</span>
-                            <span className="text-slate-300">•</span>
-                            <span className="text-slate-800 font-bold">₹{app.proposedEmi?.toLocaleString('en-IN')}/wk</span>
-                          </div>
-                        </td>
-
-                        {/* 8. Current Workflow Stage */}
-                        <td className="py-4 px-3 sm:px-4 align-middle whitespace-nowrap min-w-[165px]">
-                          <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1 rounded-full border whitespace-nowrap shadow-2xs ${activeInfo.bgBadge}`}>
-                            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0"></span>
+                        {/* 5. Current Workflow Stage */}
+                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border whitespace-nowrap ${activeInfo.bgBadge}`}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
                             <span>{activeInfo.stage}</span>
                           </span>
                         </td>
 
-                        {/* 9. Context-Specific Action */}
-                        <td className="py-4 px-4 sm:px-5 text-right align-middle whitespace-nowrap min-w-[260px]">
-                          <div className="flex items-center justify-end gap-2">
+                        {/* 6. Context-Specific Action */}
+                        <td className="py-3.5 px-4 text-right align-middle whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1048,15 +959,19 @@ export const CreditDashboard: React.FC = () => {
                                   openApplicantDrawer(app, 'view');
                                 }
                               }}
-                              className={`min-w-[170px] px-5 h-[34px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
+                              className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                                 activeInfo.route
-                                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20 hover:shadow-md hover:shadow-blue-600/25'
-                                  : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-[#0B1F3A] border border-slate-200/90 hover:border-slate-300 shadow-2xs'
+                                  ? 'bg-[#0B1F3A] hover:bg-[#15345E] text-white'
+                                  : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200/90'
                               }`}
-                              title={activeInfo.route ? `Go to ${activeInfo.stage} for ${app.customerName}` : `View details for ${app.customerName}`}
+                              title={
+                                activeInfo.route
+                                  ? `Go to ${activeInfo.stage} for ${app.customerName}`
+                                  : `View details for ${app.customerName}`
+                              }
                             >
                               <span>{activeInfo.actionLabel}</span>
-                              <ArrowRight size={13} className="shrink-0" />
+                              <ArrowRight size={12} className="shrink-0" />
                             </button>
                             <button
                               type="button"
@@ -1064,7 +979,7 @@ export const CreditDashboard: React.FC = () => {
                                 e.stopPropagation();
                                 setDetailsApplicant(app);
                               }}
-                              className="h-[34px] w-[34px] rounded-xl text-slate-600 hover:text-blue-600 bg-white hover:bg-blue-50 border border-slate-200/90 hover:border-blue-300 transition-all flex items-center justify-center cursor-pointer shadow-2xs active:scale-95 shrink-0"
+                              className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/90 transition-colors inline-flex items-center justify-center cursor-pointer shrink-0"
                               title={`View ${app.customerName}'s Full Details`}
                             >
                               <Eye size={14} />

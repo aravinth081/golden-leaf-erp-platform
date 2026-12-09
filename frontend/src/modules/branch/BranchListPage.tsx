@@ -8,12 +8,14 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Building2, Plus, Edit2, Ban, CheckCircle2,
-  LayoutDashboard, X, AlertTriangle, ChevronDown, Filter,
-  Search, MapPin, Phone, Mail, User, RotateCcw
+  LayoutDashboard, X, AlertTriangle, ChevronDown,
+  Search, MapPin, Phone, User, RotateCcw,
+  Home, ChevronRight
 } from 'lucide-react';
 import {
   getStoredBranches, createNewBranch, updateExistingBranch,
@@ -26,7 +28,6 @@ import {
   fetchPincodeByLocation,
 } from '../../services/pincodeService';
 import { useUIStore } from '../../store';
-import { PageHeader } from '../../components/ui';
 
 const getAvailableManagers = (): string[] => {
   try {
@@ -355,6 +356,7 @@ export const BranchListPage: React.FC = () => {
   const totalBranchesCount = branches.length;
   const activeBranchesCount = branches.filter((b) => b.status === 'Active').length;
   const disabledBranchesCount = branches.filter((b) => b.status === 'Disabled').length;
+  const activeSharePct = totalBranchesCount > 0 ? Math.round((activeBranchesCount / totalBranchesCount) * 100) : 0;
 
   // Active Branch Context
   const activeBranch = branches.find((b) => b.id === selectedBranchId);
@@ -390,76 +392,134 @@ export const BranchListPage: React.FC = () => {
       animate={{ opacity: 1 }}
       className="p-3 sm:p-5 lg:p-6 flex flex-col gap-5 pb-12 font-sans max-w-full"
     >
-      {/* ── 1. HEADER (Strict PDF Spec) ── */}
-      <PageHeader
-        title="Branch Management"
-        subtitle="Manage branches, operations and regional branch contexts."
-        breadcrumbs={[
-          { label: 'Admin', href: '/dashboard' },
-          { label: 'Branch Management' },
-        ]}
-        actions={
-          <button
-            onClick={handleOpenAddModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#0B1F3A] to-[#15345E] hover:from-[#15345E] hover:to-[#0B1F3A] text-white font-semibold text-xs transition-all shadow-sm border border-[#D4AF37]/50 active:scale-95 cursor-pointer"
+      {/* ── 1. EXECUTIVE BREADCRUMB & HEADER ── */}
+      <div className="space-y-3">
+        <nav className="flex items-center gap-1.5 flex-wrap" aria-label="Breadcrumb">
+          <Link
+            to="/dashboard"
+            className="text-slate-400 hover:text-[#9A7209] transition-colors p-1 rounded-md hover:bg-slate-100"
+            title="Dashboard"
           >
-            <Plus size={15} className="text-[#D4AF37]" />
+            <Home size={13} />
+          </Link>
+          <ChevronRight size={12} className="text-slate-300" />
+          <Link
+            to="/dashboard"
+            className="text-xs font-semibold text-slate-500 hover:text-[#0B1F3A] transition-colors px-1.5 py-0.5 rounded hover:bg-slate-100"
+          >
+            Admin
+          </Link>
+          <ChevronRight size={12} className="text-slate-300" />
+          <span className="text-xs font-bold text-[#0B1F3A] px-2 py-0.5 bg-slate-100/80 rounded-md">
+            Branch Management
+          </span>
+        </nav>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-[#0B1F3A] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shadow-sm shrink-0">
+              <Building2 size={20} />
+            </div>
+            <div>
+              <h1 className="text-2xl font-display font-bold text-[#0B1F3A] tracking-tight leading-tight">
+                Branch Management
+              </h1>
+              <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5">
+                Manage operational branches, leadership assignments, and regional branch contexts.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenAddModal}
+            className="h-10 px-4 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs inline-flex items-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer whitespace-nowrap w-fit"
+          >
+            <Plus size={15} strokeWidth={2.5} />
             <span>Add Branch</span>
           </button>
-        }
-      />
+        </div>
+      </div>
 
       {/* ── 2. SUMMARY KPI STAT CARDS ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
-        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider block">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* Total Branches */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-sm transition-shadow">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-[0.06em]">
               Total Branches
             </span>
-            <div className="text-2xl sm:text-3xl font-black text-[#0B1F3A] mt-1 font-manrope">
-              {totalBranchesCount}
+            <div className="w-9 h-9 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] flex items-center justify-center text-[#9A7209] shrink-0">
+              <Building2 size={18} />
             </div>
-            <span className="text-[11px] text-[#94A3B8] mt-0.5 block">
-              Registered operational centers
+          </div>
+          <div className="mt-3 flex items-baseline gap-2.5 flex-wrap">
+            <span className="font-manrope font-extrabold text-[28px] leading-none text-[#0B1F3A] tabular-nums">
+              {totalBranchesCount}
+            </span>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]">
+              Network
             </span>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-[#0B1F3A]/5 border border-[#0B1F3A]/10 flex items-center justify-center text-[#0B1F3A]">
-            <Building2 size={22} className="text-[#D4AF37]" />
-          </div>
+          <p className="text-xs text-slate-500 mt-2">
+            Registered operational centers
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider block">
+        {/* Active Branches */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-sm transition-shadow">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-[0.06em]">
               Active Branches
             </span>
-            <div className="text-2xl sm:text-3xl font-black text-emerald-600 mt-1 font-manrope">
-              {activeBranchesCount}
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-700 shrink-0">
+              <CheckCircle2 size={18} />
             </div>
-            <span className="text-[11px] text-emerald-600/80 mt-0.5 block font-medium">
-              Live & operational
+          </div>
+          <div className="mt-3 flex items-baseline gap-2.5 flex-wrap">
+            <span className="font-manrope font-extrabold text-[28px] leading-none text-[#0B1F3A] tabular-nums">
+              {activeBranchesCount}
+            </span>
+            <span className="text-[11px] font-manrope font-semibold tabular-nums px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+              {activeSharePct}% Operational
             </span>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
-            <CheckCircle2 size={22} />
-          </div>
+          <p className="text-xs text-slate-500 mt-2">
+            Live and transacting branches
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-[0_1px_3px_rgba(11,31,58,0.04)] flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider block">
+        {/* Disabled Branches */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-sm transition-shadow">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-[0.06em]">
               Disabled Branches
             </span>
-            <div className="text-2xl sm:text-3xl font-black text-rose-600 mt-1 font-manrope">
-              {disabledBranchesCount}
+            <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600 shrink-0">
+              <Ban size={18} />
             </div>
-            <span className="text-[11px] text-rose-600/80 mt-0.5 block font-medium">
-              Inactive / On-hold
+          </div>
+          <div className="mt-3 flex items-baseline gap-2.5 flex-wrap">
+            <span
+              className={`font-manrope font-extrabold text-[28px] leading-none tabular-nums ${
+                disabledBranchesCount > 0 ? 'text-rose-700' : 'text-[#0B1F3A]'
+              }`}
+            >
+              {disabledBranchesCount}
+            </span>
+            <span
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                disabledBranchesCount === 0
+                  ? 'bg-slate-50 text-slate-600 border-slate-200/80'
+                  : 'bg-rose-50 text-rose-700 border-rose-200/80'
+              }`}
+            >
+              {disabledBranchesCount === 0 ? 'All Active' : 'On Hold'}
             </span>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600">
-            <Ban size={22} />
-          </div>
+          <p className="text-xs text-slate-500 mt-2">
+            Inactive or suspended locations
+          </p>
         </div>
       </div>
 
@@ -469,32 +529,29 @@ export const BranchListPage: React.FC = () => {
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.15 }}
-        className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04),0_4px_12px_rgba(11,31,58,0.02)] overflow-hidden"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden"
       >
         {/* Unified Card Header with Context Selector */}
-        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 border-b border-[#E2E8F0]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] border-b-2 border-[#D4AF37]/75 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
-            <div>
-              <h2 className="text-sm font-semibold text-[#FFFFFF] tracking-wide uppercase font-sans flex items-center gap-2">
-                All Branches Directory
-                <span className="text-[11px] font-normal font-sans px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
-                  {displayedBranches.length} {displayedBranches.length === 1 ? 'Branch' : 'Branches'}
-                </span>
-              </h2>
-            </div>
+            <h2 className="text-sm font-display font-bold text-white tracking-wide uppercase flex items-center gap-2.5">
+              <span>All Branches Directory</span>
+              <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-manrope font-semibold text-slate-200 tabular-nums">
+                {displayedBranches.length} {displayedBranches.length === 1 ? 'Branch' : 'Branches'}
+              </span>
+            </h2>
           </div>
 
           {/* Integrated Branch Context Selector */}
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider hidden md:inline">
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider hidden md:inline">
               Branch Context:
             </span>
             <div className="relative min-w-[210px] sm:min-w-[250px]">
               <select
                 value={selectedBranchId || ''}
-                onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
-                className="w-full appearance-none pl-3 pr-8 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-[#D4AF37]/50 text-xs font-semibold focus:outline-none focus:border-[#D4AF37] cursor-pointer shadow-xs transition-colors"
+                onChange={(e) => handleSelectBranchContext(e.target.value ? e.target.value : null)}
+                className="h-9 w-full appearance-none pl-3.5 pr-9 rounded-xl bg-[#0B1F3A]/55 hover:bg-white/10 text-white border border-[#D4AF37]/45 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/25 text-xs font-semibold cursor-pointer transition-colors"
               >
                 <option value="" className="text-[#0B1F3A] bg-white">All Branches (Global)</option>
                 {branches.map((b) => (
@@ -503,23 +560,30 @@ export const BranchListPage: React.FC = () => {
                   </option>
                 ))}
               </select>
-              <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-300 pointer-events-none" />
+              <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#D4AF37] pointer-events-none" />
             </div>
           </div>
         </div>
 
         {/* Context Filtering Notice Banner (Visible only when filtering by a specific branch) */}
         {isValidBranchSelected && activeBranch && (
-          <div className="bg-amber-50/90 border-b border-amber-200/80 px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-            <div className="flex items-center gap-2 text-amber-900 font-medium">
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+          <div className="bg-[#FAF8F3] border-b border-[#E6D5A7]/80 px-5 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-center gap-2 text-[#7A5A0B] font-medium flex-wrap">
+              <span className="w-2 h-2 rounded-full bg-[#C9A227] shrink-0" />
               <span>
-                Currently filtered to Branch Context: <strong className="text-amber-950 font-bold">{activeBranch.name}</strong> ({activeBranch.code})
+                Filtered to Branch Context:{' '}
+                <strong className="text-[#0B1F3A] font-bold">{activeBranch.name}</strong>
               </span>
+              {activeBranch.code && (
+                <span className="px-2 py-0.5 rounded-md bg-white border border-[#E6D5A7] text-[#7A5A0B] font-manrope font-semibold tabular-nums text-[11px]">
+                  {activeBranch.code}
+                </span>
+              )}
             </div>
             <button
-              onClick={() => setSelectedBranchId(null)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition-all shadow-xs cursor-pointer w-fit"
+              type="button"
+              onClick={() => handleSelectBranchContext(null)}
+              className="h-7 px-3 rounded-lg bg-white border border-[#E6D5A7] hover:bg-[#F4ECD6] text-[#0B1F3A] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors w-fit"
             >
               <X size={13} />
               <span>Show All Branches</span>
@@ -527,8 +591,8 @@ export const BranchListPage: React.FC = () => {
           </div>
         )}
 
-        {/* Integrated Toolbar: Search & Status Filters */} 
-        <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Integrated Toolbar: Search & Status Filters */}
+        <div className="px-5 sm:px-6 py-3.5 border-b border-slate-100 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           {/* Search Input */}
           <div className="relative flex-1 max-w-md">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
@@ -537,52 +601,59 @@ export const BranchListPage: React.FC = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search branch by name, code, manager, city..."
-              className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37] text-xs bg-white hover:border-slate-300 focus:ring-1 focus:ring-[#D4AF37] transition-all font-medium text-[#0B1F3A]"
+              className="h-10 w-full pl-9 pr-8 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-xs font-medium text-[#0B1F3A] placeholder:text-slate-400 transition-all"
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#0B1F3A] cursor-pointer"
                 title="Clear search"
               >
-                <X size={13} />
+                <X size={14} />
               </button>
             )}
           </div>
 
           {/* Status Filter Tabs */}
-          <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+          <div className="inline-flex items-center gap-1 bg-slate-100/80 p-1 rounded-xl border border-slate-200/80 w-fit">
             <button
+              type="button"
               onClick={() => setStatusFilter('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-all ${
                 statusFilter === 'all'
                   ? 'bg-[#0B1F3A] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#0B1F3A]'
+                  : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-white/60'
               }`}
             >
-              All ({totalBranchesCount})
+              <span>All</span>
+              <span className="font-manrope tabular-nums">({totalBranchesCount})</span>
             </button>
             <button
+              type="button"
               onClick={() => setStatusFilter('Active')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-all ${
                 statusFilter === 'Active'
                   ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-emerald-700'
+                  : 'text-slate-600 hover:text-emerald-700 hover:bg-white/60'
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${statusFilter === 'Active' ? 'bg-white' : 'bg-emerald-500'}`} />
-              Active ({activeBranchesCount})
+              <span>Active</span>
+              <span className="font-manrope tabular-nums">({activeBranchesCount})</span>
             </button>
             <button
+              type="button"
               onClick={() => setStatusFilter('Disabled')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-all ${
                 statusFilter === 'Disabled'
                   ? 'bg-rose-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-rose-700'
+                  : 'text-slate-600 hover:text-rose-700 hover:bg-white/60'
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${statusFilter === 'Disabled' ? 'bg-white' : 'bg-rose-500'}`} />
-              Disabled ({disabledBranchesCount})
+              <span>Disabled</span>
+              <span className="font-manrope tabular-nums">({disabledBranchesCount})</span>
             </button>
           </div>
         </div>
@@ -591,21 +662,22 @@ export const BranchListPage: React.FC = () => {
         <div className="overflow-x-auto w-full custom-scrollbar">
           {displayedBranches.length === 0 ? (
             <div className="p-12 text-center flex flex-col items-center justify-center">
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-[#64748B] mb-3">
-                <Building2 size={22} className="text-[#0B1F3A]" />
+              <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] flex items-center justify-center text-[#9A7209] mb-3">
+                <Building2 size={22} />
               </div>
-              <h3 className="text-sm font-bold text-[#0B1F3A] font-sans">
+              <h3 className="text-sm font-display font-bold text-[#0B1F3A]">
                 No matching branches found
               </h3>
-              <p className="text-xs text-[#64748B] max-w-sm mt-1 mb-4 font-sans">
+              <p className="text-xs text-slate-500 max-w-sm mt-1 mb-4">
                 {searchQuery || statusFilter !== 'all' || isValidBranchSelected
                   ? 'No branches match your active filters or search term.'
                   : 'No branch records found in the system.'}
               </p>
               {(searchQuery || statusFilter !== 'all' || isValidBranchSelected) && (
                 <button
+                  type="button"
                   onClick={handleResetFilters}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold text-xs transition-all border border-slate-200 cursor-pointer"
+                  className="h-9 px-3.5 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] font-semibold text-xs transition-colors border border-slate-200/90 shadow-2xs inline-flex items-center gap-2 cursor-pointer"
                 >
                   <RotateCcw size={13} />
                   <span>Reset Filters</span>
@@ -613,53 +685,72 @@ export const BranchListPage: React.FC = () => {
               )}
             </div>
           ) : (
-            <table className="w-full text-left text-xs border-collapse font-sans min-w-[640px]">
+            <table className="w-full text-left text-xs border-collapse font-sans min-w-[700px]">
               <thead>
-                <tr className="border-b border-[#E2E8F0] bg-slate-50/70 text-[#64748B] font-bold text-[11px] uppercase tracking-wider">
-                  <th className="py-3.5 px-6 text-left">Branch Details</th>
-                  <th className="py-3.5 px-6 text-left">Manager & Contact</th>
-                  <th className="py-3.5 px-6 text-center">Status</th>
-                  <th className="py-3.5 px-6 text-center">Actions</th>
+                <tr className="bg-[#FAF8F3] border-b border-[#E6D5A7]/60 text-[#7A5A0B] font-semibold text-[11px] uppercase tracking-[0.06em]">
+                  <th className="py-3.5 px-6 text-left whitespace-nowrap">Branch Details</th>
+                  <th className="py-3.5 px-6 text-left whitespace-nowrap">Manager &amp; Contact</th>
+                  <th className="py-3.5 px-6 text-center whitespace-nowrap">Status</th>
+                  <th className="py-3.5 px-6 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F1F5F9]">
+              <tbody className="divide-y divide-slate-100">
                 {displayedBranches.map((b) => (
-                  <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
+                  <tr key={b.id} className="hover:bg-[#FAF8F3]/60 transition-colors">
                     {/* BRANCH DETAILS */}
                     <td className="py-4 px-6 text-left">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-[#0B1F3A] text-sm font-sans">{b.name}</span>
-                        {b.code && (
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] text-[#0B1F3A] font-mono font-semibold">
-                            {b.code}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-[#64748B] flex items-center gap-1 mt-1">
-                        <MapPin size={12} className="text-[#D4AF37] flex-shrink-0" />
-                        <span>{b.city || 'Tamil Nadu'}, {b.state || 'India'}</span>
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7]/80 flex items-center justify-center text-[#9A7209] shrink-0 mt-0.5">
+                          <Building2 size={16} />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-display font-bold text-[#0B1F3A] text-sm">{b.name}</span>
+                            {b.code && (
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/90 text-[11px] text-[#0B1F3A] font-manrope font-semibold tabular-nums whitespace-nowrap">
+                                {b.code}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-1">
+                            <MapPin size={12} className="text-[#9A7209] shrink-0" />
+                            <span>
+                              {b.city || 'Tamil Nadu'}, {b.state || 'India'}
+                              {b.pincode ? (
+                                <>
+                                  {' '}&bull;{' '}
+                                  <span className="font-manrope tabular-nums">{b.pincode}</span>
+                                </>
+                              ) : null}
+                            </span>
+                          </div>
+                        </div>
                       </div>
                     </td>
 
                     {/* MANAGER & CONTACT */}
                     <td className="py-4 px-6 text-left">
-                      <div className="text-xs font-semibold text-[#0B1F3A] flex items-center gap-1.5">
-                        <User size={13} className="text-slate-400 flex-shrink-0" />
+                      <div
+                        className={`text-[13px] flex items-center gap-1.5 ${
+                          b.manager ? 'font-semibold text-[#0B1F3A]' : 'font-medium text-slate-400'
+                        }`}
+                      >
+                        <User size={13} className="text-slate-400 shrink-0" />
                         <span>{b.manager || 'Not Assigned'}</span>
                       </div>
-                      <div className="text-[11.5px] text-[#64748B] flex items-center gap-1.5 mt-0.5 font-mono">
-                        <Phone size={12} className="text-slate-400 flex-shrink-0" />
-                        <span>{b.phone || '-'}</span>
+                      <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-1 font-manrope tabular-nums">
+                        <Phone size={12} className="text-slate-400 shrink-0" />
+                        <span>{b.phone || '—'}</span>
                       </div>
                     </td>
 
                     {/* STATUS */}
                     <td className="py-4 px-6 text-center">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${
+                        className={`whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
                           b.status === 'Active'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                            : 'bg-rose-50 text-rose-700 border-rose-200/80'
                         }`}
                       >
                         <span
@@ -672,15 +763,16 @@ export const BranchListPage: React.FC = () => {
                     </td>
 
                     {/* ACTIONS */}
-                    <td className="py-4 px-6 text-center">
-                      <div className="flex items-center justify-center gap-2">
+                    <td className="py-4 px-6 text-right">
+                      <div className="flex items-center justify-end gap-2 whitespace-nowrap">
                         {/* Branch Dashboard */}
                         <button
+                          type="button"
                           onClick={() => {
                             setSelectedBranchId(b.id);
                             navigate(`/branches/${b.id}/dashboard`);
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#132F58] text-white text-xs font-semibold transition-all shadow-xs border border-[#D4AF37]/40 active:scale-95 cursor-pointer"
+                          className="h-8 px-3 rounded-lg bg-[#0B1F3A] hover:bg-[#132F58] text-white text-xs font-semibold transition-colors shadow-2xs border border-[#D4AF37]/40 inline-flex items-center gap-1.5 cursor-pointer"
                           title="Open Branch Dashboard"
                         >
                           <LayoutDashboard size={13} className="text-[#D4AF37]" />
@@ -689,21 +781,23 @@ export const BranchListPage: React.FC = () => {
 
                         {/* Edit Branch */}
                         <button
+                          type="button"
                           onClick={() => handleOpenEditModal(b)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-semibold transition-all border border-slate-200 active:scale-95 cursor-pointer"
+                          className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-[#0B1F3A] text-xs font-semibold transition-colors border border-slate-200/90 shadow-2xs inline-flex items-center gap-1.5 cursor-pointer"
                           title="Edit Branch"
                         >
-                          <Edit2 size={13} />
+                          <Edit2 size={13} className="text-slate-500" />
                           <span>Edit</span>
                         </button>
 
                         {/* Disable / Enable Branch */}
                         <button
+                          type="button"
                           onClick={() => setBranchToToggle(b)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all border active:scale-95 cursor-pointer ${
+                          className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition-colors border shadow-2xs inline-flex items-center gap-1.5 cursor-pointer ${
                             b.status === 'Active'
-                              ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
-                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                              ? 'bg-white hover:bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-white hover:bg-emerald-50 text-emerald-700 border-emerald-200'
                           }`}
                           title={b.status === 'Active' ? 'Disable Branch' : 'Enable Branch'}
                         >
@@ -727,305 +821,371 @@ export const BranchListPage: React.FC = () => {
             </table>
           )}
         </div>
+
+        {/* Table Footer */}
+        {displayedBranches.length > 0 && (
+          <div className="px-6 py-3 bg-[#FAF8F3]/60 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Showing{' '}
+              <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums">
+                {displayedBranches.length}
+              </span>{' '}
+              of{' '}
+              <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums">
+                {branches.length}
+              </span>{' '}
+              registered branches
+            </span>
+            <span>
+              Active:{' '}
+              <span className="font-manrope font-semibold text-emerald-700 tabular-nums">
+                {activeBranchesCount}
+              </span>{' '}
+              &bull; Disabled:{' '}
+              <span className="font-manrope font-semibold text-rose-700 tabular-nums">
+                {disabledBranchesCount}
+              </span>
+            </span>
+          </div>
+        )}
       </motion.div>
 
       {/* ── 4. ADD / EDIT BRANCH MODAL ── */}
-      <AnimatePresence>
-        {showAddModal && (
-          <div
-            onClick={() => setShowAddModal(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm cursor-pointer"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-[#E2E8F0] w-[min(94vw,620px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative font-sans cursor-default"
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {showAddModal && (
+            <div
+              onClick={() => setShowAddModal(false)}
+              className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer"
             >
-              {/* Modal Header */}
-              <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
-                  <h3 className="text-sm font-semibold uppercase tracking-wider font-sans truncate">
-                    {editingBranch ? `Edit Branch: ${editingBranch.name}` : 'Add Branch'}
-                  </h3>
-                </div>
-                <button
-                  onClick={() => setShowAddModal(false)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              {/* Modal Form Body */}
-              <form onSubmit={handleSaveBranch} className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs">
-                {/* Branch Name & Code */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">Branch Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.name}
-                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                      placeholder="e.g. Madurai Central Branch"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
-                    />
+              <motion.div
+                onClick={(e) => e.stopPropagation()}
+                initial={{ scale: 0.95, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.95, opacity: 0 }}
+                className="bg-white rounded-2xl border border-slate-200/90 w-[min(94vw,620px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative font-sans cursor-default"
+              >
+                {/* Modal Header */}
+                <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] border-b-2 border-[#D4AF37]/75 px-5 sm:px-6 py-4 flex items-center justify-between text-white shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <h3 className="text-sm font-display font-bold text-white uppercase tracking-wider truncate">
+                      {editingBranch ? `Edit Branch: ${editingBranch.name}` : 'Add Branch'}
+                    </h3>
                   </div>
-
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">Branch Code *</label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.code}
-                      onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                      placeholder="e.g. GL-BR-006"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] bg-slate-50 font-mono text-xs min-h-[40px]"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddModal(false)}
+                    className="p-1 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Close modal"
+                  >
+                    <X size={18} />
+                  </button>
                 </div>
 
-                {/* Address */}
-                <div>
-                  <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">Address *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.address}
-                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                    placeholder="Plot / Door No., Street, Landmark"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
-                  />
-                </div>
+                {/* Modal Form Body */}
+                <form onSubmit={handleSaveBranch} className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs">
+                  {/* Branch Name & Code */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Branch Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.name}
+                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                        placeholder="e.g. Madurai Central Branch"
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-[13px] text-[#0B1F3A] bg-white transition-all"
+                      />
+                    </div>
 
-                {/* City, State, Pincode */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">City *</label>
-                    <input
-                      type="text"
-                      required
-                      list="branch-city-list"
-                      value={formData.city}
-                      onChange={(e) => {
-                        branchLocEditRef.current = 'city';
-                        setFormData({ ...formData, city: e.target.value });
-                      }}
-                      placeholder="e.g. Chennai"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
-                    />
-                    {cityOptions.length > 0 && (
-                      <datalist id="branch-city-list">
-                        {cityOptions.map((opt) => (
-                          <option key={opt} value={opt} />
-                        ))}
-                      </datalist>
-                    )}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Branch Code *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.code}
+                        onChange={(e) => setFormData({ ...formData, code: e.target.value })}
+                        placeholder="e.g. GL-BR-006"
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 bg-slate-50 font-manrope font-semibold tabular-nums text-[13px] text-[#0B1F3A] transition-all"
+                      />
+                    </div>
                   </div>
 
+                  {/* Address */}
                   <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">State *</label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.state}
-                      onChange={(e) => setFormData({ ...formData, state: e.target.value })}
-                      placeholder="e.g. Tamil Nadu"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1 flex items-center justify-between">
-                      <span>Pincode *</span>
-                      {isLoadingPincode && (
-                        <span className="text-[10px] text-[#D4AF37] font-normal lowercase tracking-normal animate-pulse">
-                          searching city...
-                        </span>
-                      )}
+                    <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                      Address *
                     </label>
                     <input
                       type="text"
                       required
-                      maxLength={6}
-                      value={formData.pincode}
-                      onChange={handlePincodeChange}
-                      placeholder="600001"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
-                    />
-                  </div>
-                </div>
-
-                {/* Phone & Email */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">Contact Phone *</label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.phone}
-                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                      placeholder="+91 44 2345 6789"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
+                      value={formData.address}
+                      onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                      placeholder="Plot / Door No., Street, Landmark"
+                      className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-[13px] text-[#0B1F3A] bg-white transition-all"
                     />
                   </div>
 
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">Email Address *</label>
-                    <input
-                      type="email"
-                      required
-                      value={formData.email}
-                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                      placeholder="branch@goldenleaf.finance"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
-                    />
-                  </div>
-                </div>
-
-                {/* Manager & Opening Date */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">Branch Manager</label>
-                    <div className="relative">
+                  {/* City, State, Pincode */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        City *
+                      </label>
                       <input
                         type="text"
-                        list="branch-manager-options"
-                        value={formData.manager}
-                        onChange={(e) => setFormData({ ...formData, manager: e.target.value })}
-                        placeholder="Type or select manager..."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium"
+                        required
+                        list="branch-city-list"
+                        value={formData.city}
+                        onChange={(e) => {
+                          branchLocEditRef.current = 'city';
+                          setFormData({ ...formData, city: e.target.value });
+                        }}
+                        placeholder="e.g. Chennai"
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-[13px] text-[#0B1F3A] bg-white transition-all"
                       />
-                      <datalist id="branch-manager-options">
-                        {getAvailableManagers().map((mgr) => (
-                          <option key={mgr} value={mgr} />
-                        ))}
-                      </datalist>
+                      {cityOptions.length > 0 && (
+                        <datalist id="branch-city-list">
+                          {cityOptions.map((opt) => (
+                            <option key={opt} value={opt} />
+                          ))}
+                        </datalist>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        State *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.state}
+                        onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                        placeholder="e.g. Tamil Nadu"
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-[13px] text-[#0B1F3A] bg-white transition-all"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        <span>Pincode *</span>
+                        {isLoadingPincode && (
+                          <span className="text-[10px] text-[#9A7209] font-medium normal-case tracking-normal">
+                            resolving...
+                          </span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={6}
+                        value={formData.pincode}
+                        onChange={handlePincodeChange}
+                        placeholder="600001"
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 font-manrope tabular-nums text-[13px] text-[#0B1F3A] bg-white transition-all"
+                      />
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">Opening Date</label>
-                    <input
-                      type="date"
-                      value={formData.openingDate}
-                      onChange={(e) => setFormData({ ...formData, openingDate: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px]"
-                    />
-                  </div>
-                </div>
+                  {/* Phone & Email */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Contact Phone *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.phone}
+                        onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                        placeholder="+91 44 2345 6789"
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 font-manrope tabular-nums text-[13px] text-[#0B1F3A] bg-white transition-all"
+                      />
+                    </div>
 
-                {/* Modal Footer Buttons */}
-                <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-4 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddModal(false)}
-                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer min-h-[40px]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="py-2.5 px-5 rounded-xl bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold shadow-sm border border-[#D4AF37]/50 cursor-pointer min-h-[40px]"
-                  >
-                    {editingBranch ? 'Save Changes' : 'Add Branch'}
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Email Address *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={formData.email}
+                        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                        placeholder="branch@goldenleaf.finance"
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-[13px] text-[#0B1F3A] bg-white transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Manager & Opening Date */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Branch Manager
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          list="branch-manager-options"
+                          value={formData.manager}
+                          onChange={(e) => setFormData({ ...formData, manager: e.target.value })}
+                          placeholder="Type or select manager..."
+                          className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-[13px] text-[#0B1F3A] bg-white font-medium transition-all"
+                        />
+                        <datalist id="branch-manager-options">
+                          {getAvailableManagers().map((mgr) => (
+                            <option key={mgr} value={mgr} />
+                          ))}
+                        </datalist>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Opening Date
+                      </label>
+                      <input
+                        type="date"
+                        value={formData.openingDate}
+                        onChange={(e) => setFormData({ ...formData, openingDate: e.target.value })}
+                        className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 font-manrope tabular-nums text-[13px] text-[#0B1F3A] bg-white transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Modal Footer Buttons */}
+                  <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-4 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddModal(false)}
+                      className="h-10 px-4 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] font-semibold text-xs border border-slate-200/90 cursor-pointer transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="h-10 px-5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs shadow-sm transition-all cursor-pointer"
+                    >
+                      {editingBranch ? 'Save Changes' : 'Add Branch'}
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
       {/* ── 5. DISABLE / ENABLE CONFIRMATION DIALOG ── */}
-      <AnimatePresence>
-        {branchToToggle && (
-          <div
-            onClick={() => setBranchToToggle(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm font-sans cursor-pointer"
-          >
-            <motion.div
-              onClick={(e) => e.stopPropagation()}
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl border border-[#E2E8F0] w-[min(94vw,460px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative cursor-default"
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {branchToToggle && (
+            <div
+              onClick={() => setBranchToToggle(null)}
+              className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-sm font-sans cursor-pointer"
             >
-              <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
-                  <h3 className="text-sm font-semibold uppercase tracking-wider font-sans">
-                    {branchToToggle.status === 'Active' ? 'Disable Branch' : 'Enable Branch'}
-                  </h3>
-                </div>
-                <button
-                  onClick={() => setBranchToToggle(null)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <div className="p-5 sm:p-6 space-y-4 text-xs overflow-y-auto custom-scrollbar flex-1 font-sans">
-                <div className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
-                  <AlertTriangle size={20} className="flex-shrink-0 text-amber-600 mt-0.5" />
-                  <div>
-                    <p className="font-bold text-sm text-amber-900">
-                      {branchToToggle.status === 'Active'
-                        ? 'Disable this branch?'
-                        : 'Re-enable this branch?'}
-                    </p>
-                    <p className="mt-1 text-amber-700 leading-relaxed text-xs">
-                      {branchToToggle.status === 'Active'
-                        ? `Disabling "${branchToToggle.name}" marks the branch as inactive. Existing loans, collections, and borrower records remain preserved.`
-                        : `Re-enabling "${branchToToggle.name}" restores the branch to Active status for operations.`}
-                    </p>
+              <motion.div
+                onClick={(e) => e.stopPropagation()}
+                initial={{ scale: 0.95, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.95, opacity: 0 }}
+                className="bg-white rounded-2xl border border-slate-200/90 w-[min(94vw,460px)] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl relative cursor-default"
+              >
+                <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] border-b-2 border-[#D4AF37]/75 px-5 sm:px-6 py-4 flex items-center justify-between text-white shrink-0">
+                  <div className="flex items-center gap-2.5">
+                    <h3 className="text-sm font-display font-bold text-white uppercase tracking-wider">
+                      {branchToToggle.status === 'Active' ? 'Disable Branch' : 'Enable Branch'}
+                    </h3>
                   </div>
-                </div>
-
-                <div className="p-3 bg-slate-50 rounded-xl space-y-1.5 border border-slate-200 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500 font-medium">Branch Name:</span>
-                    <span className="font-bold text-[#0B1F3A]">{branchToToggle.name}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500 font-medium">Branch Code:</span>
-                    <span className="font-semibold text-slate-700 font-mono">{branchToToggle.code}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500 font-medium">Current Status:</span>
-                    <span className="font-semibold text-slate-700">{branchToToggle.status}</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => setBranchToToggle(null)}
-                    className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold border border-slate-200 cursor-pointer flex-1"
+                    className="p-1 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
+                    aria-label="Close modal"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleConfirmToggle}
-                    className={`py-2.5 px-4 rounded-xl text-white font-bold shadow-sm cursor-pointer flex-1 ${
-                      branchToToggle.status === 'Active'
-                        ? 'bg-rose-600 hover:bg-rose-700'
-                        : 'bg-emerald-600 hover:bg-emerald-700'
-                    }`}
-                  >
-                    {branchToToggle.status === 'Active' ? 'Confirm Disable' : 'Confirm Enable'}
+                    <X size={18} />
                   </button>
                 </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+
+                <div className="p-5 sm:p-6 space-y-4 text-xs overflow-y-auto custom-scrollbar flex-1 font-sans">
+                  <div className="flex items-start gap-3 p-3.5 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] text-[#0B1F3A]">
+                    <AlertTriangle size={18} className="shrink-0 text-[#9A7209] mt-0.5" />
+                    <div>
+                      <p className="font-display font-bold text-sm text-[#0B1F3A]">
+                        {branchToToggle.status === 'Active'
+                          ? 'Disable this branch?'
+                          : 'Re-enable this branch?'}
+                      </p>
+                      <p className="mt-1 text-slate-600 leading-relaxed text-xs">
+                        {branchToToggle.status === 'Active'
+                          ? `Disabling "${branchToToggle.name}" marks the branch as inactive. Existing loans, collections, and borrower records remain preserved.`
+                          : `Re-enabling "${branchToToggle.name}" restores the branch to Active status for operations.`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-slate-50/80 rounded-xl space-y-2 border border-slate-200/90 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 font-medium">Branch Name</span>
+                      <span className="font-bold text-[#0B1F3A] text-right">{branchToToggle.name}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 font-medium">Branch Code</span>
+                      <span className="font-manrope font-semibold text-[#0B1F3A] tabular-nums">{branchToToggle.code}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 font-medium">Current Status</span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                          branchToToggle.status === 'Active'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                            : 'bg-rose-50 text-rose-700 border-rose-200/80'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            branchToToggle.status === 'Active' ? 'bg-emerald-600' : 'bg-rose-600'
+                          }`}
+                        />
+                        {branchToToggle.status}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setBranchToToggle(null)}
+                      className="h-10 px-4 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] font-semibold border border-slate-200/90 cursor-pointer flex-1 transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmToggle}
+                      className={`h-10 px-4 rounded-xl text-white font-bold shadow-sm cursor-pointer flex-1 transition-colors ${
+                        branchToToggle.status === 'Active'
+                          ? 'bg-rose-600 hover:bg-rose-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      {branchToToggle.status === 'Active' ? 'Confirm Disable' : 'Confirm Enable'}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
     </motion.div>
   );
 };

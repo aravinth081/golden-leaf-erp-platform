@@ -270,6 +270,14 @@ function runSuite() {
       !termsOnlyTaHtml.includes('Amortized Installment Repayment Schedule'),
     'Section filter "terms" (ta) includes only Tamil 28 Terms & Declarations'
   );
+  assert(
+    allHtml.includes('class="sig-seal-img"') &&
+      sanctionOnlyHtml.includes('class="sig-seal-img"') &&
+      scheduleOnlyHtml.includes('class="sig-seal-img"') &&
+      termsOnlyTaHtml.includes('class="sig-seal-img"') &&
+      sanctionOnlyHtml.includes('data:image/png;base64,'),
+    'Business Loan Sanction Letter, Schedule, and Master T&C print templates embed official embossed PNG seal'
+  );
 
   console.log('\n------------------------------------------------------');
   console.log(` RESULTS: ${passed} passed, ${failed} failed`);

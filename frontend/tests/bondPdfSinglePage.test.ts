@@ -89,7 +89,7 @@ function runBondPdfSinglePageSuite() {
   assert(invRawPdf.length > 2500, `Investor bond PDF has non-trivial size (${invRawPdf.length} bytes)`);
   assert(invPdfText.includes('data:application/pdf'), 'Investor bond data URI generated cleanly');
   assert(invRawPdf.includes('GOLDENLEAF FINANCE'), 'Investor bond includes GOLDENLEAF FINANCE header');
-  assert(invRawPdf.includes('GLF SEAL'), 'Investor bond includes vector GLF SEAL stamp');
+  assert(invRawPdf.includes('/Subtype /Image'), 'Investor bond embeds official embossed PNG seal image');
 
   // 2. Investor Capital Bond — Long 250-char Address Stress Test
   console.log('\n2. INVESTOR CAPITAL BOND (250-CHAR ADDRESS STRESS TEST):');

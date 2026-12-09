@@ -7,7 +7,9 @@
 
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import {
+  Home, ChevronRight,
   Building, ChevronDown, Calendar, Wallet, AlertTriangle,
   CheckCircle2, Clock, ShieldCheck, FileText, X,
   Check, Layers, Info, RotateCcw
@@ -465,303 +467,322 @@ export const DailyClosingPage: React.FC = () => {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2 }}
-      className="space-y-6 font-body pb-20 max-w-7xl mx-auto px-2 sm:px-4 lg:px-6"
+      className="w-full space-y-6 font-body pb-16 text-[#0B1F3A]"
     >
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 1. HEADER: Branch Context, System Date & Closing Control    */}
+      {/* 1. BREADCRUMB & OPEN-CANVAS EXECUTIVE HEADER               */}
       {/* ────────────────────────────────────────────────────────── */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] relative z-30">
-        <div className="bg-[#0B1F3A] rounded-2xl px-4 sm:px-6 lg:px-8 py-5 text-white border-b border-[#E5E7EB]/10 relative z-30">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            
-            {/* Title & PDF Subtitle */}
-            <div className="flex items-start sm:items-center gap-3">
-              <div className="w-1.5 h-8 bg-[#D4AF37] rounded-full shrink-0 mt-0.5 sm:mt-0" />
-              <div>
-                <h1 className="text-base sm:text-lg font-bold text-white tracking-wide uppercase font-body">
-                  DAILY CLOSING
-                </h1>
-                <p className="text-xs text-[#9CA3AF] mt-0.5 font-body">
-                  Review and confirm daily branch collection operations
-                </p>
-              </div>
+      <div className="space-y-3 relative z-30">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center hover:text-[#0B1F3A] transition-colors"
+            aria-label="Dashboard Home"
+          >
+            <Home size={12.5} />
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span>Collections</span>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span className="font-semibold text-[#0B1F3A]">Daily Closing</span>
+        </nav>
+
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          {/* Title, Status Pill & Subtitle */}
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#0B1F3A] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0 shadow-xs mt-0.5">
+              <ShieldCheck size={20} />
             </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight leading-tight">
+                  Daily Branch Closing
+                </h1>
+                {isConfirmed ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[10.5px] font-semibold whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    CONFIRMED
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FAF8F3] border border-[#E6D5A7] text-[#7A5A0B] text-[10.5px] font-semibold whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                    Open for Closing
+                  </span>
+                )}
+              </div>
+              <p className="text-slate-500 text-xs sm:text-[13px] mt-0.5 leading-relaxed">
+                Review and confirm daily branch collection operations
+              </p>
+            </div>
+          </div>
 
-            {/* Branch Context Selector + Date Selector */}
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Branch Selector: Static for Branch Manager, Dropdown for Admin */}
-              {isBranchScoped ? (
-                <div className="relative z-40">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#9CA3AF] mb-1">
-                    Active Branch
+          {/* Right: Active Branch Selector + Closing Date Picker */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0 self-start lg:self-auto">
+            {isBranchScoped ? (
+              <div className="h-10 px-3.5 rounded-xl bg-white border border-slate-200/90 text-[#0B1F3A] text-xs font-semibold shadow-2xs inline-flex items-center gap-2">
+                <Building size={14} className="text-[#9A7209] shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                <span className="font-bold truncate max-w-[200px] sm:max-w-none">
+                  {activeBranch?.name || userBranchNameClaim || 'Assigned Branch'}
+                </span>
+                <span className="font-manrope text-[11px] font-bold text-slate-500 tabular-nums shrink-0">
+                  ({activeBranch?.code || activeBranch?.id || userBranchClaim})
+                </span>
+              </div>
+            ) : (
+              <div className="relative z-40" ref={dropdownRef}>
+                <button
+                  ref={triggerButtonRef}
+                  type="button"
+                  onClick={() => setBranchDropdownOpen((prev) => !prev)}
+                  onKeyDown={handleTriggerKeyDown}
+                  aria-haspopup="listbox"
+                  aria-expanded={branchDropdownOpen}
+                  aria-label={`Select branch. Currently selected: ${activeBranch.name}`}
+                  className="h-10 px-3.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-[#D4AF37]/60 text-[#0B1F3A] text-xs font-semibold shadow-2xs inline-flex items-center justify-between gap-2 transition-all focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/30 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Building size={14} className="text-[#9A7209] shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="font-bold truncate">{activeBranch.name}</span>
+                    <span className="font-manrope text-[11px] font-bold text-slate-500 tabular-nums shrink-0">
+                      ({activeBranch.code || activeBranch.id})
+                    </span>
                   </div>
-                  <div className="inline-flex items-center gap-2.5 px-3.5 py-2 bg-white/10 border border-white/20 rounded-xl text-xs font-bold text-white shadow-sm min-w-[220px]">
-                    <Building size={14} className="text-[#D4AF37] shrink-0" />
-                    <span className="truncate">{activeBranch?.name || userBranchNameClaim || 'Assigned Branch'}</span>
-                    <span className="text-[10px] text-[#D4AF37] font-semibold">({activeBranch?.code || activeBranch?.id || userBranchClaim})</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="relative z-40" ref={dropdownRef}>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#9CA3AF] mb-1">
-                    Active Branch
-                  </div>
-                  <button
-                    ref={triggerButtonRef}
-                    type="button"
-                    onClick={() => setBranchDropdownOpen((prev) => !prev)}
-                    onKeyDown={handleTriggerKeyDown}
-                    aria-haspopup="listbox"
-                    aria-expanded={branchDropdownOpen}
-                    aria-label={`Select branch. Currently selected: ${activeBranch.name}`}
-                    className="inline-flex items-center justify-between gap-2.5 px-3.5 py-2 bg-white/10 hover:bg-white/15 active:bg-white/20 border border-white/20 hover:border-[#D4AF37]/50 rounded-xl text-xs font-bold text-white shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-[#D4AF37] cursor-pointer min-w-[220px]"
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      <Building size={14} className="text-[#D4AF37] shrink-0" />
-                      <span className="truncate">{activeBranch.name}</span>
-                      <span className="text-[10px] text-[#D4AF37] font-semibold">({activeBranch.code || activeBranch.id})</span>
-                    </div>
-                    <ChevronDown
-                      size={14}
-                      className={`text-white/70 transition-transform duration-200 shrink-0 ${branchDropdownOpen ? 'rotate-180 text-[#D4AF37]' : ''}`}
-                    />
-                  </button>
+                  <ChevronDown
+                    size={14}
+                    className={`text-slate-400 transition-transform duration-200 shrink-0 ${
+                      branchDropdownOpen ? 'rotate-180 text-[#0B1F3A]' : ''
+                    }`}
+                  />
+                </button>
 
-                  <AnimatePresence>
-                    {branchDropdownOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4, scale: 0.98 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                        transition={{ duration: 0.12 }}
-                        className="absolute right-0 top-full mt-2 w-[min(92vw,360px)] bg-white rounded-2xl shadow-[0_20px_60px_rgba(11,31,58,0.35)] border border-[#E2E8F0] z-[100] p-2 ring-1 ring-black/5"
-                      >
-                        {/* Dropdown Header */}
-                        <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between mb-1">
-                          <div className="flex items-center gap-2">
-                            <Building size={14} className="text-[#D4AF37]" />
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 font-mono">
-                              Select Operating Branch
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-bold text-[#0B1F3A] bg-blue-50 px-2.5 py-0.5 rounded-full font-mono border border-blue-100">
-                            {branches.length} Branches
+                <AnimatePresence>
+                  {branchDropdownOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 4, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                      transition={{ duration: 0.12 }}
+                      className="absolute right-0 top-full mt-2 w-[min(92vw,360px)] bg-white rounded-2xl shadow-[0_16px_40px_rgba(11,31,58,0.16)] border border-slate-200/90 z-[100] p-2 ring-1 ring-black/5"
+                    >
+                      {/* Dropdown Header */}
+                      <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between mb-1">
+                        <div className="flex items-center gap-2">
+                          <Building size={14} className="text-[#9A7209]" />
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                            Select Operating Branch
                           </span>
                         </div>
+                        <span className="text-[10.5px] font-manrope font-bold text-[#0B1F3A] bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200/80 tabular-nums">
+                          {branches.length} Branches
+                        </span>
+                      </div>
 
-                        {/* Navigation hint */}
-                        <div className="px-3.5 py-1 text-[10px] text-gray-400 flex items-center justify-between border-b border-slate-50 mb-1 font-mono">
-                          <span>↑ / ↓ Navigate</span>
-                          <span>↵ Select</span>
-                          <span>Esc Close</span>
-                        </div>
+                      {/* Navigation hint */}
+                      <div className="px-3.5 py-1 text-[10px] text-slate-400 flex items-center justify-between border-b border-slate-50 mb-1 font-mono">
+                        <span>↑ / ↓ Navigate</span>
+                        <span>↵ Select</span>
+                        <span>Esc Close</span>
+                      </div>
 
-                        {/* Branch Options List */}
-                        <div
-                          ref={listboxContainerRef}
-                          role="listbox"
-                          tabIndex={-1}
-                          aria-label="Operating Branches"
-                          onKeyDown={handleDropdownKeyDown}
-                          className="max-h-72 overflow-y-auto p-0.5 space-y-1 custom-scrollbar focus:outline-none"
-                        >
-                          {branches.map((b, idx) => {
-                            const isSelected = b.id === activeBranch.id;
-                            const isFocused = idx === focusedBranchIndex;
-                            return (
-                              <button
-                                key={b.id}
-                                ref={(el) => {
-                                  optionRefs.current[idx] = el;
-                                }}
-                                role="option"
-                                aria-selected={isSelected}
-                                type="button"
-                                onClick={() => handleSelectBranch(b)}
-                                onMouseEnter={() => setFocusedBranchIndex(idx)}
-                                className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer outline-none ${
-                                  isFocused
-                                    ? isSelected
-                                      ? 'bg-amber-100 text-[#0B1F3A] font-bold border border-amber-300 ring-2 ring-[#D4AF37] shadow-xs'
-                                      : 'bg-slate-100 text-[#0B1F3A] ring-2 ring-[#D4AF37]/70 font-semibold'
-                                    : isSelected
-                                    ? 'bg-amber-50/90 text-[#0B1F3A] font-bold border border-amber-200/80 shadow-xs'
+                      {/* Branch Options List */}
+                      <div
+                        ref={listboxContainerRef}
+                        role="listbox"
+                        tabIndex={-1}
+                        aria-label="Operating Branches"
+                        onKeyDown={handleDropdownKeyDown}
+                        className="max-h-72 overflow-y-auto p-0.5 space-y-1 custom-scrollbar focus:outline-none"
+                      >
+                        {branches.map((b, idx) => {
+                          const isSelected = b.id === activeBranch.id;
+                          const isFocused = idx === focusedBranchIndex;
+                          return (
+                            <button
+                              key={b.id}
+                              ref={(el) => {
+                                optionRefs.current[idx] = el;
+                              }}
+                              role="option"
+                              aria-selected={isSelected}
+                              type="button"
+                              onClick={() => handleSelectBranch(b)}
+                              onMouseEnter={() => setFocusedBranchIndex(idx)}
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer outline-none ${
+                                isFocused
+                                  ? isSelected
+                                    ? 'bg-[#FAF8F3] text-[#0B1F3A] font-bold border border-[#E6D5A7] ring-2 ring-[#D4AF37]'
+                                    : 'bg-slate-100 text-[#0B1F3A] ring-2 ring-[#D4AF37]/70 font-semibold'
+                                  : isSelected
+                                    ? 'bg-[#FAF8F3] text-[#0B1F3A] font-bold border border-[#E6D5A7]'
                                     : 'text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <div className="flex flex-col truncate pr-2">
-                                  <span className={`text-xs truncate ${isSelected ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'}`}>
-                                    {b.name}
-                                  </span>
-                                  <span className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                    {b.code || b.id} • {b.city || 'Tamil Nadu'}
-                                  </span>
+                              }`}
+                            >
+                              <div className="flex flex-col truncate pr-2">
+                                <span
+                                  className={`text-xs truncate ${
+                                    isSelected ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'
+                                  }`}
+                                >
+                                  {b.name}
+                                </span>
+                                <span className="text-[10px] text-slate-400 font-manrope tabular-nums mt-0.5">
+                                  {b.code || b.id} • {b.city || 'Tamil Nadu'}
+                                </span>
+                              </div>
+                              {isSelected && (
+                                <div className="w-5 h-5 rounded-full bg-[#0B1F3A] flex items-center justify-center text-[#D4AF37] shrink-0 shadow-2xs">
+                                  <Check size={12} strokeWidth={2.5} />
                                 </div>
-                                {isSelected && (
-                                  <div className="w-5 h-5 rounded-full bg-[#D4AF37] flex items-center justify-center text-white shrink-0 shadow-xs">
-                                    <Check size={12} strokeWidth={2.5} />
-                                  </div>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              )}
-
-              {/* Business / Closing Date Selector */}
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#9CA3AF] mb-1">
-                  Closing Date
-                </div>
-                <div className="relative inline-flex items-center">
-                  <input
-                    type="date"
-                    value={closingDate}
-                    onChange={(e) => setClosingDate(e.target.value)}
-                    aria-label="Select Closing Date"
-                    className="px-3 py-2 pl-8 bg-white/10 hover:bg-white/15 focus:bg-white/20 border border-white/20 focus:border-[#D4AF37] rounded-xl text-xs font-bold text-white shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-[#D4AF37] cursor-pointer"
-                  />
-                  <Calendar size={13} className="text-[#D4AF37] absolute left-2.5 pointer-events-none" />
-                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-            </div>
+            )}
 
+            {/* Closing Date Selector */}
+            <div className="relative inline-flex items-center">
+              <Calendar size={14} className="text-[#9A7209] absolute left-3 pointer-events-none" />
+              <input
+                type="date"
+                value={closingDate}
+                onChange={(e) => setClosingDate(e.target.value)}
+                aria-label="Select Closing Date"
+                className="h-10 pl-9 pr-3 rounded-xl bg-white hover:border-[#D4AF37]/60 focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 border border-slate-200/90 text-[#0B1F3A] text-xs font-manrope font-semibold tabular-nums shadow-2xs transition-all focus:outline-none cursor-pointer"
+              />
+            </div>
           </div>
         </div>
       </div>
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 2. TODAY'S CLOSING SUMMARY (Strict PDF Metrics)           */}
+      {/* 2. TODAY'S CLOSING SUMMARY (STANDARDIZED 3-CARD KPI STRIP) */}
       {/* ────────────────────────────────────────────────────────── */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Layers size={16} className="text-[#D4AF37]" />
-            <h2 className="text-xs sm:text-sm font-bold text-[#0B1F3A] uppercase tracking-wider font-body">
-              TODAY'S CLOSING SUMMARY
+            <Layers size={15} className="text-[#9A7209]" />
+            <h2 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-[0.07em]">
+              Today&apos;s Closing Summary
             </h2>
           </div>
-          <span className="text-[11px] text-[#6B7280] font-medium font-body">
-            Branch: <strong className="text-[#0B1F3A]">{activeBranch.name}</strong> • Date: <strong className="text-[#0B1F3A]">{displayFormattedDate}</strong>
+          <span className="px-3 py-1 rounded-full bg-white border border-slate-200/90 text-[11px] font-medium text-slate-600 shadow-2xs">
+            {activeBranch.name} •{' '}
+            <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums">{displayFormattedDate}</span>
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          
           {/* Card 1: TOTAL COLLECTIONS */}
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 shadow-[0_2px_10px_rgba(11,31,58,0.03)] hover:shadow-md transition-shadow">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-gray-500 uppercase tracking-wider font-body">
-                TOTAL COLLECTIONS
+          <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+            <div className="h-8 flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
+                Total Collections
               </span>
-              <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600">
-                <Wallet size={18} />
-              </div>
+              <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center justify-center shrink-0">
+                <Wallet size={16} />
+              </span>
             </div>
-            
-            {filteredCollections.length === 0 ? (
-              <div className="py-2">
-                <div className="text-sm font-semibold text-gray-400 font-body">
-                  No collection transactions recorded
-                </div>
-                <div className="text-[11px] text-gray-400 mt-1">
-                  for this branch and date
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="text-2xl sm:text-3xl font-extrabold text-[#16A37A] font-body tracking-tight font-mono">
-                  ₹{totalCollections.toLocaleString('en-IN')}
-                </div>
-                <div className="text-xs text-gray-500 mt-2 font-body flex items-center justify-between">
-                  <span>Actual Recorded Receipts:</span>
-                  <strong className="text-[#0B1F3A] font-bold">{collectionTransactionsCount} transactions</strong>
-                </div>
-              </>
-            )}
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
+                ₹{totalCollections.toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
+                {filteredCollections.length === 0
+                  ? 'No Receipts'
+                  : `${collectionTransactionsCount} ${collectionTransactionsCount === 1 ? 'Receipt' : 'Receipts'}`}
+              </span>
+            </div>
+            <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+              <span className="truncate">
+                {filteredCollections.length === 0
+                  ? 'No collection transactions recorded for this branch and date'
+                  : `Actual recorded receipts (${collectionTransactionsCount} transactions)`}
+              </span>
+            </div>
           </div>
 
           {/* Card 2: PENDING COLLECTION */}
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 shadow-[0_2px_10px_rgba(11,31,58,0.03)] hover:shadow-md transition-shadow">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-gray-500 uppercase tracking-wider font-body">
-                PENDING COLLECTION
+          <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+            <div className="h-8 flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
+                Pending Collection
               </span>
-              <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600">
-                <AlertTriangle size={18} />
-              </div>
+              <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/70 flex items-center justify-center shrink-0">
+                <AlertTriangle size={16} />
+              </span>
             </div>
-
-            {filteredCollections.length === 0 ? (
-              <div className="py-2">
-                <div className="text-sm font-semibold text-gray-400 font-body">
-                  No pending dues
-                </div>
-                <div className="text-[11px] text-gray-400 mt-1">
-                  for this branch and date
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="text-2xl sm:text-3xl font-extrabold text-[#D99A19] font-body tracking-tight font-mono">
-                  ₹{totalPending.toLocaleString('en-IN')}
-                </div>
-                <div className="text-xs text-gray-500 mt-2 font-body flex items-center justify-between">
-                  <span>Non-Collection (NC) / Delay:</span>
-                  <strong className="text-[#0B1F3A] font-bold">{pendingCount} accounts</strong>
-                </div>
-              </>
-            )}
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
+                ₹{totalPending.toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10.5px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
+                {filteredCollections.length === 0 ? 'Clear' : `${pendingCount} Accounts`}
+              </span>
+            </div>
+            <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+              <span className="truncate">
+                {filteredCollections.length === 0
+                  ? 'No pending dues for this branch and date'
+                  : `Non-Collection (NC) / Delay (${pendingCount} accounts)`}
+              </span>
+            </div>
           </div>
 
           {/* Card 3: TOTAL DISBURSEMENTS (Strictly PDF-Compliant: N/A without fabrication) */}
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 shadow-[0_2px_10px_rgba(11,31,58,0.03)] hover:shadow-md transition-shadow">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-gray-500 uppercase tracking-wider font-body">
-                TOTAL DISBURSEMENTS
+          <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+            <div className="h-8 flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
+                Total Disbursements
               </span>
-              <div className="p-2.5 rounded-xl bg-gray-100 text-gray-500">
-                <FileText size={18} />
-              </div>
+              <span className="w-9 h-9 rounded-xl bg-slate-100 text-slate-500 border border-slate-200/80 flex items-center justify-center shrink-0">
+                <FileText size={16} />
+              </span>
             </div>
-
-            <div className="text-2xl sm:text-3xl font-extrabold text-[#6B7280] font-body tracking-tight">
-              N/A
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-slate-500">
+                N/A
+              </span>
+              <span className="text-[10.5px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
+                Not Recorded
+              </span>
             </div>
-            <div className="text-xs text-gray-500 mt-2 font-body flex items-center gap-1.5">
-              <Info size={13} className="text-gray-400 shrink-0" />
-              <span>No disbursement records for this date</span>
+            <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
+              <span className="truncate">No disbursement records for this date</span>
             </div>
           </div>
-
         </div>
       </div>
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 3. CLOSING STATUS & AUTHORIZATION                         */}
+      {/* 3. CLOSING STATUS & AUTHORIZATION (TWO-TIER CARD)          */}
       {/* ────────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
-        <div className="bg-gradient-to-r from-[#0B1F3A] to-[#12233F] px-4 sm:px-6 py-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E5E7EB]/10">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-3.5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <ShieldCheck size={18} className="text-[#D4AF37]" />
-            <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider font-body text-white">
-              CLOSING STATUS & AUTHORIZATION
+            <ShieldCheck size={16} className="text-[#D4AF37]" />
+            <h3 className="font-display font-bold text-xs sm:text-sm uppercase tracking-wider text-white">
+              Closing Status &amp; Authorization
             </h3>
           </div>
-          
-          {/* Status Badge */}
+
           <div>
             {isConfirmed ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-mono">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-manrope font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
                 <CheckCircle2 size={13} />
                 CONFIRMED
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30 font-mono">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-manrope font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30">
                 <Clock size={13} />
                 OPEN FOR CLOSING
               </span>
@@ -769,261 +790,286 @@ export const DailyClosingPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 sm:p-6 lg:p-8">
-          {/* Metadata Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 rounded-xl bg-gray-50/80 border border-gray-100 text-xs font-body">
-            <div>
-              <span className="text-gray-500 block text-[11px] font-semibold uppercase tracking-wider">Branch Scope</span>
-              <span className="font-bold text-[#0B1F3A] text-sm mt-0.5 block">{activeBranch.name}</span>
-              <span className="text-[11px] text-gray-500 font-mono">{activeBranch.code || activeBranch.id}</span>
-            </div>
+        <div className="bg-[#FAF8F3]/55 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-slate-200/80 text-xs">
+          <div className="px-5 py-4 space-y-1">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Branch Scope
+            </span>
+            <span className="font-jakarta font-bold text-[#0B1F3A] text-sm block">{activeBranch.name}</span>
+            <span className="text-[11px] text-slate-500 font-manrope font-semibold tabular-nums block">
+              {activeBranch.code || activeBranch.id}
+            </span>
+          </div>
 
-            <div>
-              <span className="text-gray-500 block text-[11px] font-semibold uppercase tracking-wider">Business Date</span>
-              <span className="font-bold text-[#0B1F3A] text-sm mt-0.5 block">{displayFormattedDate}</span>
-              <span className="text-[11px] text-gray-500 font-mono">{closingDate}</span>
-            </div>
+          <div className="px-5 py-4 space-y-1">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Business Date
+            </span>
+            <span className="font-jakarta font-bold text-[#0B1F3A] text-sm block">{displayFormattedDate}</span>
+            <span className="text-[11px] text-slate-500 font-manrope font-semibold tabular-nums block">
+              {closingDate}
+            </span>
+          </div>
 
-            <div>
-              <span className="text-gray-500 block text-[11px] font-semibold uppercase tracking-wider">Closing State</span>
-              <span className={`font-bold text-sm mt-0.5 block ${isConfirmed ? 'text-[#16A37A]' : 'text-[#D99A19]'}`}>
-                {isConfirmed ? 'CONFIRMED' : 'OPEN FOR CLOSING'}
-              </span>
-              <span className="text-[11px] text-gray-500">
-                {isConfirmed ? 'Day operations confirmed & sealed' : 'Day is available for review'}
-              </span>
-            </div>
+          <div className="px-5 py-4 space-y-1">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Closing State
+            </span>
+            <span
+              className={`font-manrope font-extrabold text-sm block ${
+                isConfirmed ? 'text-emerald-700' : 'text-[#9A7209]'
+              }`}
+            >
+              {isConfirmed ? 'CONFIRMED' : 'OPEN FOR CLOSING'}
+            </span>
+            <span className="text-[11px] text-slate-500 block">
+              {isConfirmed ? 'Day operations confirmed & sealed' : 'Day is available for review'}
+            </span>
+          </div>
 
-            <div>
-              <span className="text-gray-500 block text-[11px] font-semibold uppercase tracking-wider">Closing Authority</span>
-              {isConfirmed && existingClosingRecord ? (
-                <div>
-                  <span className="font-bold text-[#0B1F3A] text-xs mt-0.5 block truncate">
-                    {existingClosingRecord.confirmedBy.userName}
-                  </span>
-                  <span className="text-[10px] text-gray-500 block">
-                    Confirmed: {existingClosingRecord.confirmedAt}
-                  </span>
-                </div>
-              ) : (
-                <div>
-                  <span className="font-bold text-[#0B1F3A] text-xs mt-0.5 block truncate">
-                    {currentUser?.displayName || currentUser?.email || 'Branch Manager'}
-                  </span>
-                  <span className="text-[10px] text-gray-500 block">
-                    Role: Branch Manager
-                  </span>
-                </div>
-              )}
-            </div>
+          <div className="px-5 py-4 space-y-1">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Closing Authority
+            </span>
+            {isConfirmed && existingClosingRecord ? (
+              <>
+                <span className="font-jakarta font-bold text-[#0B1F3A] text-sm capitalize block truncate">
+                  {existingClosingRecord.confirmedBy.userName}
+                </span>
+                <span className="text-[11px] text-slate-500 font-manrope tabular-nums block">
+                  Confirmed: {existingClosingRecord.confirmedAt}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="font-jakarta font-bold text-[#0B1F3A] text-sm capitalize block truncate">
+                  {currentUser?.displayName || currentUser?.email || 'Branch Manager'}
+                </span>
+                <span className="text-[11px] text-slate-500 block">Role: Branch Manager</span>
+              </>
+            )}
           </div>
         </div>
       </div>
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* 4. TODAY'S COLLECTION RECORDS (Clean Transaction Table)    */}
+      {/* 4. TODAY'S COLLECTION RECORDS                              */}
       {/* ────────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
-        <div className="bg-[#0B1F3A] px-4 sm:px-6 py-4 text-white flex items-center justify-between border-b border-[#E5E7EB]/10">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-3.5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <FileText size={18} className="text-[#D4AF37]" />
+            <FileText size={16} className="text-[#D4AF37]" />
             <div>
-              <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider font-body text-white">
-                TODAY'S COLLECTION RECORDS
+              <h3 className="font-display font-bold text-xs sm:text-sm uppercase tracking-wider text-white">
+                Today&apos;s Collection Records
               </h3>
-              <p className="text-[11px] text-gray-300 font-normal">
+              <p className="text-[11px] text-slate-300 mt-0.5">
                 Actual collection records for {activeBranch.name} ({displayFormattedDate})
               </p>
             </div>
           </div>
 
-          <span className="text-xs font-mono font-bold text-[#D4AF37] bg-white/10 px-3 py-1 rounded-full border border-white/15">
-            {filteredCollections.length} Records
+          <span className="text-xs font-manrope font-semibold px-3 py-1.5 rounded-xl bg-white/10 text-slate-200 border border-white/15 tabular-nums self-start sm:self-auto">
+            {filteredCollections.length} {filteredCollections.length === 1 ? 'Record' : 'Records'}
           </span>
         </div>
 
-        <div className="p-4 sm:p-6">
-          {filteredCollections.length === 0 ? (
-            <div className="py-12 text-center text-xs text-gray-500 font-body space-y-1.5">
-              <div className="p-3 bg-gray-50 rounded-full w-12 h-12 flex items-center justify-center mx-auto text-gray-400">
-                <FileText size={20} />
-              </div>
-              <div className="font-bold text-gray-700 text-sm">No collection records found</div>
-              <div className="text-gray-400">No collection transactions recorded for this branch and date.</div>
+        {filteredCollections.length === 0 ? (
+          <div className="py-14 px-6 text-center space-y-2.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] text-[#9A7209] flex items-center justify-center mx-auto">
+              <FileText size={20} />
             </div>
-          ) : (
-            <>
-              {/* Desktop & Tablet Table */}
-              <div className="hidden sm:block overflow-x-auto custom-scrollbar border border-[#E5E7EB] rounded-xl">
-                <table className="w-full text-left text-xs font-body min-w-[640px]">
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-[#E5E7EB] text-[#6B7280] font-bold uppercase tracking-wider text-[11px]">
-                      <th className="py-3.5 px-4">Receipt / Record ID</th>
-                      <th className="py-3.5 px-4">Customer</th>
-                      <th className="py-3.5 px-4">Loan / Group</th>
-                      <th className="py-3.5 px-4 text-right">Collected (₹)</th>
-                      <th className="py-3.5 px-4 text-right">Pending (₹)</th>
-                      <th className="py-3.5 px-4 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {filteredCollections.map((col) => {
-                      const isAdvance = col.status === 'advance';
-                      const isCollected = col.status === 'collected';
-                      const isPartial = col.status === 'partial';
-                      const isDelayed = col.status === 'delayed';
+            <div className="font-display font-semibold text-sm text-[#0B1F3A]">
+              No collection records found
+            </div>
+            <div className="text-xs text-slate-500 max-w-sm mx-auto">
+              No collection transactions recorded for this branch and date.
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Desktop & Tablet Table */}
+            <div className="hidden sm:block overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <table className="w-full text-left text-xs font-body border-collapse">
+                <thead>
+                  <tr className="bg-[#FAF8F3] border-b border-[#E6D5A7]/70 text-[#7A5A0B] font-bold uppercase tracking-[0.07em] text-[10.5px] select-none">
+                    <th className="py-3 px-4 pl-6 whitespace-nowrap">Receipt / Record ID</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Customer</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Loan / Group</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Collected (₹)</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Pending (₹)</th>
+                    <th className="py-3 px-4 pr-6 text-center whitespace-nowrap">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredCollections.map((col, idx) => {
+                    const isAdvance = col.status === 'advance';
+                    const isCollected = col.status === 'collected';
+                    const isPartial = col.status === 'partial';
+                    const isDelayed = col.status === 'delayed';
 
-                      return (
-                        <tr key={col.id} className="hover:bg-gray-50/80 transition-colors">
-                          <td className="py-3.5 px-4 font-mono font-bold text-[#0B1F3A]">
-                            {col.receiptNumber || col.id}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-[#0B1F3A]">{col.customerName}</div>
-                            <div className="text-[10px] text-gray-500 font-mono">{col.customerId}</div>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="font-semibold text-gray-800">{col.loanId}</div>
-                            <div className="text-[10px] text-gray-500">{col.groupName || col.groupId || '—'}</div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono font-bold text-[#16A37A]">
-                            ₹{col.collectedAmount?.toLocaleString('en-IN') || 0}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono font-bold text-[#D99A19]">
-                            ₹{col.pendingAmount?.toLocaleString('en-IN') || 0}
-                          </td>
-                          <td className="py-3.5 px-4 text-center">
-                            <span
-                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
-                                isCollected
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : isAdvance
-                                  ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                    return (
+                      <tr
+                        key={col.id}
+                        className={`hover:bg-[#FAF8F3]/60 transition-colors ${
+                          idx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'
+                        }`}
+                      >
+                        <td className="py-3.5 px-4 pl-6 font-manrope font-bold text-[#0B1F3A] tabular-nums whitespace-nowrap">
+                          {col.receiptNumber || col.id}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-jakarta font-bold text-[#0B1F3A] capitalize">{col.customerName}</div>
+                          <div className="text-[11px] text-slate-500 font-manrope tabular-nums">{col.customerId}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-manrope font-bold text-[#0B1F3A] tabular-nums">{col.loanId}</div>
+                          <div className="text-[11px] text-slate-500">{col.groupName || col.groupId || '—'}</div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-manrope font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                          ₹{col.collectedAmount?.toLocaleString('en-IN') || 0}
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-manrope font-bold text-[#9A7209] tabular-nums whitespace-nowrap">
+                          ₹{col.pendingAmount?.toLocaleString('en-IN') || 0}
+                        </td>
+                        <td className="py-3.5 px-4 pr-6 text-center whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full uppercase tracking-wide ${
+                              isCollected
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                                : isAdvance
+                                  ? 'bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]'
                                   : isPartial
-                                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                  : isDelayed
-                                  ? 'bg-orange-50 text-orange-700 border border-orange-200'
-                                  : 'bg-red-50 text-red-700 border border-red-200'
-                              }`}
-                            >
-                              {col.status}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                                    : isDelayed
+                                      ? 'bg-orange-50 text-orange-700 border border-orange-200/80'
+                                      : 'bg-rose-50 text-rose-700 border border-rose-200/80'
+                            }`}
+                          >
+                            {col.status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
 
-              {/* Mobile Responsive Cards (No horizontal scroll) */}
-              <div className="sm:hidden space-y-3">
-                {filteredCollections.map((col) => {
-                  const isAdvance = col.status === 'advance';
-                  const isCollected = col.status === 'collected';
-                  const isPartial = col.status === 'partial';
-                  const isDelayed = col.status === 'delayed';
+            {/* Mobile Responsive Cards (No horizontal scroll) */}
+            <div className="sm:hidden p-4 space-y-3">
+              {filteredCollections.map((col) => {
+                const isAdvance = col.status === 'advance';
+                const isCollected = col.status === 'collected';
+                const isPartial = col.status === 'partial';
+                const isDelayed = col.status === 'delayed';
 
-                  return (
-                    <div
-                      key={col.id}
-                      className="p-4 rounded-xl border border-[#E5E7EB] bg-gray-50/50 space-y-2.5 text-xs font-body"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-[#0B1F3A] text-sm">{col.customerName}</div>
-                          <div className="text-[10px] text-gray-500 font-mono">
-                            ID: {col.customerId} • {col.loanId}
-                          </div>
+                return (
+                  <div
+                    key={col.id}
+                    className="p-4 rounded-xl border border-slate-200/90 bg-slate-50/50 space-y-2.5 text-xs font-body"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-jakarta font-bold text-[#0B1F3A] text-sm capitalize">
+                          {col.customerName}
                         </div>
-                        <span
-                          className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
-                            isCollected
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : isAdvance
-                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                        <div className="text-[11px] text-slate-500 font-manrope tabular-nums">
+                          ID: {col.customerId} • {col.loanId}
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wide shrink-0 ${
+                          isCollected
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                            : isAdvance
+                              ? 'bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]'
                               : isPartial
-                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                              : isDelayed
-                              ? 'bg-orange-50 text-orange-700 border border-orange-200'
-                              : 'bg-red-50 text-red-700 border border-red-200'
-                          }`}
-                        >
-                          {col.status}
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                                : isDelayed
+                                  ? 'bg-orange-50 text-orange-700 border border-orange-200/80'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200/80'
+                        }`}
+                      >
+                        {col.status}
+                      </span>
+                    </div>
+
+                    <div className="text-[11px] text-slate-600">
+                      Group: <strong>{col.groupName || col.groupId || '—'}</strong>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1.5 border-t border-slate-200/60 font-manrope tabular-nums">
+                      <div>
+                        <span className="text-[10px] text-slate-400 block uppercase">Collected</span>
+                        <span className="font-bold text-emerald-700 text-sm">
+                          ₹{col.collectedAmount?.toLocaleString('en-IN') || 0}
                         </span>
                       </div>
 
-                      <div className="text-[11px] text-gray-600">
-                        Group: <strong>{col.groupName || col.groupId || '—'}</strong>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-1 border-t border-gray-200/60 font-mono">
-                        <div>
-                          <span className="text-[10px] text-gray-400 block uppercase">Collected</span>
-                          <span className="font-bold text-[#16A37A] text-sm">
-                            ₹{col.collectedAmount?.toLocaleString('en-IN') || 0}
-                          </span>
-                        </div>
-
-                        <div className="text-right">
-                          <span className="text-[10px] text-gray-400 block uppercase">Pending</span>
-                          <span className="font-bold text-[#D99A19] text-sm">
-                            ₹{col.pendingAmount?.toLocaleString('en-IN') || 0}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="text-[10px] text-gray-400 font-mono pt-1">
-                        Receipt: {col.receiptNumber || col.id}
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 block uppercase">Pending</span>
+                        <span className="font-bold text-[#9A7209] text-sm">
+                          ₹{col.pendingAmount?.toLocaleString('en-IN') || 0}
+                        </span>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
+
+                    <div className="text-[10.5px] text-slate-400 font-manrope tabular-nums pt-0.5">
+                      Receipt: {col.receiptNumber || col.id}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
       {/* ────────────────────────────────────────────────────────── */}
       {/* 5. CLOSING CONFIRMATION ACTION                             */}
       {/* ────────────────────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-5 rounded-2xl bg-white border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.03)]">
-        <div className="space-y-1">
-          <div className="text-xs font-bold uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5">
-            {isConfirmed ? (
-              <>
-                <CheckCircle2 size={16} className="text-[#16A37A]" />
-                <span className="text-[#16A37A]">Daily Closing Confirmed</span>
-              </>
-            ) : (
-              <>
-                <Clock size={16} className="text-[#D99A19]" />
-                <span>Pending Daily Closing Confirmation</span>
-              </>
-            )}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+              isConfirmed
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
+                : 'bg-amber-50 text-amber-700 border-amber-200/70'
+            }`}
+          >
+            {isConfirmed ? <CheckCircle2 size={18} /> : <Clock size={18} />}
           </div>
-          <p className="text-xs text-gray-500">
-            {isConfirmed
-              ? `Confirmed by ${existingClosingRecord?.confirmedBy.userName} on ${existingClosingRecord?.confirmedAt}`
-              : `Review collection totals for ${activeBranch.name} and seal the daily register.`}
-          </p>
+          <div>
+            <div
+              className={`font-jakarta font-bold text-sm ${
+                isConfirmed ? 'text-emerald-700' : 'text-[#0B1F3A]'
+              }`}
+            >
+              {isConfirmed ? 'Daily Closing Confirmed' : 'Pending Daily Closing Confirmation'}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {isConfirmed
+                ? `Confirmed by ${existingClosingRecord?.confirmedBy.userName} on ${existingClosingRecord?.confirmedAt}`
+                : `Review collection totals for ${activeBranch.name} and seal the daily register.`}
+            </p>
+          </div>
         </div>
 
-        <div>
+        <div className="shrink-0">
           {!isConfirmed ? (
             <button
               type="button"
               onClick={() => setShowConfirmModal(true)}
-              className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-[#D4AF37] hover:bg-[#C9A227] active:bg-[#B38F24] text-[#0B1F3A] font-bold text-xs uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer font-body min-h-[46px]"
+              className="w-full sm:w-auto h-10 px-5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-semibold text-xs shadow-sm inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-all"
             >
-              <ShieldCheck size={16} />
-              <span>CONFIRM DAILY CLOSING</span>
+              <ShieldCheck size={15} />
+              <span>Confirm Daily Closing</span>
             </button>
           ) : (
-            <div className="px-6 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold uppercase tracking-wider flex items-center gap-2 font-mono">
-              <CheckCircle2 size={16} className="text-[#16A37A]" />
-              <span>DAILY CLOSING CONFIRMED</span>
+            <div className="px-4 h-10 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-xs font-manrope font-bold uppercase tracking-wider inline-flex items-center gap-2">
+              <CheckCircle2 size={15} className="text-emerald-600" />
+              <span>Daily Closing Confirmed</span>
             </div>
           )}
         </div>
@@ -1039,93 +1085,93 @@ export const DailyClosingPage: React.FC = () => {
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="bg-white rounded-2xl border border-[#E5E7EB] shadow-2xl w-full max-w-md overflow-hidden font-body"
+              className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl w-full max-w-md overflow-hidden font-body"
             >
               {/* Modal Header */}
-              <div className="bg-[#0B1F3A] px-6 py-4 text-white flex items-center justify-between border-b border-white/10">
+              <div className="bg-[#0B1F3A] px-6 py-4 text-white flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-white">
+                  <ShieldCheck size={16} className="text-[#D4AF37]" />
+                  <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
                     Confirm Daily Closing
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowConfirmModal(false)}
-                  className="p-1 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                   aria-label="Close dialog"
                 >
-                  <X size={18} />
+                  <X size={17} />
                 </button>
               </div>
 
               {/* Modal Body */}
               <div className="p-6 space-y-4 text-xs font-body">
-                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100 space-y-2">
-                  <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
-                    <span className="text-gray-500 font-semibold">Branch:</span>
-                    <span className="font-bold text-[#0B1F3A] text-right">
+                <div className="p-4 rounded-xl bg-[#FAF8F3]/60 border border-[#E6D5A7]/70 space-y-2.5">
+                  <div className="flex justify-between items-center pb-2 border-b border-slate-200/70">
+                    <span className="text-slate-500 font-semibold">Branch</span>
+                    <span className="font-jakarta font-bold text-[#0B1F3A] text-right">
                       {activeBranch.name} ({activeBranch.code || activeBranch.id})
                     </span>
                   </div>
 
-                  <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
-                    <span className="text-gray-500 font-semibold">Closing Date:</span>
-                    <span className="font-bold text-[#0B1F3A]">{displayFormattedDate}</span>
+                  <div className="flex justify-between items-center pb-2 border-b border-slate-200/70">
+                    <span className="text-slate-500 font-semibold">Closing Date</span>
+                    <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums">
+                      {displayFormattedDate}
+                    </span>
                   </div>
 
-                  <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
-                    <span className="text-gray-500 font-semibold">Total Collections:</span>
-                    <span className="font-bold text-[#16A37A] font-mono text-sm">
+                  <div className="flex justify-between items-center pb-2 border-b border-slate-200/70">
+                    <span className="text-slate-500 font-semibold">Total Collections</span>
+                    <span className="font-manrope font-bold text-emerald-700 text-sm tabular-nums">
                       ₹{totalCollections.toLocaleString('en-IN')}
                     </span>
                   </div>
 
-                  <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
-                    <span className="text-gray-500 font-semibold">Pending Collection:</span>
-                    <span className="font-bold text-[#D99A19] font-mono text-sm">
+                  <div className="flex justify-between items-center pb-2 border-b border-slate-200/70">
+                    <span className="text-slate-500 font-semibold">Pending Collection</span>
+                    <span className="font-manrope font-bold text-[#9A7209] text-sm tabular-nums">
                       ₹{totalPending.toLocaleString('en-IN')}
                     </span>
                   </div>
 
-                  <div className="flex justify-between items-center py-1">
-                    <span className="text-gray-500 font-semibold">Total Disbursements:</span>
-                    <span className="font-bold text-gray-500">N/A</span>
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-500 font-semibold">Total Disbursements</span>
+                    <span className="font-manrope font-bold text-slate-500">N/A</span>
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-100 text-blue-900 flex items-start gap-2">
-                  <Info size={16} className="text-blue-600 shrink-0 mt-0.5" />
-                  <p className="text-xs text-blue-800">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-slate-700 flex items-start gap-2.5">
+                  <Info size={16} className="text-[#0B1F3A] shrink-0 mt-0.5" />
+                  <p className="text-xs text-slate-600 leading-relaxed">
                     Confirming daily closing will mark this branch/date as closed. This action is auditable and seals the daily register.
                   </p>
                 </div>
               </div>
 
               {/* Modal Footer */}
-              <div className="bg-gray-50 px-6 py-4 border-t border-[#E5E7EB] flex items-center justify-end gap-3">
+              <div className="bg-slate-50/90 px-6 py-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setShowConfirmModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-gray-300 hover:bg-gray-100 text-gray-700 font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
+                  className="h-10 px-4 rounded-xl bg-white hover:bg-slate-100 border border-slate-200/90 text-slate-700 font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmClosing}
-                  className="px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#C9A227] text-[#0B1F3A] font-bold text-xs uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                  className="h-10 px-5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-semibold text-xs shadow-sm inline-flex items-center gap-2 cursor-pointer transition-all"
                 >
-                  <ShieldCheck size={16} />
+                  <ShieldCheck size={15} />
                   <span>Confirm Closing</span>
                 </button>
               </div>
-
             </motion.div>
           </div>
         )}
       </AnimatePresence>
-
     </motion.div>
   );
 };

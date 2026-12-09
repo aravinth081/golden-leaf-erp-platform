@@ -3,12 +3,18 @@
 // Sample 12 Part B Compliant • Principal + Exact-Day Interest • Pawn Ticket Surrender
 // ──────────────────────────────────────────────────
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Printer, CheckCircle2, ShieldCheck, Lock, Award, AlertTriangle } from 'lucide-react';
+import { X, Printer, CheckCircle2, ShieldCheck, Lock } from 'lucide-react';
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import { goldLoanService } from '../../../../services/goldLoanService';
 import { useAuthStore, useUIStore } from '../../../../store';
+import {
+  computeDefaultAccruedInterest,
+  computeGoldLoanTotals,
+} from '../../../../utils/goldLoanCalculations';
+import { OFFICIAL_SEAL_URL, OFFICIAL_SEAL_DATA_URL } from '../../../../utils/officialSealDataUrl';
 
 interface GoldLoanRedemptionModalProps {
   isOpen: boolean;
@@ -26,18 +32,75 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const currentUser = useAuthStore((s) => s.user);
   const { addToast } = useUIStore();
 
-  const [principalAmount] = useState<number>(loan?.sanctionedLoanAmount || 0);
-  const [accruedInterest, setAccruedInterest] = useState<number>(
-    Math.round(((loan?.sanctionedLoanAmount || 0) * (loan?.interestRateAnnual || 12)) / 100 / 12)
-  );
+  const [principalAmount, setPrincipalAmount] = useState<number>(0);
+  const [accruedInterestInput, setAccruedInterestInput] = useState<string>('');
   const [isPawnTicketSurrendered, setIsPawnTicketSurrendered] = useState(true);
   const [isTrayPhotoMatched, setIsTrayPhotoMatched] = useState(true);
-  const [borrowerAcknowledgedName, setBorrowerAcknowledgedName] = useState(loan?.customerName || '');
+  const [borrowerAcknowledgedName, setBorrowerAcknowledgedName] = useState('');
+
+  // Reset settlement figures whenever the modal opens or target loan changes
+  useEffect(() => {
+    if (!isOpen || !loan) return;
+    setPrincipalAmount(Math.round(Number(loan.sanctionedLoanAmount) || 0));
+    setAccruedInterestInput(String(computeDefaultAccruedInterest(loan)));
+    setBorrowerAcknowledgedName(loan.customerName || '');
+    setIsPawnTicketSurrendered(true);
+    setIsTrayPhotoMatched(true);
+  }, [
+    isOpen,
+    loan?.id,
+    loan?.sanctionedLoanAmount,
+    loan?.monthlyInterestAmount,
+    loan?.interestRateAnnual,
+    loan?.customerName,
+  ]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Body scroll lock + Escape key dismissal while modal is open
+  useEffect(() => {
+    if (!isOpen || !loan) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, loan]);
 
   if (!isOpen || !loan) return null;
 
-  const totalSettlement = principalAmount + accruedInterest;
+  const totals = computeGoldLoanTotals(loan);
+  const safeLocation = loan.safeVaultLocation || {
+    safeNumber: 'SAFE-01',
+    rackCabinet: 'RACK-A',
+    traySlot: 'TRAY-01',
+  };
+  const defaultMonthlyInterest = computeDefaultAccruedInterest(loan);
+  const parsedInterest = parseFloat(accruedInterestInput);
+  const accruedInterestAmount =
+    Number.isFinite(parsedInterest) && parsedInterest > 0 ? Math.round(parsedInterest) : 0;
+  const totalSettlement = principalAmount + accruedInterestAmount;
   const isAlreadyRedeemed = loan.status === 'REDEEMED_PACKET_RELEASED';
+
+  const handleInterestChange = (raw: string) => {
+    const cleaned = raw.replace(/[^0-9.]/g, '');
+    const firstDot = cleaned.indexOf('.');
+    const sanitized =
+      firstDot === -1
+        ? cleaned
+        : cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, '');
+    setAccruedInterestInput(sanitized);
+  };
 
   const handleExecuteRedemption = (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,11 +123,20 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
       return;
     }
 
+    if (!borrowerAcknowledgedName.trim()) {
+      addToast({
+        type: 'error',
+        title: 'Recipient Name Required',
+        message: 'Enter Borrower Signature / Recipient Full Name before releasing ornaments.',
+      });
+      return;
+    }
+
     const updated = goldLoanService.redeemAndReleasePacket(loan.id, {
       principalPaid: principalAmount,
-      accruedInterestPaid: accruedInterest,
+      accruedInterestPaid: accruedInterestAmount,
       branchManagerName: currentUser?.displayName || 'Branch Manager',
-      borrowerSignatureName: borrowerAcknowledgedName || loan.customerName,
+      borrowerSignatureName: borrowerAcknowledgedName.trim() || loan.customerName,
     });
 
     addToast({
@@ -91,16 +163,16 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
             @page { size: A4 portrait; margin: 12mm; }
             * { box-sizing: border-box; margin: 0; padding: 0; }
             body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0B1F3A; background: #fff; padding: 24px; font-size: 11px; line-height: 1.5; }
-            .header-bar { border-bottom: 2px solid #0B1F3A; padding-bottom: 12px; margin-bottom: 16px; text-align: center; }
-            .brand-name { font-size: 18px; font-weight: 900; color: #0B1F3A; }
-            .brand-sub { font-size: 10px; font-weight: 700; color: #D4AF37; margin-top: 3px; }
-            .badge { display: inline-block; background: #0B1F3A; color: #fff; font-size: 8.5px; font-weight: 800; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; margin-bottom: 12px; }
+            .header-bar { border-bottom: 2.5px solid #0B1F3A; padding-bottom: 12px; margin-bottom: 16px; text-align: center; }
+            .brand-name { font-size: 18px; font-weight: 900; color: #0B1F3A; letter-spacing: 0.4px; }
+            .brand-sub { font-size: 10px; font-weight: 700; color: #9A7209; margin-top: 3px; }
+            .badge { display: inline-block; background: #0B1F3A; color: #F5D061; font-size: 8.5px; font-weight: 800; padding: 4px 12px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 12px; }
             .meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 12px; margin-bottom: 16px; }
-            .meta-label { font-size: 8.5px; font-weight: 800; color: #64748B; text-transform: uppercase; margin-bottom: 2px; }
+            .meta-label { font-size: 8.5px; font-weight: 800; color: #64748B; text-transform: uppercase; margin-bottom: 2px; display: block; }
             .meta-val { font-size: 12px; font-weight: 800; color: #0B1F3A; }
-            .statement { padding: 16px; background: #FEF3C7; border: 1.5px solid #F59E0B; border-radius: 10px; color: #78350F; font-style: italic; margin-bottom: 24px; font-size: 11.5px; }
+            .statement { padding: 16px; background: #FFFBEB; border: 1.5px solid #D97706; border-radius: 10px; color: #78350F; font-style: italic; margin-bottom: 24px; font-size: 11.5px; }
             .sig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; border-top: 2px solid #0B1F3A; padding-top: 16px; text-align: center; }
-            .sig-card { border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px; height: 100px; display: flex; flex-direction: column; justify-content: space-between; }
+            .sig-card { border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px; height: 122px; display: flex; flex-direction: column; justify-content: space-between; }
             .footer { margin-top: 24px; text-align: center; font-size: 8.5px; color: #94A3B8; border-top: 1px dashed #CBD5E1; padding-top: 8px; }
           </style>
         </head>
@@ -114,11 +186,11 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
           </div>
           <div class="meta-grid">
             <div><span class="meta-label">Redemption Date</span><div class="meta-val">${loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}</div></div>
-            <div><span class="meta-label">Total Amount Paid</span><div class="meta-val" style="color: #065F46;">₹${(loan.redemption?.totalSettledAmount || 0).toLocaleString('en-IN')}.00</div></div>
+            <div><span class="meta-label">Total Amount Paid</span><div class="meta-val" style="color: #065F46;">₹${Number(loan.redemption?.totalSettledAmount || totalSettlement).toLocaleString('en-IN')}.00</div></div>
             <div><span class="meta-label">Receipt Number</span><div class="meta-val" style="font-family: monospace;">${loan.redemption?.receiptNo || 'REC-SETTLED'}</div></div>
           </div>
           <div class="statement">
-            "I, <strong>${loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No. <strong>${loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all <strong>${loan.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight: <strong>${loan.totalGrossWeightGrams}g</strong>) from Sealed Packet No. <strong>${loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
+            "I, <strong>${loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No. <strong>${loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all <strong>${totals.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight: <strong>${totals.totalGrossWeightGrams.toFixed(3)}g</strong> / Net Gold: <strong>${totals.totalNetWeightGrams.toFixed(3)}g</strong>) from Sealed Packet No. <strong>${loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
           </div>
           <div class="sig-grid">
             <div class="sig-card">
@@ -126,10 +198,10 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
               <div style="border-bottom: 1px dashed #94A3B8; margin: auto 0; font-style: italic; color: #94A3B8; font-size: 9px;">Sign Above</div>
               <strong>${loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}</strong>
             </div>
-            <div class="sig-card">
-              <span class="meta-label">Branch Manager Release Sign & Vault Stamp</span>
-              <div style="margin: auto 0;"><span style="background: #D1FAE5; color: #065F46; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 8px;">RELEASE AUTHORIZED</span></div>
-              <strong style="color: #065F46;">${loan.redemption?.releasedByBranchManager || 'Branch Manager'}</strong>
+            <div class="sig-card" style="border: 2px solid #0B1F3A; background: #FFFDF7;">
+              <span class="meta-label" style="color: #0B1F3A;">Branch Manager Release Sign & Vault Stamp</span>
+              <img src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" style="width: 66px; height: 66px; object-fit: contain; margin: 2px auto; display: block;" />
+              <strong style="color: #0B1F3A;">${loan.redemption?.releasedByBranchManager || 'Branch Manager'}</strong>
             </div>
           </div>
           <div class="footer">
@@ -147,46 +219,66 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
     printWindow.document.close();
   };
 
-  return (
+  const modalContent = (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print:p-0 print:bg-white print:static print:z-auto font-body text-xs">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="redemption-modal-title"
+        onClick={onClose}
+        className="fixed inset-0 z-[9999] overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 print:p-0 print:bg-white print:static print:z-auto font-body text-xs"
+      >
         <motion.div
-          initial={{ opacity: 0, scale: 0.98, y: 10 }}
+          initial={{ opacity: 0, scale: 0.97, y: 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.98, y: 10 }}
-          className="relative bg-white rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col print:max-h-none print:shadow-none print:rounded-none"
+          exit={{ opacity: 0, scale: 0.97, y: 12 }}
+          transition={{ duration: 0.18 }}
+          onClick={(e) => e.stopPropagation()}
+          className="relative bg-white rounded-2xl w-full max-w-3xl shadow-[0_32px_80px_-16px_rgba(11,31,58,0.45),0_0_0_1px_rgba(212,175,55,0.28)] border border-[#D4AF37]/30 overflow-hidden max-h-[92dvh] flex flex-col print:max-h-none print:shadow-none print:rounded-none print:border-0"
         >
+          {/* Top Metallic Gold Accent Bar */}
+          <div className="print:hidden h-1 w-full bg-gradient-to-r from-[#8C6808] via-[#F5D061] to-[#8C6808] shrink-0" />
+
           {/* Header */}
-          <div className="print:hidden px-4 sm:px-6 py-3.5 sm:py-4 bg-[#0B1F3A] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-2">
-              <span className="p-2 rounded-xl bg-emerald-600 text-white">
-                <ShieldCheck size={18} />
-              </span>
-              <div>
-                <h3 className="font-extrabold text-sm">
-                  {isAlreadyRedeemed ? 'Gold Ornament Release Slip (Sample 12 Part B)' : 'Redemption & Gold Packet Handover'}
+          <div className="print:hidden px-5 sm:px-6 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#132C52] to-[#1B3A6B] text-white flex items-center justify-between gap-3 shrink-0 border-b border-white/10">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#F5D061] via-[#D4AF37] to-[#8C6808] p-[1.5px] shrink-0 shadow-xs">
+                <div className="w-full h-full rounded-[10px] bg-[#0B1F3A] flex items-center justify-center">
+                  <ShieldCheck size={19} className="text-[#F5D061]" />
+                </div>
+              </div>
+              <div className="min-w-0">
+                <h3
+                  id="redemption-modal-title"
+                  className="font-extrabold text-sm sm:text-base text-white tracking-tight truncate"
+                >
+                  {isAlreadyRedeemed
+                    ? 'Gold Ornament Release Slip (Sample 12 Part B)'
+                    : 'Redemption & Gold Packet Handover'}
                 </h3>
-                <p className="text-[11px] text-gray-300">
-                  Loan A/C: <strong>{loan.id}</strong> • Sealed Pouch: <strong>{loan.tamperProofPacketSerialNo}</strong>
+                <p className="text-[11px] text-slate-300 font-mono truncate mt-0.5">
+                  Loan A/C: <strong className="text-white">{loan.id}</strong> • Sealed Pouch:{' '}
+                  <strong className="text-[#F5D061]">{loan.tamperProofPacketSerialNo}</strong>
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 self-start sm:self-auto">
+            <div className="flex items-center gap-2 shrink-0">
               {isAlreadyRedeemed && (
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer shadow-xs min-h-[38px]"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
                 >
                   <Printer size={14} />
-                  <span>Print Release Acknowledgment</span>
+                  <span>Print Release Slip</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 rounded-xl hover:bg-white/10 text-gray-300 hover:text-white transition-all cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
+                aria-label="Close redemption modal"
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0 flex items-center justify-center"
               >
                 <X size={18} />
               </button>
@@ -194,176 +286,221 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
           </div>
 
           {/* Body */}
-          <div className="p-6 sm:p-8 overflow-y-auto space-y-5 grow">
-            {/* Top Info Banner */}
-            <div className="border border-gray-200 rounded-2xl p-4 bg-gray-50 flex flex-col sm:flex-row justify-between gap-4">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-gray-500 block">Pledged Custody Ornaments</span>
-                <strong className="text-sm font-extrabold text-[#0B1F3A] block">
-                  {loan.totalQuantity} Pieces ({loan.totalGrossWeightGrams}g Gross / {loan.totalNetWeightGrams}g Net)
-                </strong>
-                <span className="text-[11px] text-gray-600">
-                  Safe Location: <strong>{loan.safeVaultLocation.safeNumber}</strong> • Tray: <strong>{loan.safeVaultLocation.traySlot}</strong>
+          <div className="p-5 sm:p-6 overflow-y-auto space-y-5 grow bg-white">
+            {/* Top Custody Summary Banner */}
+            <div className="border border-slate-200 rounded-2xl p-4 bg-gradient-to-r from-slate-50 to-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block">
+                  Pledged Custody Ornaments • {loan.customerName}
                 </span>
+                <div className="text-sm sm:text-base font-extrabold text-[#0B1F3A] tabular-nums">
+                  {totals.totalQuantity} Pieces ({totals.totalGrossWeightGrams.toFixed(3)}g Gross /{' '}
+                  <span className="text-emerald-800">{totals.totalNetWeightGrams.toFixed(3)}g Net</span>)
+                </div>
+                <div className="text-[11px] text-slate-600 flex items-center gap-1.5 flex-wrap">
+                  <Lock size={12} className="text-[#D4AF37] shrink-0" />
+                  <span>
+                    Safe Slot: <strong className="text-[#0B1F3A]">{safeLocation.safeNumber}</strong> •{' '}
+                    <strong>{safeLocation.rackCabinet}</strong> • Tray:{' '}
+                    <strong className="text-[#0B1F3A]">{safeLocation.traySlot}</strong>
+                  </span>
+                </div>
               </div>
 
-              <div className="sm:text-right">
-                <span className="text-[10px] uppercase font-bold text-gray-500 block">Tamper-Proof Pouch</span>
-                <strong className="font-mono text-sm font-bold text-amber-900 block">
+              <div className="sm:text-right shrink-0 flex flex-col sm:items-end gap-1.5">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                  Tamper-Proof Pouch
+                </span>
+                <span className="font-mono text-xs font-extrabold text-amber-950 bg-amber-100/90 border border-amber-300 px-2.5 py-1 rounded-lg whitespace-nowrap">
                   {loan.tamperProofPacketSerialNo}
-                </strong>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                </span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide border whitespace-nowrap ${
+                    isAlreadyRedeemed
+                      ? 'bg-slate-100 text-slate-700 border-slate-300'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  }`}
+                >
                   {isAlreadyRedeemed ? 'RELEASED & DELIVERED' : 'IN SAFE VAULT'}
                 </span>
               </div>
             </div>
 
-            {/* If NOT redeemed yet, show settlement calculation & release form */}
             {!isAlreadyRedeemed ? (
-              <form onSubmit={handleExecuteRedemption} className="space-y-4">
-                <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-3">
-                  <span className="font-extrabold text-emerald-950 uppercase tracking-wider block text-xs">
-                    Full Settlement Calculation (Principal + Exact-Day Accrued Interest)
-                  </span>
+              <form id="gold-redemption-form" onSubmit={handleExecuteRedemption} className="space-y-4">
+                {/* Full Settlement Calculation */}
+                <div className="p-4 sm:p-5 bg-emerald-50/55 border border-emerald-200 rounded-2xl space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider text-xs">
+                      Full Settlement Calculation (Principal + Exact-Day Interest)
+                    </span>
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white text-emerald-800 border border-emerald-200">
+                      {loan.interestRateAnnual || 12}% p.a. • ₹{defaultMonthlyInterest.toLocaleString('en-IN')}/mo
+                    </span>
+                  </div>
 
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Principal Amount (₹)</label>
-                      <input
-                        type="number"
-                        disabled
-                        value={principalAmount}
-                        className="w-full px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg font-black text-gray-800"
-                      />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    {/* Principal Amount */}
+                    <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Principal Amount (₹)
+                      </span>
+                      <div className="text-base font-black font-mono text-[#0B1F3A] tabular-nums">
+                        ₹{principalAmount.toLocaleString('en-IN')}.00
+                      </div>
+                      <span className="block text-[10px] text-slate-400 mt-0.5">
+                        Sanctioned vault principal
+                      </span>
                     </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Accrued Interest (₹)</label>
-                      <input
-                        type="number"
-                        value={accruedInterest}
-                        onChange={(e) => setAccruedInterest(parseFloat(e.target.value) || 0)}
-                        className="w-full px-2.5 py-1.5 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-900"
-                      />
+
+                    {/* Accrued Interest */}
+                    <div className="bg-white border border-emerald-300 rounded-xl p-3 shadow-2xs focus-within:ring-2 focus-within:ring-emerald-500/25 focus-within:border-emerald-600 transition-all">
+                      <label
+                        htmlFor="redemption-accrued-interest"
+                        className="block text-[10px] font-bold text-emerald-800 uppercase tracking-wider mb-1"
+                      >
+                        Accrued Interest (₹)
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono font-bold text-emerald-800 text-sm">₹</span>
+                        <input
+                          id="redemption-accrued-interest"
+                          type="text"
+                          inputMode="decimal"
+                          value={accruedInterestInput}
+                          onChange={(e) => handleInterestChange(e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-transparent font-mono font-black text-base text-emerald-950 focus:outline-none tabular-nums"
+                        />
+                      </div>
+                      <span className="block text-[10px] text-emerald-700/80 mt-0.5">
+                        Editable exact-day interest
+                      </span>
                     </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-emerald-950 uppercase mb-1">Total Settlement (₹)</label>
-                      <div className="px-2.5 py-1.5 bg-emerald-200/80 border border-emerald-400 rounded-lg font-black text-emerald-950 text-sm font-mono">
+
+                    {/* Total Settlement Payable */}
+                    <div className="bg-[#0B1F3A] border border-[#D4AF37]/50 rounded-xl p-3 shadow-xs text-white flex flex-col justify-between">
+                      <span className="block text-[10px] font-bold text-[#F5D061] uppercase tracking-wider mb-1">
+                        Total Settlement Payable
+                      </span>
+                      <div className="text-lg font-black font-mono text-white tabular-nums">
                         ₹{totalSettlement.toLocaleString('en-IN')}.00
                       </div>
+                      <span className="block text-[10px] text-slate-300 mt-0.5">
+                        Principal + Interest Closure
+                      </span>
                     </div>
                   </div>
                 </div>
 
-                {/* 2-Step Physical Verification Checkboxes */}
-                <div className="p-4 bg-amber-50/60 border border-amber-300 rounded-2xl space-y-2.5">
+                {/* Mandatory Physical Release Checklist */}
+                <div className="p-4 sm:p-5 bg-[#FFFDF5] border border-amber-300/90 rounded-2xl space-y-3">
                   <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider block text-xs">
                     Mandatory Physical Release Checklist
                   </span>
 
-                  <label className="flex items-start gap-2 text-[11px] text-gray-800 cursor-pointer select-none">
+                  <label className="flex items-start gap-2.5 text-[11px] text-slate-800 cursor-pointer select-none bg-white/80 hover:bg-white p-2.5 rounded-xl border border-amber-200/70 transition-colors">
                     <input
                       type="checkbox"
                       checked={isPawnTicketSurrendered}
                       onChange={(e) => setIsPawnTicketSurrendered(e.target.checked)}
-                      className="mt-0.5 rounded text-emerald-700"
+                      className="mt-0.5 w-4 h-4 rounded accent-emerald-700 cursor-pointer shrink-0"
                     />
-                    <span>
-                      <strong>1. Original Pawn Ticket Surrendered:</strong> Borrower has presented and surrendered the physical original Pawn Ticket & Pledge Receipt issued during loan origination.
+                    <span className="leading-relaxed">
+                      <strong className="text-[#0B1F3A]">1. Original Pawn Ticket Surrendered:</strong> Borrower has presented and surrendered the physical original Pawn Ticket & Pledge Receipt issued during loan origination.
                     </span>
                   </label>
 
-                  <label className="flex items-start gap-2 text-[11px] text-gray-800 cursor-pointer select-none">
+                  <label className="flex items-start gap-2.5 text-[11px] text-slate-800 cursor-pointer select-none bg-white/80 hover:bg-white p-2.5 rounded-xl border border-amber-200/70 transition-colors">
                     <input
                       type="checkbox"
                       checked={isTrayPhotoMatched}
                       onChange={(e) => setIsTrayPhotoMatched(e.target.checked)}
-                      className="mt-0.5 rounded text-emerald-700"
+                      className="mt-0.5 w-4 h-4 rounded accent-emerald-700 cursor-pointer shrink-0"
                     />
-                    <span>
-                      <strong>2. Ornament Matching:</strong> Branch Manager and borrower inspected the sealed pouch barcode ({loan.tamperProofPacketSerialNo}) and matched the {loan.totalQuantity} ornaments with the live appraisal tray photo.
+                    <span className="leading-relaxed">
+                      <strong className="text-[#0B1F3A]">2. Ornament Matching:</strong> Branch Manager and borrower inspected the sealed pouch barcode ({loan.tamperProofPacketSerialNo}) and matched all{' '}
+                      <strong>{totals.totalQuantity} pieces</strong> ({totals.totalGrossWeightGrams.toFixed(3)}g gross) with the live appraisal tray photo.
                     </span>
                   </label>
                 </div>
 
+                {/* Borrower Signature / Recipient Full Name */}
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">
-                    Borrower Signature / Recipient Full Name *
+                  <label
+                    htmlFor="redemption-recipient-name"
+                    className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1.5"
+                  >
+                    Borrower Signature / Recipient Full Name <span className="text-red-500">*</span>
                   </label>
                   <input
+                    id="redemption-recipient-name"
                     type="text"
                     required
                     value={borrowerAcknowledgedName}
                     onChange={(e) => setBorrowerAcknowledgedName(e.target.value)}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-xl font-bold text-[#0B1F3A]"
+                    placeholder="Enter full name of borrower receiving gold packet"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-bold text-sm text-[#0B1F3A] focus:outline-none focus:border-[#0B1F3A] focus:ring-2 focus:ring-[#D4AF37]/30 transition-all"
                   />
-                </div>
-
-                <div className="pt-2 flex items-center justify-end gap-3 border-t border-gray-100">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs uppercase tracking-wider shadow-sm flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <CheckCircle2 size={16} />
-                    <span>Confirm Settlement & Release Gold</span>
-                  </button>
                 </div>
               </form>
             ) : (
               /* Already Redeemed: Official Printable Release Slip (Sample 12 Part B) */
-              <div className="border border-gray-300 rounded-2xl p-6 sm:p-8 space-y-4 bg-white shadow-2xs">
-                <div className="text-center border-b border-gray-200 pb-3">
-                  <span className="text-[10px] font-bold uppercase tracking-wider bg-[#0B1F3A] text-white px-3 py-1 rounded-full">
+              <div className="border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 bg-white shadow-2xs">
+                <div className="text-center border-b border-slate-200 pb-3">
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-[#0B1F3A] text-[#F5D061] px-3.5 py-1 rounded-full">
                     PART B: GOLD ORNAMENT REDEMPTION & SAFE VAULT RELEASE ACKNOWLEDGMENT
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 text-[11px] bg-gray-50 p-3 rounded-xl border border-gray-200">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[11px] bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                   <div>
-                    <span className="text-gray-500 block text-[9px] uppercase font-bold">Redemption Date</span>
-                    <strong>{loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div>
-                    <span className="text-gray-500 block text-[9px] uppercase font-bold">Total Paid</span>
-                    <strong className="text-emerald-800 font-mono text-sm">
-                      ₹{loan.redemption?.totalSettledAmount.toLocaleString('en-IN')}.00
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Redemption Date</span>
+                    <strong className="text-[#0B1F3A]">
+                      {loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}
                     </strong>
                   </div>
                   <div>
-                    <span className="text-gray-500 block text-[9px] uppercase font-bold">Receipt Number</span>
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Total Settled</span>
+                    <strong className="text-emerald-800 font-mono text-sm tabular-nums">
+                      ₹{Number(loan.redemption?.totalSettledAmount || totalSettlement).toLocaleString('en-IN')}.00
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Receipt Number</span>
                     <strong className="font-mono text-[#0B1F3A]">{loan.redemption?.receiptNo}</strong>
                   </div>
                 </div>
 
-                {/* Statutory Borrower Acknowledgment Statement */}
-                <div className="p-4 bg-amber-50/70 border border-amber-300 rounded-xl leading-relaxed text-gray-800 italic text-[11px]">
+                <div className="p-4 bg-amber-50/70 border border-amber-300 rounded-xl leading-relaxed text-slate-800 italic text-[11px]">
                   "I, <strong>{loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No.{' '}
                   <strong className="font-mono">{loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all{' '}
-                  <strong>{loan.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight:{' '}
-                  <strong>{loan.totalGrossWeightGrams}g</strong>) from Sealed Packet No.{' '}
+                  <strong>{totals.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight:{' '}
+                  <strong>{totals.totalGrossWeightGrams.toFixed(3)}g</strong> / Net Gold:{' '}
+                  <strong>{totals.totalNetWeightGrams.toFixed(3)}g</strong>) from Sealed Packet No.{' '}
                   <strong className="font-mono">{loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
                 </div>
 
-                {/* Signatures */}
-                <div className="grid grid-cols-2 gap-8 pt-4 border-t-2 border-[#0B1F3A] text-center">
-                  <div className="border border-gray-300 rounded-xl p-3 h-24 flex flex-col justify-between">
-                    <span className="text-[9px] font-bold uppercase text-gray-500">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-4 border-t-2 border-[#0B1F3A] text-center">
+                  <div className="border border-slate-300 rounded-xl p-3 min-h-[142px] flex flex-col justify-between bg-slate-50/50">
+                    <span className="text-[9px] font-bold uppercase text-slate-500">
                       Borrower Signature on Ornament Delivery
                     </span>
-                    <strong className="text-[#0B1F3A] truncate">{loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}</strong>
+                    <strong className="text-[#0B1F3A] truncate">
+                      {loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}
+                    </strong>
                   </div>
 
-                  <div className="border border-gray-300 rounded-xl p-3 h-24 flex flex-col justify-between">
-                    <span className="text-[9px] font-bold uppercase text-gray-500">
+                  <div className="border-2 border-[#0B1F3A] rounded-xl p-3 min-h-[142px] flex flex-col justify-between bg-[#FFFDF7]">
+                    <span className="text-[9px] font-bold uppercase text-[#0B1F3A]">
                       Branch Manager Release Sign & Vault Stamp
                     </span>
-                    <strong className="text-emerald-900 truncate">
+                    <img
+                      src={OFFICIAL_SEAL_URL}
+                      alt="Golden Leaf Finance Official Seal"
+                      className="w-20 h-20 object-contain mx-auto my-1 pointer-events-none select-none"
+                    />
+                    <strong className="text-[#0B1F3A] truncate">
                       {loan.redemption?.releasedByBranchManager || 'Branch Manager'}
                     </strong>
                   </div>
@@ -371,8 +508,31 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
               </div>
             )}
           </div>
+
+          {/* Institutional Footer Actions */}
+          {!isAlreadyRedeemed && (
+            <div className="print:hidden px-5 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="gold-redemption-form"
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs uppercase tracking-wider shadow-sm flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <CheckCircle2 size={15} />
+                <span>Confirm Settlement & Release Gold</span>
+              </button>
+            </div>
+          )}
         </motion.div>
       </div>
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

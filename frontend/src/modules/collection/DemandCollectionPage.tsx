@@ -15,7 +15,10 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import {
+  Home,
+  ChevronRight,
   Wallet,
   Printer,
   Clock,
@@ -823,88 +826,90 @@ const DemandCollectionPage: React.FC = () => {
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="flex flex-col w-full gap-5 pb-16 font-sans text-[#12233F]"
+      className="flex flex-col w-full gap-6 pb-16 font-body text-[#0B1F3A]"
     >
-      {/* ── 1. HEADER SECTION (LUXURY FINTECH NAVY & GOLD) ── */}
-      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-[0_2px_8px_rgba(11,31,58,0.05)] relative z-20">
-        <div className="bg-gradient-to-r from-[#06152B] via-[#0B1F3A] to-[#122A4E] px-5 sm:px-7 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#D4AF37]/25 relative rounded-t-2xl">
-          {/* Ambient subtle gold and blue lighting glow (contained) */}
-          <div className="absolute inset-0 overflow-hidden rounded-t-2xl pointer-events-none">
-            <div className="absolute -top-20 -right-20 w-64 h-64 bg-[#D4AF37]/12 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
-          </div>
+      {/* ── 1. BREADCRUMB & OPEN-CANVAS EXECUTIVE HEADER ── */}
+      <div className="space-y-3 relative z-20">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center hover:text-[#0B1F3A] transition-colors"
+            aria-label="Dashboard Home"
+          >
+            <Home size={12.5} />
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span>Collections</span>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span className="font-semibold text-[#0B1F3A]">Daily Collections</span>
+        </nav>
 
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Left: Brand Identity & Title */}
-          <div className="flex items-center gap-3.5 z-10">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#132A4B] to-[#081527] border border-[#D4AF37]/40 flex items-center justify-center text-[#F5D77F] shadow-[0_0_18px_rgba(212,175,55,0.22)] shrink-0">
-              <Building2 size={20} className="text-[#F5D77F]" />
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#0B1F3A] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0 shadow-xs mt-0.5">
+              <Building2 size={20} />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <h1 className="text-base sm:text-lg font-black text-white tracking-wide uppercase font-sans">
-                  VIEW DAILY COLLECTIONS
+                <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight leading-tight">
+                  Daily Collections Register
                 </h1>
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold text-[#F5D77F] bg-gradient-to-r from-[#D4AF37]/20 to-[#B38C1F]/10 border border-[#D4AF37]/40 px-2.5 py-0.5 rounded-full font-mono uppercase tracking-wider shadow-2xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 ring-2 ring-emerald-400/40 animate-pulse"></span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FAF8F3] border border-[#E6D5A7] text-[#7A5A0B] text-[10.5px] font-semibold whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                   Official Register
                 </span>
               </div>
-              <p className="text-xs text-slate-300 font-normal mt-1 max-w-lg lg:max-w-xl leading-relaxed">
-                Track today's collection records, collection status, pending amounts, advance collections and delayed collections.
+              <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 max-w-2xl leading-relaxed">
+                Track today&apos;s collection records, collection status, pending amounts, advance collections and delayed collections.
               </p>
             </div>
           </div>
 
-          {/* Right: Executive Context Toolbar (Date Pill + Operating Branch Card) */}
-          <div className="flex items-center gap-3 shrink-0 self-start md:self-center z-10 flex-wrap sm:flex-nowrap">
-            {/* Active Record Date Badge */}
-            <div className="hidden sm:inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.09] border border-white/10 text-slate-300 text-xs shadow-xs backdrop-blur-md transition-colors">
-              <Calendar size={15} className="text-[#F5D77F] shrink-0" />
-              <div className="text-left">
-                <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-mono font-bold leading-none">RECORD DATE</span>
-                <span className="font-bold text-white text-xs mt-0.5 block whitespace-nowrap">{formatDateDisplay(selectedDate)}</span>
-              </div>
+          {/* Right: Record Date Pill + Operating Branch Selector */}
+          <div className="flex items-center gap-2.5 shrink-0 self-start lg:self-auto flex-wrap sm:flex-nowrap">
+            <div className="h-10 px-3.5 rounded-xl bg-white border border-slate-200/90 shadow-2xs inline-flex items-center gap-2 text-xs">
+              <Calendar size={14} className="text-[#9A7209] shrink-0" />
+              <span className="text-[10.5px] uppercase tracking-wider font-semibold text-slate-500 hidden sm:inline">
+                Record Date:
+              </span>
+              <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums whitespace-nowrap">
+                {formatDateDisplay(selectedDate)}
+              </span>
             </div>
 
-            {/* Branch Badge: Static for Branch Manager / Scoped, Dropdown for Admin */}
             {isBranchScoped ? (
-              <div className="inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-white/[0.08] border border-white/20 text-white text-xs font-semibold shadow-md backdrop-blur-md">
-                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#D4AF37]/25 to-[#B38C1F]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#F5D77F] shadow-xs shrink-0">
-                  <Building2 size={15} className="text-[#F5D77F]" />
-                </div>
-                <div className="text-left">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[9px] text-[#F3D779] uppercase tracking-wider block leading-none font-mono font-bold">OPERATING BRANCH</span>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 ring-2 ring-emerald-400/30"></span>
-                  </div>
-                  <span className="font-bold text-white block text-xs mt-0.5 whitespace-nowrap">
-                    {currentBranch?.name || userBranchNameClaim || 'Assigned Branch'} {currentBranch?.code ? `(${currentBranch.code})` : ''}
-                  </span>
-                </div>
+              <div className="h-10 px-3.5 rounded-xl bg-white border border-slate-200/90 text-[#0B1F3A] text-xs font-semibold shadow-2xs inline-flex items-center gap-2">
+                <Building2 size={14} className="text-[#9A7209] shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                <span className="font-bold whitespace-nowrap">
+                  {currentBranch?.name || userBranchNameClaim || 'Assigned Branch'}{' '}
+                  {currentBranch?.code ? `(${currentBranch.code})` : ''}
+                </span>
               </div>
             ) : (
               <div className="relative" ref={branchDropdownRef}>
                 <button
+                  type="button"
                   onClick={() => setIsBranchDropdownOpen(!isBranchDropdownOpen)}
                   onKeyDown={handleBranchKeyDown}
                   aria-haspopup="listbox"
                   aria-expanded={isBranchDropdownOpen}
-                  className="inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/20 hover:border-[#D4AF37]/70 focus:outline-none focus:ring-2 focus:ring-[#D4AF37] text-white text-xs font-semibold transition-all cursor-pointer shadow-md hover:shadow-lg backdrop-blur-md group"
+                  className="h-10 px-3.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-[#D4AF37]/60 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/30 text-[#0B1F3A] text-xs font-semibold transition-all cursor-pointer shadow-2xs inline-flex items-center gap-2 group"
                   title="Current Operating Branch"
                 >
-                  <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#D4AF37]/25 to-[#B38C1F]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#F5D77F] shadow-xs transition-transform shrink-0">
-                    <Building2 size={15} className="text-[#F5D77F]" />
-                  </div>
-                  <div className="text-left">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[9px] text-[#F3D779] uppercase tracking-wider block leading-none font-mono font-bold">OPERATING BRANCH</span>
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 ring-2 ring-emerald-400/30"></span>
-                    </div>
-                    <span className="font-bold text-white block text-xs mt-0.5 whitespace-nowrap">
-                    {currentBranch?.name || userBranchNameClaim || 'Assigned Branch'} {currentBranch?.code ? `(${currentBranch.code})` : ''}
+                  <Building2 size={14} className="text-[#9A7209] shrink-0" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  <span className="font-bold whitespace-nowrap">
+                    {currentBranch?.name || userBranchNameClaim || 'Assigned Branch'}{' '}
+                    {currentBranch?.code ? `(${currentBranch.code})` : ''}
                   </span>
-                  </div>
-                  <ChevronDown size={14} className={`text-slate-300 ml-1 transition-transform duration-200 shrink-0 group-hover:text-[#F5D77F] ${isBranchDropdownOpen ? 'rotate-180' : ''}`} />
+                  <ChevronDown
+                    size={14}
+                    className={`text-slate-400 ml-0.5 transition-transform duration-200 shrink-0 group-hover:text-[#0B1F3A] ${
+                      isBranchDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
 
                 {isBranchDropdownOpen && (
@@ -913,14 +918,16 @@ const DemandCollectionPage: React.FC = () => {
                     aria-label="Authorized Branches"
                     tabIndex={-1}
                     onKeyDown={handleBranchKeyDown}
-                    className="absolute right-0 top-full mt-2 w-80 sm:w-88 bg-white rounded-2xl shadow-[0_16px_48px_rgba(11,31,58,0.25)] border border-[#E2E8F0] z-[100] p-2 overflow-hidden ring-1 ring-black/5 animate-in fade-in slide-in-from-top-2 duration-150"
+                    className="absolute right-0 top-full mt-2 w-80 sm:w-88 bg-white rounded-2xl shadow-[0_16px_40px_rgba(11,31,58,0.16)] border border-slate-200/90 z-[100] p-2 overflow-hidden ring-1 ring-black/5 animate-in fade-in slide-in-from-top-2 duration-150"
                   >
                     <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between mb-1">
                       <div className="flex items-center gap-2">
-                        <Building2 size={14} className="text-[#D4AF37]" />
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 font-mono">Select Operating Branch</span>
+                        <Building2 size={14} className="text-[#9A7209]" />
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                          Select Operating Branch
+                        </span>
                       </div>
-                      <span className="text-[10px] font-bold text-[#0B1F3A] bg-blue-50 px-2.5 py-0.5 rounded-full font-mono border border-blue-100">
+                      <span className="text-[10.5px] font-manrope font-bold text-[#0B1F3A] bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200/80 tabular-nums">
                         {branches.length} Branches
                       </span>
                     </div>
@@ -931,7 +938,9 @@ const DemandCollectionPage: React.FC = () => {
                         return (
                           <button
                             key={b.id}
-                            ref={(el) => { branchOptionsRef.current[idx] = el; }}
+                            ref={(el) => {
+                              branchOptionsRef.current[idx] = el;
+                            }}
                             role="option"
                             aria-selected={isSelected}
                             type="button"
@@ -939,20 +948,24 @@ const DemandCollectionPage: React.FC = () => {
                             onClick={() => handleBranchSelect(b)}
                             className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer outline-none ${
                               isSelected
-                                ? 'bg-amber-50/90 text-[#0B1F3A] font-bold border border-amber-200/80 shadow-2xs'
+                                ? 'bg-[#FAF8F3] text-[#0B1F3A] font-bold border border-[#E6D5A7]'
                                 : isFocused
-                                ? 'bg-slate-100/90 text-[#0B1F3A]'
-                                : 'text-slate-700 hover:bg-slate-50'
+                                  ? 'bg-slate-100/90 text-[#0B1F3A]'
+                                  : 'text-slate-700 hover:bg-slate-50'
                             }`}
                           >
                             <div className="flex flex-col">
-                              <span className={`text-xs ${isSelected ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'}`}>
+                              <span
+                                className={`text-xs ${isSelected ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'}`}
+                              >
                                 {b.name}
                               </span>
-                              <span className="text-[10px] text-slate-400 font-mono mt-0.5">{b.id} • {b.city}</span>
+                              <span className="text-[10px] text-slate-400 font-manrope tabular-nums mt-0.5">
+                                {b.id} • {b.city}
+                              </span>
                             </div>
                             {isSelected && (
-                              <div className="w-5 h-5 rounded-full bg-[#D4AF37] flex items-center justify-center text-white shrink-0 shadow-2xs">
+                              <div className="w-5 h-5 rounded-full bg-[#0B1F3A] flex items-center justify-center text-[#D4AF37] shrink-0 shadow-2xs">
                                 <Check size={12} strokeWidth={2.5} />
                               </div>
                             )}
@@ -966,272 +979,340 @@ const DemandCollectionPage: React.FC = () => {
             )}
           </div>
         </div>
-
-        {/* ── PDF-STRICT CATEGORY / ROUTE TABS ── */}
-        <div className="px-5 sm:px-7 py-3 bg-slate-50 border-b border-[#E2E8F0] flex items-center gap-2 overflow-x-auto custom-scrollbar">
-          {[
-            { key: 'today' as const, label: "Today's Collection", icon: Calendar, count: tabCounts.today },
-            { key: 'tomorrow' as const, label: "Tomorrow Collection", icon: Clock, count: tabCounts.tomorrow },
-            { key: 'advance' as const, label: "Advance Collection", icon: Wallet, count: tabCounts.advance },
-            { key: 'pending_nc' as const, label: "Pending Collection (NC)", icon: AlertCircle, count: tabCounts.pending_nc },
-            { key: 'delay_tracking' as const, label: "Delay Tracking", icon: AlertTriangle, count: tabCounts.delay_tracking },
-            { key: 'history' as const, label: "Collection History", icon: RotateCcw, count: tabCounts.history },
-            { key: 'all' as const, label: "All Branch Records", icon: Layers, count: tabCounts.all },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                onClick={() => handleTabChange(tab.key)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-[#0B1F3A] text-white shadow-xs ring-1 ring-[#D4AF37]/50'
-                    : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100/90 border border-slate-200/90'
-                }`}
-              >
-                <Icon size={13} className={isActive ? 'text-[#D4AF37]' : 'text-slate-400'} />
-                <span>{tab.label}</span>
-                {tab.count !== undefined && (
-                  <span
-                    className={`ml-1 text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* ── 2. FILTER BAR (ALIGNED & ELEVATED WITH KEYBOARD NAVIGATION) ── */}
-        <div className="p-5 sm:p-7 rounded-b-2xl">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#D4AF37] ring-4 ring-[#D4AF37]/20 animate-pulse" />
-              <h3 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                Filter Collections & Demands
-              </h3>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handleResetFilters}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-[#0B1F3A] font-bold text-xs transition-all cursor-pointer shadow-2xs border border-slate-200 hover:border-slate-300 active:scale-95"
-                title="Reset all filters to defaults"
-              >
-                <RotateCcw size={13} className="text-[#D4AF37]" />
-                Reset Filters
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            {/* Collection Date (Index 0) */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-1.5">
-                <Calendar size={13} className="text-[#D4AF37]" />
-                Collection Date
-              </label>
-              <input
-                ref={(el) => { filterRefs.current[0] = el; }}
-                type="date"
-                value={selectedDate}
-                onChange={(e) => handleDateChange(e.target.value)}
-                onKeyDown={(e) => handleFilterKeyDown(0, e)}
-                className="w-full h-10 px-3.5 rounded-xl bg-white border border-[#E2E8F0] text-[#0B1F3A] text-xs font-semibold transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/30 focus:shadow-[0_0_0_3px_rgba(212,175,55,0.18)] shadow-2xs"
-              />
-            </div>
-
-            {/* Customer Relationship Officer (CRO) Filter (Index 1) */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-1.5">
-                <User size={13} className="text-[#D4AF37]" />
-                Customer Relationship Officer (CRO)
-              </label>
-              <select
-                ref={(el) => { filterRefs.current[1] = el; }}
-                value={selectedAgent}
-                onChange={(e) => setSelectedAgent(e.target.value)}
-                onKeyDown={(e) => handleFilterKeyDown(1, e)}
-                className="w-full h-10 px-3.5 rounded-xl bg-white border border-[#E2E8F0] text-[#0B1F3A] text-xs font-semibold transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/30 focus:shadow-[0_0_0_3px_rgba(212,175,55,0.18)] shadow-2xs cursor-pointer"
-              >
-                <option value="all">ALL CROS</option>
-                {branchAgents.map((agent) => (
-                  <option key={agent} value={agent}>{agent}</option>
-                ))}
-              </select>
-            </div>
-
-            {/* Area Filter (Index 2) */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-1.5">
-                <MapPin size={13} className="text-[#D4AF37]" />
-                Area
-              </label>
-              <select
-                ref={(el) => { filterRefs.current[2] = el; }}
-                value={selectedArea}
-                onChange={(e) => setSelectedArea(e.target.value)}
-                onKeyDown={(e) => handleFilterKeyDown(2, e)}
-                className="w-full h-10 px-3.5 rounded-xl bg-white border border-[#E2E8F0] text-[#0B1F3A] text-xs font-semibold transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/30 focus:shadow-[0_0_0_3px_rgba(212,175,55,0.18)] shadow-2xs cursor-pointer"
-              >
-                <option value="all">ALL AREAS</option>
-                {branchAreas.map((area) => (
-                  <option key={area} value={area}>{area}</option>
-                ))}
-              </select>
-            </div>
-
-            {/* Group Filter (Index 3) */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-1.5">
-                <Users size={13} className="text-[#D4AF37]" />
-                Group
-              </label>
-              <select
-                ref={(el) => { filterRefs.current[3] = el; }}
-                value={selectedGroup}
-                onChange={(e) => setSelectedGroup(e.target.value)}
-                onKeyDown={(e) => handleFilterKeyDown(3, e)}
-                className="w-full h-10 px-3.5 rounded-xl bg-white border border-[#E2E8F0] text-[#0B1F3A] text-xs font-semibold transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/30 focus:shadow-[0_0_0_3px_rgba(212,175,55,0.18)] shadow-2xs cursor-pointer"
-              >
-                <option value="all">ALL GROUPS</option>
-                {branchGroups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name} ({g.id})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Customer / Loan ID Search (Index 4) */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-1.5">
-                <Search size={13} className="text-[#D4AF37]" />
-                Customer / Loan ID
-              </label>
-              <div className="relative">
-                <input
-                  ref={(el) => { filterRefs.current[4] = el; }}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => handleFilterKeyDown(4, e)}
-                  placeholder="Search name, ID, loan..."
-                  className="w-full h-10 pl-9 pr-3.5 rounded-xl bg-white border border-[#E2E8F0] text-[#0B1F3A] placeholder:text-slate-400 text-xs font-semibold transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/30 focus:shadow-[0_0_0_3px_rgba(212,175,55,0.18)] shadow-2xs"
-                />
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* ── 3. SUPPORTING SUMMARY KPIS (DATA-DRIVEN • FINTECH HIGH-POLISH) ── */}
+      {/* ── 2. STANDARDIZED 4-CARD EXECUTIVE KPI RIBBON ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* TOTAL COLLECTED */}
-        <div className="bg-white rounded-2xl border border-emerald-100 shadow-[0_2px_8px_rgba(16,185,129,0.06)] hover:shadow-md transition-shadow overflow-hidden flex flex-col justify-between">
-          <div className="p-5 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Collected</p>
-              <p className="text-2xl font-extrabold text-emerald-600 mt-1 font-sans tracking-tight">
-                {fmtCurrency(totalCollected)}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                {filteredRecords.filter((r) => r.collectedAmount > 0).length} paid records
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shadow-2xs">
-              <CheckCircle2 size={24} />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Total Collected
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center justify-center shrink-0">
+              <CheckCircle2 size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
+              {fmtCurrency(totalCollected)}
+            </span>
+            <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
+              Paid
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+            <span className="truncate">
+              {filteredRecords.filter((r) => r.collectedAmount > 0).length} paid records
+            </span>
           </div>
         </div>
 
-        {/* PENDING COLLECTION (PDF Strict: Pending Collection (NC)) */}
-        <div className="bg-white rounded-2xl border border-amber-100 shadow-[0_2px_8px_rgba(245,158,11,0.06)] hover:shadow-md transition-shadow overflow-hidden flex flex-col justify-between">
-          <div className="p-5 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Pending Collection</p>
-              <p className="text-2xl font-extrabold text-amber-600 mt-1 font-sans tracking-tight">
-                {fmtCurrency(pendingCollection)}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                {filteredRecords.filter((r) => (r.dueAmount ?? r.expectedAmount ?? 0) > (r.collectedAmount ?? 0)).length} pending borrowers
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center shadow-2xs">
-              <Clock size={24} />
-            </div>
+        {/* PENDING COLLECTION */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Pending Collection
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/70 flex items-center justify-center shrink-0">
+              <Clock size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
+              {fmtCurrency(pendingCollection)}
+            </span>
+            <span className="text-[10.5px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
+              Pending
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+            <span className="truncate">
+              {filteredRecords.filter((r) => (r.dueAmount ?? r.expectedAmount ?? 0) > (r.collectedAmount ?? 0)).length} pending borrowers
+            </span>
           </div>
         </div>
 
         {/* ADVANCE COLLECTION */}
-        <div className="bg-white rounded-2xl border border-[#F3E5BE] shadow-[0_2px_8px_rgba(212,175,55,0.08)] hover:shadow-md transition-shadow overflow-hidden flex flex-col justify-between">
-          <div className="p-5 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Advance Collection</p>
-              <p className="text-2xl font-extrabold text-[#997718] mt-1 font-sans tracking-tight">
-                {fmtCurrency(advanceCollection)}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]"></span>
-                {filteredRecords.filter((r) => r.status === 'advance').length} advance payments
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-amber-50/70 text-[#D4AF37] border border-amber-100 flex items-center justify-center shadow-2xs">
-              <Wallet size={24} />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Advance Collection
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-[#FAF8F3] text-[#9A7209] border border-[#E6D5A7] flex items-center justify-center shrink-0">
+              <Wallet size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
+              {fmtCurrency(advanceCollection)}
+            </span>
+            <span className="text-[10.5px] font-semibold text-[#7A5A0B] bg-[#FAF8F3] border border-[#E6D5A7] px-2 py-0.5 rounded-full whitespace-nowrap">
+              Advance
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#C9A227] shrink-0" />
+            <span className="truncate">
+              {filteredRecords.filter((r) => r.status === 'advance').length} advance payments
+            </span>
           </div>
         </div>
 
         {/* DELAY TRACKING */}
-        <div className="bg-white rounded-2xl border border-red-100 shadow-[0_2px_8px_rgba(239,68,68,0.06)] hover:shadow-md transition-shadow overflow-hidden flex flex-col justify-between">
-          <div className="p-5 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Delay Tracking</p>
-              <p className="text-2xl font-extrabold text-red-600 mt-1 font-sans tracking-tight">
-                {delayedCount} Delayed
-              </p>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span>
-                {delayedCount === 0 ? 'Zero overdue accounts' : 'Follow-up required'}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-red-50 text-red-600 border border-red-100 flex items-center justify-center shadow-2xs">
-              <AlertTriangle size={24} />
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Delay Tracking
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-rose-50 text-rose-700 border border-rose-200/70 flex items-center justify-center shrink-0">
+              <AlertTriangle size={16} />
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span
+              className={`text-[26px] leading-none font-manrope font-extrabold tracking-tight tabular-nums ${
+                delayedCount > 0 ? 'text-rose-700' : 'text-[#0B1F3A]'
+              }`}
+            >
+              {delayedCount}
+              <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">Delayed</span>
+            </span>
+            <span
+              className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap border ${
+                delayedCount === 0
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200/80'
+                  : 'text-rose-700 bg-rose-50 border-rose-200/80'
+              }`}
+            >
+              {delayedCount === 0 ? 'On Track' : 'Action Needed'}
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+            <span className="truncate">
+              {delayedCount === 0 ? 'Zero overdue accounts' : 'Follow-up required'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* ── 3. UNIFIED CATEGORY TABS & ALIGNED 5-COLUMN FILTER CONTROL CARD ── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_4px_rgba(11,31,58,0.04)] p-4 sm:p-5 space-y-4">
+        {/* Top Row: Category Tabs + Reset Button */}
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+          <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {[
+              { key: 'today' as const, label: 'Today', fullLabel: "Today's Collection", icon: Calendar, count: tabCounts.today },
+              { key: 'tomorrow' as const, label: 'Tomorrow', fullLabel: 'Tomorrow Collection', icon: Clock, count: tabCounts.tomorrow },
+              { key: 'advance' as const, label: 'Advance', fullLabel: 'Advance Collection', icon: Wallet, count: tabCounts.advance },
+              { key: 'pending_nc' as const, label: 'Pending (NC)', fullLabel: 'Pending Collection (NC)', icon: AlertCircle, count: tabCounts.pending_nc },
+              { key: 'delay_tracking' as const, label: 'Delayed', fullLabel: 'Delay Tracking', icon: AlertTriangle, count: tabCounts.delay_tracking },
+              { key: 'history' as const, label: 'History', fullLabel: 'Collection History', icon: RotateCcw, count: tabCounts.history },
+              { key: 'all' as const, label: 'All Records', fullLabel: 'All Branch Records', icon: Layers, count: tabCounts.all },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  title={tab.fullLabel}
+                  onClick={() => handleTabChange(tab.key)}
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-[#0B1F3A] text-white shadow-xs'
+                      : 'bg-slate-50/80 text-slate-600 border border-slate-200/80 hover:bg-slate-100 hover:text-[#0B1F3A]'
+                  }`}
+                >
+                  <Icon size={13} className={isActive ? 'text-[#D4AF37]' : 'text-slate-400'} />
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-manrope font-bold tabular-nums ${
+                        isActive
+                          ? 'bg-white/15 text-[#F5D061]'
+                          : 'bg-white text-slate-700 border border-slate-200/80'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="h-9 px-3 rounded-xl bg-white hover:bg-slate-50 text-slate-600 hover:text-[#0B1F3A] font-semibold text-xs border border-slate-200/90 inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors self-start xl:self-auto"
+            title="Reset all filters to defaults"
+          >
+            <RotateCcw size={13} className="text-[#9A7209]" />
+            <span>Reset Filters</span>
+          </button>
+        </div>
+
+        {/* Bottom Row: Aligned 5-Column Filter Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          {/* Collection Date (Index 0) */}
+          <div className="flex flex-col gap-1.5">
+            <label className="h-4 whitespace-nowrap truncate text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.06em] flex items-center gap-1.5">
+              <Calendar size={12} className="text-[#9A7209] shrink-0" />
+              <span>Collection Date</span>
+            </label>
+            <input
+              ref={(el) => {
+                filterRefs.current[0] = el;
+              }}
+              type="date"
+              value={selectedDate}
+              onChange={(e) => handleDateChange(e.target.value)}
+              onKeyDown={(e) => handleFilterKeyDown(0, e)}
+              className="w-full h-10 px-3 rounded-xl bg-slate-50/70 focus:bg-white border border-slate-200/90 text-[#0B1F3A] text-xs font-medium transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15"
+            />
+          </div>
+
+          {/* Field Officer (CRO) Filter (Index 1) */}
+          <div className="flex flex-col gap-1.5">
+            <label
+              title="Customer Relationship Officer (CRO)"
+              className="h-4 whitespace-nowrap truncate text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.06em] flex items-center gap-1.5"
+            >
+              <User size={12} className="text-[#9A7209] shrink-0" />
+              <span>Field Officer (CRO)</span>
+            </label>
+            <select
+              ref={(el) => {
+                filterRefs.current[1] = el;
+              }}
+              value={selectedAgent}
+              onChange={(e) => setSelectedAgent(e.target.value)}
+              onKeyDown={(e) => handleFilterKeyDown(1, e)}
+              className="w-full h-10 px-3 rounded-xl bg-slate-50/70 focus:bg-white border border-slate-200/90 text-[#0B1F3A] text-xs font-medium transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 cursor-pointer"
+            >
+              <option value="all">ALL CROS</option>
+              {branchAgents.map((agent) => (
+                <option key={agent} value={agent}>
+                  {agent}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Area / Route Filter (Index 2) */}
+          <div className="flex flex-col gap-1.5">
+            <label className="h-4 whitespace-nowrap truncate text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.06em] flex items-center gap-1.5">
+              <MapPin size={12} className="text-[#9A7209] shrink-0" />
+              <span>Area / Route</span>
+            </label>
+            <select
+              ref={(el) => {
+                filterRefs.current[2] = el;
+              }}
+              value={selectedArea}
+              onChange={(e) => setSelectedArea(e.target.value)}
+              onKeyDown={(e) => handleFilterKeyDown(2, e)}
+              className="w-full h-10 px-3 rounded-xl bg-slate-50/70 focus:bg-white border border-slate-200/90 text-[#0B1F3A] text-xs font-medium transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 cursor-pointer"
+            >
+              <option value="all">ALL AREAS</option>
+              {branchAreas.map((area) => (
+                <option key={area} value={area}>
+                  {area}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Group Filter (Index 3) */}
+          <div className="flex flex-col gap-1.5">
+            <label className="h-4 whitespace-nowrap truncate text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.06em] flex items-center gap-1.5">
+              <Users size={12} className="text-[#9A7209] shrink-0" />
+              <span>Group</span>
+            </label>
+            <select
+              ref={(el) => {
+                filterRefs.current[3] = el;
+              }}
+              value={selectedGroup}
+              onChange={(e) => setSelectedGroup(e.target.value)}
+              onKeyDown={(e) => handleFilterKeyDown(3, e)}
+              className="w-full h-10 px-3 rounded-xl bg-slate-50/70 focus:bg-white border border-slate-200/90 text-[#0B1F3A] text-xs font-medium transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 cursor-pointer"
+            >
+              <option value="all">ALL GROUPS</option>
+              {branchGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.id})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Customer / Loan ID Search (Index 4) */}
+          <div className="flex flex-col gap-1.5">
+            <label className="h-4 whitespace-nowrap truncate text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.06em] flex items-center gap-1.5">
+              <Search size={12} className="text-[#9A7209] shrink-0" />
+              <span>Customer / Loan ID</span>
+            </label>
+            <div className="relative">
+              <input
+                ref={(el) => {
+                  filterRefs.current[4] = el;
+                }}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => handleFilterKeyDown(4, e)}
+                placeholder="Search name, ID, loan..."
+                className="w-full h-10 pl-9 pr-8 rounded-xl bg-slate-50/70 focus:bg-white border border-slate-200/90 text-[#0B1F3A] placeholder:text-slate-400 text-xs font-medium transition-all hover:border-[#D4AF37]/60 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15"
+              />
+              <Search size={13.5} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                  title="Clear search"
+                >
+                  <X size={12.5} />
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* ── 4. MAIN TABLE: DAILY COLLECTION LIST (STRICT ALIGNMENT) ── */}
-      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-[0_2px_8px_rgba(11,31,58,0.05)] overflow-hidden">
-        {/* Table Header Strip */}
-        <div className="bg-[#0B1F3A] px-5 sm:px-7 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10">
-          <div className="flex items-center gap-3">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full"></div>
-            <div>
-              <h2 className="text-sm font-bold text-white tracking-wide uppercase font-sans">
-                DAILY COLLECTION LIST
-              </h2>
-              <p className="text-[11px] text-slate-300">
-                Actual collection records for <span className="font-semibold text-white">{formatDateDisplay(selectedDate)}</span> • {currentBranch?.name || 'Main Branch'}
-              </p>
-            </div>
+      {/* ── 4. MAIN TABLE: DAILY COLLECTION LIST (ZERO-CLIPPING RESPONSIVE TABLE) ── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+        {/* Dark Navy Header Strip */}
+        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-sm text-white tracking-wide uppercase">
+              Daily Collection List
+            </h2>
+            <p className="text-[11px] text-slate-300 mt-0.5">
+              Actual collection records for{' '}
+              <span className="font-semibold text-white">{formatDateDisplay(selectedDate)}</span> •{' '}
+              {currentBranch?.name || 'Main Branch'}
+            </p>
           </div>
 
           <div className="flex items-center gap-2.5 self-start sm:self-auto">
-            <span className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/10 text-white border border-white/15 font-mono">
-              {filteredRecords.length} Records Found
+            <span className="text-xs font-manrope font-semibold px-3 py-1.5 rounded-xl bg-white/10 text-slate-200 border border-white/15 tabular-nums">
+              {filteredRecords.length} {filteredRecords.length === 1 ? 'Record' : 'Records'}
             </span>
             <button
+              type="button"
               onClick={handleOpenSheetPreview}
               disabled={filteredRecords.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C49B27] hover:from-[#C49B27] hover:to-[#B38C1F] text-[#0B1F3A] font-bold text-xs shadow-sm hover:shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95"
+              className={`h-9 px-3.5 rounded-xl font-semibold text-xs inline-flex items-center gap-1.5 transition-all ${
+                filteredRecords.length === 0
+                  ? 'bg-white/10 text-slate-400 border border-white/10 cursor-not-allowed'
+                  : 'bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] shadow-sm cursor-pointer active:scale-95'
+              }`}
               title="Preview, print, and download official collection sheet"
             >
               <Printer size={14} />
@@ -1240,151 +1321,160 @@ const DemandCollectionPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Table Container with Horizontal Scroll Control */}
-        <div className="overflow-x-auto w-full custom-scrollbar pb-1">
-          <table className="w-full min-w-[1240px] text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50/90 border-b border-slate-200 text-[#0B1F3A] uppercase tracking-wider font-bold text-[11px] select-none">
-                <th className="py-3.5 px-4 text-left whitespace-nowrap w-28">Collection ID</th>
-                <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[170px]">Customer</th>
-                <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[130px]">Loan ID</th>
-                <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[150px]">Area</th>
-                <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[170px]">Group</th>
-                <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[140px]">Customer Relationship Officer (CRO)</th>
-                <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[110px]">Due Amount</th>
-                <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[130px]">Collected Amount</th>
-                <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">Status</th>
-                <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[100px] pr-5">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredRecords.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="py-14 text-center text-slate-500">
-                    <div className="flex flex-col items-center justify-center gap-2.5">
-                      <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400">
-                        <Calendar size={26} />
-                      </div>
-                      <p className="font-bold text-sm text-slate-800">No collections match the selected filters</p>
-                      <p className="text-xs text-slate-400 max-w-sm">
-                        No collection entries found for {formatDateDisplay(selectedDate)} in {currentBranch?.name}.
-                      </p>
-                      <button
-                        onClick={handleResetFilters}
-                        className="mt-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
-                      >
-                        Reset All Filters
-                      </button>
-                    </div>
-                  </td>
+        {filteredRecords.length === 0 ? (
+          <div className="py-14 px-6 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] text-[#9A7209] mx-auto flex items-center justify-center">
+              <Calendar size={22} />
+            </div>
+            <div>
+              <h3 className="font-display font-semibold text-sm text-[#0B1F3A]">
+                No collections match the selected filters
+              </h3>
+              <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
+                No collection entries found for {formatDateDisplay(selectedDate)} in {currentBranch?.name || 'Main Branch'}.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <RotateCcw size={13} />
+              <span>Reset All Filters</span>
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#FAF8F3] border-b border-[#E6D5A7]/70 text-[#7A5A0B] uppercase tracking-[0.07em] font-bold text-[10.5px] select-none">
+                  <th className="py-3 px-4 pl-6 text-left whitespace-nowrap">Customer &amp; Ref</th>
+                  <th className="py-3 px-4 text-left whitespace-nowrap">Loan Account</th>
+                  <th className="py-3 px-4 text-left whitespace-nowrap">Group &amp; Area</th>
+                  <th className="py-3 px-4 text-left whitespace-nowrap" title="Customer Relationship Officer (CRO)">
+                    CRO
+                  </th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Due / Collected</th>
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
+                  <th className="py-3 px-4 pr-6 text-right whitespace-nowrap">Action</th>
                 </tr>
-              ) : (
-                filteredRecords.map((item, idx) => {
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredRecords.map((item, idx) => {
                   const dueAmt = item.dueAmount ?? item.expectedAmount ?? 0;
                   const colAmt = item.collectedAmount || 0;
                   const initials = item.customerName
                     .split(' ')
+                    .filter(Boolean)
                     .map((n) => n[0])
                     .slice(0, 2)
-                    .join('');
+                    .join('')
+                    .toUpperCase();
+                  const cleanArea =
+                    item.area ||
+                    item.areaRoute.replace(/^Route [A-Z] - /, '').replace(/ \([^)]+\)$/, '');
 
                   return (
                     <tr
                       key={item.id}
-                      className={`hover:bg-blue-50/40 transition-colors align-middle ${
+                      className={`hover:bg-[#FAF8F3]/60 transition-colors align-middle ${
                         idx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'
                       }`}
                     >
-                      {/* Collection ID (Left-aligned, font-mono, nowrap) */}
-                      <td className="py-3.5 px-4 font-mono font-bold text-xs text-[#C49B27] whitespace-nowrap align-middle">
-                        {item.id}
-                      </td>
-
-                      {/* Customer (Left-aligned with clean avatar badge, nowrap) */}
-                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-[#0B1F3A]/5 text-[#0B1F3A] font-bold text-xs flex items-center justify-center flex-shrink-0 border border-slate-200">
-                            {initials}
+                      {/* Customer & Ref */}
+                      <td className="py-3.5 px-4 pl-6 align-middle">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] border border-[#D4AF37]/30 text-[#D4AF37] font-jakarta font-bold text-xs flex items-center justify-center shrink-0">
+                            {initials || 'CL'}
                           </div>
-                          <div className="flex flex-col">
-                            <span className="font-bold text-slate-900 text-xs whitespace-nowrap">{item.customerName}</span>
-                            <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap">{item.customerId}</span>
+                          <div className="min-w-0">
+                            <span className="font-jakarta font-bold text-[#0B1F3A] text-xs capitalize block truncate">
+                              {item.customerName}
+                            </span>
+                            <div className="flex items-center gap-1.5 text-[11px] font-manrope tabular-nums text-slate-500 whitespace-nowrap mt-0.5">
+                              <span className="font-bold text-[#9A7209]">{item.id}</span>
+                              <span className="text-slate-300">•</span>
+                              <span>{item.customerId}</span>
+                            </div>
                           </div>
                         </div>
                       </td>
 
-                      {/* Loan (Left-aligned with installment badge, nowrap) */}
+                      {/* Loan Account */}
                       <td className="py-3.5 px-4 whitespace-nowrap align-middle">
                         <div className="flex flex-col">
-                          <span className="font-mono text-slate-900 font-bold text-xs whitespace-nowrap">{item.loanId}</span>
+                          <span className="font-manrope font-bold text-[#0B1F3A] text-xs tabular-nums">
+                            {item.loanId}
+                          </span>
                           {item.installment && (
-                            <span className="text-[10px] text-slate-500 font-medium font-mono whitespace-nowrap mt-0.5">
+                            <span className="text-[11px] text-slate-500 font-manrope font-medium tabular-nums mt-0.5">
                               Inst {item.installment}
                             </span>
                           )}
                         </div>
                       </td>
 
-                      {/* Area (Area-wise Collection, Left-aligned, nowrap) */}
-                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
-                        <div className="flex items-center gap-1.5 text-slate-700 font-medium text-xs whitespace-nowrap">
-                          <MapPin size={13} className="text-slate-400 flex-shrink-0" />
-                          <span>{item.area || item.areaRoute.replace(/^Route [A-Z] - /, '').replace(/ \([^)]+\)$/, '')}</span>
-                        </div>
-                      </td>
-
-                      {/* Group (Left-aligned with ID badge, nowrap) */}
-                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
-                        <div className="flex flex-col">
-                          <span className="font-semibold text-slate-900 text-xs whitespace-nowrap">{item.groupName || 'Branch Group'}</span>
-                          {item.groupId && (
-                            <span className="text-[10px] text-[#C49B27] font-semibold font-mono whitespace-nowrap mt-0.5">
-                              {item.groupId}
+                      {/* Group & Area */}
+                      <td className="py-3.5 px-4 align-middle">
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-[#0B1F3A] text-xs whitespace-nowrap">
+                              {item.groupName || 'Branch Group'}
                             </span>
-                          )}
+                            {item.groupId && (
+                              <span className="font-manrope text-[10.5px] font-bold text-[#7A5A0B] bg-[#FAF8F3] border border-[#E6D5A7] px-1.5 py-0.5 rounded tabular-nums">
+                                {item.groupId}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 text-slate-500 text-[11px]">
+                            <MapPin size={11.5} className="text-slate-400 shrink-0" />
+                            <span className="truncate">{cleanArea}</span>
+                          </div>
                         </div>
                       </td>
 
-                      {/* Customer Relationship Officer (CRO) (Left-aligned, nowrap) */}
+                      {/* CRO */}
                       <td className="py-3.5 px-4 text-slate-700 font-medium text-xs whitespace-nowrap align-middle">
                         {item.agentName}
                       </td>
 
-                      {/* Due Amount (RIGHT-ALIGNED, Tabular Bold, nowrap) */}
-                      <td className="py-3.5 px-4 text-right font-sans font-bold text-slate-800 text-xs tabular-nums whitespace-nowrap align-middle">
-                        {fmtCurrency(dueAmt)}
+                      {/* Due / Collected */}
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
+                        <div className="flex flex-col items-end">
+                          <span className="font-manrope font-bold text-emerald-700 text-xs tabular-nums">
+                            {fmtCurrency(colAmt)}
+                          </span>
+                          <span className="text-[11px] font-manrope font-semibold text-slate-500 tabular-nums mt-0.5">
+                            Due: {fmtCurrency(dueAmt)}
+                          </span>
+                        </div>
                       </td>
 
-                      {/* Collected Amount (RIGHT-ALIGNED, Emerald, nowrap) */}
-                      <td className="py-3.5 px-4 text-right font-sans font-bold text-emerald-700 text-xs tabular-nums whitespace-nowrap align-middle">
-                        <span className="inline-block bg-emerald-50/90 text-emerald-700 font-bold px-2.5 py-1 rounded-lg border border-emerald-200/80 shadow-2xs whitespace-nowrap">
-                          {fmtCurrency(colAmt)}
-                        </span>
-                      </td>
-
-                      {/* Status Badge (CENTER-ALIGNED, nowrap) */}
+                      {/* Status */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
                         {renderStatusBadge(item.status, item.delayedDays, item.ncReasonCode)}
                       </td>
 
-                      {/* Action: View Details (CENTER-ALIGNED, nowrap) */}
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle pr-5">
+                      {/* Action */}
+                      <td className="py-3.5 px-4 pr-6 text-right whitespace-nowrap align-middle">
                         <button
+                          type="button"
                           onClick={() => setSelectedRecord(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1F3A]/5 hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white font-bold text-xs transition-all border border-[#0B1F3A]/10 hover:border-[#0B1F3A] cursor-pointer whitespace-nowrap shadow-2xs"
+                          className="h-8 px-3 rounded-lg bg-white hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-slate-200/90 hover:border-[#0B1F3A] font-semibold text-xs inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shadow-2xs"
                           title="View Collection Record"
                         >
                           <Eye size={13} />
-                          Details
+                          <span>Details</span>
                         </button>
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* ── 5. READ-ONLY COLLECTION RECORD DETAILS MODAL (LUXURY FINTECH SHEET) ── */}
@@ -1417,7 +1507,9 @@ const DemandCollectionPage: React.FC = () => {
               {/* Modal Header */}
               <div className="bg-gradient-to-r from-[#061427] via-[#0B1F3A] to-[#142F55] px-6 py-4 border-b border-[#D4AF37]/25 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-2 h-7 bg-gradient-to-b from-[#F7DF94] to-[#D4AF37] rounded-full shadow-[0_0_12px_rgba(212,175,55,0.45)]"></div>
+                  <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/35 text-[#F5D061] flex items-center justify-center shrink-0">
+                    <ShieldCheck size={17} />
+                  </div>
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-sm sm:text-base font-extrabold text-white tracking-wide uppercase font-sans">
@@ -1509,42 +1601,42 @@ const DemandCollectionPage: React.FC = () => {
 
                 {/* Financial Overview Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs relative overflow-hidden flex flex-col justify-between">
-                    <div className="h-1 bg-gradient-to-r from-slate-400 to-slate-600 absolute top-0 left-0 right-0"></div>
+                  <div className="p-4 rounded-2xl border border-slate-200/90 bg-white shadow-2xs flex flex-col justify-between">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                         <Calendar size={12} className="text-slate-400" />
                         Due Amount
                       </span>
-                      <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
+                      <span className="text-[10px] font-manrope font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded tabular-nums">
                         Loan #{selectedRecord.loanId}
                       </span>
                     </div>
                     <div className="mt-2">
-                      <span className="text-2xl font-black text-slate-900 font-sans tracking-tight">
+                      <span className="text-2xl font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums">
                         {fmtCurrency(selectedRecord.dueAmount ?? selectedRecord.expectedAmount ?? 0)}
                       </span>
                       {selectedRecord.installment && (
-                        <p className="text-[11px] text-slate-400 mt-0.5">Installment: {selectedRecord.installment}</p>
+                        <p className="text-[11px] text-slate-400 font-manrope tabular-nums mt-0.5">
+                          Installment: {selectedRecord.installment}
+                        </p>
                       )}
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/60 via-emerald-50/30 to-white shadow-2xs relative overflow-hidden flex flex-col justify-between">
-                    <div className="h-1 bg-gradient-to-r from-emerald-400 to-teal-500 absolute top-0 left-0 right-0"></div>
+                  <div className="p-4 rounded-2xl border border-emerald-200/80 bg-white shadow-2xs flex flex-col justify-between">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
                         <CheckCircle2 size={12} className="text-emerald-600" />
                         Collected Amount
                       </span>
-                      <span className="text-[10px] font-bold bg-emerald-100/80 text-emerald-800 px-2 py-0.5 rounded-full border border-emerald-200">
+                      <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full border border-emerald-200/80">
                         {selectedRecord.collectedAmount >= (selectedRecord.dueAmount ?? selectedRecord.expectedAmount ?? 0)
                           ? '✓ Fully Paid'
                           : 'Partial'}
                       </span>
                     </div>
                     <div className="mt-2">
-                      <span className="text-2xl font-black text-emerald-600 font-sans tracking-tight">
+                      <span className="text-2xl font-extrabold text-emerald-600 font-manrope tracking-tight tabular-nums">
                         {fmtCurrency(selectedRecord.collectedAmount || 0)}
                       </span>
                       <p className="text-[11px] text-emerald-700 font-medium mt-0.5">
@@ -1738,12 +1830,9 @@ const DemandCollectionPage: React.FC = () => {
                   {/* Document Header */}
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between pb-4 border-b-2 border-[#D4AF37] gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-6 bg-[#D4AF37] rounded-sm"></span>
-                        <h3 className="text-xl font-black text-[#0B1F3A] tracking-wider uppercase">
-                          THE GOLDEN LEAF FINANCE
-                        </h3>
-                      </div>
+                      <h3 className="text-xl font-black text-[#0B1F3A] tracking-wider uppercase">
+                        THE GOLDEN LEAF FINANCE
+                      </h3>
                       <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mt-1">
                         MICROFINANCE ENTERPRISE SYSTEMS • DAILY COLLECTION REGISTER
                       </p>

@@ -14,7 +14,7 @@ import {
   Download,
   CheckCircle2,
   History,
-  Palmtree,
+  CalendarClock,
   Gift,
   AlertCircle,
   X,
@@ -1118,7 +1118,7 @@ export const AttendancePage: React.FC = () => {
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           )}
         >
-          <Palmtree size={15} className={activeTab === 'leave_od' ? 'text-[#D4AF37]' : 'text-slate-500'} />
+          <CalendarClock size={15} className={activeTab === 'leave_od' ? 'text-[#D4AF37]' : 'text-slate-500'} />
           <span>Leave & On-Duty (OD)</span>
           {pendingApprovalsCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black leading-none shadow-xs animate-pulse">

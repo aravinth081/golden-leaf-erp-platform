@@ -676,7 +676,7 @@ function subscribeRealtime(collectionName: string, handler: (payload: any) => vo
     const handlers = new Set<(payload: any) => void>();
     try {
       const channel = client
-        .channel(`realtime:${collectionName}:${++channelSeq}`)
+        .channel(`firestore:${collectionName}:${Date.now()}:${++channelSeq}:${Math.random().toString(36).slice(2, 7)}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'documents', filter: `collection=eq.${collectionName}` },

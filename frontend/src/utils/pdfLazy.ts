@@ -1,7 +1,14 @@
 // Same functions as pdfGenerator, but the PDF libraries download only when one is first called.
 import type * as Pdf from './pdfGenerator';
 
-export type { PDFReportOptions, PDFBillOptions, PDFCollectionSheetOptions, PDFAttendanceDayRow, PDFAttendanceOptions } from './pdfGenerator';
+export type {
+  PDFReportOptions,
+  PDFBillOptions,
+  PDFCollectionSheetOptions,
+  PDFAttendanceDayRow,
+  PDFAttendanceOptions,
+  PDFForm16AOptions,
+} from './pdfGenerator';
 
 type Name = {
   [K in keyof typeof Pdf]: (typeof Pdf)[K] extends (...args: never[]) => Promise<unknown> ? K : never;
@@ -29,3 +36,4 @@ export const generateGoldLoanPawnTicketPDF = lazy('generateGoldLoanPawnTicketPDF
 export const generateGoldLoanPawnTicketPDFBlobUrl = lazy('generateGoldLoanPawnTicketPDFBlobUrl');
 export const generateInvestorBondPDF = lazy('generateInvestorBondPDF');
 export const generateFDBondPDF = lazy('generateFDBondPDF');
+export const generateForm16APDF = lazy('generateForm16APDF');

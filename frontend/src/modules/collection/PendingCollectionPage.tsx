@@ -822,8 +822,7 @@ export const PendingCollectionPage: React.FC = () => {
         {/* Dark Navy Section Header */}
         <div className="bg-[#0B1F3A] px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-white">
           <div className="flex items-center gap-2.5">
-            <div className="w-1.5 h-4 bg-[#DC2626] rounded-full" />
-            <h3 className="text-sm font-semibold uppercase tracking-wider font-body">
+            <h3 className="text-sm font-semibold uppercase tracking-wider font-body !text-white">
               Pending Collection Queue ({filteredRecords.length})
             </h3>
           </div>
@@ -1181,7 +1180,6 @@ export const PendingCollectionPage: React.FC = () => {
               {/* Modal Header */}
               <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between text-white border-b border-[#D4AF37]/30 rounded-t-2xl">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <div>
                     <h3 className="font-bold text-sm uppercase tracking-wide">Record Pending Clearance</h3>
                     <p className="text-[11px] text-gray-300">

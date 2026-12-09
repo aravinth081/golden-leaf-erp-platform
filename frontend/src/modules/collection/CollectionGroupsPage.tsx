@@ -356,7 +356,6 @@ export const CollectionGroupsPage: React.FC = () => {
       <div className="bg-[#0B1F3A] rounded-2xl p-6 sm:p-7 shadow-[0_4px_20px_rgba(11,31,58,0.12)] border border-[#0B1F3A]/60 flex flex-col md:flex-row md:items-center justify-between gap-5 text-white relative z-30">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full shrink-0" />
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white font-sans">
               Collection Groups
             </h1>
@@ -532,9 +531,6 @@ export const CollectionGroupsPage: React.FC = () => {
                 onClick={() => setSelectedGroupDetails(group)}
                 className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_2px_8px_rgba(15,23,42,0.04)] hover:shadow-md transition-colors duration-200 flex flex-col justify-between overflow-hidden cursor-pointer group p-5 sm:p-6 relative"
               >
-                {/* Subtle top royal blue glow line on hover */}
-                <div className="absolute top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-blue-600 via-indigo-500 to-blue-400 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-
                 {/* Content Section */}
                 <div className="space-y-3.5">
                   {/* Top Row: Group Icon + ID on left, Branch Badge on right */}
@@ -639,7 +635,6 @@ export const CollectionGroupsPage: React.FC = () => {
               {/* Modal Header */}
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white border-b border-white/10">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <h3 className="text-sm font-bold uppercase tracking-wider text-white">
                     Create Collection Group
                   </h3>
@@ -854,7 +849,6 @@ export const CollectionGroupsPage: React.FC = () => {
               {/* Header */}
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white border-b border-white/10">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <div>
                     <h3 className="text-sm sm:text-base font-bold text-white">
                       {selectedGroupDetails.name}

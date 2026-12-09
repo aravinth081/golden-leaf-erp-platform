@@ -310,73 +310,79 @@ export function subscribeToLiveAttendanceUpdates(onUpdate: () => void): () => vo
     return () => {};
   }
 
-  const channelName = `realtime:attendance:${++realtimeChannelSeq}`;
-  const channel = supabase.channel(channelName);
+  const channelName = `gps:attendance:${Date.now()}:${++realtimeChannelSeq}:${Math.random().toString(36).slice(2, 7)}`;
 
-  channel
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.gps_attendance',
-      },
-      (payload: any) => {
-        const incoming = payload?.new?.data as GPSAttendanceRecord | undefined;
-        if (!incoming || !incoming.id) return;
-        const current = readLocalGPSRecords();
-        const idx = current.findIndex((r) => r.id === incoming.id);
-        if (idx >= 0) {
-          current[idx] = mergeGPSRecordPair(current[idx], incoming);
-        } else {
-          current.unshift(incoming);
-        }
-        writeLocalGPSRecords(current);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('glf-attendance-updated', { detail: incoming }));
-        }
-        onUpdate();
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'documents',
-        filter: 'collection=eq.attendance_checkins',
-      },
-      (payload: any) => {
-        const incoming = payload?.new?.data;
-        if (!incoming || !incoming.user_id) return;
-        try {
-          const raw = localStorage.getItem(GATE_STORAGE_KEY);
-          const list = raw ? JSON.parse(raw) : [];
-          const filtered = Array.isArray(list)
-            ? list.filter(
-                (r: any) => !(r.user_id === incoming.user_id && r.date === incoming.date)
-              )
-            : [];
-          localStorage.setItem(GATE_STORAGE_KEY, JSON.stringify([incoming, ...filtered]));
-        } catch {
-          // ignore cache error
-        }
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('glf-attendance-synced', { detail: incoming }));
-        }
-        onUpdate();
-      }
-    )
-    .subscribe();
+  try {
+    const channel = supabase.channel(channelName);
 
-  return () => {
-    try {
-      void supabase?.removeChannel(channel);
-    } catch {
-      // ignore cleanup errors
-    }
-  };
+    channel
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.gps_attendance',
+        },
+        (payload: any) => {
+          const incoming = payload?.new?.data as GPSAttendanceRecord | undefined;
+          if (!incoming || !incoming.id) return;
+          const current = readLocalGPSRecords();
+          const idx = current.findIndex((r) => r.id === incoming.id);
+          if (idx >= 0) {
+            current[idx] = mergeGPSRecordPair(current[idx], incoming);
+          } else {
+            current.unshift(incoming);
+          }
+          writeLocalGPSRecords(current);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-attendance-updated', { detail: incoming }));
+          }
+          onUpdate();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'documents',
+          filter: 'collection=eq.attendance_checkins',
+        },
+        (payload: any) => {
+          const incoming = payload?.new?.data;
+          if (!incoming || !incoming.user_id) return;
+          try {
+            const raw = localStorage.getItem(GATE_STORAGE_KEY);
+            const list = raw ? JSON.parse(raw) : [];
+            const filtered = Array.isArray(list)
+              ? list.filter(
+                  (r: any) => !(r.user_id === incoming.user_id && r.date === incoming.date)
+                )
+              : [];
+            localStorage.setItem(GATE_STORAGE_KEY, JSON.stringify([incoming, ...filtered]));
+          } catch {
+            // ignore cache error
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-attendance-synced', { detail: incoming }));
+          }
+          onUpdate();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      try {
+        void supabase?.removeChannel(channel);
+      } catch {
+        // ignore cleanup errors
+      }
+    };
+  } catch (err) {
+    console.warn('[Supabase] Attendance realtime subscribe warning:', err);
+    return () => {};
+  }
 }
 
 /**

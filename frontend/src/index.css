@@ -13,35 +13,35 @@
   font-family: 'InterWithManropeNumbers';
   src: local('Manrope Regular'), local('Manrope-Regular'), local('Manrope'), url('https://fonts.gstatic.com/s/manrope/v20/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk79FO_F.ttf') format('truetype');
   font-weight: 400;
-  font-display: optional;
+  font-display: swap;
   unicode-range: U+0030-0039, U+20B9, U+0025;
 }
 @font-face {
   font-family: 'InterWithManropeNumbers';
   src: local('Manrope Medium'), local('Manrope-Medium'), local('Manrope'), url('https://fonts.gstatic.com/s/manrope/v20/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk7PFO_F.ttf') format('truetype');
   font-weight: 500;
-  font-display: optional;
+  font-display: swap;
   unicode-range: U+0030-0039, U+20B9, U+0025;
 }
 @font-face {
   font-family: 'InterWithManropeNumbers';
   src: local('Manrope SemiBold'), local('Manrope-SemiBold'), local('Manrope'), url('https://fonts.gstatic.com/s/manrope/v20/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk4jE-_F.ttf') format('truetype');
   font-weight: 600;
-  font-display: optional;
+  font-display: swap;
   unicode-range: U+0030-0039, U+20B9, U+0025;
 }
 @font-face {
   font-family: 'InterWithManropeNumbers';
   src: local('Manrope Bold'), local('Manrope-Bold'), local('Manrope'), url('https://fonts.gstatic.com/s/manrope/v20/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk4aE-_F.ttf') format('truetype');
   font-weight: 700;
-  font-display: optional;
+  font-display: swap;
   unicode-range: U+0030-0039, U+20B9, U+0025;
 }
 @font-face {
   font-family: 'InterWithManropeNumbers';
   src: local('Manrope ExtraBold'), local('Manrope-ExtraBold'), local('Manrope'), url('https://fonts.gstatic.com/s/manrope/v20/xn7_YHE41ni1AdIRqAuZuw1Bx9mbZk59E-_F.ttf') format('truetype');
   font-weight: 800;
-  font-display: optional;
+  font-display: swap;
   unicode-range: U+0030-0039, U+20B9, U+0025;
 }
 
@@ -128,17 +128,17 @@
   body {
     @apply bg-[#F8FAFC] text-[#12233F] min-h-screen;
     font-family: 'InterWithManropeNumbers', 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss01', 'tnum';
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'tnum';
     letter-spacing: -0.011em;
     overflow-x: hidden;
     max-width: 100vw;
     width: 100%;
   }
 
-  /* Heading defaults — Precise Inter typography with proportional tracking */
+  /* Heading defaults — Refined Plus Jakarta Sans / Inter typography with balanced tracking */
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'InterWithManropeNumbers', 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    letter-spacing: -0.02em;
+    font-family: 'InterWithManropeNumbers', 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: -0.012em;
     @apply text-[#12233F];
   }
 
@@ -146,24 +146,19 @@
     font-family: 'InterWithManropeNumbers', 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 
+  code, pre {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
   button, [role="button"], [role="tab"], [role="combobox"], select, summary, a, .cursor-pointer {
     cursor: pointer;
   }
 
-  /* Ensure all headings inside dark corporate navy banners are crisp white */
-  .bg-\[\#0B1F3A\] h1,
-  .bg-\[\#0B1F3A\] h2,
-  .bg-\[\#0B1F3A\] h3,
-  .bg-\[\#0B1F3A\] h4,
-  [class*="bg-[#0B1F3A]"] h1,
-  [class*="bg-[#0B1F3A]"] h2,
-  [class*="bg-[#0B1F3A]"] h3,
-  [class*="bg-[#0B1F3A]"] h4,
-  [class*="bg-[#0b1f3a]"] h1,
-  [class*="bg-[#0b1f3a]"] h2,
-  [class*="bg-[#0b1f3a]"] h3,
-  [class*="bg-[#0b1f3a]"] h4 {
-    color: #FFFFFF !important;
+  /* Ensure headings directly inside solid dark corporate navy banners are crisp white,
+     without affecting translucent modal backdrops (bg-[#0B1F3A]/65) or nested light cards */
+  .bg-\[\#0B1F3A\] :is(h1, h2, h3, h4):not(.bg-white *, .bg-\[\#FFFDF9\] *, .bg-\[\#FAF7F0\] *, .bg-\[\#F8FAFC\] *, .bg-slate-50 *, .bg-gray-50 *),
+  .bg-\[\#0b1f3a\] :is(h1, h2, h3, h4):not(.bg-white *, .bg-\[\#FFFDF9\] *, .bg-\[\#FAF7F0\] *, .bg-\[\#F8FAFC\] *, .bg-slate-50 *, .bg-gray-50 *) {
+    color: #FFFFFF;
   }
 
   /* Gold focus ring for accessibility */
@@ -365,6 +360,12 @@
   [data-numeric] {
     font-family: 'Manrope', 'InterWithManropeNumbers', sans-serif !important;
     font-variant-numeric: tabular-nums !important;
+  }
+
+  .font-mono {
+    font-family: 'Manrope', 'InterWithManropeNumbers', 'Inter', system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1, 'zero' 0;
   }
 
   /* Major KPI Values (800 Weight) */

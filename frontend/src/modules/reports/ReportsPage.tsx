@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
+  Home, ChevronRight,
   Users, Wallet, Calendar, AlertTriangle, CreditCard,
   FileText, UserCheck, Clock, Building2, ArrowRight,
-  Filter, ChevronDown, X, Download, Eye, Search, ShieldCheck, Sparkles, RotateCcw, RefreshCw
+  Filter, ChevronDown, X, Download, Eye, Search, ShieldCheck, CheckCircle2, RotateCcw, RefreshCw
 } from 'lucide-react';
-import { PageHeader } from '../../components/ui';
 import { useUIStore, useAuthStore } from '../../store';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import {
@@ -147,7 +148,21 @@ export const ReportsPage: React.FC = () => {
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
+  const [previewFileName, setPreviewFileName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    previewUrlRef.current = previewBlobUrl;
+  }, [previewBlobUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -638,8 +653,12 @@ export const ReportsPage: React.FC = () => {
     e.stopPropagation();
     const opts = buildPDFOptionsForReport(card.id, card.name, card.description);
     const url = await generateReportPDFBlobUrl(opts);
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl);
+    }
     setPreviewBlobUrl(url);
     setPreviewTitle(card.name);
+    setPreviewFileName(opts.fileName || `GLF_${card.name.replace(/\s+/g, '_')}.pdf`);
     setIsPreviewOpen(true);
   };
 
@@ -649,7 +668,18 @@ export const ReportsPage: React.FC = () => {
       URL.revokeObjectURL(previewBlobUrl);
       setPreviewBlobUrl(null);
     }
+    setPreviewFileName('');
   };
+
+  const filteredCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return PDF_REPORT_CARDS;
+    return PDF_REPORT_CARDS.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q)
+    );
+  }, [searchQuery]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -666,189 +696,273 @@ export const ReportsPage: React.FC = () => {
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="p-3 sm:p-5 lg:p-6 flex flex-col gap-5 pb-12 font-sans max-w-full text-[#0B1F3A]"
+      className="space-y-6 pb-16 font-body max-w-full text-[#0B1F3A]"
     >
-      {/* ── Page Header (Section 23, 42) ── */}
-      <PageHeader
-        title="All Reports"
-        subtitle="View, preview, and download official system reports in PDF format."
-        breadcrumbs={[
-          { label: 'Admin', href: '/dashboard' },
-          { label: 'Reports' },
-          { label: 'All Reports' },
-        ]}
-      />
+      {/* ── Breadcrumb & Open-Canvas Executive Header ── */}
+      <div className="space-y-3">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center hover:text-[#0B1F3A] transition-colors"
+            aria-label="Dashboard Home"
+          >
+            <Home size={12.5} />
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <Link to="/dashboard" className="hover:text-[#0B1F3A] transition-colors">
+            Admin
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span>Reports</span>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span className="font-semibold text-[#0B1F3A]">All Reports</span>
+        </nav>
+
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#0B1F3A] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0 shadow-xs mt-0.5">
+              <FileText size={20} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight leading-tight">
+                  All Reports
+                </h1>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#FAF8F3] border border-[#E6D5A7] text-[#7A5A0B] text-[10.5px] font-semibold whitespace-nowrap">
+                  {PDF_REPORT_CARDS.length} Statements • PDF Ready
+                </span>
+              </div>
+              <p className="text-slate-500 text-xs sm:text-[13px] mt-0.5 leading-relaxed">
+                View, preview, and download official system reports in PDF format.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* ── 1. EXECUTIVE KPI SUMMARY CARDS ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Total Reports */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0_2px_8px_rgba(11,31,58,0.04)] hover:shadow-md hover:border-[#D4AF37]/50 transition-all duration-200 flex flex-col justify-between min-h-[148px] group">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans leading-tight">
+        {/* Card 1: System Statements */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
               System Statements
             </span>
-            <div className="w-8.5 h-8.5 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0 border border-blue-200/80 shadow-2xs group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl bg-slate-100 text-[#0B1F3A] flex items-center justify-center shrink-0 border border-slate-200">
               <FileText size={16} />
             </div>
           </div>
-          <div className="my-2.5 flex items-center">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums">
-                {PDF_REPORT_CARDS.length}
-              </span>
-              <span className="text-xs font-semibold text-slate-400">Reports</span>
-            </div>
+          <div className="min-h-[30px] flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums">
+              {PDF_REPORT_CARDS.length}
+              <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">Reports</span>
+            </span>
+            <span className="text-[10.5px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
+              PDF Suite
+            </span>
           </div>
-          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-            <span className="truncate">Standardized institutional reporting statements</span>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#0B1F3A] shrink-0" />
+            <span className="truncate">Official PDF &amp; ledger statements</span>
           </div>
         </div>
 
-        {/* Card 2: Branch Scope */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0_2px_8px_rgba(11,31,58,0.04)] hover:shadow-md hover:border-[#D4AF37]/50 transition-all duration-200 flex flex-col justify-between min-h-[148px] group">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans leading-tight">
+        {/* Card 2: Active Scope */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
               Active Scope
             </span>
-            <div className="w-8.5 h-8.5 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0 border border-amber-200/80 shadow-2xs group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl bg-[#FAF8F3] text-[#8A6A16] flex items-center justify-center shrink-0 border border-[#E6D5A7]">
               <Building2 size={16} />
             </div>
           </div>
-          <div className="my-2.5 flex items-center">
-            <span className="text-lg sm:text-xl font-extrabold text-[#0B1F3A] font-manrope tracking-tight truncate">
+          <div className="min-h-[30px] flex items-baseline justify-between gap-2 min-w-0">
+            <span
+              className="text-[17px] leading-tight font-extrabold text-[#0B1F3A] font-jakarta tracking-tight truncate"
+              title={activeBranch ? activeBranch.name : 'All Branches'}
+            >
               {activeBranch ? activeBranch.name : 'All Branches'}
             </span>
+            <span className="text-[10.5px] font-semibold text-[#7A5A0B] bg-[#FAF8F3] border border-[#E6D5A7] px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
+              {isBranchFiltered ? 'Scoped' : 'Org-Wide'}
+            </span>
           </div>
-          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-            <span className="truncate">{isBranchFiltered ? `Branch ID: ${activeBranch?.code}` : 'Consolidated multi-branch view'}</span>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] shrink-0" />
+            <span className="truncate font-manrope tabular-nums">
+              {isBranchFiltered ? `Branch Code: ${activeBranch?.code}` : 'Consolidated multi-branch view'}
+            </span>
           </div>
         </div>
 
         {/* Card 3: Audit Records */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0_2px_8px_rgba(11,31,58,0.04)] hover:shadow-md hover:border-[#D4AF37]/50 transition-all duration-200 flex flex-col justify-between min-h-[148px] group">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans leading-tight">
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
               Audit Records
             </span>
-            <div className="w-8.5 h-8.5 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 border border-emerald-200/80 shadow-2xs group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 border border-emerald-200/80">
               <ShieldCheck size={16} />
             </div>
           </div>
-          <div className="my-2.5 flex items-center">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums">
-                {reportCounts.totalRecords}
-              </span>
-              <span className="text-xs font-semibold text-slate-400">Records</span>
-            </div>
+          <div className="min-h-[30px] flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums">
+              {reportCounts.totalRecords.toLocaleString('en-IN')}
+              <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">Records</span>
+            </span>
+            <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
+              Synced
+            </span>
           </div>
-          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-            <span className="truncate">
+            <span className="truncate font-manrope tabular-nums">
               {reportCounts.totalRecords > 0
-                ? `${reportCounts.activeModulesCount} reporting modules with data`
+                ? `${reportCounts.activeModulesCount} active reporting modules`
                 : 'No ledger transactions recorded yet'}
             </span>
           </div>
         </div>
 
-        {/* Card 4: Executive Status */}
-        <div className="bg-gradient-to-br from-[#0B1F3A] to-[#163864] text-white rounded-2xl p-5 shadow-[0_2px_10px_rgba(11,31,58,0.15)] flex flex-col justify-between min-h-[148px] relative overflow-hidden group">
-          <FileText size={80} className="absolute -right-4 -bottom-4 text-white/5 pointer-events-none group-hover:scale-110 transition-transform duration-300" />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-[#D4AF37] uppercase tracking-wider">
+        {/* Card 4: Ledger Engine */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
               Ledger Engine
             </span>
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0 border border-amber-200/80">
+              <CheckCircle2 size={16} />
+            </div>
           </div>
-          <div className="my-2.5 flex items-center justify-between gap-2">
-            <span className="text-lg sm:text-xl font-extrabold text-white font-manrope tracking-tight whitespace-nowrap truncate">
-              {reportCounts.totalRecords > 0 ? 'Active Ledger Sync' : 'Ledger Initialized'}
+          <div className="min-h-[30px] flex items-baseline justify-between gap-2 min-w-0">
+            <span className="text-[20px] leading-none font-extrabold text-[#0B1F3A] font-jakarta tracking-tight truncate">
+              {reportCounts.totalRecords > 0 ? 'Active Sync' : 'Initialized'}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7] text-[10.5px] font-bold shrink-0 whitespace-nowrap">
+              PDF Ready
             </span>
           </div>
-          <div className="pt-2.5 border-t border-white/10 text-[11.5px] text-slate-300 flex items-center gap-1.5 truncate">
-            <Sparkles size={11} className="text-[#D4AF37] shrink-0" />
-            <span className="truncate">
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+            <span className="truncate font-manrope tabular-nums">
               {reportCounts.totalRecords > 0
-                ? `${reportCounts.totalRecords} records ready for PDF export`
+                ? `${reportCounts.totalRecords.toLocaleString('en-IN')} records ready for export`
                 : 'Direct PDF statements & printouts'}
             </span>
           </div>
         </div>
       </div>
 
-      {/* ── PRESENT DAY LIVE ACTIVITY STRIP ── */}
-      <div className="bg-white rounded-2xl border border-[#D4AF37]/40 px-4 py-3 shadow-[0_2px_8px_rgba(11,31,58,0.04)] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Present Day Live • {todayPulse.todayDisplay}</span>
-          </span>
-          <span className="text-[11px] font-bold text-slate-500">
-            {activeBranch ? activeBranch.name : 'All Branches Combined'}
-          </span>
-        </div>
+      {/* ── PRESENT DAY LIVE PULSE CARD (EXECUTIVE TWO-TIER) ── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 text-[11px] font-bold font-manrope tabular-nums">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+              <span>Present Day Live • {todayPulse.todayDisplay}</span>
+            </span>
+            <span className="text-white/25 hidden sm:inline">|</span>
+            <span className="text-xs font-jakarta font-bold text-white">
+              {activeBranch ? activeBranch.name : 'All Branches Combined'}
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 tabular-nums">
-            Collection: {fmt(todayPulse.collectionsAmount)} ({todayPulse.collectionsCount})
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-800 tabular-nums">
-            New Loans: {todayPulse.newLoansCount} • Renewal: {todayPulse.renewalLoansCount}
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 tabular-nums">
-            BL: {todayPulse.businessLoansCount} • GL: {todayPulse.goldLoansCount} • Grp: {todayPulse.groupLoansCount}
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 tabular-nums">
-            Pending: {fmt(todayPulse.pendingAmount)} ({todayPulse.pendingCount})
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold text-[#0B1F3A] tabular-nums">
-            Customers Today: {todayPulse.customersAddedToday} • Staff Present: {todayPulse.staffPresentToday}/{todayPulse.staffTotalToday}
-          </span>
           <button
             type="button"
             onClick={handleRefreshToday}
             disabled={isRefreshingLive}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#163864] text-[#F5D061] text-[11px] font-bold transition-all cursor-pointer disabled:opacity-60"
+            className="h-8 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
             title="Sync all live today data across branches"
           >
-            <RefreshCw size={12} className={isRefreshingLive ? 'animate-spin' : ''} />
+            <RefreshCw size={12.5} className={isRefreshingLive ? 'animate-spin text-[#D4AF37]' : 'text-[#D4AF37]'} />
             <span>{isRefreshingLive ? 'Refreshing...' : 'Refresh Live'}</span>
           </button>
+        </div>
+
+        <div className="bg-[#FAF8F3]/55 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 lg:divide-x divide-slate-200/80">
+          <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Today&apos;s Collection
+            </span>
+            <span className="text-xs sm:text-[13px] font-extrabold text-emerald-700 font-manrope tabular-nums block">
+              {fmt(todayPulse.collectionsAmount)}{' '}
+              <span className="font-semibold text-slate-400">({todayPulse.collectionsCount})</span>
+            </span>
+          </div>
+
+          <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Loans Disbursed
+            </span>
+            <span className="text-xs sm:text-[13px] font-extrabold text-[#0B1F3A] font-manrope tabular-nums block">
+              New {todayPulse.newLoansCount} • Renewal {todayPulse.renewalLoansCount}
+            </span>
+          </div>
+
+          <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Vertical Split
+            </span>
+            <span className="text-xs sm:text-[13px] font-extrabold text-[#0B1F3A] font-manrope tabular-nums block">
+              BL {todayPulse.businessLoansCount} • GL {todayPulse.goldLoansCount} • Grp {todayPulse.groupLoansCount}
+            </span>
+          </div>
+
+          <div className="px-5 py-3.5 flex flex-col justify-between gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Pending Today
+            </span>
+            <span
+              className={`text-xs sm:text-[13px] font-extrabold font-manrope tabular-nums block ${
+                todayPulse.pendingAmount > 0 ? 'text-rose-700' : 'text-[#0B1F3A]'
+              }`}
+            >
+              {fmt(todayPulse.pendingAmount)}{' '}
+              <span className="font-semibold text-slate-400">({todayPulse.pendingCount})</span>
+            </span>
+          </div>
+
+          <div className="px-5 py-3.5 flex flex-col justify-between gap-1 col-span-2 sm:col-span-1">
+            <span className="text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 block">
+              Daily Activity
+            </span>
+            <span className="text-xs sm:text-[13px] font-extrabold text-[#0B1F3A] font-manrope tabular-nums block">
+              {todayPulse.customersAddedToday} Customers • {todayPulse.staffPresentToday}/{todayPulse.staffTotalToday} Staff
+            </span>
+          </div>
         </div>
       </div>
 
       {/* ── 2. BRANCH CONTEXT & SEARCH TOOLBAR ── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-[0_2px_8px_rgba(11,31,58,0.04)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-[0_1px_4px_rgba(11,31,58,0.04)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Left: Branch Filter */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Filter size={15} className="text-[#D4AF37]" />
-            <span className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider font-sans">
-              BRANCH CONTEXT:
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="flex items-center gap-1.5">
+            <Filter size={14} className="text-[#9A7209]" />
+            <span className="text-[10.5px] font-bold text-[#0B1F3A] uppercase tracking-[0.07em] whitespace-nowrap">
+              Branch Context:
             </span>
           </div>
 
           {isBranchScopedUser ? (
-            <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-[#D4AF37]/50 text-xs font-bold text-[#0B1F3A]">
-              <Building2 size={13} className="text-[#D4AF37]" />
-              <span>{activeBranch?.name || 'Main Branch - Anna Nagar'}</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+            <div className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl bg-slate-50 border border-[#E6D5A7] text-xs font-bold text-[#0B1F3A]">
+              <Building2 size={13.5} className="text-[#9A7209] shrink-0" />
+              <span className="whitespace-nowrap">{activeBranch?.name || 'Main Branch - Anna Nagar'}</span>
+              <span className="text-[10.5px] font-manrope tabular-nums px-1.5 py-0.5 rounded bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]">
                 {activeBranch?.code || 'GL-BR-001'}
               </span>
-              <span className="text-[10px] text-slate-400 font-medium ml-1">
+              <span className="text-[10.5px] text-slate-400 font-medium whitespace-nowrap">
                 (Branch Scoped)
               </span>
             </div>
           ) : (
-            <>
-              <div className="relative min-w-[240px] sm:min-w-[280px]">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative min-w-[240px] sm:min-w-[270px]">
                 <select
                   value={selectedBranchId || ''}
                   onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
-                  className="w-full appearance-none pl-3.5 pr-9 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
+                  className="w-full h-10 appearance-none pl-3.5 pr-9 rounded-xl bg-slate-50/70 hover:border-slate-300 border border-slate-200/90 focus:border-[#D4AF37] focus:bg-white focus:ring-2 focus:ring-[#D4AF37]/15 text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
                 >
                   <option value="">All Branches (Complete Organization View)</option>
                   {branches.map((b) => (
@@ -857,72 +971,85 @@ export const ReportsPage: React.FC = () => {
                     </option>
                   ))}
                 </select>
-                <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] pointer-events-none" />
+                <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               </div>
 
               {isBranchFiltered && activeBranch && (
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold self-start sm:self-auto">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                <div className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] text-[#7A5A0B] text-xs font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
                   <span>
-                    Filtered to: <strong>{activeBranch.name}</strong>
+                    Filtered to: <strong className="text-[#0B1F3A]">{activeBranch.name}</strong>
                   </span>
                   <button
+                    type="button"
                     onClick={() => setSelectedBranchId(null)}
-                    className="ml-1 p-0.5 rounded hover:bg-amber-200/60 text-amber-800 transition-colors cursor-pointer"
+                    className="p-0.5 rounded hover:bg-[#E6D5A7]/50 text-[#7A5A0B] transition-colors cursor-pointer"
                     title="View All Branches"
+                    aria-label="Clear branch filter"
                   >
                     <X size={13} />
                   </button>
                 </div>
               )}
-            </>
+            </div>
           )}
         </div>
 
-        {/* Right: Search Box */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 sm:w-64 min-w-[220px]">
-            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+        {/* Right: Search Box & Count */}
+        <div className="flex items-center gap-2.5 flex-1 lg:max-w-lg justify-end">
+          <div className="relative flex-1 min-w-[250px]">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9A7209] pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search reports by title or keyword..."
-              className="w-full pl-10 pr-3.5 py-2 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] focus:bg-white text-xs text-[#0B1F3A] focus:outline-none transition-all placeholder:text-slate-400 font-medium"
+              className="w-full h-10 pl-9 pr-8 rounded-xl bg-slate-50/70 border border-slate-200/90 hover:border-slate-300 focus:border-[#D4AF37] focus:bg-white focus:ring-2 focus:ring-[#D4AF37]/15 text-xs text-[#0B1F3A] focus:outline-none transition-all placeholder:text-slate-400 font-medium"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-[#0B1F3A] hover:bg-slate-200/70 transition-colors cursor-pointer"
+                title="Clear search"
+                aria-label="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
 
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
-              title="Clear search"
-            >
-              <RotateCcw size={12} />
-              <span>Clear</span>
-            </button>
-          )}
+          <div className="h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 font-medium inline-flex items-center gap-1 whitespace-nowrap font-manrope tabular-nums shrink-0">
+            <span>Showing</span>
+            <strong className="text-[#0B1F3A] font-bold">{filteredCards.length}</strong>
+            <span>of {PDF_REPORT_CARDS.length}</span>
+          </div>
         </div>
       </div>
 
-      {/* ── 3. 10 REPORTS GRID (Section 42-43) ── */}
-      {PDF_REPORT_CARDS.filter(
-        (c) =>
-          !searchQuery ||
-          c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          c.description.toLowerCase().includes(searchQuery.toLowerCase())
-      ).length === 0 ? (
-        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-12 text-center flex flex-col items-center justify-center">
-          <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mb-3">
+      {/* ── 3. 10 REPORTS GRID ── */}
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="text-[11px] font-bold uppercase tracking-[0.07em] text-[#0B1F3A]">
+          Official Report Catalog
+        </span>
+        <span className="text-[11px] text-slate-500 hidden sm:inline">
+          Click any card to open full ledger view
+        </span>
+      </div>
+
+      {filteredCards.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center flex flex-col items-center justify-center shadow-[0_1px_4px_rgba(11,31,58,0.04)]">
+          <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7]/70 flex items-center justify-center mb-3">
             <FileText size={22} className="text-[#0B1F3A]" />
           </div>
-          <h3 className="text-sm font-bold text-[#0B1F3A]">No matching reports found</h3>
+          <h3 className="font-display font-semibold text-sm text-[#0B1F3A]">No matching reports found</h3>
           <p className="text-xs text-slate-500 max-w-sm mt-1">
             No report category matches &quot;{searchQuery}&quot;. Clear your search query to see all available reports.
           </p>
           <button
+            type="button"
             onClick={() => setSearchQuery('')}
-            className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+            className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-semibold transition-colors cursor-pointer"
           >
             <RotateCcw size={12} />
             <span>Clear Search</span>
@@ -930,65 +1057,63 @@ export const ReportsPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {PDF_REPORT_CARDS.filter(
-            (c) =>
-              !searchQuery ||
-              c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-              c.description.toLowerCase().includes(searchQuery.toLowerCase())
-          ).map((card) => {
+          {filteredCards.map((card) => {
             const Icon = card.icon;
             const count = reportCounts[card.id as keyof typeof reportCounts] ?? 0;
             return (
               <div
                 key={card.id}
                 onClick={() => navigate(card.path)}
-                className="bg-white rounded-2xl border border-[#E2E8F0] p-5 shadow-[0_1px_3px_rgba(11,31,58,0.04)] hover:shadow-lg hover:border-[#D4AF37]/60 transition-all cursor-pointer flex flex-col justify-between group"
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-[#D4AF37]/70 hover:shadow-[0_6px_20px_rgba(11,31,58,0.08)] transition-all cursor-pointer flex flex-col justify-between overflow-hidden group"
               >
-                <div>
-                  <div className="flex items-center justify-between mb-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 group-hover:bg-[#0B1F3A] group-hover:border-[#0B1F3A] flex items-center justify-center transition-colors shadow-2xs">
+                <div className="p-5 flex-1">
+                  <div className="flex items-center justify-between gap-2 mb-3.5">
+                    <div className="w-10 h-10 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7]/70 group-hover:bg-[#0B1F3A] group-hover:border-[#0B1F3A] flex items-center justify-center transition-colors">
                       <Icon size={18} className="text-[#0B1F3A] group-hover:text-[#D4AF37] transition-colors" />
                     </div>
                     <span
-                      className={`text-[10.5px] font-bold uppercase tracking-wider font-mono px-2 py-0.5 rounded border ${
+                      className={`text-[10.5px] font-bold uppercase tracking-wider font-manrope tabular-nums px-2.5 py-0.5 rounded-full border ${
                         count > 0
-                          ? 'text-[#D4AF37] bg-amber-50 border-amber-200'
-                          : 'text-slate-500 bg-slate-100 border-slate-200'
+                          ? 'bg-[#FAF8F3] text-[#7A5A0B] border-[#E6D5A7]'
+                          : 'bg-slate-100 text-slate-500 border-slate-200'
                       }`}
                     >
                       {count > 0 ? `${count} ${count === 1 ? 'Record' : 'Records'} • PDF Ready` : '0 Records'}
                     </span>
                   </div>
-                  <h3 className="text-sm font-bold text-[#0B1F3A] group-hover:text-[#0B1F3A] transition-colors mb-1 font-sans">
+                  <h3 className="text-[15px] font-bold text-[#0B1F3A] mb-1.5 font-jakarta tracking-tight">
                     {card.name}
                   </h3>
-                  <p className="text-xs text-[#64748B] font-sans leading-relaxed">
+                  <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">
                     {card.description}
                   </p>
                 </div>
 
-                <div className="mt-5 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div className="px-5 py-3 bg-[#FAF8F3]/50 border-t border-slate-200/70 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
                     <button
+                      type="button"
                       onClick={(e) => handlePreviewCardPDF(e, card)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] font-semibold text-[11px] border border-slate-200 transition-all cursor-pointer shadow-2xs active:scale-95"
+                      className="h-8 px-3 rounded-lg bg-white hover:bg-slate-50 text-[#0B1F3A] font-semibold text-xs border border-slate-200/90 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                       title="Preview PDF"
                     >
-                      <Eye size={12} className="text-[#D4AF37]" />
+                      <Eye size={13} className="text-slate-500" />
                       <span>Preview</span>
                     </button>
                     <button
+                      type="button"
                       onClick={(e) => handleDownloadCardPDF(e, card)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#F5D061] to-[#D4AF37] hover:brightness-105 text-[#0B1F3A] font-bold text-[11px] transition-all cursor-pointer shadow-xs active:scale-95"
+                      className="h-8 px-3 rounded-lg bg-[#0B1F3A] hover:bg-[#15345E] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                       title="Download PDF"
                     >
-                      <Download size={12} />
+                      <Download size={13} className="text-[#D4AF37]" />
                       <span>PDF</span>
                     </button>
                   </div>
-                  <div className="w-7 h-7 rounded-lg bg-slate-100 group-hover:bg-[#0B1F3A] flex items-center justify-center transition-colors">
-                    <ArrowRight size={13} className="text-[#0B1F3A] group-hover:text-[#D4AF37] transition-colors" />
-                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 group-hover:text-[#0B1F3A] transition-colors">
+                    <span>Open</span>
+                    <ArrowRight size={13} className="group-hover:translate-x-0.5 transition-transform" />
+                  </span>
                 </div>
               </div>
             );
@@ -996,71 +1121,85 @@ export const ReportsPage: React.FC = () => {
         </div>
       )}
 
-      {/* ── GLOBAL PDF PREVIEW MODAL ON ALL REPORTS LANDING ── */}
-      <AnimatePresence>
-        {isPreviewOpen && previewBlobUrl && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 select-none"
-            role="dialog"
-            aria-modal="true"
-          >
-            {/* Clickable Backdrop Overlay — Clicking anywhere outside closes preview */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              onClick={handleClosePreview}
-              className="fixed inset-0 bg-black/70 backdrop-blur-xs cursor-pointer"
-              aria-label="Close preview backdrop"
-            />
-
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.15 }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden border border-slate-200 relative z-10 select-text"
-            >
-              {/* Modal Header */}
-              <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between border-b border-[#D4AF37]/30">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37]">
-                    <FileText size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider font-sans">
-                      {previewTitle} — OFFICIAL PDF PREVIEW
-                    </h3>
-                    <p className="text-[11px] text-slate-300 font-sans">
-                      Golden Leaf Finance Executive Report Format
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleClosePreview}
-                    className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
-                    title="Close preview"
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Modal Body: PDF Viewer iFrame */}
-              <div className="flex-1 bg-slate-100 p-2 overflow-hidden">
-                <iframe
-                  src={previewBlobUrl}
-                  className="w-full h-full rounded-xl border border-slate-300 shadow-inner"
-                  title={`${previewTitle} Preview`}
+      {/* ── GLOBAL PDF PREVIEW MODAL (PORTALED) ── */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isPreviewOpen && previewBlobUrl && (
+              <div
+                className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 select-none"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${previewTitle} PDF Preview`}
+              >
+                {/* Clickable Backdrop Overlay */}
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  onClick={handleClosePreview}
+                  className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm cursor-pointer"
+                  aria-label="Close preview backdrop"
                 />
+
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.15 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[86dvh] flex flex-col overflow-hidden border border-slate-200/90 relative z-10 select-text"
+                >
+                  {/* Modal Header */}
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 flex items-center justify-between gap-3 border-b border-white/10 shrink-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-white/10 border border-[#D4AF37]/40 flex items-center justify-center text-[#F5D061] shrink-0">
+                        <FileText size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-display font-bold text-white uppercase tracking-wider truncate">
+                          {previewTitle} — Official PDF Preview
+                        </h3>
+                        <p className="text-[11px] text-slate-300">
+                          Golden Leaf Finance Executive Report Format
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={previewBlobUrl}
+                        download={previewFileName || 'GLF_Report.pdf'}
+                        className="h-9 px-3.5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition-all"
+                      >
+                        <Download size={13} />
+                        <span>Download PDF</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={handleClosePreview}
+                        className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
+                        title="Close preview (Esc)"
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Modal Body: PDF Viewer iFrame */}
+                  <div className="flex-1 bg-slate-100 p-2 overflow-hidden">
+                    <iframe
+                      src={previewBlobUrl}
+                      className="w-full h-full rounded-xl border border-slate-300 shadow-inner"
+                      title={`${previewTitle} Preview`}
+                    />
+                  </div>
+                </motion.div>
               </div>
-            </motion.div>
-          </div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </motion.div>
   );
 };

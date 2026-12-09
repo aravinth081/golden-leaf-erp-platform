@@ -9,10 +9,11 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Users, Building2, GitBranch, Activity,
-  TrendingUp, Wallet, CreditCard, Clock,
+  Users, Building2, TrendingUp, Clock,
   ChevronRight, RefreshCw, MapPin, ArrowRight,
   PieChart as PieIcon, BarChart3, X, ArrowUp,
+  Landmark, Briefcase, IndianRupee, AlertCircle,
+  CalendarClock, UserCheck,
 } from 'lucide-react';
 import {
   BarChart, Bar, AreaChart, Area, PieChart, Pie, Cell,
@@ -565,38 +566,38 @@ export const AdminDashboard: React.FC = () => {
     >
 
       {/* ── 1. DASHBOARD HEADER CARD (Executive Banking Tier with Ambient Gold Glow) ── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#07172C] via-[#0B1F3A] to-[#0A1828] p-5 sm:p-6 border border-white/10 shadow-[0_8px_30px_rgba(11,31,58,0.18)] flex flex-col md:flex-row md:items-center justify-between gap-4 border-t-2 border-t-[#D4AF37]/80">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#07172C] via-[#0B1F3A] to-[#12294A] px-5 sm:px-6 py-4 sm:py-5 border border-white/10 shadow-[0_8px_30px_rgba(11,31,58,0.18)] flex flex-col md:flex-row md:items-center justify-between gap-4">
         {/* Subtle Ambient Radial Lighting */}
         <div className="absolute -top-24 -left-24 w-72 h-72 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
 
-        {/* LEFT: Finance Pulse Icon + Main Title */}
-        <div className="flex items-center gap-3.5 relative z-10">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#FFE699] via-[#D4AF37] to-[#8C6808] p-[1.5px] shadow-[0_4px_16px_rgba(212,175,55,0.35)] shrink-0 transition-transform hover:scale-105 duration-200">
-            <div className="w-full h-full rounded-[14px] bg-[#071527] flex items-center justify-center">
-              <Activity size={22} className="text-[#F5D061] drop-shadow-[0_0_8px_rgba(245,208,97,0.5)]" />
-            </div>
+        {/* LEFT: Institutional Emblem + Main Title & Subtitle */}
+        <div className="flex items-center gap-3.5 relative z-10 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center shrink-0">
+            <Landmark size={21} strokeWidth={1.85} className="text-[#F5D061]" />
           </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight font-sans">
-                Executive Financial Dashboard
-              </h1>
-            </div>
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-[22px] font-display font-bold text-white tracking-normal truncate">
+              Executive Financial Dashboard
+            </h1>
+            <p className="text-xs text-slate-300/90 mt-0.5 font-medium truncate">
+              Portfolio Health, Daily Collections, Regional Branches &amp; Workforce Readiness
+            </p>
           </div>
         </div>
 
         {/* RIGHT: Date / Time Pill + Refresh Button */}
-        <div className="flex flex-wrap items-center gap-3 relative z-10">
+        <div className="flex flex-wrap items-center gap-3 relative z-10 shrink-0">
           {/* Live Indian Calendar Date & Time Pill (Isolated ticker) */}
           <LiveHeaderDateTime />
 
-          {/* Refresh Button (Golden Leaf Radiant Button - Full F5 Reload) */}
+          {/* Refresh Button (Golden Leaf Radiant Button) */}
           <button
+            type="button"
             onClick={handleFullRefresh}
             disabled={isRefreshing}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#F5D061] via-[#D4AF37] to-[#B8860B] hover:from-[#FFE699] hover:via-[#F5D061] hover:to-[#D4AF37] text-[#0A1828] text-xs font-extrabold tracking-wide transition-all shadow-[0_4px_16px_rgba(212,175,55,0.35)] hover:shadow-[0_6px_24px_rgba(212,175,55,0.55)] active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Complete page reload (F5)"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#F5D061] via-[#D4AF37] to-[#B8860B] hover:from-[#FFE699] hover:via-[#F5D061] hover:to-[#D4AF37] text-[#0A1828] text-xs font-bold tracking-wide transition-all shadow-[0_4px_16px_rgba(212,175,55,0.3)] hover:shadow-[0_6px_22px_rgba(212,175,55,0.5)] active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+            title="Refresh live dashboard telemetry"
           >
             <RefreshCw size={13} className={isRefreshing ? 'animate-spin text-[#0A1828]' : 'text-[#0A1828]'} />
             <span>{isRefreshing ? 'Refreshing...' : 'Refresh Data'}</span>
@@ -610,58 +611,56 @@ export const AdminDashboard: React.FC = () => {
         {/* CARD 1: TOTAL CUSTOMERS */}
         <div
           onClick={() => navigate('/admin/customers')}
-          className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:shadow-[0_8px_24px_rgba(37,99,235,0.1)] hover:border-blue-400 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[146px] cursor-pointer group relative overflow-hidden"
+          className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group"
         >
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-transparent group-hover:bg-blue-600 transition-colors" />
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans group-hover:text-blue-700 transition-colors leading-tight">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans whitespace-nowrap">
                 Total Customers
               </span>
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform shadow-2xs">
-                <Users size={15} />
+              <div className="w-8 h-8 rounded-xl bg-slate-100 text-[#0B1F3A] border border-slate-200 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <Users size={15} strokeWidth={1.85} />
               </div>
             </div>
 
             <div className="my-2.5">
-              <span className="text-2xl sm:text-[28px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
+              <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
                 {formatIndianNumber(animCustomers)}
               </span>
             </div>
           </div>
 
-          <div className="pt-2.5 border-t border-slate-100/90 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
-            <span>Active: <strong className="text-blue-700 font-bold tabular-nums">{formatIndianNumber(stats.activeCustomers)}</strong></span>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium truncate">
+            <span>Active: <strong className="text-[#0B1F3A] font-bold tabular-nums">{formatIndianNumber(stats.activeCustomers)}</strong></span>
             <span className="text-slate-300">•</span>
-            <span>KYC Due: <strong className="text-[#0B1F3A] font-bold tabular-nums">{stats.kycPending}</strong></span>
+            <span>KYC Due: <strong className="text-amber-700 font-bold tabular-nums">{stats.kycPending}</strong></span>
           </div>
         </div>
 
         {/* CARD 2: TOTAL LOANS */}
         <div
           onClick={() => navigate('/admin/loans')}
-          className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:shadow-[0_8px_24px_rgba(212,175,55,0.12)] hover:border-amber-400 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[146px] cursor-pointer group relative overflow-hidden"
+          className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group"
         >
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-transparent group-hover:bg-[#D4AF37] transition-colors" />
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans group-hover:text-[#B8860B] transition-colors leading-tight">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans whitespace-nowrap">
                 Total Loans
               </span>
-              <div className="w-8 h-8 rounded-xl bg-amber-50 text-[#B8860B] border border-amber-200/80 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform shadow-2xs">
-                <CreditCard size={15} />
+              <div className="w-8 h-8 rounded-xl bg-amber-50 text-[#996515] border border-amber-200/80 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <Briefcase size={15} strokeWidth={1.85} />
               </div>
             </div>
 
             <div className="my-2.5">
-              <span className="text-2xl sm:text-[28px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
+              <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
                 {formatIndianNumber(animLoans)}
               </span>
             </div>
           </div>
 
-          <div className="pt-2.5 border-t border-slate-100/90 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
-            <span>Active: <strong className="text-[#B8860B] font-bold tabular-nums">{formatIndianNumber(stats.activeLoans)}</strong></span>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium truncate">
+            <span>Active: <strong className="text-[#996515] font-bold tabular-nums">{formatIndianNumber(stats.activeLoans)}</strong></span>
             <span className="text-slate-300">•</span>
             <span>Settled: <strong className="text-[#0B1F3A] font-bold tabular-nums">{formatIndianNumber(stats.closedLoans)}</strong></span>
           </div>
@@ -673,31 +672,30 @@ export const AdminDashboard: React.FC = () => {
             handleMetricChange('today');
             document.getElementById('analytics-charts-section')?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:shadow-[0_8px_24px_rgba(16,185,129,0.12)] hover:border-emerald-400 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[146px] cursor-pointer group relative overflow-hidden"
+          className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group"
           title="Click to view Today's Collection trend in chart below"
         >
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-transparent group-hover:bg-emerald-600 transition-colors" />
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans group-hover:text-emerald-700 transition-colors leading-tight">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans whitespace-nowrap">
                 Collection Today
               </span>
-              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/80 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform shadow-2xs">
-                <Wallet size={15} />
+              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/80 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <IndianRupee size={15} strokeWidth={1.85} />
               </div>
             </div>
 
             <div className="my-2.5">
-              <span className="text-2xl sm:text-[28px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
+              <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
                 {formatINR(animCollected)}
               </span>
             </div>
           </div>
 
-          <div className="pt-2.5 border-t border-slate-100/90 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium truncate">
             <span>Target: <strong className="text-[#0B1F3A] font-bold tabular-nums">{formatINR(collectionToday.targetAmount)}</strong></span>
             <span className="text-slate-300">•</span>
-            <span>Left: <strong className="text-emerald-700 font-bold tabular-nums">{formatINR(collectionToday.pendingAmount)}</strong></span>
+            <span>Balance: <strong className="text-emerald-700 font-bold tabular-nums">{formatINR(collectionToday.pendingAmount)}</strong></span>
           </div>
         </div>
 
@@ -707,29 +705,28 @@ export const AdminDashboard: React.FC = () => {
             handleMetricChange('pending');
             document.getElementById('analytics-charts-section')?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:shadow-[0_8px_24px_rgba(244,63,94,0.12)] hover:border-rose-400 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[146px] cursor-pointer group relative overflow-hidden"
+          className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group"
           title="Click to view Pending Collection trend in chart below"
         >
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-transparent group-hover:bg-rose-500 transition-colors" />
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans group-hover:text-rose-700 transition-colors leading-tight">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans whitespace-nowrap">
                 Pending Collection
               </span>
-              <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-700 border border-rose-200/80 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform shadow-2xs">
-                <Clock size={15} />
+              <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-700 border border-rose-200/80 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <AlertCircle size={15} strokeWidth={1.85} />
               </div>
             </div>
 
             <div className="my-2.5">
-              <span className="text-2xl sm:text-[28px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
+              <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
                 {formatINR(animPending)}
               </span>
             </div>
           </div>
 
-          <div className="pt-2.5 border-t border-slate-100/90 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
-            <span>Due: <strong className="text-blue-700 font-bold tabular-nums">{formatINR(collectionToday.dueThisWeek)}</strong></span>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium truncate">
+            <span>Due: <strong className="text-[#0B1F3A] font-bold tabular-nums">{formatINR(collectionToday.dueThisWeek)}</strong></span>
             <span className="text-slate-300">•</span>
             <span>Overdue: <strong className="text-rose-600 font-bold tabular-nums">{collectionToday.ncCount} Cases</strong></span>
           </div>
@@ -738,30 +735,29 @@ export const AdminDashboard: React.FC = () => {
         {/* CARD 5: TOTAL OUTSTANDING */}
         <div
           onClick={() => navigate('/admin/loans')}
-          className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:shadow-[0_8px_24px_rgba(11,31,58,0.1)] hover:border-slate-500 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[146px] cursor-pointer group relative overflow-hidden sm:col-span-2 lg:col-span-1"
+          className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group sm:col-span-2 lg:col-span-1"
         >
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-transparent group-hover:bg-[#0B1F3A] transition-colors" />
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans group-hover:text-[#0B1F3A] transition-colors leading-tight">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans whitespace-nowrap">
                 Total Outstanding
               </span>
-              <div className="w-8 h-8 rounded-xl bg-slate-100 text-[#0B1F3A] border border-slate-200/90 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform shadow-2xs">
-                <TrendingUp size={15} />
+              <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200/80 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <TrendingUp size={15} strokeWidth={1.85} />
               </div>
             </div>
 
             <div className="my-2.5">
-              <span className="text-2xl sm:text-[28px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
+              <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums block truncate">
                 {formatINR(animOutstanding)}
               </span>
             </div>
           </div>
 
-          <div className="pt-2.5 border-t border-slate-100/90 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
-            <span>Disb: <strong className="text-[#0B1F3A] font-bold tabular-nums">{formatINR(stats.totalDisbursed)}</strong></span>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium truncate">
+            <span>Disbursed: <strong className="text-[#0B1F3A] font-bold tabular-nums">{formatINR(stats.totalDisbursed)}</strong></span>
             <span className="text-slate-300">•</span>
-            <span>Coll: <strong className="text-emerald-700 font-bold tabular-nums">{formatINR(stats.totalCollected)}</strong></span>
+            <span>Collected: <strong className="text-emerald-700 font-bold tabular-nums">{formatINR(stats.totalCollected)}</strong></span>
           </div>
         </div>
 
@@ -772,16 +768,15 @@ export const AdminDashboard: React.FC = () => {
 
         {/* DAILY COLLECTION TREND (8 Columns, Section 27 — Image 1 Reference) */}
         <div className="lg:col-span-8 bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden flex flex-col justify-between">
-          {/* Professional Navy Section Header — Customer Relationship Officer (CRO) Reference Styling */}
-          <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-white/10">
-            <div className="flex items-center gap-2.5 shrink-0">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full flex-shrink-0" />
-              <div>
+          {/* Professional Navy Section Header */}
+          <div className="bg-gradient-to-r from-[#0B1F3A] via-[#102A4C] to-[#0B1F3A] px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-b border-[#D4AF37]/30">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans whitespace-nowrap">
                     {currentMetricConfig.chartTitle}
                   </h2>
-                  <span className="text-[10px] font-manrope font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-[#F5D061] border border-[#D4AF37]/30 tabular-nums shrink-0">
+                  <span className="text-[10px] font-manrope font-bold px-2 py-0.5 rounded-full bg-white/10 text-[#F5D061] border border-[#D4AF37]/30 tabular-nums shrink-0 whitespace-nowrap">
                     {trendDays}D View
                   </span>
                 </div>
@@ -791,56 +786,48 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* View Mode Toggle (Bar / Curve) & Period Switcher */}
-            <div className="flex items-center flex-wrap gap-2.5 md:ml-auto">
-              {trendData.length > 0 && (
-                <div className="hidden 2xl:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs font-manrope tabular-nums text-slate-300 shadow-inner">
-                  <span>Total: <strong className="text-white font-bold">{formatINR(periodTotal)}</strong></span>
-                  <span className="text-white/20">·</span>
-                  <span>Avg: <strong className="text-[#F5D061] font-bold">{formatINR(periodAvg)}</strong></span>
-                </div>
-              )}
-
-              {/* View Mode Toggle (Bar / Curve) */}
-              <div className="flex items-center bg-[#07172C] p-1 rounded-xl border border-white/15 text-xs gap-1 shadow-inner">
+            {/* Compact Single-Row View Mode Toggle (Columns / Curve) & Period Switcher */}
+            <div className="flex items-center gap-2 shrink-0 ml-auto flex-wrap sm:flex-nowrap">
+              {/* View Mode Toggle */}
+              <div className="flex items-center bg-[#07172C] p-0.5 rounded-lg border border-white/15 text-xs gap-0.5 h-8 shadow-inner">
                 <button
                   type="button"
                   onClick={() => setChartType('bar')}
-                  className={`px-2.5 py-1 rounded-lg text-xs transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`h-full px-2.5 rounded-md text-[11px] transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                     chartType === 'bar'
-                      ? 'bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0A1828] font-bold shadow-sm'
+                      ? 'bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0A1828] font-bold shadow-xs'
                       : 'text-slate-300 hover:text-white hover:bg-white/10 font-semibold'
                   }`}
                   title="Column / Bar Chart"
                 >
-                  <BarChart3 size={13} />
+                  <BarChart3 size={12} />
                   <span>Columns</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setChartType('area')}
-                  className={`px-2.5 py-1 rounded-lg text-xs transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`h-full px-2.5 rounded-md text-[11px] transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                     chartType === 'area'
-                      ? 'bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0A1828] font-bold shadow-sm'
+                      ? 'bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0A1828] font-bold shadow-xs'
                       : 'text-slate-300 hover:text-white hover:bg-white/10 font-semibold'
                   }`}
                   title="Smooth Curve Chart"
                 >
-                  <TrendingUp size={13} />
+                  <TrendingUp size={12} />
                   <span>Curve</span>
                 </button>
               </div>
 
               {/* Period Switcher (7D, 15D, 30D) */}
-              <div className="flex items-center bg-[#07172C] p-1 rounded-xl border border-white/15 text-xs gap-1 shadow-inner">
+              <div className="flex items-center bg-[#07172C] p-0.5 rounded-lg border border-white/15 text-xs gap-0.5 h-8 shadow-inner">
                 {[7, 15, 30].map((days) => (
                   <button
                     key={days}
                     type="button"
                     onClick={() => handleTimeframeChange(days)}
-                    className={`px-2.5 py-1 rounded-lg font-manrope transition-all duration-200 cursor-pointer tabular-nums text-xs ${
+                    className={`h-full px-2.5 rounded-md font-manrope transition-all duration-200 cursor-pointer tabular-nums text-[11px] whitespace-nowrap ${
                       trendDays === days
-                        ? 'bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0A1828] font-bold shadow-sm'
+                        ? 'bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0A1828] font-bold shadow-xs'
                         : 'text-slate-300 hover:text-white hover:bg-white/10 font-bold'
                     }`}
                   >
@@ -851,7 +838,21 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
+          {/* Warm Ivory Summary Meta Strip */}
+          <div className="bg-[#FAF8F3] border-b border-[#E6D5A7]/60 px-5 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-[11.5px] flex-wrap">
+            <span className="font-bold text-[#0B1F3A]">{currentMetricConfig.label}</span>
+            <div className="flex items-center gap-2.5 font-manrope tabular-nums">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-[#E6D5A7]/80 text-slate-600 font-medium">
+                Period Total: <strong className="text-[#0B1F3A] font-extrabold">{formatINR(periodTotal)}</strong>
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-[#E6D5A7]/80 text-slate-600 font-medium">
+                Daily Avg: <strong className="text-[#8A6A16] font-extrabold">{formatINR(periodAvg)}</strong>
+              </span>
+            </div>
+          </div>
+
           <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between">
+
             <div ref={trendChartContainerRef} data-chart-container="trend-chart" className="h-64 sm:h-72 w-full relative select-none">
               {trendData.length > 0 ? (
                 chartType === 'bar' ? (
@@ -1146,25 +1147,19 @@ export const AdminDashboard: React.FC = () => {
                 onClick={() => handleMetricChange('today')}
                 className={`p-3.5 rounded-xl border transition-all duration-200 cursor-pointer text-left relative flex flex-col justify-between group min-h-[96px] ${
                   activeCollectionMetric === 'today'
-                    ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20 shadow-sm'
+                    ? 'bg-emerald-50/55 border-emerald-500 ring-1 ring-emerald-500/20 shadow-sm'
                     : 'bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-sm'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className={`text-[10.5px] font-bold uppercase tracking-wider block font-sans truncate ${
-                    activeCollectionMetric === 'today' ? 'text-emerald-700' : 'text-slate-500 group-hover:text-slate-700'
+                <div className="flex items-center justify-between gap-1.5 mb-1">
+                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold font-sans whitespace-nowrap ${
+                    activeCollectionMetric === 'today' ? 'text-emerald-800' : 'text-slate-600 group-hover:text-[#0B1F3A]'
                   }`}>
-                    Today&apos;s Collection
+                    <IndianRupee size={13} strokeWidth={2} className="shrink-0" />
+                    <span>Today&apos;s Collection</span>
                   </span>
-                  {activeCollectionMetric === 'today' ? (
-                    <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded-full border border-emerald-300/50 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      Active
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-medium text-slate-400 group-hover:text-slate-600 transition-colors shrink-0">
-                      Select
-                    </span>
+                  {activeCollectionMetric === 'today' && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                   )}
                 </div>
                 <span className="text-lg sm:text-[21px] font-manrope font-extrabold text-[#0B1F3A] block tabular-nums tracking-tight my-0.5">
@@ -1175,31 +1170,25 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </button>
 
-              {/* Box 2: Pending Collection */}
+              {/* Box 2: Pending Dues */}
               <button
                 type="button"
                 onClick={() => handleMetricChange('pending')}
                 className={`p-3.5 rounded-xl border transition-all duration-200 cursor-pointer text-left relative flex flex-col justify-between group min-h-[96px] ${
                   activeCollectionMetric === 'pending'
-                    ? 'bg-amber-50/50 border-amber-500 ring-1 ring-amber-500/20 shadow-sm'
+                    ? 'bg-amber-50/55 border-amber-500 ring-1 ring-amber-500/20 shadow-sm'
                     : 'bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-sm'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className={`text-[10.5px] font-bold uppercase tracking-wider block font-sans truncate ${
-                    activeCollectionMetric === 'pending' ? 'text-amber-700' : 'text-slate-500 group-hover:text-slate-700'
+                <div className="flex items-center justify-between gap-1.5 mb-1">
+                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold font-sans whitespace-nowrap ${
+                    activeCollectionMetric === 'pending' ? 'text-amber-800' : 'text-slate-600 group-hover:text-[#0B1F3A]'
                   }`}>
-                    Pending Collection
+                    <AlertCircle size={13} strokeWidth={2} className="shrink-0" />
+                    <span>Pending Dues</span>
                   </span>
-                  {activeCollectionMetric === 'pending' ? (
-                    <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-amber-700 bg-amber-100/80 px-1.5 py-0.5 rounded-full border border-amber-300/50 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                      Active
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-medium text-slate-400 group-hover:text-slate-600 transition-colors shrink-0">
-                      Select
-                    </span>
+                  {activeCollectionMetric === 'pending' && (
+                    <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
                   )}
                 </div>
                 <span className="text-lg sm:text-[21px] font-manrope font-extrabold text-[#0B1F3A] block tabular-nums tracking-tight my-0.5">
@@ -1210,31 +1199,25 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </button>
 
-              {/* Box 3: Advance Collection */}
+              {/* Box 3: Advance Paid */}
               <button
                 type="button"
                 onClick={() => handleMetricChange('advance')}
                 className={`p-3.5 rounded-xl border transition-all duration-200 cursor-pointer text-left relative flex flex-col justify-between group min-h-[96px] ${
                   activeCollectionMetric === 'advance'
-                    ? 'bg-blue-50/50 border-blue-500 ring-1 ring-blue-500/20 shadow-sm'
+                    ? 'bg-blue-50/55 border-blue-500 ring-1 ring-blue-500/20 shadow-sm'
                     : 'bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-sm'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className={`text-[10.5px] font-bold uppercase tracking-wider block font-sans truncate ${
-                    activeCollectionMetric === 'advance' ? 'text-blue-700' : 'text-slate-500 group-hover:text-slate-700'
+                <div className="flex items-center justify-between gap-1.5 mb-1">
+                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold font-sans whitespace-nowrap ${
+                    activeCollectionMetric === 'advance' ? 'text-blue-800' : 'text-slate-600 group-hover:text-[#0B1F3A]'
                   }`}>
-                    Advance Collection
+                    <TrendingUp size={13} strokeWidth={2} className="shrink-0" />
+                    <span>Advance Paid</span>
                   </span>
-                  {activeCollectionMetric === 'advance' ? (
-                    <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-blue-700 bg-blue-100/80 px-1.5 py-0.5 rounded-full border border-blue-300/50 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
-                      Active
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-medium text-slate-400 group-hover:text-slate-600 transition-colors shrink-0">
-                      Select
-                    </span>
+                  {activeCollectionMetric === 'advance' && (
+                    <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse shrink-0" />
                   )}
                 </div>
                 <span className="text-lg sm:text-[21px] font-manrope font-extrabold text-[#0B1F3A] block tabular-nums tracking-tight my-0.5">
@@ -1245,31 +1228,25 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </button>
 
-              {/* Box 4: Tomorrow Collection */}
+              {/* Box 4: Tomorrow's Dues */}
               <button
                 type="button"
                 onClick={() => handleMetricChange('tomorrow')}
                 className={`p-3.5 rounded-xl border transition-all duration-200 cursor-pointer text-left relative flex flex-col justify-between group min-h-[96px] ${
                   activeCollectionMetric === 'tomorrow'
-                    ? 'bg-purple-50/50 border-purple-500 ring-1 ring-purple-500/20 shadow-sm'
+                    ? 'bg-purple-50/55 border-purple-500 ring-1 ring-purple-500/20 shadow-sm'
                     : 'bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-sm'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className={`text-[10.5px] font-bold uppercase tracking-wider block font-sans truncate ${
-                    activeCollectionMetric === 'tomorrow' ? 'text-purple-700' : 'text-slate-500 group-hover:text-slate-700'
+                <div className="flex items-center justify-between gap-1.5 mb-1">
+                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold font-sans whitespace-nowrap ${
+                    activeCollectionMetric === 'tomorrow' ? 'text-purple-800' : 'text-slate-600 group-hover:text-[#0B1F3A]'
                   }`}>
-                    Tomorrow Collection
+                    <CalendarClock size={13} strokeWidth={2} className="shrink-0" />
+                    <span>Tomorrow&apos;s Dues</span>
                   </span>
-                  {activeCollectionMetric === 'tomorrow' ? (
-                    <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-purple-700 bg-purple-100/80 px-1.5 py-0.5 rounded-full border border-purple-300/50 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-pulse" />
-                      Active
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-medium text-slate-400 group-hover:text-slate-600 transition-colors shrink-0">
-                      Select
-                    </span>
+                  {activeCollectionMetric === 'tomorrow' && (
+                    <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse shrink-0" />
                   )}
                 </div>
                 <span className="text-lg sm:text-[21px] font-manrope font-extrabold text-[#0B1F3A] block tabular-nums tracking-tight my-0.5">
@@ -1277,7 +1254,7 @@ export const AdminDashboard: React.FC = () => {
                 </span>
                 <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px] text-slate-500 font-medium truncate">
                   <span className="truncate">
-                    {collectionToday.tomorrowDuesCount || 0} Dues · Due Pipeline
+                    {collectionToday.tomorrowDuesCount || 0} Dues · Pipeline
                   </span>
                 </div>
               </button>
@@ -1287,9 +1264,8 @@ export const AdminDashboard: React.FC = () => {
 
         {/* LOAN PORTFOLIO STATUS (4 Columns, Section 28 — Image 2 Reference) */}
         <div className="lg:col-span-4 bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden flex flex-col justify-between">
-          <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between border-b border-white/10">
+          <div className="bg-gradient-to-r from-[#0B1F3A] via-[#102A4C] to-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between gap-3 border-b border-[#D4AF37]/30">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full flex-shrink-0" />
               <div className="min-w-0">
                 <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans whitespace-nowrap truncate">
                   Loan Portfolio Status
@@ -1300,7 +1276,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <div className="bg-[#07172C] border border-white/15 px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow-inner">
+              <div className="bg-[#07172C] border border-white/15 px-3 py-1.5 rounded-lg flex items-center gap-1.5 h-8 shadow-inner">
                 <span className="text-slate-300 text-xs font-medium font-sans">
                   {selectedPortfolioCategory ? 'Selected:' : 'Total:'}
                 </span>
@@ -1315,68 +1291,78 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between items-center">
-            {/* ─── Image 2 Reference: Solid Circular Pie Chart with Bold Percentage Labels Inside Slices ─── */}
+            {/* Solid Circular Pie Chart OR Clean Empty Donut State */}
             <div className="relative w-full h-56 sm:h-60 flex items-center justify-center">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={loanPortfolio}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={0}
-                    outerRadius={96}
-                    paddingAngle={1.5}
-                    dataKey="value"
-                    labelLine={false}
-                    label={renderPieCustomizedLabel}
-                    isAnimationActive={false}
-                    onClick={(entry: any) => {
-                      if (entry && entry.name) {
-                        setSelectedPortfolioCategory(selectedPortfolioCategory === entry.name ? null : entry.name);
-                      }
-                    }}
-                  >
-                    {loanPortfolio.map((entry, index) => {
-                      const isSelected = selectedPortfolioCategory === entry.name;
-                      return (
-                        <Cell
-                          key={`cell-${index}`}
-                          fill={entry.color}
-                          stroke={isSelected ? '#38BDF8' : '#FFFFFF'}
-                          strokeWidth={isSelected ? 4 : 2}
-                          className="cursor-pointer transition-all duration-200 hover:opacity-90"
-                          onClick={() => setSelectedPortfolioCategory(selectedPortfolioCategory === entry.name ? null : entry.name)}
-                        />
-                      );
-                    })}
-                  </Pie>
-                  <Tooltip
-                    content={({ active, payload }) => {
-                      if (active && payload && payload.length) {
-                        const data = payload[0].payload;
+              {stats.totalLoans > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={loanPortfolio}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={0}
+                      outerRadius={96}
+                      paddingAngle={1.5}
+                      dataKey="value"
+                      labelLine={false}
+                      label={renderPieCustomizedLabel}
+                      isAnimationActive={false}
+                      onClick={(entry: any) => {
+                        if (entry && entry.name) {
+                          setSelectedPortfolioCategory(selectedPortfolioCategory === entry.name ? null : entry.name);
+                        }
+                      }}
+                    >
+                      {loanPortfolio.map((entry, index) => {
+                        const isSelected = selectedPortfolioCategory === entry.name;
                         return (
-                          <div className="bg-[#0B1F3A] text-white px-3 py-2 rounded-xl border border-sky-400 shadow-xl text-xs font-sans">
-                            <div className="flex items-center gap-2 mb-1">
-                              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: data.color }} />
-                              <strong className="text-white text-xs font-bold">{data.name}</strong>
-                            </div>
-                            <div className="flex items-center justify-between gap-4">
-                              <span className="text-slate-300 font-number">{formatIndianNumber(data.value)} Loans</span>
-                              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-extrabold font-number text-xs">
-                                {data.percentage}%
+                          <Cell
+                            key={`cell-${index}`}
+                            fill={entry.color}
+                            stroke={isSelected ? '#38BDF8' : '#FFFFFF'}
+                            strokeWidth={isSelected ? 4 : 2}
+                            className="cursor-pointer transition-all duration-200 hover:opacity-90"
+                            onClick={() => setSelectedPortfolioCategory(selectedPortfolioCategory === entry.name ? null : entry.name)}
+                          />
+                        );
+                      })}
+                    </Pie>
+                    <Tooltip
+                      content={({ active, payload }) => {
+                        if (active && payload && payload.length) {
+                          const data = payload[0].payload;
+                          return (
+                            <div className="bg-[#0B1F3A] text-white px-3 py-2 rounded-xl border border-sky-400 shadow-xl text-xs font-sans">
+                              <div className="flex items-center gap-2 mb-1">
+                                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: data.color }} />
+                                <strong className="text-white text-xs font-bold">{data.name}</strong>
+                              </div>
+                              <div className="flex items-center justify-between gap-4">
+                                <span className="text-slate-300 font-number">{formatIndianNumber(data.value)} Loans</span>
+                                <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-extrabold font-number text-xs">
+                                  {data.percentage}%
+                                </span>
+                              </div>
+                              <span className="text-[10px] text-sky-200/70 block mt-1">
+                                Click to lock details
                               </span>
                             </div>
-                            <span className="text-[10px] text-sky-200/70 block mt-1">
-                              Click to lock details
-                            </span>
-                          </div>
-                        );
-                      }
-                      return null;
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+                          );
+                        }
+                        return null;
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="w-44 h-44 rounded-full border-[14px] border-slate-100 bg-slate-50/40 flex flex-col items-center justify-center text-center p-4">
+                  <PieIcon size={22} className="text-slate-400 mb-1.5" />
+                  <span className="text-xs font-bold text-[#0B1F3A]">0 Total Loans</span>
+                  <span className="text-[10px] text-slate-400 mt-0.5 leading-snug">
+                    Portfolio breakdown updates as loans are disbursed
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Interactive Selected Category Detail Showcase */}
@@ -1450,7 +1436,9 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex items-center justify-between gap-1 mb-1.5">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/5" style={{ backgroundColor: item.color }} />
-                        <span className="text-[#0B1F3A] font-bold font-sans truncate text-xs">{item.name}</span>
+                        <span className="text-[#0B1F3A] font-semibold font-sans truncate text-[11.5px]">
+                          {item.name === 'Pending / Processing' ? 'In Processing' : item.name}
+                        </span>
                       </div>
                       {isSelected && (
                         <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
@@ -1484,7 +1472,6 @@ export const AdminDashboard: React.FC = () => {
           {/* Section Header */}
           <div className="bg-[#0B1F3A] rounded-t-2xl px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
             <div className="flex items-center gap-3">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full shrink-0" />
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans">
@@ -1514,16 +1501,16 @@ export const AdminDashboard: React.FC = () => {
             className="overflow-x-auto w-full custom-scrollbar rounded-b-2xl overscroll-x-auto overscroll-y-auto"
             style={{ overscrollBehaviorX: 'auto', overscrollBehaviorY: 'auto', touchAction: 'pan-x pan-y' }}
           >
-            <table className="w-full text-left text-xs border-collapse min-w-[900px] font-sans">
+            <table className="w-full text-left text-xs border-collapse min-w-[760px] font-sans">
               <thead>
-                <tr className="border-b border-[#E2E8F0] bg-slate-50/90 text-slate-600 font-bold text-[11px] uppercase tracking-wider select-none font-sans">
-                  <th className="py-3.5 px-5 text-left whitespace-nowrap min-w-[240px]">Branch Office</th>
-                  <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[170px]">Branch Manager</th>
-                  <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[150px]">Today&apos;s Inflow (₹)</th>
-                  <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[130px]">Active Loans</th>
-                  <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[150px]">Outstanding Debt (₹)</th>
-                  <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Recovery Rate</th>
-                  <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Status</th>
+                <tr className="border-b border-[#E2E8F0] bg-slate-50/90 text-slate-600 font-bold text-[10.5px] uppercase tracking-wider select-none font-sans">
+                  <th className="py-3 px-4 text-left whitespace-nowrap">Branch Office</th>
+                  <th className="py-3 px-3.5 text-left whitespace-nowrap">Branch Manager</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Today&apos;s Inflow (₹)</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Active Loans</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Outstanding Debt (₹)</th>
+                  <th className="py-3 px-3.5 text-center whitespace-nowrap">Recovery Rate</th>
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1F5F9]">
@@ -1536,10 +1523,10 @@ export const AdminDashboard: React.FC = () => {
                     }`}
                   >
                     {/* Branch Office */}
-                    <td className="py-3.5 px-5 text-left whitespace-nowrap align-middle">
+                    <td className="py-3.5 px-4 text-left whitespace-nowrap align-middle">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/80 text-[#D4AF37] flex items-center justify-center shrink-0 shadow-2xs group-hover:bg-blue-50 group-hover:border-blue-200 group-hover:text-blue-600 transition-colors">
-                          <GitBranch size={15} />
+                        <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/80 text-[#996515] flex items-center justify-center shrink-0 shadow-2xs group-hover:bg-[#0B1F3A] group-hover:border-[#0B1F3A] group-hover:text-[#F5D061] transition-colors">
+                          <Building2 size={15} strokeWidth={1.85} />
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -1550,7 +1537,7 @@ export const AdminDashboard: React.FC = () => {
                               {b.code}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5 font-medium">
+                          <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 font-medium">
                             <MapPin size={11} className="text-emerald-600 shrink-0" />
                             <span>{b.city}</span>
                           </div>
@@ -1559,7 +1546,7 @@ export const AdminDashboard: React.FC = () => {
                     </td>
 
                     {/* Manager */}
-                    <td className="py-3.5 px-4 text-left whitespace-nowrap align-middle">
+                    <td className="py-3.5 px-3.5 text-left whitespace-nowrap align-middle">
                       <div className="font-bold text-[#0B1F3A] text-xs sm:text-[13px] font-sans">
                         {b.manager}
                       </div>
@@ -1569,14 +1556,14 @@ export const AdminDashboard: React.FC = () => {
                     </td>
 
                     {/* Today's Inflow */}
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
+                    <td className="py-3.5 px-3.5 text-right whitespace-nowrap align-middle">
                       <span className="font-manrope font-extrabold text-emerald-700 tabular-nums text-xs sm:text-sm">
                         {b.todayCollection}
                       </span>
                     </td>
 
                     {/* Active Loans */}
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
+                    <td className="py-3.5 px-3.5 text-right whitespace-nowrap align-middle">
                       <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums text-xs sm:text-sm">
                         {formatIndianNumber(b.loansCount)}
                       </span>
@@ -1586,16 +1573,16 @@ export const AdminDashboard: React.FC = () => {
                     </td>
 
                     {/* Outstanding */}
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
+                    <td className="py-3.5 px-3.5 text-right whitespace-nowrap align-middle">
                       <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums text-xs sm:text-sm">
                         {b.outstanding}
                       </span>
                     </td>
 
                     {/* Recovery Rate */}
-                    <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
+                    <td className="py-3.5 px-3.5 text-center whitespace-nowrap align-middle">
                       <div className="flex items-center justify-center">
-                        <span className="inline-flex items-center justify-center text-[11px] font-manrope font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 tabular-nums shadow-2xs">
+                        <span className="inline-flex items-center justify-center text-[11px] font-manrope font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 tabular-nums shadow-2xs whitespace-nowrap">
                           {b.collectionRate}% Rate
                         </span>
                       </div>
@@ -1604,7 +1591,7 @@ export const AdminDashboard: React.FC = () => {
                     {/* Status */}
                     <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
                       <div className="flex items-center justify-center">
-                        <span className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+                        <span className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs whitespace-nowrap">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                           <span>Operational</span>
                         </span>
@@ -1622,7 +1609,6 @@ export const AdminDashboard: React.FC = () => {
           {/* Section Header */}
           <div className="bg-[#0B1F3A] rounded-t-2xl px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
             <div className="flex items-center gap-3">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full shrink-0" />
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans">
@@ -1667,100 +1653,118 @@ export const AdminDashboard: React.FC = () => {
             className="overflow-x-auto w-full custom-scrollbar rounded-b-2xl overscroll-x-auto overscroll-y-auto"
             style={{ overscrollBehaviorX: 'auto', overscrollBehaviorY: 'auto', touchAction: 'pan-x pan-y' }}
           >
-            <table className="w-full text-left text-xs border-collapse min-w-[900px] font-sans">
+            <table className="w-full text-left text-xs border-collapse min-w-[760px] font-sans">
               <thead>
-                <tr className="border-b border-[#E2E8F0] bg-slate-50/90 text-slate-600 font-bold text-[11px] uppercase tracking-wider select-none font-sans">
-                  <th className="py-3.5 px-5 text-left whitespace-nowrap min-w-[220px]">Staff Member</th>
-                  <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[160px]">Designation</th>
-                  <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[180px]">Assigned Branch</th>
-                  <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[260px]">Live Geofence Location</th>
-                  <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[130px]">Login Time</th>
-                  <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Duty Status</th>
+                <tr className="border-b border-[#E2E8F0] bg-slate-50/90 text-slate-600 font-bold text-[10.5px] uppercase tracking-wider select-none font-sans">
+                  <th className="py-3 px-4 text-left whitespace-nowrap">Staff Member</th>
+                  <th className="py-3 px-3.5 text-left whitespace-nowrap">Designation</th>
+                  <th className="py-3 px-3.5 text-left whitespace-nowrap">Assigned Branch</th>
+                  <th className="py-3 px-3.5 text-left whitespace-nowrap">Live Geofence Location</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Login Time</th>
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Duty Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1F5F9]">
-                {attendanceData.rows.slice(0, 8).map((emp, idx) => (
-                  <tr
-                    key={emp.id}
-                    className={`hover:bg-blue-50/40 transition-colors group align-middle ${
-                      idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
-                    }`}
-                  >
-                    {/* Staff Member */}
-                    <td className="py-3.5 px-5 text-left whitespace-nowrap align-middle">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold bg-gradient-to-br from-[#0B1F3A] to-[#1e3a61] text-[#F5D061] border border-[#D4AF37]/30 shrink-0 font-sans shadow-2xs">
-                          {emp.initials || (emp.name ? emp.name.charAt(0) : 'S')}
+                {attendanceData.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 px-4 text-center">
+                      <div className="flex flex-col items-center justify-center gap-1.5 text-slate-500">
+                        <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mb-0.5">
+                          <UserCheck size={18} />
                         </div>
-                        <div className="min-w-0">
-                          <div className="font-bold text-[#0B1F3A] text-xs sm:text-[13px] font-sans truncate">
-                            {emp.name}
-                          </div>
-                          <div className="text-[10.5px] text-slate-400 font-mono mt-0.5">
-                            {emp.id}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Designation */}
-                    <td className="py-3.5 px-4 text-left whitespace-nowrap align-middle">
-                      <span className="font-semibold text-slate-800 text-xs font-sans">
-                        {emp.role}
-                      </span>
-                    </td>
-
-                    {/* Assigned Branch */}
-                    <td className="py-3.5 px-4 text-left whitespace-nowrap align-middle">
-                      <div className="flex items-center gap-1.5 text-xs text-slate-700 font-medium">
-                        <Building2 size={13} className="text-[#D4AF37] shrink-0" />
-                        <span>{emp.branch}</span>
-                      </div>
-                    </td>
-
-                    {/* Live Geofence Location */}
-                    <td className="py-3.5 px-4 text-left whitespace-nowrap align-middle">
-                      {emp.location ? (
-                        <div className="flex items-center gap-1.5 text-xs text-slate-700 font-medium max-w-[260px] truncate" title={emp.location}>
-                          <MapPin size={12} className="text-emerald-600 shrink-0" />
-                          <span className="truncate">{emp.location}</span>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-slate-400 italic font-medium">Location Pending</span>
-                      )}
-                    </td>
-
-                    {/* Login Time */}
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Clock size={11} className="text-slate-400 shrink-0" />
-                        <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums text-xs sm:text-[13px]">
-                          {emp.inTime}
+                        <span className="text-xs font-bold text-[#0B1F3A]">
+                          No staff check-ins recorded yet today
                         </span>
-                      </div>
-                    </td>
-
-                    {/* Duty Status */}
-                    <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
-                      <div className="flex items-center justify-center">
-                        <span
-                          className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                            emp.status === 'Present'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              emp.status === 'Present' ? 'bg-emerald-500' : 'bg-rose-500'
-                            }`}
-                          />
-                          <span>{emp.status}</span>
+                        <span className="text-[11px] text-slate-400">
+                          Live GPS geofence logins will appear here automatically.
                         </span>
                       </div>
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  attendanceData.rows.slice(0, 8).map((emp, idx) => (
+                    <tr
+                      key={emp.id}
+                      className={`hover:bg-blue-50/40 transition-colors group align-middle ${
+                        idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
+                      }`}
+                    >
+                      {/* Staff Member */}
+                      <td className="py-3.5 px-4 text-left whitespace-nowrap align-middle">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold bg-gradient-to-br from-[#0B1F3A] to-[#1e3a61] text-[#F5D061] border border-[#D4AF37]/30 shrink-0 font-sans shadow-2xs">
+                            {emp.initials || (emp.name ? emp.name.charAt(0) : 'S')}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#0B1F3A] text-xs sm:text-[13px] font-sans truncate">
+                              {emp.name}
+                            </div>
+                            <div className="text-[10.5px] text-slate-400 font-mono mt-0.5">
+                              {emp.id}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Designation */}
+                      <td className="py-3.5 px-3.5 text-left whitespace-nowrap align-middle">
+                        <span className="font-semibold text-slate-800 text-xs font-sans">
+                          {emp.role}
+                        </span>
+                      </td>
+
+                      {/* Assigned Branch */}
+                      <td className="py-3.5 px-3.5 text-left whitespace-nowrap align-middle">
+                        <div className="flex items-center gap-1.5 text-xs text-slate-700 font-medium">
+                          <Building2 size={13} className="text-[#D4AF37] shrink-0" />
+                          <span>{emp.branch}</span>
+                        </div>
+                      </td>
+
+                      {/* Live Geofence Location */}
+                      <td className="py-3.5 px-3.5 text-left whitespace-nowrap align-middle">
+                        {emp.location ? (
+                          <div className="flex items-center gap-1.5 text-xs text-slate-700 font-medium max-w-[240px] truncate" title={emp.location}>
+                            <MapPin size={12} className="text-emerald-600 shrink-0" />
+                            <span className="truncate">{emp.location}</span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic font-medium">Location Pending</span>
+                        )}
+                      </td>
+
+                      {/* Login Time */}
+                      <td className="py-3.5 px-3.5 text-right whitespace-nowrap align-middle">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Clock size={11} className="text-slate-400 shrink-0" />
+                          <span className="font-manrope font-bold text-[#0B1F3A] tabular-nums text-xs sm:text-[13px]">
+                            {emp.inTime}
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* Duty Status */}
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
+                        <div className="flex items-center justify-center">
+                          <span
+                            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                              emp.status === 'Present'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                emp.status === 'Present' ? 'bg-emerald-500' : 'bg-rose-500'
+                              }`}
+                            />
+                            <span>{emp.status}</span>
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1769,15 +1773,14 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* ── 5. COMPACT QUICK ACCESS (Sections 32 & 42) ── */}
-      {/* Navigation shortcuts with rich Royal Blue interaction states */}
+      {/* Navigation shortcuts with cohesive Golden Leaf Navy & Gold interactions */}
       <div className="space-y-3 pt-2">
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
-            <div className="w-1.5 h-4 rounded-full bg-blue-600" />
             <h3 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider font-sans">
               Quick Access
             </h3>
-            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full font-sans">
+            <span className="text-[10px] font-bold text-[#0B1F3A] bg-[#0B1F3A]/5 border border-[#0B1F3A]/15 px-2 py-0.5 rounded-full font-sans">
               4 Modules
             </span>
           </div>
@@ -1785,101 +1788,57 @@ export const AdminDashboard: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* Shortcut 1: Loan Management */}
-          <div
-            onClick={() => navigate('/admin/loans')}
-            className="bg-white rounded-2xl border border-slate-200/90 hover:border-blue-500 hover:shadow-[0_4px_16px_rgba(37,99,235,0.12)] active:scale-[0.98] active:border-blue-600 p-4 transition-all duration-200 flex items-center justify-between cursor-pointer group relative overflow-hidden"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-700 group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 group-hover:shadow-[0_4px_12px_rgba(37,99,235,0.3)] group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shadow-2xs shrink-0">
-                <CreditCard size={18} />
+          {[
+            {
+              title: 'Loan Management',
+              subtitle: 'Sanctions, dues & portfolio',
+              path: '/admin/loans',
+              Icon: Briefcase,
+            },
+            {
+              title: 'Customer Management',
+              subtitle: 'Profiles, KYC & credit records',
+              path: '/admin/customers',
+              Icon: Users,
+            },
+            {
+              title: 'Collection Management',
+              subtitle: 'Daily demand & cash closing',
+              path: '/admin/collections',
+              Icon: IndianRupee,
+            },
+            {
+              title: 'Branch Management',
+              subtitle: 'Tamil Nadu operational network',
+              path: '/branches',
+              Icon: Building2,
+            },
+          ].map(({ title, subtitle, path, Icon }) => (
+            <button
+              key={path}
+              type="button"
+              onClick={() => navigate(path)}
+              className="bg-white rounded-2xl border border-slate-200/90 hover:border-[#D4AF37] hover:shadow-[0_4px_16px_rgba(11,31,58,0.1)] active:scale-[0.98] p-4 transition-all duration-200 flex items-center justify-between cursor-pointer group text-left w-full"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 text-[#0B1F3A] group-hover:bg-[#0B1F3A] group-hover:text-[#F5D061] group-hover:border-[#0B1F3A] flex items-center justify-center transition-all duration-200 shadow-2xs shrink-0">
+                  <Icon size={18} strokeWidth={1.85} />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-[#0B1F3A] font-sans truncate">
+                    {title}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 truncate mt-0.5 font-medium">
+                    {subtitle}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h4 className="text-xs font-bold text-[#0B1F3A] group-hover:text-blue-700 transition-colors font-sans truncate">
-                  Loan Management
-                </h4>
-                <p className="text-[11px] text-slate-500 truncate mt-0.5 font-medium">
-                  Sanctions, dues &amp; portfolio
-                </p>
-              </div>
-            </div>
-            
-            <div className="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200/80 group-hover:bg-blue-600 group-hover:border-blue-600 group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shrink-0 ml-2">
-              <ArrowRight size={13} className="text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
-            </div>
-          </div>
 
-          {/* Shortcut 2: Customer Management */}
-          <div
-            onClick={() => navigate('/admin/customers')}
-            className="bg-white rounded-2xl border border-slate-200/90 hover:border-blue-500 hover:shadow-[0_4px_16px_rgba(37,99,235,0.12)] active:scale-[0.98] active:border-blue-600 p-4 transition-all duration-200 flex items-center justify-between cursor-pointer group relative overflow-hidden"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-700 group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 group-hover:shadow-[0_4px_12px_rgba(37,99,235,0.3)] group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shadow-2xs shrink-0">
-                <Users size={18} />
+              <div className="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200/80 group-hover:bg-[#D4AF37] group-hover:border-[#D4AF37] flex items-center justify-center transition-all duration-200 shrink-0 ml-2">
+                <ArrowRight size={13} className="text-slate-400 group-hover:text-[#0B1F3A] group-hover:translate-x-0.5 transition-all" />
               </div>
-              <div className="min-w-0">
-                <h4 className="text-xs font-bold text-[#0B1F3A] group-hover:text-blue-700 transition-colors font-sans truncate">
-                  Customer Management
-                </h4>
-                <p className="text-[11px] text-slate-500 truncate mt-0.5 font-medium">
-                  Profiles, KYC &amp; credit records
-                </p>
-              </div>
-            </div>
-            
-            <div className="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200/80 group-hover:bg-blue-600 group-hover:border-blue-600 group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shrink-0 ml-2">
-              <ArrowRight size={13} className="text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
-            </div>
-          </div>
-
-          {/* Shortcut 3: Collection Management */}
-          <div
-            onClick={() => navigate('/admin/collections')}
-            className="bg-white rounded-2xl border border-slate-200/90 hover:border-blue-500 hover:shadow-[0_4px_16px_rgba(37,99,235,0.12)] active:scale-[0.98] active:border-blue-600 p-4 transition-all duration-200 flex items-center justify-between cursor-pointer group relative overflow-hidden"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-700 group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 group-hover:shadow-[0_4px_12px_rgba(37,99,235,0.3)] group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shadow-2xs shrink-0">
-                <Wallet size={18} />
-              </div>
-              <div className="min-w-0">
-                <h4 className="text-xs font-bold text-[#0B1F3A] group-hover:text-blue-700 transition-colors font-sans truncate">
-                  Collection Management
-                </h4>
-                <p className="text-[11px] text-slate-500 truncate mt-0.5 font-medium">
-                  Daily demand &amp; cash closing
-                </p>
-              </div>
-            </div>
-            
-            <div className="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200/80 group-hover:bg-blue-600 group-hover:border-blue-600 group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shrink-0 ml-2">
-              <ArrowRight size={13} className="text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
-            </div>
-          </div>
-
-          {/* Shortcut 4: Branch Management */}
-          <div
-            onClick={() => navigate('/branches')}
-            className="bg-white rounded-2xl border border-slate-200/90 hover:border-blue-500 hover:shadow-[0_4px_16px_rgba(37,99,235,0.12)] active:scale-[0.98] active:border-blue-600 p-4 transition-all duration-200 flex items-center justify-between cursor-pointer group relative overflow-hidden"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-700 group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 group-hover:shadow-[0_4px_12px_rgba(37,99,235,0.3)] group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shadow-2xs shrink-0">
-                <Building2 size={18} />
-              </div>
-              <div className="min-w-0">
-                <h4 className="text-xs font-bold text-[#0B1F3A] group-hover:text-blue-700 transition-colors font-sans truncate">
-                  Branch Management
-                </h4>
-                <p className="text-[11px] text-slate-500 truncate mt-0.5 font-medium">
-                  Tamil Nadu operational network
-                </p>
-              </div>
-            </div>
-            
-            <div className="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200/80 group-hover:bg-blue-600 group-hover:border-blue-600 group-active:bg-blue-700 flex items-center justify-center transition-all duration-200 shrink-0 ml-2">
-              <ArrowRight size={13} className="text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
-            </div>
-          </div>
+            </button>
+          ))}
         </div>
       </div>
 

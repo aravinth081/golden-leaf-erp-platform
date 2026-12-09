@@ -6,7 +6,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X, Plus, Trash2, Camera, ShieldCheck, Sparkles,
+  X, Plus, Trash2, Camera, ShieldCheck, Scale,
   Calculator, Lock, CheckCircle2, User, Phone, Check,
   AlertTriangle, Upload, Eye, Loader2, Cloud
 } from 'lucide-react';
@@ -286,11 +286,11 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
     let totalMarketVal = 0;
 
     items.forEach((item) => {
-      totalQty += item.quantity || 0;
-      totalGross += item.grossWeightGrams || 0;
-      totalStone += item.stoneDeductionGrams || 0;
-      totalNet += item.netWeightGrams || 0;
-      totalMarketVal += item.eligibleMarketValue || 0;
+      totalQty += Number(item.quantity) || 0;
+      totalGross += Number(item.grossWeightGrams) || 0;
+      totalStone += Number(item.stoneDeductionGrams) || 0;
+      totalNet += Number(item.netWeightGrams) || 0;
+      totalMarketVal += Number(item.eligibleMarketValue) || 0;
     });
 
     const maxEligible = Math.round((totalMarketVal * rateMaster.maxPermittedLtvPercent) / 100);
@@ -497,7 +497,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
           <div className="px-6 py-4 bg-[#0B1F3A] text-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
               <span className="p-2 rounded-xl bg-white/10 text-[#D4AF37]">
-                <Sparkles size={20} />
+                <Scale size={20} />
               </span>
               <div>
                 <h2 className="text-base font-extrabold tracking-tight">

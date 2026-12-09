@@ -179,7 +179,6 @@ export const SystemMonitoringPage: React.FC = () => {
       >
         <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full flex-shrink-0"></div>
             <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
               System Telemetry & Infrastructure Health
             </h2>
@@ -249,7 +248,6 @@ export const SystemMonitoringPage: React.FC = () => {
         className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden"
       >
         <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex items-center gap-3">
-          <div className="w-1 h-4 bg-[#D4AF37] rounded-full flex-shrink-0"></div>
           <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
             Service Health Status
           </h2>
@@ -290,7 +288,6 @@ export const SystemMonitoringPage: React.FC = () => {
         className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden"
       >
         <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex items-center gap-3">
-          <div className="w-1 h-4 bg-[#D4AF37] rounded-full flex-shrink-0"></div>
           <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
             Branch Activity Snapshot
           </h2>
@@ -332,7 +329,6 @@ export const SystemMonitoringPage: React.FC = () => {
       >
         <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full flex-shrink-0"></div>
             <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
               Active User Sessions & Authentication Logs ({sessions.length} Online)
             </h2>
@@ -422,7 +418,6 @@ export const SystemMonitoringPage: React.FC = () => {
       >
         <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-4 bg-[#D4AF37] rounded-full flex-shrink-0"></div>
             <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
               System Health Incidents & Error Logs
             </h2>

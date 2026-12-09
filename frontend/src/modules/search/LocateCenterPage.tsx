@@ -97,7 +97,6 @@ const LocateCenterPage: React.FC = () => {
       >
         {/* Header */}
         <div className="bg-[#0B1F3A] px-4 sm:px-8 py-4 border-b border-[#E5E7EB]/10 flex items-center gap-3">
-          <div className="w-1 h-4 bg-[#D4AF37] rounded-full shrink-0"></div>
           <h2 className="text-sm font-body font-semibold text-[#FFFFFF] tracking-wide uppercase">
             Locate Center
           </h2>

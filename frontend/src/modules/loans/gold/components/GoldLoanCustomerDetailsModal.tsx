@@ -25,6 +25,10 @@ import {
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import { goldLoanService } from '../../../../services/goldLoanService';
 import { generateGoldLoanPawnTicketPDF } from '../../../../utils/pdfLazy';
+import {
+  computeEffectiveLtvPercent,
+  computeGoldLoanTotals,
+} from '../../../../utils/goldLoanCalculations';
 import { useUIStore } from '../../../../store';
 
 interface GoldLoanCustomerDetailsModalProps {
@@ -61,6 +65,12 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
     isBranchManagerVaultLocked: false,
   };
   const items = Array.isArray(loan.items) ? loan.items : [];
+  const totals = computeGoldLoanTotals(loan);
+  const effectiveLtv = computeEffectiveLtvPercent(
+    loan.sanctionedLoanAmount,
+    totals.totalAppraisedEligibleValue,
+    75
+  );
 
   const handleStartEditSanction = () => {
     setEditSanctionVal(String(loan.sanctionedLoanAmount || loan.maxEligibleLoanAmount || ''));
@@ -253,7 +263,7 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                 <div className="mb-4 p-3 bg-white rounded-xl border border-emerald-300 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
                   <div>
                     <label className="text-[10px] font-bold uppercase text-emerald-900 block mb-1">
-                      Enter Correct Sanction Amount (₹) (Max 75% LTV: ₹{Number(loan.maxEligibleLoanAmount || loan.totalAppraisedEligibleValue * 0.75).toLocaleString('en-IN')})
+                      Enter Correct Sanction Amount (₹) (Max Cap: ₹{Number(loan.maxEligibleLoanAmount || totals.totalAppraisedEligibleValue * 0.75).toLocaleString('en-IN')})
                     </label>
                     <input
                       type="number"
@@ -290,7 +300,7 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                   <div className="text-lg font-black font-mono text-emerald-950 mt-0.5">
                     ₹{Number(loan.sanctionedLoanAmount || 0).toLocaleString('en-IN')}
                   </div>
-                  <span className="text-[10px] text-emerald-700 font-medium">Max 75% LTV Cap</span>
+                  <span className="text-[10px] text-emerald-700 font-medium">Effective {effectiveLtv}% LTV</span>
                 </div>
 
                 <div>
@@ -373,11 +383,11 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                 <div className="flex items-center gap-2">
                   <Scale size={15} className="text-[#0B1F3A]" />
                   <span className="font-bold text-xs uppercase tracking-wider text-[#0B1F3A]">
-                    Pledged Ornaments Specification ({loan.totalQuantity} Items)
+                    Pledged Ornaments Specification ({totals.totalQuantity} Items)
                   </span>
                 </div>
                 <div className="font-bold font-mono text-emerald-900 text-xs">
-                  Net Gold: {Number(loan.totalNetWeightGrams || 0).toFixed(2)} g • Gross: {Number(loan.totalGrossWeightGrams || 0).toFixed(2)} g
+                  Net Gold: {totals.totalNetWeightGrams.toFixed(2)} g • Gross: {totals.totalGrossWeightGrams.toFixed(2)} g
                 </div>
               </div>
 
@@ -420,15 +430,15 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                       <td colSpan={2} className="p-2.5 text-[#0B1F3A] uppercase tracking-wider font-extrabold">
                         TOTAL IN SEALED PACKET:
                       </td>
-                      <td className="p-2.5 text-center font-mono">{loan.totalQuantity} Pcs</td>
-                      <td className="p-2.5 text-right font-mono">{Number(loan.totalGrossWeightGrams || 0).toFixed(3)}g</td>
-                      <td className="p-2.5 text-right font-mono text-red-700">-{Number(loan.totalStoneDeductionGrams || 0).toFixed(3)}g</td>
+                      <td className="p-2.5 text-center font-mono">{totals.totalQuantity} Pcs</td>
+                      <td className="p-2.5 text-right font-mono">{totals.totalGrossWeightGrams.toFixed(3)}g</td>
+                      <td className="p-2.5 text-right font-mono text-red-700">-{totals.totalStoneDeductionGrams.toFixed(3)}g</td>
                       <td className="p-2.5 text-right font-mono text-emerald-900 text-sm font-black">
-                        {Number(loan.totalNetWeightGrams || 0).toFixed(3)}g
+                        {totals.totalNetWeightGrams.toFixed(3)}g
                       </td>
-                      <td className="p-2.5 text-center font-bold text-slate-700">LTV 75%</td>
+                      <td className="p-2.5 text-center font-bold text-slate-700">LTV {effectiveLtv}%</td>
                       <td className="p-2.5 text-right font-mono font-black text-emerald-950 text-sm">
-                        ₹{Number(loan.totalAppraisedEligibleValue || 0).toLocaleString('en-IN')}.00
+                        ₹{totals.totalAppraisedEligibleValue.toLocaleString('en-IN')}.00
                       </td>
                     </tr>
                   </tbody>

@@ -840,7 +840,6 @@ export const RolesPermissionsPage: React.FC = () => {
         {/* Card Header */}
         <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 border-b border-[#E2E8F0]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
             <div>
               <h2 className="text-sm font-semibold text-[#FFFFFF] tracking-wide uppercase font-sans flex items-center gap-2">
                 User Accounts & Role Credentials
@@ -1239,7 +1238,6 @@ export const RolesPermissionsPage: React.FC = () => {
               {/* Modal Header */}
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <h3 className="text-sm font-semibold uppercase tracking-wider font-sans">
                     Create User Account
                   </h3>
@@ -1481,7 +1479,6 @@ export const RolesPermissionsPage: React.FC = () => {
             >
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
                   <h3 className="text-sm font-semibold uppercase tracking-wider font-sans">
                     Edit Account & Username
                   </h3>
@@ -1672,8 +1669,7 @@ export const RolesPermissionsPage: React.FC = () => {
             >
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-1.5 h-4 bg-rose-500 rounded-full" />
-                  <h3 className="text-sm font-semibold uppercase tracking-wider font-sans">
+                  <h3 className="text-sm font-semibold uppercase tracking-wider font-sans !text-white">
                     Delete User Account
                   </h3>
                 </div>

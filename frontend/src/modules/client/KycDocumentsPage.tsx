@@ -194,7 +194,6 @@ const KycDocumentsPage: React.FC = () => {
 
       <Card className="p-7 shadow-sm border border-[#E5E7EB]">
         <h3 className="text-[#0B1F3A] font-semibold text-lg mb-6 flex items-center gap-2">
-          <span className="w-1.5 h-6 bg-[#C9A227] rounded-full inline-block"></span>
           KYC Documents
         </h3>
 

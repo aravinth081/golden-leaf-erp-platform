@@ -6,23 +6,18 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  FileText, Search, Printer, CheckCircle2, Building,
-  User, Sparkles, Filter, ChevronRight, ShieldCheck,
-  Calendar, RotateCcw, AlertTriangle, ArrowRight
+  FileText, Search, Building, User, ChevronRight, Home, ChevronDown, X
 } from 'lucide-react';
 import { SanctionLetterViewer } from './components/SanctionLetterViewer';
 import { creditManagerService, type CreditApplicant } from '../../services/creditManagerService';
-import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
+import { getStoredBranches } from '../../services/branchService';
 import { getMonitoredLoans } from '../../services/monitoringDataService';
-import { SANCTION_TEMPLATE_METADATA } from '../../data/loanTermsData';
 import { type SanctionLetterRecord } from '../../types/sanctionLetter.types';
-import { useUIStore } from '../../store';
 
 export const SanctionLetterPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const requestedLoanId = searchParams.get('loanId') || searchParams.get('id');
 
-  const { addToast } = useUIStore();
   const branches = useMemo(() => getStoredBranches(), []);
 
   // Search and Filter States
@@ -174,52 +169,73 @@ export const SanctionLetterPage: React.FC = () => {
   }, [selectedApplicantId, allApplicants, branches]);
 
   return (
-    <div className="space-y-6 pb-12 font-body">
-      {/* ─── Hero Header (Hidden in Print) ─── */}
-      <div className="print:hidden bg-gradient-to-r from-[#0B1F3A] via-[#132c4e] to-[#0B1F3A] text-white rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-emerald-300 text-xs font-bold tracking-wide uppercase">
-              <ShieldCheck size={14} className="text-[#D4AF37]" />
-              RBI Fair Practices Code • Most Important Document (MID)
+    <div className="p-3 sm:p-5 lg:p-6 max-w-[1440px] mx-auto space-y-5 pb-16 font-sans text-[#0B1F3A]">
+      {/* ─── Executive Institutional Header (Hidden in Print) ─── */}
+      <div className="print:hidden flex flex-col gap-3">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+          <Building size={13} className="text-slate-400" />
+          <ChevronRight size={12} className="text-slate-400" />
+          <span>Admin</span>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span className="font-semibold text-[#0B1F3A]">Sanction Letter &amp; T&amp;C</span>
+        </div>
+
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#0B1F3A] font-display">
+                Loan Sanction Letter &amp; Terms Agreement
+              </h1>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7] text-[11px] font-bold whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
+                <span>RBI Fair Practices Code • MID</span>
+              </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight font-serif text-white">
-              Loan Sanction Letter & Terms Agreement
-            </h1>
-            <p className="text-gray-300 text-xs sm:text-sm max-w-2xl leading-relaxed">
-              Official bilingual sanction letters, schedule of charges, and 28 legal covenants compliant with the Information Technology Act 2000 and Indian Contract Act 1872.
+            <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
+              Official bilingual sanction letters, schedule of charges, and 28 legal covenants compliant with the Information Technology Act, 2000 and Indian Contract Act, 1872.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 text-[#D4AF37] border border-white/20">
-              {allApplicants.length} Registered Accounts
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="h-9 px-3.5 rounded-xl bg-white border border-slate-200/90 shadow-2xs text-xs font-bold text-[#0B1F3A] font-manrope tabular-nums inline-flex items-center gap-2 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
+              <span>{allApplicants.length} Registered Accounts</span>
             </span>
           </div>
         </div>
       </div>
 
       {/* ─── Search & Loan Application Selector (Hidden in Print) ─── */}
-      <div className="print:hidden bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-3">
+      <div className="print:hidden bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="relative w-full sm:w-80">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
             <input
               type="text"
-              placeholder="Search borrower, loan A/C or phone..."
+              placeholder="Search borrower, loan A/C, or phone..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium focus:bg-white focus:border-[#0B1F3A] outline-none transition-all"
+              className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 hover:border-slate-300 focus:border-[#D4AF37] focus:bg-white rounded-xl text-xs font-medium text-[#0B1F3A] placeholder:text-slate-400 outline-none transition-all"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-[#0B1F3A] hover:bg-slate-200/70 transition-colors cursor-pointer"
+                title="Clear search"
+                aria-label="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <Building size={14} className="text-gray-400 shrink-0" />
+          <div className="relative w-full sm:w-auto min-w-[230px]">
+            <Building size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#D4AF37] pointer-events-none" />
             <select
               value={selectedBranchId}
               onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 outline-none cursor-pointer"
+              className="w-full h-9 appearance-none pl-8 pr-8 bg-slate-50 border border-slate-200 hover:border-slate-300 focus:border-[#D4AF37] focus:bg-white rounded-xl text-xs font-semibold text-[#0B1F3A] outline-none cursor-pointer transition-all"
             >
               <option value="all">All Operating Branches</option>
               {branches.map((b) => (
@@ -228,36 +244,44 @@ export const SanctionLetterPage: React.FC = () => {
                 </option>
               ))}
             </select>
+            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
         </div>
 
         {/* Quick Horizontal Scroller of Available System Applicants */}
-        <div className="pt-2 border-t border-gray-100 flex items-center gap-2 overflow-x-auto pb-1 text-xs">
-          <span className="text-[10px] uppercase font-bold text-gray-400 shrink-0">
+        <div className="pt-2.5 border-t border-slate-100 flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+          <span className="text-[10.5px] uppercase font-bold tracking-wider text-slate-400 shrink-0">
             Select Account:
           </span>
 
           {filteredApplicants.length === 0 ? (
-            <span className="text-xs text-gray-400 italic">No loan accounts found for this branch filter.</span>
+            <span className="text-xs text-slate-400 italic">No loan accounts found for this branch filter.</span>
           ) : (
-            filteredApplicants.map((app) => (
-              <button
-                key={app.id}
-                type="button"
-                onClick={() => setSelectedApplicantId(app.id)}
-                className={`px-3 py-1.5 rounded-lg shrink-0 font-medium text-xs transition-all cursor-pointer flex items-center gap-1.5 ${
-                  selectedApplicantId === app.id
-                    ? 'bg-[#0B1F3A] text-white font-bold shadow-xs'
-                    : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200'
-                }`}
-              >
-                <User size={11} />
-                <span>{app.customerName}</span>
-                <span className="opacity-70 font-mono text-[10px]">
-                  ₹{(app.recommendedAmount || app.loanAmount).toLocaleString('en-IN')}
-                </span>
-              </button>
-            ))
+            filteredApplicants.map((app) => {
+              const isSelected = selectedApplicantId === app.id;
+              return (
+                <button
+                  key={app.id}
+                  type="button"
+                  onClick={() => setSelectedApplicantId(app.id)}
+                  className={`px-3 py-1.5 rounded-lg shrink-0 font-semibold text-xs transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-[#0B1F3A] text-white border border-[#0B1F3A] shadow-xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-[#0B1F3A] border border-slate-200'
+                  }`}
+                >
+                  <User size={11} className={isSelected ? 'text-[#D4AF37]' : 'text-slate-400'} />
+                  <span>{app.customerName}</span>
+                  <span
+                    className={`font-manrope tabular-nums text-[11px] font-bold ${
+                      isSelected ? 'text-[#F5D061]' : 'text-slate-500'
+                    }`}
+                  >
+                    ₹{(app.recommendedAmount || app.loanAmount).toLocaleString('en-IN')}
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
       </div>
@@ -269,10 +293,12 @@ export const SanctionLetterPage: React.FC = () => {
           initialData={activeRecord}
         />
       ) : (
-        <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-xs">
-          <FileText className="w-12 h-12 mx-auto text-slate-300 mb-3" />
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center shadow-xs flex flex-col items-center justify-center">
+          <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7]/70 flex items-center justify-center mb-3">
+            <FileText size={22} className="text-[#0B1F3A]" />
+          </div>
           <h2 className="text-base font-bold text-[#0B1F3A]">No Sanction Letters Generated</h2>
-          <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
+          <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 leading-relaxed">
             There are currently no credit applications or approved loan accounts in the database. Once a customer loan is sanctioned, their official bilingual agreement and Schedule of Charges will appear here.
           </p>
         </div>

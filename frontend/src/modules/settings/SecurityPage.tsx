@@ -126,7 +126,6 @@ export const SecurityPage: React.FC = () => {
         {/* Backup Status */}
         <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-[0_2px_12px_rgba(11,31,58,0.04)] overflow-hidden">
           <div className="bg-[#0B1F3A] px-5 py-4 flex items-center gap-3">
-            <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
             <h2 className="text-sm font-bold text-white tracking-wide uppercase">Backup Status</h2>
           </div>
           <div className="p-5 space-y-4">
@@ -151,7 +150,6 @@ export const SecurityPage: React.FC = () => {
         {/* Active Sessions */}
         <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-[0_2px_12px_rgba(11,31,58,0.04)] overflow-hidden">
           <div className="bg-[#0B1F3A] px-5 py-4 flex items-center gap-3">
-            <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
             <h2 className="text-sm font-bold text-white tracking-wide uppercase">Session Overview</h2>
           </div>
           <div className="p-5 space-y-4">
@@ -177,7 +175,6 @@ export const SecurityPage: React.FC = () => {
       {/* Security Events Log */}
       <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-[0_2px_12px_rgba(11,31,58,0.04)] overflow-hidden">
         <div className="bg-[#0B1F3A] px-5 py-4 flex items-center gap-3">
-          <div className="w-1.5 h-5 bg-[#D4AF37] rounded-full" />
           <h2 className="text-sm font-bold text-white tracking-wide uppercase">Security Event Log</h2>
           <span className="text-[11px] text-gray-300 font-medium ml-2">{securityEvents.length} events</span>
         </div>

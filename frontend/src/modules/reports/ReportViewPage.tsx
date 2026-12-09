@@ -18,6 +18,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
+  Home,
+  ChevronRight,
   FileText,
   Users,
   Wallet,
@@ -39,13 +41,12 @@ import {
   Briefcase,
   IndianRupee,
   ShieldCheck,
-  Sparkles,
   Phone,
   RefreshCw,
   ArrowUpDown,
   MapPin,
 } from 'lucide-react';
-import { PageHeader, Avatar } from '../../components/ui';
+import { Avatar } from '../../components/ui';
 import { useUIStore, useAuthStore } from '../../store';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import {
@@ -181,17 +182,17 @@ const REPORT_METAS: Record<SupportedReportType, ReportMeta> = {
   },
 };
 
-const REPORT_TABS: { key: SupportedReportType; label: string; icon: React.ElementType }[] = [
-  { key: 'customer', label: 'Customer Report', icon: Users },
-  { key: 'collection', label: 'Collection Report', icon: Wallet },
-  { key: 'daily', label: 'Daily Overall Report', icon: Calendar },
-  { key: 'monthly', label: 'Monthly Report', icon: FileText },
-  { key: 'pending', label: 'Pending Report', icon: AlertTriangle },
-  { key: 'outstanding', label: 'Outstanding Report', icon: CreditCard },
-  { key: 'loan', label: 'Loan Report', icon: FileText },
-  { key: 'employee', label: 'Employee Report', icon: UserCheck },
-  { key: 'attendance', label: 'Attendance Report', icon: Clock },
-  { key: 'branch', label: 'Branch Report', icon: Building2 },
+const REPORT_TABS: { key: SupportedReportType; label: string; fullLabel: string; icon: React.ElementType }[] = [
+  { key: 'customer', label: 'Customer', fullLabel: 'Customer Report', icon: Users },
+  { key: 'collection', label: 'Collection', fullLabel: 'Collection Report', icon: Wallet },
+  { key: 'daily', label: 'Daily Overall', fullLabel: 'Daily Overall Report', icon: Calendar },
+  { key: 'monthly', label: 'Monthly', fullLabel: 'Monthly Report', icon: FileText },
+  { key: 'pending', label: 'Pending', fullLabel: 'Pending Report', icon: AlertTriangle },
+  { key: 'outstanding', label: 'Outstanding', fullLabel: 'Outstanding Report', icon: CreditCard },
+  { key: 'loan', label: 'Loans', fullLabel: 'Loan Report', icon: FileText },
+  { key: 'employee', label: 'Employees', fullLabel: 'Employee Report', icon: UserCheck },
+  { key: 'attendance', label: 'Attendance', fullLabel: 'Attendance Report', icon: Clock },
+  { key: 'branch', label: 'Branch', fullLabel: 'Branch Report', icon: Building2 },
 ];
 
 const DAILY_CATEGORY_BADGES: Record<DailyOperationalCategory, string> = {
@@ -1220,7 +1221,17 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
   }, [branchRows, q]);
 
   // Executive KPI summary stats
-  const reportStats = useMemo(() => {
+  const reportStats = useMemo<
+    Array<{
+      label: string;
+      val: string;
+      sub: string;
+      icon: React.ElementType;
+      color: string;
+      badge?: string;
+      title?: string;
+    }>
+  >(() => {
     switch (reportKey) {
       case 'customer':
         return [
@@ -1301,20 +1312,25 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
           {
             label: 'Overall Collection',
             val: fmt(gt.totalCollectionAmount),
-            sub: `${gt.totalCollectionCount} receipts • Cash ${fmt(gt.cashCollectionAmount)} • UPI ${fmt(gt.digitalCollectionAmount)}`,
+            badge: `${gt.totalCollectionCount} ${gt.totalCollectionCount === 1 ? 'Receipt' : 'Receipts'}`,
+            sub: `Cash ${fmt(gt.cashCollectionAmount)} • UPI ${fmt(gt.digitalCollectionAmount)}`,
             icon: Wallet,
             color: 'emerald',
           },
           {
             label: 'New vs Renewal Loans',
-            val: `New: ${gt.newCustomerLoansCount} • Renewal: ${gt.renewalLoansCount}`,
+            val: `${gt.newCustomerLoansCount} New · ${gt.renewalLoansCount} Ren`,
+            title: `New Customer: ${gt.newCustomerLoansCount} • Renewal: ${gt.renewalLoansCount}`,
+            badge: `${gt.newCustomerLoansCount + gt.renewalLoansCount} Total`,
             sub: `New ${fmt(gt.newCustomerLoansAmount)} • Renewal ${fmt(gt.renewalLoansAmount)}`,
             icon: UserCheck,
             color: 'blue',
           },
           {
             label: 'Business & Gold Loans',
-            val: `BL: ${gt.businessLoansCount} • GL: ${gt.goldLoansCount}`,
+            val: `${gt.businessLoansCount} BL · ${gt.goldLoansCount} GL`,
+            title: `Business Loans: ${gt.businessLoansCount} • Gold Loans: ${gt.goldLoansCount} • Group: ${gt.groupLoansCount}`,
+            badge: `${gt.groupLoansCount} Grp`,
             sub: `BL ${fmt(gt.businessLoansAmount)} • GL ${fmt(gt.goldLoansAmount)} • Grp ${gt.groupLoansCount}`,
             icon: Briefcase,
             color: 'gold',
@@ -1322,7 +1338,8 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
           {
             label: 'Pending Collection',
             val: fmt(gt.pendingCollectionAmount),
-            sub: `${gt.pendingCollectionCount} pending • ${gt.activeBranchesCount}/${gt.totalBranchesCount} active branches`,
+            badge: `${gt.pendingCollectionCount} Due`,
+            sub: `${gt.activeBranchesCount}/${gt.totalBranchesCount} active branches`,
             icon: AlertTriangle,
             color: 'rose',
           },
@@ -2505,66 +2522,146 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
     }
   };
 
+  const displayedRecordCount = (() => {
+    switch (reportKey) {
+      case 'customer':
+        return filteredCustomerRows.length;
+      case 'collection':
+        return colViewMode === 'daily_totals'
+          ? filteredDailyCollectionSummaries.length
+          : colViewMode === 'group_collector'
+            ? filteredGroupSummaries.length
+            : filteredCollectionRows.length;
+      case 'daily':
+        return dailyOpViewMode === 'branch_overall'
+          ? filteredDailyOverallBranches.length
+          : dailyOpViewMode === 'daily_summary'
+            ? filteredDailyOpSummaries.length
+            : filteredDailyOpRows.length;
+      case 'monthly':
+        return filteredMonthlyRows.length;
+      case 'pending':
+        return filteredPendingRows.length;
+      case 'outstanding':
+        return filteredOutstandingRows.length;
+      case 'loan':
+        return filteredLoanRows.length;
+      case 'employee':
+        return filteredEmployeeRows.length;
+      case 'attendance':
+        return attViewMode === 'summary' ? filteredAttSummary.length : filteredAttRows.length;
+      case 'branch':
+        return branchViewMode === 'overview'
+          ? filteredBranchRows.length
+          : branchViewMode === 'register'
+            ? branchCalendar.days.filter(
+                (d) => d.hasActivity || d.isToday || d.rawDate === selectedBranchDate
+              ).length
+            : selectedDayBranchReport.branchRows.length;
+      default:
+        return 0;
+    }
+  })();
+
+  const handleActiveSync = () => {
+    if (reportKey === 'collection') return handleSyncCollections();
+    if (reportKey === 'daily') return handleSyncDailyOps();
+    if (reportKey === 'attendance') return handleSyncAttendance();
+    if (reportKey === 'branch') return handleSyncBranches();
+    return handleSyncGeneralReport();
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="p-3 sm:p-5 lg:p-6 flex flex-col gap-5 pb-12 font-sans max-w-full text-[#0B1F3A]"
+      className="space-y-6 pb-16 font-body max-w-full text-[#0B1F3A]"
     >
-      {/* ── Page Header ── */}
-      <PageHeader
-        title={meta.title}
-        subtitle={meta.description}
-        breadcrumbs={[
-          { label: 'Admin', href: '/dashboard' },
-          { label: 'Reports', href: '/reports/all' },
-          { label: meta.title },
-        ]}
-        actions={
-          <div className="flex items-center gap-2">
+      {/* ── Breadcrumb & Open-Canvas Executive Header ── */}
+      <div className="space-y-3">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center hover:text-[#0B1F3A] transition-colors"
+            aria-label="Dashboard Home"
+          >
+            <Home size={12.5} />
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <Link to="/dashboard" className="hover:text-[#0B1F3A] transition-colors">
+            Admin
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <Link to="/reports/all" className="hover:text-[#0B1F3A] transition-colors">
+            Reports
+          </Link>
+          <ChevronRight size={12} className="text-slate-400" />
+          <span className="font-semibold text-[#0B1F3A]">{meta.title}</span>
+        </nav>
+
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#0B1F3A] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0 shadow-xs mt-0.5">
+              <Icon size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight leading-tight">
+                {meta.title}
+              </h1>
+              <p className="text-slate-500 text-xs sm:text-[13px] mt-0.5 leading-relaxed max-w-3xl">
+                {meta.description}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-auto">
             <button
+              type="button"
               onClick={handlePreviewPDF}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] font-semibold text-xs border border-slate-300 transition-all cursor-pointer shadow-xs active:scale-95"
+              className="h-10 px-4 rounded-xl bg-white hover:bg-[#FAF8F3] text-[#0B1F3A] font-semibold text-xs border border-slate-200/90 hover:border-[#D4AF37]/60 shadow-2xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all"
             >
-              <Eye size={14} className="text-[#D4AF37]" />
+              <Eye size={14} className="text-[#9A7209]" />
               <span>Preview PDF</span>
             </button>
             <button
+              type="button"
               onClick={handleDownloadPDF}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F5D061] via-[#D4AF37] to-[#C9A227] text-[#0B1F3A] font-bold text-xs shadow-md hover:brightness-105 transition-all cursor-pointer active:scale-95"
+              className="h-10 px-4 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-semibold text-xs shadow-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all"
             >
-              <Download size={14} className="text-[#0B1F3A]" />
+              <Download size={14} />
               <span>Download PDF</span>
             </button>
             <Link
               to="/reports/all"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] font-semibold text-xs border border-slate-200 transition-all cursor-pointer"
+              className="h-10 px-4 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] font-semibold text-xs border border-slate-200/90 shadow-2xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all"
             >
               <ArrowLeft size={14} />
               <span>All Reports</span>
             </Link>
           </div>
-        }
-      />
+        </div>
+      </div>
 
-      {/* ── 1. REPORT CATEGORIES TAB BAR (Customer Relationship Officer (CRO) Section Style) ── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-[0_2px_8px_rgba(11,31,58,0.04)] flex flex-col gap-3.5">
-        {/* Horizontal Category Switcher */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
+      {/* ── 1. REPORT CATEGORIES & STRUCTURED CONTROL BAR ── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-[0_1px_4px_rgba(11,31,58,0.04)] space-y-3.5">
+        {/* Row 0: Zero-Scrollbar 10-Report Switcher */}
+        <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {REPORT_TABS.map((tab) => {
             const TabIcon = tab.icon;
             const isActive = reportKey === tab.key;
             return (
               <button
                 key={tab.key}
+                type="button"
+                title={tab.fullLabel}
                 onClick={() => {
                   setSearchQuery('');
                   navigate(`/reports/${tab.key}`);
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-[#0B1F3A] text-white shadow-xs border border-[#D4AF37]/50'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200'
+                    ? 'bg-[#0B1F3A] text-white shadow-xs'
+                    : 'bg-slate-50/80 hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/80'
                 }`}
               >
                 <TabIcon size={13} className={isActive ? 'text-[#D4AF37]' : 'text-slate-400'} />
@@ -2574,33 +2671,34 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
           })}
         </div>
 
-        {/* Toolbar: Branch Context + Search + Date Selector + Clear */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Filter size={15} className="text-[#D4AF37]" />
-              <span className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider font-sans">
-                BRANCH CONTEXT:
+        {/* Row 1: Branch Context + Search + Unified Sync Live */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <Filter size={14} className="text-[#9A7209]" />
+              <span className="text-[10.5px] font-bold text-[#0B1F3A] uppercase tracking-[0.07em] whitespace-nowrap">
+                Branch Context:
               </span>
             </div>
+
             {isBranchScopedUser ? (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-[#D4AF37]/50 text-xs font-bold text-[#0B1F3A]">
-                <Building2 size={13} className="text-[#D4AF37]" />
-                <span>{activeBranch?.name || 'Main Branch - Anna Nagar'}</span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+              <div className="inline-flex items-center gap-2 h-9 px-3.5 rounded-xl bg-slate-50 border border-[#E6D5A7] text-xs font-bold text-[#0B1F3A]">
+                <Building2 size={13.5} className="text-[#9A7209] shrink-0" />
+                <span className="whitespace-nowrap">{activeBranch?.name || 'Main Branch - Anna Nagar'}</span>
+                <span className="text-[10.5px] font-manrope tabular-nums px-1.5 py-0.5 rounded bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7]">
                   {activeBranch?.code || 'GL-BR-001'}
                 </span>
-                <span className="text-[10px] text-slate-400 font-medium ml-1">
+                <span className="text-[10.5px] text-slate-400 font-medium whitespace-nowrap">
                   (Branch Scoped)
                 </span>
               </div>
             ) : (
               <>
-                <div className="relative min-w-[220px] sm:min-w-[260px]">
+                <div className="relative min-w-[230px] sm:min-w-[260px]">
                   <select
                     value={selectedBranchId || ''}
                     onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
-                    className="w-full appearance-none pl-3.5 pr-9 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
+                    className="w-full h-9 appearance-none pl-3.5 pr-9 rounded-xl bg-slate-50/70 hover:bg-slate-100 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
                   >
                     <option value="">All Branches (Complete Organization View)</option>
                     {branches.map((b) => (
@@ -2609,16 +2707,17 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                       </option>
                     ))}
                   </select>
-                  <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] pointer-events-none" />
+                  <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 </div>
 
                 {isBranchFiltered && activeBranch && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
-                    <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                  <div className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] text-[#7A5A0B] text-xs font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
                     <span>{activeBranch.name}</span>
                     <button
+                      type="button"
                       onClick={() => setSelectedBranchId(null)}
-                      className="p-0.5 rounded hover:bg-amber-200/60 text-amber-800 transition-colors cursor-pointer"
+                      className="p-0.5 rounded hover:bg-[#E6D5A7]/50 text-[#7A5A0B] transition-colors cursor-pointer"
                       title="Clear branch filter"
                     >
                       <X size={12} />
@@ -2627,103 +2726,146 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                 )}
               </>
             )}
+          </div>
 
-            {reportKey === 'collection' && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200">
-                  {(
-                    [
-                      { id: 'month', label: 'Month Register' },
-                      { id: 'today', label: 'Today' },
-                      { id: 'yesterday', label: 'Yesterday' },
-                      { id: 'date', label: 'Specific Date' },
-                      { id: 'all', label: 'All-Time' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setColMode(opt.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                        colMode === opt.id
-                          ? 'bg-[#0B1F3A] text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-[#0B1F3A]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {colMode === 'month' && (
-                  <input
-                    type="month"
-                    value={colMonth}
-                    onChange={(e) => {
-                      if (e.target.value) setColMonth(e.target.value);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none"
-                    aria-label="Select collection month"
-                  />
-                )}
-
-                {colMode === 'date' && (
-                  <input
-                    type="date"
-                    value={colDate}
-                    onChange={(e) => {
-                      if (e.target.value) setColDate(e.target.value);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none"
-                    aria-label="Select collection date"
-                  />
-                )}
-
-                <select
-                  value={colGroupFilter}
-                  onChange={(e) => setColGroupFilter(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer max-w-[200px]"
-                  aria-label="Filter collection group"
-                >
-                  <option value="all">All Groups</option>
-                  {collectionReport.availableGroups.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={colCollectorFilter}
-                  onChange={(e) => setColCollectorFilter(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer max-w-[200px]"
-                  aria-label="Filter collector"
-                >
-                  <option value="all">All Collectors</option>
-                  {collectionReport.availableCollectors.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-
+          <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+            <div className="relative flex-1 min-w-[220px] sm:w-64">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9A7209] pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={`Search in ${meta.title}...`}
+                className="w-full h-9 pl-9 pr-8 rounded-xl bg-slate-50/70 border border-slate-200/90 hover:border-slate-300 focus:border-[#D4AF37] focus:bg-white focus:ring-2 focus:ring-[#D4AF37]/15 text-xs text-[#0B1F3A] focus:outline-none transition-all placeholder:text-slate-400 font-medium"
+              />
+              {searchQuery && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setColSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-[#CBD5E1] text-xs font-bold text-[#0B1F3A] transition-all cursor-pointer"
-                  title="Toggle chronological date sort order"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-[#0B1F3A] hover:bg-slate-200/70 transition-colors cursor-pointer"
+                  title="Clear search"
+                  aria-label="Clear search"
                 >
-                  <ArrowUpDown size={13} className="text-[#D4AF37]" />
-                  <span>{colSortOrder === 'asc' ? 'Date: 1st → End' : 'Date: Latest First'}</span>
+                  <X size={13} />
                 </button>
+              )}
+            </div>
 
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+            <button
+              type="button"
+              onClick={handleActiveSync}
+              disabled={isSyncing}
+              className="h-9 px-3.5 rounded-xl bg-[#0B1F3A] hover:bg-[#15345E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+              title="Sync latest live records from Supabase"
+            >
+              <RefreshCw size={13} className={isSyncing ? 'animate-spin text-[#D4AF37]' : 'text-[#D4AF37]'} />
+              <span>{isSyncing ? 'Syncing...' : 'Sync Live'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Report-Specific Period & View Controls */}
+        {(reportKey === 'collection' ||
+          reportKey === 'daily' ||
+          reportKey === 'attendance' ||
+          reportKey === 'branch') && (
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+            {reportKey === 'collection' && (
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
+                    {(
+                      [
+                        { id: 'month', label: 'Month Register' },
+                        { id: 'today', label: 'Today' },
+                        { id: 'yesterday', label: 'Yesterday' },
+                        { id: 'date', label: 'Specific Date' },
+                        { id: 'all', label: 'All-Time' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setColMode(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                          colMode === opt.id
+                            ? 'bg-[#0B1F3A] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1F3A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {colMode === 'month' && (
+                    <input
+                      type="month"
+                      value={colMonth}
+                      onChange={(e) => {
+                        if (e.target.value) setColMonth(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select collection month"
+                    />
+                  )}
+
+                  {colMode === 'date' && (
+                    <input
+                      type="date"
+                      value={colDate}
+                      onChange={(e) => {
+                        if (e.target.value) setColDate(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select collection date"
+                    />
+                  )}
+
+                  <select
+                    value={colGroupFilter}
+                    onChange={(e) => setColGroupFilter(e.target.value)}
+                    className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer max-w-[190px]"
+                    aria-label="Filter collection group"
+                  >
+                    <option value="all">All Groups</option>
+                    {collectionReport.availableGroups.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={colCollectorFilter}
+                    onChange={(e) => setColCollectorFilter(e.target.value)}
+                    className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer max-w-[190px]"
+                    aria-label="Filter collector"
+                  >
+                    <option value="all">All Collectors</option>
+                    {collectionReport.availableCollectors.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setColSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                    className="h-8 inline-flex items-center gap-1.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer"
+                    title="Toggle chronological date sort order"
+                  >
+                    <ArrowUpDown size={12.5} className="text-[#9A7209]" />
+                    <span>{colSortOrder === 'asc' ? 'Date: 1st → End' : 'Date: Latest First'}</span>
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
                   <button
                     type="button"
                     onClick={() => setColViewMode('ledger')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       colViewMode === 'ledger'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2734,7 +2876,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   <button
                     type="button"
                     onClick={() => setColViewMode('daily_totals')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       colViewMode === 'daily_totals'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2745,7 +2887,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   <button
                     type="button"
                     onClick={() => setColViewMode('group_collector')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       colViewMode === 'group_collector'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2754,106 +2896,95 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     Group &amp; Collector
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncCollections}
-                  disabled={isSyncing}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] border border-slate-300 text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
-                  title="Sync latest collection receipts across Group, Business & Gold loans"
-                >
-                  <RefreshCw size={13} className={isSyncing ? 'animate-spin text-[#D4AF37]' : 'text-[#D4AF37]'} />
-                  <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
-                </button>
-              </div>
+              </>
             )}
 
             {reportKey === 'daily' && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200">
-                  {(
-                    [
-                      { id: 'today', label: 'Today' },
-                      { id: 'yesterday', label: 'Yesterday' },
-                      { id: 'date', label: 'Specific Date' },
-                      { id: 'month', label: 'Month Register' },
-                      { id: 'all', label: 'All-Time' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setDailyOpMode(opt.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                        dailyOpMode === opt.id
-                          ? 'bg-[#0B1F3A] text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-[#0B1F3A]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
+                    {(
+                      [
+                        { id: 'today', label: 'Today' },
+                        { id: 'yesterday', label: 'Yesterday' },
+                        { id: 'date', label: 'Specific Date' },
+                        { id: 'month', label: 'Month Register' },
+                        { id: 'all', label: 'All-Time' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDailyOpMode(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                          dailyOpMode === opt.id
+                            ? 'bg-[#0B1F3A] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1F3A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {dailyOpMode === 'month' && (
+                    <input
+                      type="month"
+                      value={dailyOpMonth}
+                      onChange={(e) => {
+                        if (e.target.value) setDailyOpMonth(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select daily overall month"
+                    />
+                  )}
+
+                  {dailyOpMode === 'date' && (
+                    <input
+                      type="date"
+                      value={dailyOpDate}
+                      onChange={(e) => {
+                        if (e.target.value) setDailyOpDate(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select daily overall date"
+                    />
+                  )}
+
+                  {dailyOpViewMode !== 'branch_overall' && (
+                    <>
+                      <select
+                        value={dailyOpCategory}
+                        onChange={(e) => setDailyOpCategory(e.target.value as 'all' | DailyOperationalCategory)}
+                        className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer"
+                        aria-label="Filter activity category"
+                      >
+                        <option value="all">All Activities</option>
+                        <option value="collection">Collections</option>
+                        <option value="loan">Loan Disbursements</option>
+                        <option value="pending">Pending / NC</option>
+                        <option value="fd">Fixed Deposits</option>
+                        <option value="closing">Daily Closings</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => setDailyOpSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer"
+                        title="Toggle chronological date sort order"
+                      >
+                        <ArrowUpDown size={12.5} className="text-[#9A7209]" />
+                        <span>{dailyOpSortOrder === 'asc' ? 'Date: 1st → End' : 'Date: Latest First'}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
 
-                {dailyOpMode === 'month' && (
-                  <input
-                    type="month"
-                    value={dailyOpMonth}
-                    onChange={(e) => {
-                      if (e.target.value) setDailyOpMonth(e.target.value);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none"
-                    aria-label="Select daily overall month"
-                  />
-                )}
-
-                {dailyOpMode === 'date' && (
-                  <input
-                    type="date"
-                    value={dailyOpDate}
-                    onChange={(e) => {
-                      if (e.target.value) setDailyOpDate(e.target.value);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none"
-                    aria-label="Select daily overall date"
-                  />
-                )}
-
-                {dailyOpViewMode !== 'branch_overall' && (
-                  <select
-                    value={dailyOpCategory}
-                    onChange={(e) => setDailyOpCategory(e.target.value as 'all' | DailyOperationalCategory)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer"
-                    aria-label="Filter activity category"
-                  >
-                    <option value="all">All Activities</option>
-                    <option value="collection">Collections</option>
-                    <option value="loan">Loan Disbursements</option>
-                    <option value="pending">Pending / NC</option>
-                    <option value="fd">Fixed Deposits</option>
-                    <option value="closing">Daily Closings</option>
-                  </select>
-                )}
-
-                {dailyOpViewMode !== 'branch_overall' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDailyOpSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-[#CBD5E1] text-xs font-bold text-[#0B1F3A] transition-all cursor-pointer"
-                    title="Toggle chronological date sort order"
-                  >
-                    <ArrowUpDown size={13} className="text-[#D4AF37]" />
-                    <span>{dailyOpSortOrder === 'asc' ? 'Date: 1st → End' : 'Date: Latest First'}</span>
-                  </button>
-                )}
-
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
                   <button
                     type="button"
                     onClick={() => setDailyOpViewMode('branch_overall')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       dailyOpViewMode === 'branch_overall'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2864,7 +2995,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   <button
                     type="button"
                     onClick={() => setDailyOpViewMode('ledger')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       dailyOpViewMode === 'ledger'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2875,7 +3006,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   <button
                     type="button"
                     onClick={() => setDailyOpViewMode('daily_summary')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       dailyOpViewMode === 'daily_summary'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2884,100 +3015,89 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     Daily Summary
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncDailyOps}
-                  disabled={isSyncing}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] border border-slate-300 text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
-                  title="Sync latest collections, loans, FDs & closings from Supabase"
-                >
-                  <RefreshCw size={13} className={isSyncing ? 'animate-spin text-[#D4AF37]' : 'text-[#D4AF37]'} />
-                  <span>{isSyncing ? 'Syncing...' : 'Sync Live'}</span>
-                </button>
-              </div>
+              </>
             )}
 
             {reportKey === 'attendance' && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200">
-                  {(
-                    [
-                      { id: 'month', label: 'Month Register' },
-                      { id: 'today', label: 'Today' },
-                      { id: 'yesterday', label: 'Yesterday' },
-                      { id: 'date', label: 'Specific Date' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setAttMode(opt.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                        attMode === opt.id
-                          ? 'bg-[#0B1F3A] text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-[#0B1F3A]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
+                    {(
+                      [
+                        { id: 'month', label: 'Month Register' },
+                        { id: 'today', label: 'Today' },
+                        { id: 'yesterday', label: 'Yesterday' },
+                        { id: 'date', label: 'Specific Date' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAttMode(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                          attMode === opt.id
+                            ? 'bg-[#0B1F3A] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1F3A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {attMode === 'month' && (
+                    <input
+                      type="month"
+                      value={attMonth}
+                      onChange={(e) => {
+                        if (e.target.value) setAttMonth(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select attendance month"
+                    />
+                  )}
+
+                  {attMode === 'date' && (
+                    <input
+                      type="date"
+                      value={attDate}
+                      onChange={(e) => {
+                        if (e.target.value) setAttDate(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select attendance date"
+                    />
+                  )}
+
+                  <select
+                    value={attStatusFilter}
+                    onChange={(e) => setAttStatusFilter(e.target.value as any)}
+                    className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer"
+                    aria-label="Filter attendance status"
+                  >
+                    <option value="all">All Status</option>
+                    <option value="present">Present Only</option>
+                    <option value="late_absent">Late Punch (Absent)</option>
+                    <option value="unpunched_absent">Absent (No Punch)</option>
+                    <option value="absent_all">All Absent</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setAttSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                    className="h-8 inline-flex items-center gap-1.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer"
+                    title="Toggle chronological sort order"
+                  >
+                    <ArrowUpDown size={12.5} className="text-[#9A7209]" />
+                    <span>{attSortOrder === 'asc' ? 'Date: 1st → End' : 'Date: Latest First'}</span>
+                  </button>
                 </div>
 
-                {attMode === 'month' && (
-                  <input
-                    type="month"
-                    value={attMonth}
-                    onChange={(e) => {
-                      if (e.target.value) setAttMonth(e.target.value);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none"
-                    aria-label="Select attendance month"
-                  />
-                )}
-
-                {attMode === 'date' && (
-                  <input
-                    type="date"
-                    value={attDate}
-                    onChange={(e) => {
-                      if (e.target.value) setAttDate(e.target.value);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none"
-                    aria-label="Select attendance date"
-                  />
-                )}
-
-                <select
-                  value={attStatusFilter}
-                  onChange={(e) => setAttStatusFilter(e.target.value as any)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer"
-                  aria-label="Filter attendance status"
-                >
-                  <option value="all">All Status</option>
-                  <option value="present">Present Only</option>
-                  <option value="late_absent">Late Punch (Absent)</option>
-                  <option value="unpunched_absent">Absent (No Punch)</option>
-                  <option value="absent_all">All Absent</option>
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAttSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-[#CBD5E1] text-xs font-bold text-[#0B1F3A] transition-all cursor-pointer"
-                  title="Toggle chronological sort order"
-                >
-                  <ArrowUpDown size={13} className="text-[#D4AF37]" />
-                  <span>{attSortOrder === 'asc' ? 'Date: 1st → End' : 'Date: Latest First'}</span>
-                </button>
-
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
                   <button
                     type="button"
                     onClick={() => setAttViewMode('register')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       attViewMode === 'register'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2988,7 +3108,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   <button
                     type="button"
                     onClick={() => setAttViewMode('summary')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                       attViewMode === 'summary'
                         ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                         : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -2997,23 +3117,33 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     Month-End Staff Summary
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncAttendance}
-                  disabled={isSyncing}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] border border-slate-300 text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
-                  title="Sync latest attendance records from Supabase"
-                >
-                  <RefreshCw size={13} className={isSyncing ? 'animate-spin text-[#D4AF37]' : 'text-[#D4AF37]'} />
-                  <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
-                </button>
-              </div>
+              </>
             )}
 
             {reportKey === 'branch' && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {branchViewMode !== 'overview' && (
+                    <>
+                      <input
+                        type="month"
+                        value={branchMonth}
+                        onChange={(e) => handleBranchMonthInput(e.target.value)}
+                        className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                        aria-label="Select branch report month"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleJumpTodayBranch}
+                        className="h-8 px-3 rounded-xl bg-slate-50 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] border border-slate-200/90 text-xs font-semibold transition-all cursor-pointer"
+                      >
+                        Today
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
                   {(
                     [
                       { id: 'calendar', label: 'Daily EOD Calendar' },
@@ -3025,7 +3155,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                       key={opt.id}
                       type="button"
                       onClick={() => setBranchViewMode(opt.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
                         branchViewMode === opt.id
                           ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
                           : 'text-slate-600 hover:text-[#0B1F3A]'
@@ -3035,104 +3165,32 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     </button>
                   ))}
                 </div>
-
-                {branchViewMode !== 'overview' && (
-                  <>
-                    <input
-                      type="month"
-                      value={branchMonth}
-                      onChange={(e) => handleBranchMonthInput(e.target.value)}
-                      className="px-3 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none"
-                      aria-label="Select branch report month"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleJumpTodayBranch}
-                      className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] border border-slate-300 text-xs font-bold transition-all cursor-pointer"
-                    >
-                      Today
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleSyncBranches}
-                  disabled={isSyncing}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] border border-slate-300 text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
-                  title="Sync branch staff, loans, collections & EOD snapshots from Supabase"
-                >
-                  <RefreshCw size={13} className={isSyncing ? 'animate-spin text-[#D4AF37]' : 'text-[#D4AF37]'} />
-                  <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
-                </button>
-              </div>
-            )}
-
-            {(reportKey === 'customer' ||
-              reportKey === 'monthly' ||
-              reportKey === 'pending' ||
-              reportKey === 'outstanding' ||
-              reportKey === 'loan' ||
-              reportKey === 'employee') && (
-              <button
-                type="button"
-                onClick={handleSyncGeneralReport}
-                disabled={isSyncing}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#0B1F3A] hover:text-[#F5D061] text-[#0B1F3A] border border-slate-300 text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
-                title="Sync latest live records for today"
-              >
-                <RefreshCw size={13} className={isSyncing ? 'animate-spin text-[#D4AF37]' : 'text-[#D4AF37]'} />
-                <span>{isSyncing ? 'Syncing...' : 'Sync Live'}</span>
-              </button>
+              </>
             )}
           </div>
+        )}
 
-          {/* Right: Search Box */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 sm:w-64 min-w-[200px]">
-              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Search in ${meta.title}...`}
-                className="w-full pl-10 pr-3.5 py-1.5 rounded-xl bg-slate-50 border border-[#CBD5E1] focus:border-[#D4AF37] focus:bg-white text-xs text-[#0B1F3A] focus:outline-none transition-all placeholder:text-slate-400 font-medium"
-              />
-            </div>
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
-                title="Clear search"
-              >
-                <RotateCcw size={12} />
-                <span>Clear</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Present Day Live Bar across all report tabs */}
-        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        {/* Row 3: Present Day Live Strip across all report tabs */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-manrope tabular-nums">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
               <span>Present Day • {todayPulse.todayDisplay}</span>
             </span>
-            <span className="px-2 py-0.5 rounded-md bg-emerald-50/70 text-emerald-800 border border-emerald-200/80 font-bold tabular-nums">
+            <span className="px-2.5 py-0.5 rounded-md bg-emerald-50/70 text-emerald-800 border border-emerald-200/80 font-semibold">
               Collected Today: {fmt(todayPulse.collectionsAmount)}
             </span>
-            <span className="px-2 py-0.5 rounded-md bg-blue-50/70 text-blue-800 border border-blue-200/80 font-bold tabular-nums">
+            <span className="px-2.5 py-0.5 rounded-md bg-blue-50/70 text-blue-800 border border-blue-200/80 font-semibold">
               New Loans: {todayPulse.newLoansCount} • Renewal: {todayPulse.renewalLoansCount}
             </span>
-            <span className="px-2 py-0.5 rounded-md bg-amber-50/80 text-amber-900 border border-amber-200/80 font-bold tabular-nums">
+            <span className="px-2.5 py-0.5 rounded-md bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7] font-semibold">
               BL: {todayPulse.businessLoansCount} • GL: {todayPulse.goldLoansCount} • Grp: {todayPulse.groupLoansCount}
             </span>
-            <span className="px-2 py-0.5 rounded-md bg-rose-50/70 text-rose-700 border border-rose-200/80 font-bold tabular-nums">
+            <span className="px-2.5 py-0.5 rounded-md bg-rose-50/70 text-rose-700 border border-rose-200/80 font-semibold">
               Pending Today: {fmt(todayPulse.pendingAmount)}
             </span>
           </div>
-          <span className="text-slate-500 font-semibold tabular-nums">
+          <span className="text-slate-500 font-semibold">
             Customers Added Today: <strong className="text-[#0B1F3A]">{todayPulse.customersAddedToday}</strong> • Staff Present:{' '}
             <strong className="text-[#0B1F3A]">
               {todayPulse.staffPresentToday}/{todayPulse.staffTotalToday}
@@ -3141,41 +3199,66 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
         </div>
       </div>
 
-      {/* ── 2. EXECUTIVE KPI STATS CARDS ── */}
+      {/* ── 2. EXECUTIVE KPI STATS CARDS (3-ROW UNIFORM ARCHITECTURE) ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {reportStats.map((stat, idx) => {
           const StatIcon = stat.icon;
+          const valSizeClass =
+            stat.val.length <= 10
+              ? 'text-[26px] leading-none'
+              : stat.val.length <= 18
+                ? 'text-[21px] leading-tight'
+                : 'text-[17px] leading-snug';
+          const dotColorClass =
+            stat.color === 'emerald'
+              ? 'bg-emerald-500'
+              : stat.color === 'rose'
+                ? 'bg-rose-500'
+                : stat.color === 'amber'
+                  ? 'bg-amber-500'
+                  : stat.color === 'gold'
+                    ? 'bg-[#C9A227]'
+                    : 'bg-blue-500';
           return (
             <div
               key={idx}
-              className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0_2px_8px_rgba(11,31,58,0.04)] hover:shadow-md hover:border-[#D4AF37]/50 transition-all duration-200 flex flex-col justify-between min-h-[142px] group"
+              className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans leading-tight">
+              <div className="h-8 flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] truncate">
                   {stat.label}
                 </span>
                 <div
-                  className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center shrink-0 border transition-transform duration-200 group-hover:scale-105 shadow-2xs ${
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
                     stat.color === 'emerald'
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
                       : stat.color === 'rose'
-                      ? 'bg-rose-50 text-rose-700 border-rose-200/80'
-                      : stat.color === 'amber'
-                      ? 'bg-amber-50 text-amber-700 border-amber-200/80'
-                      : stat.color === 'gold'
-                      ? 'bg-amber-50 text-[#D4AF37] border-amber-200/80'
-                      : 'bg-blue-50 text-blue-700 border-blue-200/80'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200/80'
+                        : stat.color === 'amber'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200/80'
+                          : stat.color === 'gold'
+                            ? 'bg-[#FAF8F3] text-[#9A7209] border-[#E6D5A7]'
+                            : 'bg-blue-50 text-blue-700 border-blue-200/80'
                   }`}
                 >
                   <StatIcon size={16} />
                 </div>
               </div>
-              <div className="my-2.5 flex items-baseline justify-between">
-                <span className="text-2xl sm:text-[26px] font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums truncate">
+              <div className="flex items-baseline justify-between gap-2 min-w-0">
+                <span
+                  className={`${valSizeClass} font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums`}
+                  title={stat.title || stat.val}
+                >
                   {stat.val}
                 </span>
+                {stat.badge && (
+                  <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/80 whitespace-nowrap shrink-0 font-manrope tabular-nums">
+                    {stat.badge}
+                  </span>
+                )}
               </div>
-              <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
+              <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium font-manrope tabular-nums">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColorClass}`} />
                 <span className="truncate">{stat.sub}</span>
               </div>
             </div>
@@ -3184,55 +3267,22 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
       </div>
 
       {/* ── 3. MAIN REPORT TABLE CONTAINER ── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_8px_rgba(11,31,58,0.04)] overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
         {/* Table Title Bar */}
-        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
+        <div className="bg-[#0B1F3A] px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full flex-shrink-0" />
-            <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans flex items-center gap-2">
-              <Icon size={16} className="text-[#D4AF37]" />
-              <span>{meta.title.toUpperCase()} LEDGER</span>
+            <Icon size={16} className="text-[#D4AF37]" />
+            <h2 className="font-display text-xs sm:text-sm font-bold text-white tracking-wider uppercase">
+              {meta.title} Ledger
             </h2>
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-xs text-slate-300 font-medium">
-              Showing{' '}
-              <strong className="text-[#F5D061]">
-                {reportKey === 'customer' && filteredCustomerRows.length}
-                {reportKey === 'collection' &&
-                  (colViewMode === 'daily_totals'
-                    ? filteredDailyCollectionSummaries.length
-                    : colViewMode === 'group_collector'
-                    ? filteredGroupSummaries.length
-                    : filteredCollectionRows.length)}
-                {reportKey === 'daily' &&
-                  (dailyOpViewMode === 'branch_overall'
-                    ? filteredDailyOverallBranches.length
-                    : dailyOpViewMode === 'daily_summary'
-                    ? filteredDailyOpSummaries.length
-                    : filteredDailyOpRows.length)}
-                {reportKey === 'monthly' && filteredMonthlyRows.length}
-                {reportKey === 'pending' && filteredPendingRows.length}
-                {reportKey === 'outstanding' && filteredOutstandingRows.length}
-                {reportKey === 'loan' && filteredLoanRows.length}
-                {reportKey === 'employee' && filteredEmployeeRows.length}
-                {reportKey === 'attendance' &&
-                  (attViewMode === 'summary'
-                    ? filteredAttSummary.length
-                    : filteredAttRows.length)}
-                {reportKey === 'branch' &&
-                  (branchViewMode === 'overview'
-                    ? filteredBranchRows.length
-                    : branchViewMode === 'register'
-                    ? branchCalendar.days.filter(
-                        (d) => d.hasActivity || d.isToday || d.rawDate === selectedBranchDate
-                      ).length
-                    : selectedDayBranchReport.branchRows.length)}
-              </strong>{' '}
-              records
+            <span className="text-xs text-slate-300 font-medium font-manrope tabular-nums">
+              Showing <strong className="text-[#F5D061]">{displayedRecordCount}</strong>{' '}
+              {displayedRecordCount === 1 ? 'record' : 'records'}
             </span>
             <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-emerald-300 text-[11px] font-semibold border border-emerald-500/30">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
               <span>Verified Ledger</span>
             </div>
           </div>
@@ -3709,7 +3759,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
 
         {/* ── 3. DAILY OVERALL REPORT (ALL-BRANCH COMBINED + BRANCH-BY-BRANCH, EXCLUDES ATTENDANCE) ── */}
         {reportKey === 'daily' && (
-          <div className="overflow-x-auto w-full custom-scrollbar">
+          <div className="w-full">
             {dailyOpViewMode === 'branch_overall' ? (
               filteredDailyOverallBranches.length === 0 ? (
                 <EmptyState
@@ -3717,43 +3767,44 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   onClear={() => setSearchQuery('')}
                 />
               ) : (
-                <div className="space-y-6 p-4 sm:p-5">
-                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-left text-xs border-collapse min-w-[1260px] font-sans">
+                <div>
+                  {/* Zero-Clip 6-Column Full-Bleed Table */}
+                  <div className="overflow-x-auto w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <table className="w-full text-left text-xs border-collapse font-body">
                       <thead>
-                        <tr className="border-b border-[#E2E8F0] bg-slate-50/80 text-slate-600 font-bold text-[11px] uppercase tracking-wider select-none">
-                          <th className="py-3.5 px-4 text-left whitespace-nowrap">Branch &amp; Manager</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">Overall Collection</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">Pending Collection</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">New Customer Loans</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">Renewal (Old Cust.)</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">Group Loans</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">Business Loans</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">Gold Loans</th>
-                          <th className="py-3.5 px-4 text-right whitespace-nowrap">Total Disbursed</th>
+                        <tr className="border-b border-[#E6D5A7]/70 bg-[#FAF8F3] text-[#7A5A0B] font-bold text-[10.5px] uppercase tracking-[0.07em] select-none">
+                          <th className="py-3 px-4 pl-6 text-left whitespace-nowrap">Branch &amp; Manager</th>
+                          <th className="py-3 px-4 text-right whitespace-nowrap">Overall Collection</th>
+                          <th className="py-3 px-4 text-right whitespace-nowrap">Pending Collection</th>
+                          <th className="py-3 px-4 text-right whitespace-nowrap">New / Renewal</th>
+                          <th className="py-3 px-4 text-right whitespace-nowrap">Vertical Split</th>
+                          <th className="py-3 px-4 pr-6 text-right whitespace-nowrap">Total Disbursed</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#F1F5F9]">
+                      <tbody className="divide-y divide-slate-100">
                         {filteredDailyOverallBranches.map((b, idx) => (
                           <tr
                             key={b.branchId}
-                            className={`hover:bg-blue-50/40 transition-colors align-middle ${
-                              idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
+                            className={`hover:bg-[#FAF8F3]/60 transition-colors align-middle ${
+                              idx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'
                             }`}
                           >
-                            <td className="py-3.5 px-4 text-left whitespace-nowrap">
+                            <td className="py-3.5 px-4 pl-6 text-left whitespace-nowrap">
                               <div className="flex items-center gap-2">
-                                <span className="font-mono font-bold text-[10.5px] px-2 py-0.5 rounded bg-amber-50 text-[#D4AF37] border border-amber-200">
+                                <span className="font-manrope font-bold text-[10.5px] px-2 py-0.5 rounded bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7] tabular-nums">
                                   {b.branchCode}
                                 </span>
-                                <span className="font-bold text-[#0B1F3A] text-xs">{b.branchName}</span>
+                                <span className="font-jakarta font-bold text-[#0B1F3A] text-xs">
+                                  {b.branchName}
+                                </span>
                               </div>
                               <div className="text-[11px] text-slate-500 mt-0.5 pl-0.5">
                                 Manager: <strong className="text-slate-700">{b.manager}</strong>
                                 {b.city && b.city !== '-' ? ` • ${b.city}` : ''}
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
                               <div className="font-extrabold text-emerald-700 text-xs">
                                 {fmt(b.totalCollectionAmount)}
                               </div>
@@ -3761,7 +3812,8 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                                 {b.totalCollectionCount} receipts
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
                               <div className="font-bold text-rose-700 text-xs">
                                 {fmt(b.pendingCollectionAmount)}
                               </div>
@@ -3769,34 +3821,27 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                                 {b.pendingCollectionCount} pending
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
                               <div className="font-bold text-emerald-800 text-xs">
-                                {b.newCustomerLoansCount} ({fmt(b.newCustomerLoansAmount)})
+                                New: {b.newCustomerLoansCount} ({fmt(b.newCustomerLoansAmount)})
                               </div>
-                              <div className="text-[10px] text-emerald-600 font-semibold">New Borrower</div>
-                            </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
-                              <div className="font-bold text-amber-800 text-xs">
-                                {b.renewalLoansCount} ({fmt(b.renewalLoansAmount)})
-                              </div>
-                              <div className="text-[10px] text-amber-700 font-semibold">Old Customer</div>
-                            </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
-                              <div className="font-bold text-blue-800 text-xs">
-                                {b.groupLoansCount} ({fmt(b.groupLoansAmount)})
+                              <div className="font-bold text-amber-800 text-[11px] mt-0.5">
+                                Ren: {b.renewalLoansCount} ({fmt(b.renewalLoansAmount)})
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
-                              <div className="font-bold text-emerald-900 text-xs">
+
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
+                              <div className="text-[11px] font-semibold text-slate-700">
+                                Grp {b.groupLoansCount} ({fmt(b.groupLoansAmount)}) • BL{' '}
                                 {b.businessLoansCount} ({fmt(b.businessLoansAmount)})
                               </div>
-                            </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
-                              <div className="font-bold text-amber-900 text-xs">
-                                {b.goldLoansCount} ({fmt(b.goldLoansAmount)})
+                              <div className="text-[11px] font-semibold text-[#9A7209] mt-0.5">
+                                GL {b.goldLoansCount} ({fmt(b.goldLoansAmount)})
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+
+                            <td className="py-3.5 px-4 pr-6 text-right whitespace-nowrap font-manrope tabular-nums">
                               <div className="font-extrabold text-[#0B1F3A] text-xs">
                                 {fmt(b.totalDisbursedAmount)}
                               </div>
@@ -3809,15 +3854,17 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                       </tbody>
                       <tfoot>
                         <tr className="bg-[#0B1F3A] text-white font-bold text-xs">
-                          <td className="py-3.5 px-4 text-left whitespace-nowrap">
+                          <td className="py-3.5 px-4 pl-6 text-left whitespace-nowrap">
                             <div className="text-[#F5D061] font-extrabold uppercase tracking-wider">
                               ALL BRANCHES COMBINED
                             </div>
-                            <div className="text-[10.5px] text-slate-300 font-normal">
-                              {dailyOverallFilteredTotal.branchCount} Branches ({dailyOverallFilteredTotal.activeBranchesCount} Active)
+                            <div className="text-[10.5px] text-slate-300 font-normal font-manrope tabular-nums">
+                              {dailyOverallFilteredTotal.branchCount}{' '}
+                              {dailyOverallFilteredTotal.branchCount === 1 ? 'Branch' : 'Branches'} (
+                              {dailyOverallFilteredTotal.activeBranchesCount} Active)
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
                             <div className="text-[#F5D061] font-extrabold">
                               {fmt(dailyOverallFilteredTotal.totalCollectionAmount)}
                             </div>
@@ -3825,7 +3872,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                               {dailyOverallFilteredTotal.totalCollectionCount} receipts
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
                             <div className="text-rose-300 font-extrabold">
                               {fmt(dailyOverallFilteredTotal.pendingCollectionAmount)}
                             </div>
@@ -3833,22 +3880,29 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                               {dailyOverallFilteredTotal.pendingCollectionCount} pending
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums text-emerald-300">
-                            {dailyOverallFilteredTotal.newCustomerLoansCount} ({fmt(dailyOverallFilteredTotal.newCustomerLoansAmount)})
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
+                            <div className="text-emerald-300">
+                              New: {dailyOverallFilteredTotal.newCustomerLoansCount} (
+                              {fmt(dailyOverallFilteredTotal.newCustomerLoansAmount)})
+                            </div>
+                            <div className="text-amber-300 text-[11px] mt-0.5">
+                              Ren: {dailyOverallFilteredTotal.renewalLoansCount} (
+                              {fmt(dailyOverallFilteredTotal.renewalLoansAmount)})
+                            </div>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums text-amber-300">
-                            {dailyOverallFilteredTotal.renewalLoansCount} ({fmt(dailyOverallFilteredTotal.renewalLoansAmount)})
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap font-manrope tabular-nums">
+                            <div className="text-[11px] font-semibold text-slate-200">
+                              Grp {dailyOverallFilteredTotal.groupLoansCount} (
+                              {fmt(dailyOverallFilteredTotal.groupLoansAmount)}) • BL{' '}
+                              {dailyOverallFilteredTotal.businessLoansCount} (
+                              {fmt(dailyOverallFilteredTotal.businessLoansAmount)})
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#F5D061] mt-0.5">
+                              GL {dailyOverallFilteredTotal.goldLoansCount} (
+                              {fmt(dailyOverallFilteredTotal.goldLoansAmount)})
+                            </div>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
-                            {dailyOverallFilteredTotal.groupLoansCount} ({fmt(dailyOverallFilteredTotal.groupLoansAmount)})
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
-                            {dailyOverallFilteredTotal.businessLoansCount} ({fmt(dailyOverallFilteredTotal.businessLoansAmount)})
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
-                            {dailyOverallFilteredTotal.goldLoansCount} ({fmt(dailyOverallFilteredTotal.goldLoansAmount)})
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+                          <td className="py-3.5 px-4 pr-6 text-right whitespace-nowrap font-manrope tabular-nums">
                             <div className="text-[#F5D061] font-extrabold">
                               {fmt(dailyOverallFilteredTotal.totalDisbursedAmount)}
                             </div>
@@ -3861,103 +3915,125 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     </table>
                   </div>
 
-                  {/* Branch-Wise Individual Scorecards */}
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-xs font-extrabold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
-                        <Building2 size={15} className="text-[#D4AF37]" />
+                  {/* Branch-Wise Adaptive Separate Breakdown */}
+                  <div className="p-5 sm:p-6 border-t border-slate-100 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-extrabold text-[#0B1F3A] uppercase tracking-[0.07em] flex items-center gap-2">
+                        <Building2 size={15} className="text-[#9A7209]" />
                         <span>Branch-Wise Separate Breakdown ({dailyOverallReport.periodLabel})</span>
                       </h3>
-                      <span className="text-[11px] font-semibold text-slate-500">
-                        {filteredDailyOverallBranches.length} Branches Shown
+                      <span className="text-[11px] font-manrope font-semibold text-slate-500 tabular-nums">
+                        {filteredDailyOverallBranches.length}{' '}
+                        {filteredDailyOverallBranches.length === 1 ? 'Branch' : 'Branches'} Shown
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                      {filteredDailyOverallBranches.map((b) => (
-                        <div
-                          key={`card-${b.branchId}`}
-                          className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col gap-3 hover:border-[#D4AF37]/60 transition-all"
-                        >
-                          <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0B1F3A] text-[#F5D061]">
-                                  {b.branchCode}
-                                </span>
-                                <span className="font-extrabold text-xs text-[#0B1F3A]">
-                                  {b.branchName}
-                                </span>
+
+                    <div
+                      className={`grid gap-4 ${
+                        filteredDailyOverallBranches.length === 1
+                          ? 'grid-cols-1'
+                          : filteredDailyOverallBranches.length === 2
+                            ? 'grid-cols-1 lg:grid-cols-2'
+                            : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+                      }`}
+                    >
+                      {filteredDailyOverallBranches.map((b) => {
+                        const isSingle = filteredDailyOverallBranches.length === 1;
+                        return (
+                          <div
+                            key={`card-${b.branchId}`}
+                            className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] hover:border-slate-300 transition-all overflow-hidden"
+                          >
+                            {/* Tier 1: Branch Header & Vertical Split Badges */}
+                            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-manrope text-[10.5px] font-bold px-2 py-0.5 rounded bg-[#0B1F3A] text-[#F5D061] tabular-nums">
+                                    {b.branchCode}
+                                  </span>
+                                  <span className="font-jakarta font-bold text-sm text-[#0B1F3A]">
+                                    {b.branchName}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-1">
+                                  BM: <strong className="text-slate-700">{b.manager}</strong>
+                                  {b.city && b.city !== '-' ? ` • ${b.city}` : ''}
+                                </div>
                               </div>
-                              <div className="text-[11px] text-slate-500 mt-1">
-                                BM: <strong className="text-slate-700">{b.manager}</strong>
-                                {b.city && b.city !== '-' ? ` • ${b.city}` : ''}
+
+                              <div className="flex flex-wrap items-center gap-1.5 font-manrope tabular-nums">
+                                <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200/80 text-[10.5px] font-semibold">
+                                  Group: {b.groupLoansCount} ({fmt(b.groupLoansAmount)})
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-[10.5px] font-semibold">
+                                  Business: {b.businessLoansCount} ({fmt(b.businessLoansAmount)})
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7] text-[10.5px] font-semibold">
+                                  Gold: {b.goldLoansCount} ({fmt(b.goldLoansAmount)})
+                                </span>
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold border ${
+                                    b.hasActivity
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                      : 'bg-slate-100 text-slate-500 border-slate-200/80'
+                                  }`}
+                                >
+                                  {b.hasActivity ? 'Active Today' : 'No Activity'}
+                                </span>
                               </div>
                             </div>
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                b.hasActivity
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-slate-100 text-slate-500 border-slate-200'
-                              }`}
+
+                            {/* Tier 2: Full-Bleed Warm-Ivory Divided Financial Strip */}
+                            <div
+                              className={`border-t border-slate-200/80 bg-[#FAF8F3]/55 grid grid-cols-2 ${
+                                isSingle ? 'lg:grid-cols-4' : 'sm:grid-cols-2'
+                              } divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80`}
                             >
-                              {b.hasActivity ? 'Active Today' : 'No Activity'}
-                            </span>
-                          </div>
+                              <div className="px-5 py-3.5 space-y-1">
+                                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.07em]">
+                                  Overall Collection
+                                </div>
+                                <div className="font-manrope font-extrabold text-emerald-700 text-[15px] tabular-nums">
+                                  {fmt(b.totalCollectionAmount)}
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-manrope tabular-nums">
+                                  {b.totalCollectionCount} receipts
+                                </div>
+                              </div>
 
-                          <div className="grid grid-cols-2 gap-2 text-xs">
-                            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
-                              <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                Overall Collection
+                              <div className="px-5 py-3.5 space-y-1">
+                                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.07em]">
+                                  Pending Collection
+                                </div>
+                                <div className="font-manrope font-extrabold text-rose-700 text-[15px] tabular-nums">
+                                  {fmt(b.pendingCollectionAmount)}
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-manrope tabular-nums">
+                                  {b.pendingCollectionCount} pending accounts
+                                </div>
                               </div>
-                              <div className="font-extrabold text-emerald-700 text-sm tabular-nums mt-0.5">
-                                {fmt(b.totalCollectionAmount)}
-                              </div>
-                              <div className="text-[10.5px] text-slate-500">
-                                {b.totalCollectionCount} receipts
-                              </div>
-                            </div>
-                            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
-                              <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                Pending Collection
-                              </div>
-                              <div className="font-extrabold text-rose-700 text-sm tabular-nums mt-0.5">
-                                {fmt(b.pendingCollectionAmount)}
-                              </div>
-                              <div className="text-[10.5px] text-slate-500">
-                                {b.pendingCollectionCount} pending accounts
-                              </div>
-                            </div>
-                            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
-                              <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                New Customer Loans
-                              </div>
-                              <div className="font-extrabold text-emerald-800 tabular-nums mt-0.5">
-                                {b.newCustomerLoansCount} • {fmt(b.newCustomerLoansAmount)}
-                              </div>
-                            </div>
-                            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
-                              <div className="text-[10px] font-bold text-slate-400 uppercase">
-                                Renewal (Old Cust.)
-                              </div>
-                              <div className="font-extrabold text-amber-800 tabular-nums mt-0.5">
-                                {b.renewalLoansCount} • {fmt(b.renewalLoansAmount)}
-                              </div>
-                            </div>
-                          </div>
 
-                          <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] font-bold">
-                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
-                              Group: {b.groupLoansCount} ({fmt(b.groupLoansAmount)})
-                            </span>
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                              Business: {b.businessLoansCount} ({fmt(b.businessLoansAmount)})
-                            </span>
-                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200">
-                              Gold: {b.goldLoansCount} ({fmt(b.goldLoansAmount)})
-                            </span>
+                              <div className="px-5 py-3.5 space-y-1">
+                                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.07em]">
+                                  New Customer Loans
+                                </div>
+                                <div className="font-manrope font-extrabold text-emerald-800 text-[14px] tabular-nums">
+                                  {b.newCustomerLoansCount} • {fmt(b.newCustomerLoansAmount)}
+                                </div>
+                              </div>
+
+                              <div className="px-5 py-3.5 space-y-1">
+                                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.07em]">
+                                  Renewal (Old Cust.)
+                                </div>
+                                <div className="font-manrope font-extrabold text-amber-800 text-[14px] tabular-nums">
+                                  {b.renewalLoansCount} • {fmt(b.renewalLoansAmount)}
+                                </div>
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -5109,29 +5185,31 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
               className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden border border-slate-200 relative z-10 select-text"
             >
               {/* Modal Header */}
-              <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between border-b border-[#D4AF37]/30">
+              <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between border-b border-white/10">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37]">
                     <FileText size={20} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider font-sans">
-                      {meta.title} — OFFICIAL PDF PREVIEW
+                    <h3 className="text-sm font-display font-bold text-white uppercase tracking-wider">
+                      {meta.title} — Official PDF Preview
                     </h3>
-                    <p className="text-[11px] text-slate-300 font-sans">
+                    <p className="text-[11px] text-slate-300">
                       Golden Leaf Finance Executive Report Format
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={handleDownloadPDF}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0B1F3A] font-bold text-xs shadow-md hover:brightness-105 transition-all cursor-pointer"
+                    className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-semibold text-xs shadow-sm transition-all cursor-pointer"
                   >
                     <Download size={14} />
                     <span>Download PDF</span>
                   </button>
                   <button
+                    type="button"
                     onClick={handleClosePreview}
                     className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
                     title="Close preview"
@@ -5159,15 +5237,16 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
 
 const EmptyState: React.FC<{ message: string; onClear?: () => void }> = ({ message, onClear }) => (
   <div className="p-12 text-center flex flex-col items-center justify-center">
-    <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-[#64748B] mb-3">
-      <FileText size={22} className="text-[#0B1F3A]" />
+    <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] flex items-center justify-center text-[#9A7209] mb-3">
+      <FileText size={22} />
     </div>
-    <h3 className="text-sm font-bold text-[#0B1F3A]">No matching records</h3>
-    <p className="text-xs text-[#64748B] max-w-sm mt-1">{message}</p>
+    <h3 className="text-sm font-display font-semibold text-[#0B1F3A]">No matching records</h3>
+    <p className="text-xs text-slate-500 max-w-sm mt-1">{message}</p>
     {onClear && (
       <button
+        type="button"
         onClick={onClear}
-        className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+        className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-semibold transition-colors cursor-pointer"
       >
         <RotateCcw size={12} />
         <span>Clear Search</span>

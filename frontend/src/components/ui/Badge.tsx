@@ -42,7 +42,7 @@ export const Badge: React.FC<BadgeProps> = ({
   return (
     <span
       className={clsx(
-        'inline-flex items-center font-medium rounded-full border',
+        'inline-flex items-center font-medium rounded-full border whitespace-nowrap',
         size === 'sm' ? 'px-2 py-0.5 text-xs gap-1' : 'px-3 py-1 text-sm gap-1.5',
         variantStyles[variant],
         className
@@ -59,13 +59,16 @@ export const Badge: React.FC<BadgeProps> = ({
 // Predefined status badges for common loan/KYC/collection statuses
 export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
   const config: Record<string, { variant: BadgeProps['variant']; label: string }> = {
-    // Loan statuses
+    // Loan & FD statuses
     pending_approval: { variant: 'warning', label: 'Pending Approval' },
     active: { variant: 'success', label: 'Active' },
     overdue: { variant: 'error', label: 'Overdue' },
     closed: { variant: 'neutral', label: 'Closed' },
     defaulted: { variant: 'error', label: 'Defaulted' },
     rejected: { variant: 'error', label: 'Rejected' },
+    lien_marked: { variant: 'error', label: 'Lien Marked' },
+    pre_close_requested: { variant: 'warning', label: 'Pre-Close Requested' },
+    matured_settled: { variant: 'info', label: 'Matured & Settled' },
 
     // KYC statuses
     pending: { variant: 'warning', label: 'Pending' },
@@ -101,7 +104,14 @@ export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
     blacklisted: { variant: 'error', label: 'Blacklisted' },
   };
 
-  const { variant, label } = config[status] || { variant: 'neutral' as const, label: status };
+  const normalizedKey = status
+    .trim()
+    .toLowerCase()
+    .replace(/[\s&-]+/g, '_')
+    .replace(/_+/g, '_');
+
+  const { variant, label } =
+    config[status] || config[normalizedKey] || { variant: 'neutral' as const, label: status };
 
   return (
     <Badge variant={variant} dot>

@@ -196,7 +196,6 @@ export const BranchDashboardPage: React.FC = () => {
             >
               <ArrowLeft size={16} />
             </button>
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
             <div>
               <div className="flex items-center gap-2.5">
                 <h1 className="text-base font-bold text-[#FFFFFF] tracking-wide uppercase font-sans">
@@ -372,7 +371,6 @@ export const BranchDashboardPage: React.FC = () => {
       <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden">
         <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
             <div>
               <h2 className="text-sm font-semibold text-[#FFFFFF] uppercase tracking-wide font-sans">
                 Attendance Monitoring & Verification
@@ -480,7 +478,6 @@ export const BranchDashboardPage: React.FC = () => {
       <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden">
         <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
             <div>
               <h2 className="text-sm font-semibold text-[#FFFFFF] uppercase tracking-wide font-sans">
                 Customer Relationship Officer (CRO) Performance
@@ -562,7 +559,6 @@ export const BranchDashboardPage: React.FC = () => {
         <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden">
           <div className="bg-[#0B1F3A] px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
               <h3 className="text-xs font-semibold text-white uppercase tracking-wider font-sans">
                 Pending Loans in Review ({b.pendingLoans})
               </h3>
@@ -602,7 +598,6 @@ export const BranchDashboardPage: React.FC = () => {
         <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden">
           <div className="bg-[#0B1F3A] px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
               <h3 className="text-xs font-semibold text-white uppercase tracking-wider font-sans">
                 Sanctioned & Disbursed Loans
               </h3>
@@ -645,7 +640,6 @@ export const BranchDashboardPage: React.FC = () => {
         <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden">
           <div className="bg-[#0B1F3A] px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
               <h3 className="text-xs font-semibold text-white uppercase tracking-wider font-sans">
                 Monthly Collection Trend (₹)
               </h3>
@@ -686,7 +680,6 @@ export const BranchDashboardPage: React.FC = () => {
         <div className="bg-[#FFFFFF] rounded-2xl border border-[#E2E8F0] shadow-[0_1px_3px_rgba(11,31,58,0.04)] overflow-hidden">
           <div className="bg-[#0B1F3A] px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-1.5 h-4 bg-[#D4AF37] rounded-full" />
               <h3 className="text-xs font-semibold text-white uppercase tracking-wider font-sans">
                 Branch Operational Audit Trail
               </h3>

@@ -1,11 +1,13 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { GOLDEN_LEAF_LOGO_DATA_URL } from './logoDataUrl';
+import { OFFICIAL_SEAL_DATA_URL } from './officialSealDataUrl';
 import type { EODSettlementRecord } from '../services/eodService';
 import type { GoldLoanRecord } from '../types/goldLoan.types';
 import type { Investor } from '../types/investor.types';
 import type { FixedDeposit, FDCustomer } from '../types/fd.types';
 import { numberToWords } from './fdCalculations';
+import { computeEffectiveLtvPercent, computeGoldLoanTotals } from './goldLoanCalculations';
 
 export interface PDFReportOptions {
   title: string;
@@ -2156,6 +2158,13 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
 
   curY += 31;
 
+  const totals = computeGoldLoanTotals(loan);
+  const effectiveLtv = computeEffectiveLtvPercent(
+    loan.sanctionedLoanAmount,
+    totals.totalAppraisedEligibleValue,
+    75
+  );
+
   // 3. PLEDGED ORNAMENTS ITEMIZATION TABLE
   const tableHeaders = [
     ['#', 'Pledged Ornament Description', 'Qty', 'Gross Wt', 'Stone/Less', 'Net Gold Wt', 'Purity', 'Appraised Value (Rs.)'],
@@ -2164,7 +2173,7 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   const tableRows = items.map((item, idx) => [
     idx + 1,
     item.ornamentType + (item.conditionRemarks ? ` (${item.conditionRemarks})` : ''),
-    item.quantity,
+    Number(item.quantity) || 1,
     `${Number(item.grossWeightGrams || 0).toFixed(3)} g`,
     `-${Number(item.stoneDeductionGrams || 0).toFixed(3)} g`,
     `${Number(item.netWeightGrams || 0).toFixed(3)} g`,
@@ -2176,12 +2185,12 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   tableRows.push([
     '',
     'TOTAL ORNAMENTS IN SEALED PACKET',
-    `${loan.totalQuantity} Pcs`,
-    `${Number(loan.totalGrossWeightGrams || 0).toFixed(3)} g`,
-    `-${Number(loan.totalStoneDeductionGrams || 0).toFixed(3)} g`,
-    `${Number(loan.totalNetWeightGrams || 0).toFixed(3)} g`,
-    'LTV 75%',
-    `Rs. ${Number(loan.totalAppraisedEligibleValue || 0).toLocaleString('en-IN')}`,
+    `${totals.totalQuantity} Pcs`,
+    `${totals.totalGrossWeightGrams.toFixed(3)} g`,
+    `-${totals.totalStoneDeductionGrams.toFixed(3)} g`,
+    `${totals.totalNetWeightGrams.toFixed(3)} g`,
+    `LTV ${effectiveLtv}%`,
+    `Rs. ${totals.totalAppraisedEligibleValue.toLocaleString('en-IN')}`,
   ]);
 
   autoTable(doc, {
@@ -2317,7 +2326,11 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
 
   // 6. THREE OFFICIAL SIGNATURE BLOCKS
   const sigColW = (contentWidth - 8) / 3;
-  const sigH = 24;
+  const sigH = 32;
+  if (curY + sigH + 10 > 287) {
+    doc.addPage();
+    curY = 18;
+  }
 
   // Sig 1: Borrower
   doc.setFillColor(250, 250, 250);
@@ -2333,13 +2346,13 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
 
   doc.setDrawColor(148, 163, 184);
   doc.setLineDashPattern([1, 1], 0);
-  doc.line(margin + 5, curY + 14, margin + sigColW - 5, curY + 14);
+  doc.line(margin + 5, curY + 18, margin + sigColW - 5, curY + 18);
   doc.setLineDashPattern([], 0);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(11, 31, 58);
-  doc.text(loan.customerName, margin + sigColW / 2, curY + 19, { align: 'center' });
+  doc.text(loan.customerName, margin + sigColW / 2, curY + 28.5, { align: 'center' });
 
   // Sig 2: Appraiser / Credit Manager
   const sig2X = margin + sigColW + 4;
@@ -2355,20 +2368,20 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.text('APPRAISER / CREDIT MANAGER', sig2X + sigColW / 2, curY + 4.5, { align: 'center' });
 
   doc.setFillColor(219, 234, 254);
-  doc.roundedRect(sig2X + sigColW / 2 - 16, curY + 8, 32, 4.5, 1, 1, 'F');
+  doc.roundedRect(sig2X + sigColW / 2 - 16, curY + 14, 32, 4.5, 1, 1, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6);
   doc.setTextColor(30, 58, 138);
-  doc.text('PURITY & WT VERIFIED', sig2X + sigColW / 2, curY + 11.2, { align: 'center' });
+  doc.text('PURITY & WT VERIFIED', sig2X + sigColW / 2, curY + 17.2, { align: 'center' });
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(15, 23, 42);
-  doc.text(dualSign.creditManagerName || 'Credit Manager', sig2X + sigColW / 2, curY + 19, { align: 'center' });
+  doc.text(dualSign.creditManagerName || 'Credit Manager', sig2X + sigColW / 2, curY + 28.5, { align: 'center' });
 
   // Sig 3: Branch Manager / Custodian
   const sig3X = margin + (sigColW + 4) * 2;
-  doc.setFillColor(255, 251, 235); // Amber-50
+  doc.setFillColor(255, 253, 247);
   doc.roundedRect(sig3X, curY, sigColW, sigH, 1.5, 1.5, 'F');
   doc.setDrawColor(11, 31, 58);
   doc.setLineWidth(0.4);
@@ -2379,17 +2392,22 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setTextColor(11, 31, 58);
   doc.text('BRANCH MANAGER / CUSTODIAN', sig3X + sigColW / 2, curY + 4.5, { align: 'center' });
 
-  doc.setFillColor(209, 250, 229);
-  doc.roundedRect(sig3X + sigColW / 2 - 18, curY + 8, 36, 4.5, 1, 1, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6);
-  doc.setTextColor(6, 95, 70);
-  doc.text('SEALED & VAULT LOCKED', sig3X + sigColW / 2, curY + 11.2, { align: 'center' });
+  const goldSealSize = 18;
+  doc.addImage(
+    OFFICIAL_SEAL_DATA_URL,
+    'PNG',
+    sig3X + sigColW / 2 - goldSealSize / 2,
+    curY + 6.5,
+    goldSealSize,
+    goldSealSize,
+    'glf-official-seal',
+    'FAST'
+  );
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(11, 31, 58);
-  doc.text(dualSign.branchManagerName || 'Branch Manager', sig3X + sigColW / 2, curY + 19, { align: 'center' });
+  doc.text(dualSign.branchManagerName || 'Branch Manager', sig3X + sigColW / 2, curY + 28.5, { align: 'center' });
 
   curY += sigH + 3;
 
@@ -2457,6 +2475,7 @@ interface BondCertificatePDFData {
   sigCenterSub: string;
   sigRightTitle: string;
   sigRightSub: string;
+  includeSeal?: boolean;
   termsHeading: string;
   termsParagraphs: string[];
 }
@@ -2492,9 +2511,9 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
   doc.rect(12.2, 12.2, 185.6, 272.6, 'S');
 
   // 2. Faint diagonal watermark
-  doc.setTextColor(244, 237, 217);
+  doc.setTextColor(232, 220, 186);
   doc.setFont('times', 'bold');
-  doc.setFontSize(30);
+  doc.setFontSize(36);
   doc.text(data.watermarkText, 105, 162, { align: 'center', angle: 30 });
 
   // 3. Header (No raster logo symbol — clean centered typography)
@@ -2664,21 +2683,23 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
   doc.line(79, sigY, 129, sigY);
   doc.line(140, sigY, 192, sigY);
 
-  // Circular vector GLF SEAL stamp above Authorized Signatory
-  const sealCx = 179;
-  const sealCy = sigY - 11.5;
-  doc.setDrawColor(140, 104, 8);
-  doc.setLineWidth(0.45);
-  doc.setLineDashPattern([1.5, 1.2], 0);
-  doc.circle(sealCx, sealCy, 9, 'S');
-  doc.setLineDashPattern([], 0);
-  doc.setLineWidth(0.2);
-  doc.circle(sealCx, sealCy, 7.6, 'S');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(140, 104, 8);
-  doc.text('GLF SEAL', sealCx, sealCy + 0.8, { align: 'center' });
+  if (data.includeSeal !== false) {
+    // Official embossed Golden Leaf Finance PNG seal centered above Authorized Signatory
+    const availableGap = Math.max(15, sigY - tableFinalY - 3);
+    const sealSize = Math.min(22, availableGap);
+    const sealX = 166 - sealSize / 2;
+    const sealY = sigY - sealSize - 1.5;
+    doc.addImage(
+      OFFICIAL_SEAL_DATA_URL,
+      'PNG',
+      sealX,
+      sealY,
+      sealSize,
+      sealSize,
+      'glf-official-seal',
+      'FAST'
+    );
+  }
 
   const sigColumns = [
     { cx: 43, title: data.sigLeftTitle, sub: data.sigLeftSub },
@@ -2725,7 +2746,11 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
   return doc;
 }
 
-export function buildInvestorBondPDFDoc(investor: Investor): jsPDF {
+export function buildInvestorBondPDFDoc(
+  investor: Investor,
+  options?: { includeSeal?: boolean }
+): jsPDF {
+  const includeSeal = options?.includeSeal !== false;
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
   const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
   const tenureMonths = Number(investor.tenureMonths || 12);
@@ -2760,7 +2785,7 @@ export function buildInvestorBondPDFDoc(investor: Investor): jsPDF {
   return buildGoldBondCertificatePDFDoc({
     documentTitle: 'Official Capital Contributor Bond Certificate',
     branchName: investor.branchName || 'Head Office',
-    watermarkText: 'INVESTOR CAPITAL BOND',
+    watermarkText: 'GOLDEN LEAF FINANCE',
     metaLeftLabel: 'Investor Bond No:',
     metaLeftValue: bondNumber,
     metaCenterLabel: 'Investor ID:',
@@ -2842,7 +2867,8 @@ export function buildInvestorBondPDFDoc(investor: Investor): jsPDF {
     sigCenterTitle: 'Verified By (Branch Manager)',
     sigCenterSub: investor.branchName || 'Head Office',
     sigRightTitle: 'Authorized Signatory',
-    sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+    sigRightSub: includeSeal ? 'For Goldenleaf Finance (Official Seal)' : 'For Goldenleaf Finance',
+    includeSeal,
     termsHeading: 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:',
     termsParagraphs: [
       'Capital Contributor Instrument: This Investor Capital Bond acknowledges the receipt and registration of capital funds deployed into Goldenleaf Finance under company governance protocols. Interest payouts are transferred directly to the designated bank account on the scheduled payout cycle.',
@@ -2851,17 +2877,24 @@ export function buildInvestorBondPDFDoc(investor: Investor): jsPDF {
   });
 }
 
-export async function generateInvestorBondPDF(investor: Investor, fileName?: string): Promise<void> {
-  const doc = buildInvestorBondPDFDoc(investor);
+export async function generateInvestorBondPDF(
+  investor: Investor,
+  fileName?: string,
+  options?: { includeSeal?: boolean }
+): Promise<void> {
+  const includeSeal = options?.includeSeal !== false;
+  const doc = buildInvestorBondPDFDoc(investor, { includeSeal });
   const safeId = (investor.investorId || 'INVESTOR').replace(/[^A-Za-z0-9_-]/g, '_');
-  doc.save(fileName || `Investor_Capital_Bond_${safeId}.pdf`);
+  doc.save(fileName || `Investor_Capital_Bond_${safeId}${includeSeal ? '' : '_NonSeal'}.pdf`);
 }
 
 export function buildFDBondPDFDoc(
   fd: FixedDeposit,
   investor?: Investor | FDCustomer | null,
-  certTitle = 'Fixed Deposit (FD) Bond'
+  certTitle = 'Fixed Deposit (FD) Bond',
+  options?: { includeSeal?: boolean }
 ): jsPDF {
+  const includeSeal = options?.includeSeal !== false;
   const custId = fd.investorId ? fd.investorId.replace('GLF-INV-', 'GLF-CUST-') : 'GLF-CUST-0001';
   const issueDate = new Date(fd.bondIssuedAt || fd.createdAt || Date.now()).toLocaleDateString('en-IN');
   const fullAddress = formatBondAddress(investor?.address, 'Registered Depositor Address on File');
@@ -2872,7 +2905,7 @@ export function buildFDBondPDFDoc(
   return buildGoldBondCertificatePDFDoc({
     documentTitle: `Official ${certTitle}`,
     branchName: fd.branchName || 'Main Branch',
-    watermarkText: 'GOLDENLEAF FINANCE',
+    watermarkText: 'GOLDEN LEAF FINANCE',
     metaLeftLabel: 'FD Bond / Receipt No:',
     metaLeftValue: fd.fdNumber,
     metaCenterLabel: 'Customer ID:',
@@ -2956,7 +2989,8 @@ export function buildFDBondPDFDoc(
     sigCenterTitle: 'Verified By (Branch Manager)',
     sigCenterSub: fd.branchName || 'Main Branch',
     sigRightTitle: 'Authorized Signatory',
-    sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+    sigRightSub: includeSeal ? 'For Goldenleaf Finance (Official Seal)' : 'For Goldenleaf Finance',
+    includeSeal,
     termsHeading: 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
     termsParagraphs: [
       'Non-Transferable Instrument: This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.',
@@ -2969,10 +3003,221 @@ export async function generateFDBondPDF(
   fd: FixedDeposit,
   investor?: Investor | FDCustomer | null,
   certTitle?: string,
-  fileName?: string
+  fileName?: string,
+  options?: { includeSeal?: boolean }
 ): Promise<void> {
-  const doc = buildFDBondPDFDoc(fd, investor, certTitle);
+  const includeSeal = options?.includeSeal !== false;
+  const doc = buildFDBondPDFDoc(fd, investor, certTitle, { includeSeal });
   const safeNum = (fd.fdNumber || fd.id || 'FD').replace(/[^A-Za-z0-9_-]/g, '_');
-  doc.save(fileName || `FD_Bond_${safeNum}.pdf`);
+  doc.save(fileName || `FD_Bond_${safeNum}${includeSeal ? '' : '_NonSeal'}.pdf`);
 }
+
+// ──────────────────────────────────────────────────
+// FORM 16A — ANNUAL INTEREST TAX CERTIFICATE PDF (INVESTOR & FD)
+// ──────────────────────────────────────────────────
+
+export interface PDFForm16AOptions {
+  deducteeName: string;
+  pan: string;
+  addressLine: string;
+  taxDeclaration: string;
+  assessmentYear?: string;
+  financialYear?: string;
+  isInvestorMode: boolean;
+  instrumentSummary: string;
+  totalPrincipal: number;
+  totalInterestCredited: number;
+  tdsDeducted?: number;
+  bankName: string;
+  bankBranch: string;
+  accountNumber: string;
+  ifsc: string;
+  branchName?: string;
+}
+
+export function buildForm16APDFDoc(options: PDFForm16AOptions): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 15;
+  const contentWidth = pageWidth - margin * 2;
+  const ay = options.assessmentYear || '2026-27';
+  const fy = options.financialYear || '2025-26';
+  const tds = Number(options.tdsDeducted || 0);
+  const netDisbursed = Math.max(0, options.totalInterestCredited - tds);
+
+  // Header
+  doc.setFillColor(11, 31, 58);
+  doc.rect(0, 0, pageWidth, 31, 'F');
+  doc.setFillColor(212, 175, 55);
+  doc.rect(0, 31, pageWidth, 1.2, 'F');
+
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(margin, 4.5, 22, 22, 2, 2, 'F');
+  doc.setDrawColor(212, 175, 55);
+  doc.roundedRect(margin, 4.5, 22, 22, 2, 2, 'S');
+  try {
+    doc.addImage(GOLDEN_LEAF_LOGO_DATA_URL, 'PNG', margin + 1.5, 6, 19, 19);
+  } catch {
+    // ignore fallback logo decode issue
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(255, 255, 255);
+  doc.text('GOLDENLEAF FINANCE LIMITED', 42, 11.5);
+
+  doc.setFontSize(8.5);
+  doc.setTextColor(212, 175, 55);
+  doc.text('FORM NO. 16A — CERTIFICATE OF DEDUCTION OF TAX AT SOURCE', 42, 17.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(203, 213, 225);
+  doc.text(
+    `Operating Branch: ${options.branchName || 'Head Office'} | Financial Year: ${fy} | Assessment Year: ${ay}`,
+    42,
+    23.5
+  );
+
+  // Deductee Meta Card
+  let curY = 40;
+  doc.setFillColor(250, 248, 243);
+  doc.setDrawColor(226, 212, 183);
+  doc.roundedRect(margin, curY, contentWidth, 34, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(122, 90, 11);
+  doc.text('DEDUCTEE & STATUTORY IDENTIFICATION PARTICULARS', margin + 4, curY + 6);
+
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Name of Deductee:', margin + 4, curY + 13);
+  doc.text('PAN of Deductee:', margin + 102, curY + 13);
+  doc.text('Tax Declaration:', margin + 4, curY + 19.5);
+  doc.text('Assessment / FY:', margin + 102, curY + 19.5);
+  doc.text('Registered Address:', margin + 4, curY + 26);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(11, 31, 58);
+  doc.text(options.deducteeName.toUpperCase(), margin + 36, curY + 13);
+  doc.setFont('courier', 'bold');
+  doc.text(options.pan.toUpperCase(), margin + 133, curY + 13);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(5, 150, 105);
+  doc.text(`${options.taxDeclaration} Verified`, margin + 36, curY + 19.5);
+  doc.setTextColor(11, 31, 58);
+  doc.text(`AY ${ay} / FY ${fy}`, margin + 133, curY + 19.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(options.addressLine || 'Registered Address on File', margin + 36, curY + 26, {
+    maxWidth: contentWidth - 40,
+  });
+
+  curY += 42;
+
+  // Interest & TDS Table
+  autoTable(doc, {
+    startY: curY,
+    margin: { left: margin, right: margin },
+    tableWidth: contentWidth,
+    head: [['STATUTORY PARTICULAR', 'VERIFIED VALUE / DETAILS']],
+    body: [
+      [
+        options.isInvestorMode ? 'Investor Capital Instrument' : 'Active Fixed Deposit Portfolio',
+        options.instrumentSummary,
+      ],
+      ['Total Principal Deployed', `Rs. ${Math.round(options.totalPrincipal || 0).toLocaleString('en-IN')}.00`],
+      [
+        'Total Gross Interest Credited',
+        `Rs. ${Math.round(options.totalInterestCredited || 0).toLocaleString('en-IN')}.00`,
+      ],
+      [
+        'Tax Deducted at Source (TDS)',
+        `Rs. ${tds.toLocaleString('en-IN')} (${options.taxDeclaration} Declaration on File)`,
+      ],
+      ['Net Interest Disbursed to Bank', `Rs. ${Math.round(netDisbursed).toLocaleString('en-IN')}.00`],
+      ['Approved Payout Bank', `${options.bankName} (${options.bankBranch})`],
+      ['Account Number & IFSC', `A/C ${options.accountNumber} | IFSC ${options.ifsc}`],
+    ],
+    theme: 'grid',
+    headStyles: {
+      fillColor: [11, 31, 58],
+      textColor: [245, 208, 97],
+      fontStyle: 'bold',
+      fontSize: 8.5,
+      cellPadding: 3,
+    },
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 3,
+      lineColor: [203, 213, 225],
+      textColor: [15, 23, 42],
+    },
+    columnStyles: {
+      0: { cellWidth: 72, fontStyle: 'bold', fillColor: [248, 250, 252] },
+      1: { cellWidth: contentWidth - 72 },
+    },
+  });
+
+  curY = ((doc as any).lastAutoTable?.finalY || curY + 75) + 12;
+
+  // Certification Declaration
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(margin, curY, contentWidth, 20, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(11, 31, 58);
+  doc.text('VERIFICATION CERTIFICATE', margin + 4, curY + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    'Certified that the interest amounts and TDS status stated above have been duly verified against Golden Leaf Finance Corporate Audit books under Section 203 of the Income Tax Act, 1961.',
+    margin + 4,
+    curY + 11.5,
+    { maxWidth: contentWidth - 8 }
+  );
+
+  curY += 32;
+
+  // Signatory + Official Seal
+  const sigY = Math.max(curY + 20, 236);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Date of Issue: ${new Date().toLocaleDateString('en-IN')}`, margin, sigY - 8);
+  doc.text('Place: Chennai, Tamil Nadu', margin, sigY - 3);
+
+  doc.setDrawColor(71, 85, 105);
+  doc.line(pageWidth - margin - 62, sigY, pageWidth - margin, sigY);
+  doc.addImage(OFFICIAL_SEAL_DATA_URL, 'PNG', pageWidth - margin - 42, sigY - 23.5, 22, 22, 'glf-official-seal', 'FAST');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(11, 31, 58);
+  doc.text('Authorized Signatory', pageWidth - margin - 31, sigY + 5, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Golden Leaf Finance Corporate Audit Cell (Official Seal)', pageWidth - margin - 31, sigY + 9.5, {
+    align: 'center',
+  });
+
+  return doc;
+}
+
+export async function generateForm16APDF(options: PDFForm16AOptions): Promise<void> {
+  const doc = buildForm16APDFDoc(options);
+  const safePan = (options.pan || 'DEDUCTEE').replace(/[^A-Za-z0-9_-]/g, '_');
+  const fy = (options.financialYear || '2025-26').replace(/[^A-Za-z0-9_-]/g, '-');
+  doc.save(`Form_16A_${safePan}_FY${fy}.pdf`);
+}
+
 
