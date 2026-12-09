@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 import fs from 'fs';
+import { pathToFileURL } from 'url';
 
 export default defineConfig({
   plugins: [
@@ -38,9 +39,22 @@ export default defineConfig({
         });
       },
       configureServer(server) {
-        server.middlewares.use((req, res, next) => {
+        server.middlewares.use(async (req, res, next) => {
           if (!req.url) return next();
           const cleanUrl = req.url.split('?')[0];
+          if (cleanUrl === '/api/gold-rate') {
+            try {
+              const handlerUrl = pathToFileURL(path.resolve(import.meta.dirname, 'api', 'gold-rate.js')).href;
+              const mod = await import(handlerUrl);
+              await mod.default(req, res);
+              return;
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err?.message || 'Gold rate proxy error' }));
+              return;
+            }
+          }
           const relativePath = cleanUrl.replace(/^\//, '');
           if (!relativePath) return next();
           const publicPath = path.resolve(import.meta.dirname, 'public', relativePath);

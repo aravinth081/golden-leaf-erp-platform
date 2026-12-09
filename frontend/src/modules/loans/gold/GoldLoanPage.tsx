@@ -3,7 +3,7 @@
 // Full Appraisal, Dual-Custody Vault Register, Overdue Notices & Redemption
 // ──────────────────────────────────────────────────
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Coins, Search, Plus, ShieldCheck, Lock, Sparkles,
@@ -11,7 +11,7 @@ import {
   AlertTriangle, Eye, Printer, RefreshCw, Send, Check,
   Clock, ArrowUpRight, Scale, ChevronRight, UserCheck
 } from 'lucide-react';
-import { goldLoanService } from '../../../services/goldLoanService';
+import { goldLoanService, GOLD_RATE_UPDATED_EVENT } from '../../../services/goldLoanService';
 import {
   type GoldLoanRecord,
   type GoldLoanStatus,
@@ -42,6 +42,7 @@ export const GoldLoanPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'referrals' | 'active' | 'overdue' | 'redemption'>('active');
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [isSyncingLiveRate, setIsSyncingLiveRate] = useState(false);
 
   // Modals state
   const [isRateModalOpen, setIsRateModalOpen] = useState(false);
@@ -55,13 +56,94 @@ export const GoldLoanPage: React.FC = () => {
   const [utrModalLoan, setUtrModalLoan] = useState<GoldLoanRecord | null>(null);
   const [utrNumber, setUtrNumber] = useState('');
 
+  // Auto-sync daily online gold rate on load, IST midnight rollover, and tab focus
+  useEffect(() => {
+    let active = true;
+
+    const runAutoSync = async () => {
+      if (active) setIsSyncingLiveRate(true);
+      try {
+        const res = await goldLoanService.ensureDailyGoldRateSynced();
+        if (active && res.updated) {
+          setRefreshKey((k) => k + 1);
+        }
+      } finally {
+        if (active) setIsSyncingLiveRate(false);
+      }
+    };
+
+    void runAutoSync();
+
+    const handleRateEvent = () => {
+      if (active) setRefreshKey((k) => k + 1);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void runAutoSync();
+      }
+    };
+
+    window.addEventListener(GOLD_RATE_UPDATED_EVENT, handleRateEvent);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Check every 60s for IST date rollover or 15-minute intraday refresh
+    const intervalId = window.setInterval(() => {
+      void goldLoanService.ensureDailyGoldRateSynced().then((res) => {
+        if (active && res.updated) {
+          setRefreshKey((k) => k + 1);
+        }
+      });
+    }, 60 * 1000);
+
+    return () => {
+      active = false;
+      window.removeEventListener(GOLD_RATE_UPDATED_EVENT, handleRateEvent);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
   // Live Data
   const rateMaster = goldLoanService.getRateMaster();
+  const rate24K = goldLoanService.getRateForPurity('24K');
+  const rate18K = goldLoanService.getRateForPurity('18K');
   const allLoans = goldLoanService.getLoans();
   const allReferrals = goldLoanService.getCroReferrals();
   const vaultStats = goldLoanService.getVaultStats();
 
   const handleRefresh = () => setRefreshKey((k) => k + 1);
+
+  const handleSyncLiveRateNow = async () => {
+    if (isSyncingLiveRate) return;
+    setIsSyncingLiveRate(true);
+    try {
+      const canForceOverride = userRole === 'admin';
+      const res = await goldLoanService.ensureDailyGoldRateSynced({ force: canForceOverride });
+      if (res.updated) {
+        addToast({
+          type: 'success',
+          title: 'Live Gold Rate Synced',
+          message: `Today's 22K rate updated to ₹${res.rateMaster.daily22KRatePerGram.toLocaleString('en-IN')}/g (${res.rateMaster.sourceLabel || 'Live Online'}).`,
+        });
+        handleRefresh();
+      } else if (res.skippedReason === 'manual_today') {
+        addToast({
+          type: 'info',
+          title: 'Admin Manual Rate Active Today',
+          message: `Today's rate is manually set to ₹${res.rateMaster.daily22KRatePerGram.toLocaleString('en-IN')}/g until next day.`,
+        });
+      } else if (res.error) {
+        addToast({
+          type: 'warning',
+          title: 'Live Sync Unavailable',
+          message: res.error,
+        });
+      }
+    } finally {
+      setIsSyncingLiveRate(false);
+    }
+  };
 
   // Filtered Loans based on search query
   const filteredLoans = useMemo(() => {
@@ -194,17 +276,53 @@ export const GoldLoanPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Daily 22K Market Rate Badge */}
+          {/* Daily 22K Market Rate Badge (Live Auto + Manual Override aware) */}
           <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-amber-50/80 border border-amber-200 text-[#0B1F3A]">
-            <Sparkles size={16} className="text-[#D4AF37]" />
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
-                Today's 22K Gold Rate
+            <Sparkles size={16} className="text-[#D4AF37] shrink-0" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                  Today's 22K Gold Rate
+                </span>
+                {rateMaster.mode === 'MANUAL' ? (
+                  <span className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase bg-amber-200/80 text-amber-900">
+                    Manual
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    Live Auto
+                  </span>
+                )}
+                {rateMaster.rateDate && (
+                  <span className="text-[9px] font-mono text-gray-500">
+                    {rateMaster.rateDate}
+                  </span>
+                )}
               </div>
-              <div className="text-sm font-extrabold text-[#0B1F3A]">
-                ₹{rateMaster.daily22KRatePerGram.toLocaleString('en-IN')}/g <span className="text-[11px] font-medium text-amber-700">(Max {rateMaster.maxPermittedLtvPercent}% LTV)</span>
+              <div className="text-sm font-extrabold text-[#0B1F3A] flex items-center gap-1.5">
+                <span>
+                  ₹{rateMaster.daily22KRatePerGram.toLocaleString('en-IN')}/g{' '}
+                  <span className="text-[11px] font-medium text-amber-700">
+                    (Max {rateMaster.maxPermittedLtvPercent}% LTV)
+                  </span>
+                </span>
+              </div>
+              <div className="text-[10px] text-gray-500 truncate max-w-[270px]">
+                24K ₹{rate24K.toLocaleString('en-IN')} • 18K ₹{rate18K.toLocaleString('en-IN')} •{' '}
+                {rateMaster.sourceLabel || 'Daily Rate'}
               </div>
             </div>
+            <button
+              type="button"
+              onClick={handleSyncLiveRateNow}
+              disabled={isSyncingLiveRate}
+              title="Sync Live Online Gold Rate Now"
+              aria-label="Sync Live Online Gold Rate Now"
+              className="p-1.5 rounded-lg bg-white/90 hover:bg-white border border-amber-300 text-[#0B1F3A] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <RefreshCw size={13} className={isSyncingLiveRate ? 'animate-spin text-emerald-600' : 'text-[#0B1F3A]'} />
+            </button>
           </div>
 
           {/* Update Bullion Rates (Admin exclusive) */}

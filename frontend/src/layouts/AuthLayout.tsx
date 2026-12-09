@@ -41,7 +41,8 @@ const AuthBrandLogo: React.FC<{ sizeClass: string; isMobile?: boolean }> = ({ si
       width={isMobile ? 88 : 160}
       height={isMobile ? 88 : 160}
       fetchPriority="high"
-      className={`${sizeClass} object-contain rounded-[20px] transform group-hover:scale-105 transition-transform duration-400`}
+      draggable={false}
+      className={`${sizeClass} object-contain rounded-[20px] select-none pointer-events-none`}
       onError={() => {
         if (imgSrc !== '/logo-icon.png') {
           setImgSrc('/logo-icon.png');
@@ -129,14 +130,9 @@ export const AuthLayout: React.FC = () => {
           {/* Center Brand Identity (Medallion + Typography) */}
           <div className="relative z-10 flex flex-col items-center text-center my-auto">
             {/* Medallion Tile with 3D Bevel Frame */}
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ delay: 0.2, duration: 0.5 }}
-              className="relative w-[clamp(120px,13vw,165px)] h-[clamp(120px,13vw,165px)] mb-3 group"
-            >
+            <div className="relative w-[clamp(120px,13vw,165px)] h-[clamp(120px,13vw,165px)] mb-3 select-none">
               {/* Ambient Gold Glow */}
-              <div className="absolute -inset-2 bg-gradient-to-tr from-[#D4AF37]/35 via-[#F5D061]/40 to-[#8C6207]/25 rounded-[32px] blur-lg opacity-70 group-hover:opacity-100 transition-opacity duration-400" />
+              <div className="absolute -inset-2 bg-gradient-to-tr from-[#D4AF37]/35 via-[#F5D061]/40 to-[#8C6207]/25 rounded-[32px] blur-lg opacity-70 pointer-events-none" />
 
               {/* 3D Metallic Beveled Gold Frame */}
               <div className="relative w-full h-full p-[2.5px] rounded-[28px] bg-gradient-to-b from-[#F7E7A9] via-[#D4AF37] to-[#8C6207] shadow-[0_16px_36px_-6px_rgba(180,140,40,0.35)] flex items-center justify-center">
@@ -145,7 +141,7 @@ export const AuthLayout: React.FC = () => {
                   <AuthBrandLogo sizeClass="w-full h-full" />
                 </div>
               </div>
-            </motion.div>
+            </div>
 
             {/* Typography */}
             <h2 className="font-serif text-[clamp(22px,2.2vw,32px)] font-black tracking-[0.07em] uppercase leading-tight text-[#0F1F38] drop-shadow-xs">
@@ -291,9 +287,9 @@ export const AuthLayout: React.FC = () => {
           <div className="w-full max-w-[410px] sm:max-w-[440px] mx-auto relative z-10 my-auto flex flex-col items-center justify-center shrink-0 px-3 sm:px-0">
             {/* Mobile-only single brand header */}
             <div className="sm:hidden flex flex-col items-center pt-0 pb-1 mb-2 text-center relative z-10 w-full shrink-0">
-              <div className="relative w-[90px] h-[90px] mb-2 flex items-center justify-center">
+              <div className="relative w-[90px] h-[90px] mb-2 flex items-center justify-center select-none">
                 {/* Soft ambient golden glow behind the emblem */}
-                <div className="absolute inset-0 bg-[#D4AF37]/35 rounded-[24px] blur-md -z-10" />
+                <div className="absolute inset-0 bg-[#D4AF37]/35 rounded-[24px] blur-md -z-10 pointer-events-none" />
                 <AuthBrandLogo sizeClass="w-full h-full drop-shadow-[0_10px_25px_rgba(212,175,55,0.4)]" isMobile />
               </div>
               <h1 className="font-serif font-black text-[26px] text-[#0B1F3A] uppercase tracking-[0.08em] leading-tight drop-shadow-xs">

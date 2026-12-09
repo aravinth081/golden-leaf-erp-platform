@@ -7,6 +7,7 @@ import {
   type GoldLoanRecord,
   type GoldLoanStatus,
   type GoldRateMaster,
+  type GoldRateDailyHistoryEntry,
   type CroGoldReferral,
   type GoldAppraisalItem,
   type GoldCaratPurity,
@@ -16,34 +17,112 @@ import {
   type GoldRedemptionRecord,
 } from '../types/goldLoan.types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { fetchLiveIndiaGoldRate } from './goldRateLiveService';
+import {
+  DEFAULT_INDIA_DUTY_PERCENT,
+  deriveCaratRatesFrom22K,
+  formatISTDisplayDateTime,
+  getTodayISTDateKey,
+  isValid22KRate,
+  shouldAutoSyncGoldRate,
+} from '../utils/goldRateCalculations';
 
 const RATE_STORAGE_KEY = 'glf_gold_rate_master_v1';
+const RATE_HISTORY_STORAGE_KEY = 'glf_gold_rate_history_v1';
 const LOANS_STORAGE_KEY = 'glf_gold_loans_v1';
 const REFERRALS_STORAGE_KEY = 'glf_cro_gold_referrals_v1';
+
+export const GOLD_RATE_UPDATED_EVENT = 'glf-gold-rate-updated';
 
 export const DEFAULT_GOLD_RATE: GoldRateMaster = {
   daily22KRatePerGram: 5850,
   maxPermittedLtvPercent: 75,
   updatedAt: new Date().toLocaleDateString('en-IN') + ' 09:00 AM',
   updatedByAdminName: 'Administrator',
+  autoUpdateDaily: true,
+  mode: 'AUTO_LIVE',
 };
 
 export const INITIAL_CRO_REFERRALS: CroGoldReferral[] = [];
 
 export const INITIAL_GOLD_LOANS: GoldLoanRecord[] = [];
-class GoldLoanService {
-  private rateMaster: GoldRateMaster = DEFAULT_GOLD_RATE;
+
+export class GoldLoanService {
+  private rateMaster: GoldRateMaster = { ...DEFAULT_GOLD_RATE };
+  private rateHistory: GoldRateDailyHistoryEntry[] = [];
   private loans: GoldLoanRecord[] = [];
   private referrals: CroGoldReferral[] = [];
+  private inFlightRateSync: Promise<{
+    updated: boolean;
+    skippedReason?: string;
+    error?: string;
+    rateMaster: GoldRateMaster;
+  }> | null = null;
 
   constructor() {
     this.loadState();
   }
 
+  private emitRateUpdated() {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    try {
+      if (typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent(GOLD_RATE_UPDATED_EVENT, { detail: this.getRateMaster() }));
+      } else if (typeof Event === 'function') {
+        window.dispatchEvent(new Event(GOLD_RATE_UPDATED_EVENT));
+      }
+    } catch {
+      // Ignore event dispatch errors in headless test runners
+    }
+  }
+
+  private upsertRateHistoryEntry(master: GoldRateMaster) {
+    const dateKey = master.rateDate || getTodayISTDateKey();
+    const derived = deriveCaratRatesFrom22K(master.daily22KRatePerGram);
+    const entry: GoldRateDailyHistoryEntry = {
+      dateKey,
+      rate22KPerGram: derived.rate22K,
+      rate24KPerGram: master.rate24KPerGram || derived.rate24K,
+      rate20KPerGram: master.rate20KPerGram || derived.rate20K,
+      rate18KPerGram: master.rate18KPerGram || derived.rate18K,
+      maxPermittedLtvPercent: Number(master.maxPermittedLtvPercent) || 75,
+      mode: master.mode || 'AUTO_LIVE',
+      sourceLabel: master.sourceLabel || (master.mode === 'MANUAL' ? 'Manual Admin Override' : 'Live Market Auto-Sync'),
+      syncedAtIso: master.syncedAtIso || new Date().toISOString(),
+      updatedBy: master.updatedByAdminName || 'System',
+    };
+
+    const next = [entry, ...this.rateHistory.filter((h) => h.dateKey !== dateKey)];
+    next.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+    this.rateHistory = next.slice(0, 90);
+  }
+
   private loadState() {
     try {
       const storedRate = localStorage.getItem(RATE_STORAGE_KEY);
-      this.rateMaster = storedRate ? JSON.parse(storedRate) : DEFAULT_GOLD_RATE;
+      if (storedRate) {
+        const parsed = JSON.parse(storedRate);
+        this.rateMaster = {
+          ...DEFAULT_GOLD_RATE,
+          ...parsed,
+          autoUpdateDaily: parsed?.autoUpdateDaily !== false,
+        };
+      } else {
+        this.rateMaster = { ...DEFAULT_GOLD_RATE };
+      }
+
+      const storedHistory = localStorage.getItem(RATE_HISTORY_STORAGE_KEY);
+      if (storedHistory) {
+        const parsedHistory = JSON.parse(storedHistory);
+        this.rateHistory = Array.isArray(parsedHistory)
+          ? parsedHistory
+              .filter((h: any) => h && typeof h.dateKey === 'string' && isValid22KRate(Number(h.rate22KPerGram)))
+              .sort((a: any, b: any) => b.dateKey.localeCompare(a.dateKey))
+              .slice(0, 90)
+          : [];
+      } else {
+        this.rateHistory = [];
+      }
 
       const storedLoans = localStorage.getItem(LOANS_STORAGE_KEY);
       const rawLoans = storedLoans ? JSON.parse(storedLoans) : [];
@@ -140,7 +219,8 @@ class GoldLoanService {
       const storedRefs = localStorage.getItem(REFERRALS_STORAGE_KEY);
       this.referrals = storedRefs ? JSON.parse(storedRefs) : [];
     } catch {
-      this.rateMaster = DEFAULT_GOLD_RATE;
+      this.rateMaster = { ...DEFAULT_GOLD_RATE };
+      this.rateHistory = [];
       this.loans = [];
       this.referrals = [];
     }
@@ -151,16 +231,60 @@ class GoldLoanService {
           const { data: rows, error } = await supabase!
             .from('documents')
             .select('collection, data')
-            .in('collection', ['gold_loans', 'gold_referrals', 'gold_rate'])
+            .in('collection', ['gold_loans', 'gold_referrals', 'gold_rate', 'gold_rate_history'])
             .eq('is_deleted', false);
           if (!error && Array.isArray(rows)) {
             const cloudLoans = rows.filter((r: any) => r.collection === 'gold_loans').map((r: any) => r.data).filter(Boolean);
             const cloudRefs = rows.filter((r: any) => r.collection === 'gold_referrals').map((r: any) => r.data).filter(Boolean);
             const cloudRate = rows.find((r: any) => r.collection === 'gold_rate')?.data;
+            const cloudHistory = rows
+              .filter((r: any) => r.collection === 'gold_rate_history')
+              .map((r: any) => r.data)
+              .filter((h: any) => h && typeof h.dateKey === 'string' && isValid22KRate(Number(h.rate22KPerGram)));
 
             if (cloudLoans.length > 0) this.loans = cloudLoans;
             if (cloudRefs.length > 0) this.referrals = cloudRefs;
-            if (cloudRate) this.rateMaster = cloudRate;
+
+            if (cloudHistory.length > 0) {
+              const mergedMap = new Map<string, GoldRateDailyHistoryEntry>();
+              for (const item of this.rateHistory) mergedMap.set(item.dateKey, item);
+              for (const item of cloudHistory) {
+                const existing = mergedMap.get(item.dateKey);
+                const existingSync = Date.parse(existing?.syncedAtIso || '') || 0;
+                const incomingSync = Date.parse(item?.syncedAtIso || '') || 0;
+                if (!existing || incomingSync >= existingSync) {
+                  mergedMap.set(item.dateKey, item);
+                }
+              }
+              this.rateHistory = Array.from(mergedMap.values())
+                .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+                .slice(0, 90);
+              try {
+                localStorage.setItem(RATE_HISTORY_STORAGE_KEY, JSON.stringify(this.rateHistory));
+              } catch {}
+            }
+
+            if (cloudRate && isValid22KRate(Number(cloudRate.daily22KRatePerGram))) {
+              const localDate = this.rateMaster?.rateDate || '';
+              const cloudDate = cloudRate.rateDate || '';
+              const localSync = Date.parse(this.rateMaster?.syncedAtIso || '') || 0;
+              const cloudSync = Date.parse(cloudRate.syncedAtIso || '') || 0;
+              const cloudIsFresher =
+                !localDate ||
+                (cloudDate && cloudDate > localDate) ||
+                (cloudDate === localDate && cloudSync >= localSync);
+              if (cloudIsFresher) {
+                this.rateMaster = {
+                  ...DEFAULT_GOLD_RATE,
+                  ...cloudRate,
+                  autoUpdateDaily: cloudRate.autoUpdateDaily ?? (this.rateMaster?.autoUpdateDaily ?? true),
+                };
+                try {
+                  localStorage.setItem(RATE_STORAGE_KEY, JSON.stringify(this.rateMaster));
+                } catch {}
+                this.emitRateUpdated();
+              }
+            }
           }
         } catch (e: unknown) {
           console.warn('[Supabase] Failed to fetch gold loans:', e);
@@ -172,6 +296,7 @@ class GoldLoanService {
   private async saveState() {
     try {
       localStorage.setItem(RATE_STORAGE_KEY, JSON.stringify(this.rateMaster));
+      localStorage.setItem(RATE_HISTORY_STORAGE_KEY, JSON.stringify(this.rateHistory));
       localStorage.setItem(LOANS_STORAGE_KEY, JSON.stringify(this.loans));
       localStorage.setItem(REFERRALS_STORAGE_KEY, JSON.stringify(this.referrals));
     } catch (e) {
@@ -192,6 +317,13 @@ class GoldLoanService {
             collection: 'gold_referrals',
             id: ref.id,
             data: ref,
+            is_deleted: false,
+            updated_at: new Date().toISOString(),
+          })),
+          ...this.rateHistory.slice(0, 30).map((entry) => ({
+            collection: 'gold_rate_history',
+            id: entry.dateKey,
+            data: entry,
             is_deleted: false,
             updated_at: new Date().toISOString(),
           })),
@@ -218,24 +350,151 @@ class GoldLoanService {
     return { ...this.rateMaster };
   }
 
-  public updateRateMaster(ratePerGram: number, maxLtvPercent: number, adminName: string): GoldRateMaster {
+  public getRateHistory(limit = 30): GoldRateDailyHistoryEntry[] {
+    return this.rateHistory.slice(0, limit).map((e) => ({ ...e }));
+  }
+
+  public async ensureDailyGoldRateSynced(options?: {
+    force?: boolean;
+    nowMs?: number;
+    fetcher?: typeof fetchLiveIndiaGoldRate;
+  }): Promise<{
+    updated: boolean;
+    skippedReason?: string;
+    error?: string;
+    rateMaster: GoldRateMaster;
+  }> {
+    if (!options?.fetcher && !options?.force && this.inFlightRateSync) {
+      return await this.inFlightRateSync;
+    }
+
+    const runSync = async () => {
+      const nowMs = options?.nowMs ?? Date.now();
+      const check = shouldAutoSyncGoldRate(this.rateMaster, nowMs);
+      if (!options?.force && !check.shouldSync) {
+        return {
+          updated: false,
+          skippedReason: check.reason,
+          rateMaster: this.getRateMaster(),
+        };
+      }
+
+      try {
+        const fetcher = options?.fetcher ?? fetchLiveIndiaGoldRate;
+        const quote = await fetcher({
+          indiaDutyPercent: this.rateMaster.indiaDutyPercent ?? DEFAULT_INDIA_DUTY_PERCENT,
+          includeGst: this.rateMaster.includeGstInSpotFallback !== false,
+        });
+
+        if (!isValid22KRate(quote.rate22KPerGram)) {
+          throw new Error('Fetched 22K gold rate failed realistic range validation.');
+        }
+
+        const preservedLtv = Number(this.rateMaster.maxPermittedLtvPercent) || 75;
+        const preservedAuto = this.rateMaster.autoUpdateDaily !== false;
+        const nowDate = new Date(nowMs);
+        const rateDate = quote.rateDate || getTodayISTDateKey(nowDate);
+
+        const nextMaster: GoldRateMaster = {
+          ...this.rateMaster,
+          daily22KRatePerGram: quote.rate22KPerGram,
+          rate24KPerGram: quote.rate24KPerGram,
+          rate20KPerGram: quote.rate20KPerGram,
+          rate18KPerGram: quote.rate18KPerGram,
+          maxPermittedLtvPercent: preservedLtv,
+          rateDate,
+          mode: 'AUTO_LIVE',
+          autoUpdateDaily: preservedAuto,
+          manualOverrideDate: undefined,
+          sourceLabel: quote.sourceLabel,
+          sourceProvider: quote.sourceProvider,
+          spotXauInrPerOz: quote.spotXauInrPerOz,
+          syncedAtIso: nowDate.toISOString(),
+          updatedAt: formatISTDisplayDateTime(nowDate),
+          updatedByAdminName: 'Live Market Auto-Sync',
+        };
+
+        this.rateMaster = nextMaster;
+        this.upsertRateHistoryEntry(nextMaster);
+        await this.saveState();
+        this.emitRateUpdated();
+
+        return {
+          updated: true,
+          rateMaster: this.getRateMaster(),
+        };
+      } catch (err: any) {
+        return {
+          updated: false,
+          error: err?.message || 'Unable to fetch live online gold rate.',
+          rateMaster: this.getRateMaster(),
+        };
+      }
+    };
+
+    if (!options?.fetcher) {
+      const promise = runSync().finally(() => {
+        if (this.inFlightRateSync === promise) {
+          this.inFlightRateSync = null;
+        }
+      });
+      this.inFlightRateSync = promise;
+      return await promise;
+    }
+
+    return await runSync();
+  }
+
+  public setAutoUpdateDaily(enabled: boolean): GoldRateMaster {
     this.rateMaster = {
-      daily22KRatePerGram: ratePerGram,
+      ...this.rateMaster,
+      autoUpdateDaily: enabled,
+    };
+    void this.saveState();
+    this.emitRateUpdated();
+    return this.getRateMaster();
+  }
+
+  public updateRateMaster(
+    ratePerGram: number,
+    maxLtvPercent: number,
+    adminName: string,
+    options?: { autoUpdateDaily?: boolean; nowMs?: number }
+  ): GoldRateMaster {
+    const nowDate = new Date(options?.nowMs ?? Date.now());
+    const todayIST = getTodayISTDateKey(nowDate);
+    const derived = deriveCaratRatesFrom22K(ratePerGram);
+
+    this.rateMaster = {
+      ...this.rateMaster,
+      daily22KRatePerGram: derived.rate22K,
+      rate24KPerGram: derived.rate24K,
+      rate20KPerGram: derived.rate20K,
+      rate18KPerGram: derived.rate18K,
       maxPermittedLtvPercent: maxLtvPercent,
-      updatedAt: new Date().toLocaleDateString('en-IN') + ' ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      rateDate: todayIST,
+      mode: 'MANUAL',
+      manualOverrideDate: todayIST,
+      autoUpdateDaily: options?.autoUpdateDaily ?? (this.rateMaster.autoUpdateDaily ?? true),
+      sourceLabel: 'Manual Admin Override',
+      sourceProvider: 'manual',
+      syncedAtIso: nowDate.toISOString(),
+      updatedAt: formatISTDisplayDateTime(nowDate),
       updatedByAdminName: adminName,
     };
-    this.saveState();
-    return this.rateMaster;
+    this.upsertRateHistoryEntry(this.rateMaster);
+    void this.saveState();
+    this.emitRateUpdated();
+    return this.getRateMaster();
   }
 
   // Automatic Carat Rate Formula
   public getRateForPurity(purity: GoldCaratPurity): number {
-    const rate22 = this.rateMaster.daily22KRatePerGram;
-    if (purity === '24K') return Math.round(rate22 * (24 / 22));
+    const rate22 = Number(this.rateMaster.daily22KRatePerGram) || 5850;
+    if (purity === '24K') return this.rateMaster.rate24KPerGram || Math.round(rate22 * (24 / 22));
     if (purity === '22K') return rate22;
-    if (purity === '20K') return Math.round(rate22 * (20 / 22));
-    if (purity === '18K') return Math.round(rate22 * (18 / 22));
+    if (purity === '20K') return this.rateMaster.rate20KPerGram || Math.round(rate22 * (20 / 22));
+    if (purity === '18K') return this.rateMaster.rate18KPerGram || Math.round(rate22 * (18 / 22));
     return rate22;
   }
 

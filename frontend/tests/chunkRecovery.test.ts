@@ -308,7 +308,7 @@ async function main() {
     const raw = fs.readFileSync(path.resolve(__dirname, relPath), 'utf8');
     const cfg = JSON.parse(raw);
     const sources = (cfg.headers || []).map((h: any) => h.source);
-    const spaIdx = sources.indexOf('/((?!assets/|.*\\..*).*)');
+    const spaIdx = sources.indexOf('/((?!api/|assets/|.*\\..*).*)');
     const assetsIdx = sources.indexOf('/assets/(.*)');
     assert(
       spaIdx !== -1 && assetsIdx !== -1 && spaIdx < assetsIdx,

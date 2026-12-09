@@ -36,11 +36,39 @@ export type GoldLoanStatus =
   | 'RENEWED_REPLEDGED'          // Settled previous interest, re-pledged under fresh account
   | 'REDEEMED_PACKET_RELEASED';  // Full principal + interest paid, packet handed back to borrower
 
+export type GoldRateSourceMode = 'AUTO_LIVE' | 'MANUAL';
+
+export interface GoldRateDailyHistoryEntry {
+  dateKey: string; // IST calendar day key YYYY-MM-DD
+  rate22KPerGram: number;
+  rate24KPerGram: number;
+  rate20KPerGram: number;
+  rate18KPerGram: number;
+  maxPermittedLtvPercent: number;
+  mode: GoldRateSourceMode;
+  sourceLabel: string;
+  syncedAtIso: string;
+  updatedBy: string;
+}
+
 export interface GoldRateMaster {
-  daily22KRatePerGram: number; // e.g. Rs. 5,850
+  daily22KRatePerGram: number; // e.g. Rs. 12,010
   maxPermittedLtvPercent: number; // e.g. 75%
   updatedAt: string;
   updatedByAdminName: string;
+  rateDate?: string; // IST calendar day key YYYY-MM-DD
+  mode?: GoldRateSourceMode;
+  autoUpdateDaily?: boolean;
+  sourceLabel?: string;
+  sourceProvider?: string;
+  syncedAtIso?: string;
+  manualOverrideDate?: string; // IST YYYY-MM-DD when Admin overrode today
+  spotXauInrPerOz?: number;
+  indiaDutyPercent?: number;
+  includeGstInSpotFallback?: boolean;
+  rate24KPerGram?: number;
+  rate20KPerGram?: number;
+  rate18KPerGram?: number;
 }
 
 export interface CroGoldReferral {

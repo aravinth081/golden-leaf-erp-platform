@@ -3,14 +3,14 @@
 // Multi-Row Ornament Table • Automatic Carat Formula • Dual-Custody Vault Lock
 // ──────────────────────────────────────────────────
 
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Plus, Trash2, Camera, ShieldCheck, Sparkles,
   Calculator, Lock, CheckCircle2, User, Phone, Check,
   AlertTriangle, Upload, Eye, Loader2, Cloud
 } from 'lucide-react';
-import { goldLoanService } from '../../../../services/goldLoanService';
+import { goldLoanService, GOLD_RATE_UPDATED_EVENT } from '../../../../services/goldLoanService';
 import { uploadImage } from '../../../../services/cloudinary';
 import {
   type GoldLoanRecord,
@@ -83,7 +83,22 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 }) => {
   const { addToast } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
-  const rateMaster = goldLoanService.getRateMaster();
+  const [rateRevision, setRateRevision] = useState(0);
+
+  useEffect(() => {
+    const handleRateUpdate = () => setRateRevision((r) => r + 1);
+    window.addEventListener(GOLD_RATE_UPDATED_EVENT, handleRateUpdate);
+    return () => window.removeEventListener(GOLD_RATE_UPDATED_EVENT, handleRateUpdate);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void goldLoanService.ensureDailyGoldRateSynced().then((res) => {
+      if (res.updated) setRateRevision((r) => r + 1);
+    });
+  }, [isOpen]);
+
+  const rateMaster = useMemo(() => goldLoanService.getRateMaster(), [rateRevision, isOpen]);
   const pendingReferrals = goldLoanService.getCroReferrals().filter((r) => r.status === 'PENDING');
 
   // Live Verification Photos State (Manual Upload, Cloudinary Cloud Hosting & Preview)
@@ -239,6 +254,28 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   // Dual-Custody Sign-offs
   const [isCmSigned, setIsCmSigned] = useState(true);
   const [isBmSigned, setIsBmSigned] = useState(true);
+
+  // Recalculate all item rows cleanly whenever today's live/manual rate updates
+  useEffect(() => {
+    if (!isOpen) return;
+    setItems((prevItems) => {
+      let changed = false;
+      const nextItems = prevItems.map((item) => {
+        const freshRate = goldLoanService.getRateForPurity(item.caratPurity);
+        const expectedValue = Math.round((Number(item.netWeightGrams) || 0) * freshRate);
+        if (item.ratePerGram !== freshRate || item.eligibleMarketValue !== expectedValue) {
+          changed = true;
+          return {
+            ...item,
+            ratePerGram: freshRate,
+            eligibleMarketValue: expectedValue,
+          };
+        }
+        return item;
+      });
+      return changed ? nextItems : prevItems;
+    });
+  }, [isOpen, rateMaster.daily22KRatePerGram, rateMaster.rate24KPerGram, rateMaster.maxPermittedLtvPercent]);
 
   // Appraisal Sum Calculations
   const appraisalTotals = useMemo(() => {
@@ -466,8 +503,23 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                 <h2 className="text-base font-extrabold tracking-tight">
                   Gold Loan Appraisal & Safe Vault Sanction Workspace
                 </h2>
-                <p className="text-xs text-gray-300">
-                  Daily 22K Rate: <strong className="text-[#D4AF37]">₹{rateMaster.daily22KRatePerGram}/g</strong> (Max {rateMaster.maxPermittedLtvPercent}% LTV) • Dual-Custody Vault Verification
+                <p className="text-xs text-gray-300 flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    Daily 22K Rate:{' '}
+                    <strong className="text-[#D4AF37]">₹{rateMaster.daily22KRatePerGram.toLocaleString('en-IN')}/g</strong>{' '}
+                    (Max {rateMaster.maxPermittedLtvPercent}% LTV)
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                      rateMaster.mode === 'MANUAL'
+                        ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                        : 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                    }`}
+                  >
+                    {rateMaster.mode === 'MANUAL' ? 'Manual' : 'Live Auto'}
+                    {rateMaster.rateDate ? ` • ${rateMaster.rateDate}` : ''}
+                  </span>
+                  <span>• Dual-Custody Vault Verification</span>
                 </p>
               </div>
             </div>

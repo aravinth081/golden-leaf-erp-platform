@@ -506,7 +506,8 @@ export const Sidebar: React.FC = () => {
                 <img
                   src={goldenLeafLogo}
                   alt="Golden Leaf Logo"
-                  className="w-full h-full object-contain hover:scale-105 transition-transform duration-300"
+                  draggable={false}
+                  className="w-full h-full object-contain select-none pointer-events-none"
                   onError={(e) => {
                     const target = e.currentTarget;
                     if (!target.src.includes('pwa-512x512.png')) {

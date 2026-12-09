@@ -139,7 +139,8 @@ export const TopBar: React.FC = () => {
                 <img
                   src={goldenLeafLogoUrl}
                   alt="Golden Leaf"
-                  className="w-full h-full object-cover"
+                  draggable={false}
+                  className="w-full h-full object-cover select-none pointer-events-none"
                   onError={(e) => {
                     const target = e.currentTarget;
                     if (!target.src.includes('logo-icon.png')) {
