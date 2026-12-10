@@ -1,0 +1,498 @@
+// ──────────────────────────────────────────────────
+// GOLDEN LEAF FINANCE — MFI DEMAND & COLLECTION SHEET BUILDER
+// Pure, deterministic builder transforming real BranchCollectionGroup,
+// MonitoredCustomer, MonitoredLoan, and MonitoredCollection records
+// into Center-wise and Client-wise Demand Sheets.
+// ──────────────────────────────────────────────────
+
+import type {
+  BranchCollectionGroup,
+  CollectionWeekday,
+  MonitoredCollection,
+  MonitoredCustomer,
+  MonitoredLoan,
+} from '../services/monitoringDataService';
+
+export type DemandSheetType = 'CLIENTWISE' | 'CENTERWISE';
+
+export const DENOMINATION_ROWS = [
+  'Rs. 500',
+  'Rs. 200',
+  'Rs. 100',
+  'Rs. 50',
+  'Rs. 20',
+  'Rs. 10',
+  'Coins',
+  'Total',
+] as const;
+
+export interface DemandSheetClientRow {
+  cid: string;
+  customerId: string;
+  clientName: string;
+  spouseOrNomineeName: string;
+  primaryPhone: string;
+  secondaryPhone: string;
+  disbDate: string;
+  loanId: string;
+  loanAmount: number;
+  outstandingAmount: number;
+  currentDueNo: number;
+  collectedDuesNo: number;
+  arrearAmount: number;
+  currentDemand: number;
+  totalDemand: number;
+  collectedAmount: number;
+  status: string;
+}
+
+export interface DemandSheetCenterTotals {
+  clientCount: number;
+  loanAmount: number;
+  outstandingAmount: number;
+  arrearAmount: number;
+  currentDemand: number;
+  totalDemand: number;
+}
+
+export interface DemandSheetCenterGroup {
+  id: string;
+  groupCode: string;
+  centerName: string;
+  roEmployeeId: string;
+  roName: string;
+  meetingDay: CollectionWeekday | 'Unscheduled';
+  meetingTime: string;
+  matchesSelectedDay: boolean;
+  clients: DemandSheetClientRow[];
+  totals: DemandSheetCenterTotals;
+}
+
+const JS_WEEKDAYS: CollectionWeekday[] = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+export function getWeekdayFromIsoDate(isoDate: string): CollectionWeekday {
+  const parts = (isoDate || '').split('-').map(Number);
+  if (parts.length === 3 && !parts.some((n) => Number.isNaN(n))) {
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    return JS_WEEKDAYS[dt.getDay()] || 'Monday';
+  }
+  return JS_WEEKDAYS[new Date().getDay()] || 'Monday';
+}
+
+export function formatDateDdMmYyyy(isoDate: string): string {
+  const parts = (isoDate || '').split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return isoDate || '—';
+}
+
+export function formatShortDisbDate(rawDate?: string): string {
+  if (!rawDate) return '—';
+  const clean = rawDate.trim();
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(clean);
+  if (isoMatch) {
+    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1].slice(-2)}`;
+  }
+  const slashMatch = /^(\d{2})[/-](\d{2})[/-](\d{2,4})/.exec(clean);
+  if (slashMatch) {
+    return `${slashMatch[1]}/${slashMatch[2]}/${slashMatch[3].slice(-2)}`;
+  }
+  const parsed = new Date(clean);
+  if (!Number.isNaN(parsed.getTime())) {
+    const dd = String(parsed.getDate()).padStart(2, '0');
+    const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+    const yy = String(parsed.getFullYear()).slice(-2);
+    return `${dd}/${mm}/${yy}`;
+  }
+  return clean;
+}
+
+function parseInstallmentFraction(installment?: string): { current: number; total: number } | null {
+  if (!installment) return null;
+  const match = /(\d+)\s*\/\s*(\d+)/.exec(installment);
+  if (!match) return null;
+  const current = parseInt(match[1], 10);
+  const total = parseInt(match[2], 10);
+  if (Number.isNaN(current)) return null;
+  return { current, total: Number.isNaN(total) ? current : total };
+}
+
+function normalizeKey(value?: string | null): string {
+  return (value || '').trim().toLowerCase();
+}
+
+export interface BuildDemandSheetInput {
+  demandDate: string; // YYYY-MM-DD
+  selectedRo?: string; // 'all' | employeeId | employeeName
+  onlyMatchingDay?: boolean;
+  groups: BranchCollectionGroup[];
+  customers: MonitoredCustomer[];
+  loans: MonitoredLoan[];
+  collections: MonitoredCollection[];
+}
+
+export function buildDemandSheetCenters(
+  input: BuildDemandSheetInput
+): {
+  meetingDay: CollectionWeekday;
+  centers: DemandSheetCenterGroup[];
+  grandTotals: DemandSheetCenterTotals;
+} {
+  const meetingDay = getWeekdayFromIsoDate(input.demandDate);
+  const selectedRoNorm = normalizeKey(input.selectedRo);
+  const filterByRo = Boolean(selectedRoNorm && selectedRoNorm !== 'all');
+
+  // Index loans by customerId (prefer active/disbursed loan)
+  const loanByCustomer = new Map<string, MonitoredLoan>();
+  for (const loan of input.loans) {
+    if (!loan || !loan.customerId) continue;
+    const existing = loanByCustomer.get(loan.customerId);
+    if (
+      !existing ||
+      (existing.status === 'Closed' && loan.status !== 'Closed') ||
+      (loan.status === 'Active' && existing.status !== 'Active')
+    ) {
+      loanByCustomer.set(loan.customerId, loan);
+    }
+  }
+
+  // Index collections by customerId (latest + arrear aggregation)
+  const collectionsByCustomer = new Map<string, MonitoredCollection[]>();
+  for (const col of input.collections) {
+    if (!col || !col.customerId) continue;
+    const arr = collectionsByCustomer.get(col.customerId) || [];
+    arr.push(col);
+    collectionsByCustomer.set(col.customerId, arr);
+  }
+
+  // Build unified map of groups (registered BranchCollectionGroups + any implicit customer/collection groups)
+  interface GroupSeed {
+    id: string;
+    groupCode: string;
+    centerName: string;
+    roEmployeeId: string;
+    roName: string;
+    meetingDay: CollectionWeekday | 'Unscheduled';
+    meetingTime: string;
+  }
+
+  const groupMap = new Map<string, GroupSeed>();
+
+  for (const g of input.groups) {
+    if (!g || !g.id) continue;
+    const key = normalizeKey(g.id) || normalizeKey(g.name);
+    groupMap.set(key, {
+      id: g.id,
+      groupCode: g.id,
+      centerName: g.name,
+      roEmployeeId: g.assignedEmployeeId || '',
+      roName: g.assignedEmployeeName || '',
+      meetingDay: g.collectionDay || 'Unscheduled',
+      meetingTime: '09:30 AM',
+    });
+  }
+
+  const findOrRegisterGroup = (
+    groupId?: string,
+    groupName?: string,
+    centerName?: string,
+    fallbackAgentName?: string,
+    fallbackAgentId?: string,
+    fallbackTime?: string
+  ): GroupSeed => {
+    const idNorm = normalizeKey(groupId);
+    const nameNorm = normalizeKey(groupName);
+    const centerNorm = normalizeKey(centerName);
+
+    for (const seed of groupMap.values()) {
+      if (idNorm && normalizeKey(seed.id) === idNorm) return seed;
+      if (nameNorm && normalizeKey(seed.centerName) === nameNorm) return seed;
+    }
+
+    const resolvedName = (groupName || centerName || groupId || 'General Center').trim();
+    const resolvedId = (groupId || `CTR-${String(groupMap.size + 1).padStart(3, '0')}`).trim();
+    const mapKey = normalizeKey(resolvedId) || nameNorm || centerNorm || `ctr-${groupMap.size + 1}`;
+
+    const created: GroupSeed = {
+      id: resolvedId,
+      groupCode: resolvedId,
+      centerName: resolvedName,
+      roEmployeeId: fallbackAgentId || '',
+      roName: fallbackAgentName || '',
+      meetingDay: 'Unscheduled',
+      meetingTime: fallbackTime && fallbackTime !== '—' ? fallbackTime : '09:30 AM',
+    };
+    groupMap.set(mapKey, created);
+    return created;
+  };
+
+  // Bucket customers into groups
+  const customerBuckets = new Map<string, MonitoredCustomer[]>();
+  const seenCustomerIds = new Set<string>();
+
+  for (const cust of input.customers) {
+    if (!cust || !cust.id) continue;
+    const custCols = collectionsByCustomer.get(cust.id) || [];
+    const latestCol = custCols[0];
+    const seed = findOrRegisterGroup(
+      cust.groupId || latestCol?.groupId,
+      cust.groupName || latestCol?.groupName,
+      cust.centerName || latestCol?.areaRoute || latestCol?.area,
+      latestCol?.agentName,
+      latestCol?.agentId,
+      latestCol?.time
+    );
+
+    if (!seed.roName && latestCol?.agentName) {
+      seed.roName = latestCol.agentName;
+      seed.roEmployeeId = latestCol.agentId || seed.roEmployeeId;
+    }
+
+    const bucketKey = normalizeKey(seed.id);
+    const arr = customerBuckets.get(bucketKey) || [];
+    arr.push(cust);
+    customerBuckets.set(bucketKey, arr);
+    seenCustomerIds.add(cust.id);
+  }
+
+  // Also include customers present only in collection records
+  for (const col of input.collections) {
+    if (!col || !col.customerId || seenCustomerIds.has(col.customerId)) continue;
+    const seed = findOrRegisterGroup(
+      col.groupId,
+      col.groupName,
+      col.areaRoute || col.area,
+      col.agentName,
+      col.agentId,
+      col.time
+    );
+    if (!seed.roName && col.agentName) {
+      seed.roName = col.agentName;
+      seed.roEmployeeId = col.agentId || seed.roEmployeeId;
+    }
+
+    const syntheticCustomer: MonitoredCustomer = {
+      id: col.customerId,
+      name: col.customerName,
+      phone: col.customerPhone || '—',
+      branchId: col.branchId,
+      branchName: col.branchName,
+      centerName: col.areaRoute || col.area || seed.centerName,
+      groupName: col.groupName || seed.centerName,
+      groupId: col.groupId || seed.id,
+      address: '',
+      city: '',
+      state: '',
+      pincode: '',
+      aadhaarNumber: '',
+      aadhaarFrontAvailable: false,
+      aadhaarBackAvailable: false,
+      panNumber: '',
+      voterId: '',
+      customerPhotoAvailable: false,
+      nomineePhotoAvailable: false,
+      nomineeName: '',
+      nomineeRelation: '',
+      nomineePhone: '',
+      kycStatus: 'Verified',
+      status: 'Active',
+      registrationDate: col.date,
+      activeLoanId: col.loanId,
+      history: [],
+    };
+
+    const bucketKey = normalizeKey(seed.id);
+    const arr = customerBuckets.get(bucketKey) || [];
+    arr.push(syntheticCustomer);
+    customerBuckets.set(bucketKey, arr);
+    seenCustomerIds.add(col.customerId);
+  }
+
+  // Assemble DemandSheetCenterGroup entries
+  const allCenters: DemandSheetCenterGroup[] = [];
+
+  for (const seed of groupMap.values()) {
+    const matchesSelectedDay = seed.meetingDay === meetingDay;
+    const roMatches =
+      !filterByRo ||
+      normalizeKey(seed.roEmployeeId) === selectedRoNorm ||
+      normalizeKey(seed.roName) === selectedRoNorm;
+
+    const bucketCustomers = customerBuckets.get(normalizeKey(seed.id)) || [];
+
+    // If RO filter is active, also allow centers whose collections explicitly belong to that RO
+    const anyCollectionMatchesRo =
+      !roMatches &&
+      filterByRo &&
+      bucketCustomers.some((cust) =>
+        (collectionsByCustomer.get(cust.id) || []).some(
+          (c) =>
+            normalizeKey(c.agentName) === selectedRoNorm ||
+            normalizeKey(c.agentId) === selectedRoNorm
+        )
+      );
+
+    if (!roMatches && !anyCollectionMatchesRo) continue;
+
+    // Sort customers deterministically by ID / name and assign 1.1..1.5, 2.1..2.5 style JLG CIDs
+    const sortedCustomers = [...bucketCustomers].sort((a, b) =>
+      a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })
+    );
+
+    const clients: DemandSheetClientRow[] = sortedCustomers.map((cust, index) => {
+      const subGroupNum = Math.floor(index / 5) + 1;
+      const memberSlot = (index % 5) + 1;
+      const cid = `${subGroupNum}.${memberSlot}`;
+
+      const loan = loanByCustomer.get(cust.id);
+      const custCols = collectionsByCustomer.get(cust.id) || [];
+      const dateMatchedCol = custCols.find(
+        (c) => c.date === input.demandDate || c.date === 'Today'
+      );
+      const latestCol = dateMatchedCol || custCols[0];
+
+      const loanAmount = Number(loan?.principalAmount ?? cust.activeLoanAmount ?? 0);
+      const outstandingAmount = Number(
+        loan?.outstandingAmount ??
+          cust.outstandingBalance ??
+          (loanAmount > 0 ? Math.max(0, loanAmount - (loan?.paidAmount || 0)) : 0)
+      );
+
+      // Determine Curr (current due #) & Coll (collected dues #)
+      const parsedInstallment = parseInstallmentFraction(latestCol?.installment);
+      let collectedDuesNo = 0;
+      let currentDueNo = 0;
+
+      if (loan) {
+        collectedDuesNo = Math.max(0, Number(loan.weeksCompleted || 0));
+        if (loan.status === 'Closed') {
+          currentDueNo = collectedDuesNo;
+        } else {
+          const tenor = Math.max(collectedDuesNo, Number(loan.tenorWeeks || 0));
+          currentDueNo = tenor > 0 ? Math.min(tenor, collectedDuesNo + 1) : collectedDuesNo + 1;
+        }
+      } else if (parsedInstallment) {
+        currentDueNo = parsedInstallment.current;
+        collectedDuesNo =
+          latestCol?.status === 'collected' || latestCol?.status === 'advance'
+            ? parsedInstallment.current
+            : Math.max(0, parsedInstallment.current - 1);
+      } else if (latestCol) {
+        currentDueNo = 1;
+        collectedDuesNo = latestCol.status === 'collected' ? 1 : 0;
+      }
+
+      // Compute Arrear (overdue pending installments) & Current Demand
+      const schedulePendingArrear = (loan?.schedule || [])
+        .filter((s) => s.status === 'Pending' && s.dueDate < input.demandDate)
+        .reduce((sum, s) => sum + Number(s.expectedAmount || 0), 0);
+
+      const collectionArrear = custCols
+        .filter((c) => c.status === 'delayed' || c.status === 'nc' || c.status === 'partial')
+        .reduce((sum, c) => sum + Number(c.pendingAmount || 0), 0);
+
+      const arrearAmount = Math.max(schedulePendingArrear, collectionArrear);
+
+      const currentDemand =
+        loan?.status === 'Closed'
+          ? 0
+          : Number(
+              dateMatchedCol?.dueAmount ??
+                dateMatchedCol?.expectedAmount ??
+                loan?.weeklyAmount ??
+                latestCol?.dueAmount ??
+                latestCol?.expectedAmount ??
+                0
+            );
+
+      const totalDemand = arrearAmount + currentDemand;
+      const collectedAmount = Number(dateMatchedCol?.collectedAmount || 0);
+
+      const spouseOrNominee = (
+        (cust as any).spouseName ||
+        (cust as any).fatherOrSpouseName ||
+        (cust as any).guardianName ||
+        cust.nomineeName ||
+        ''
+      ).trim();
+
+      return {
+        cid,
+        customerId: cust.id,
+        clientName: cust.name,
+        spouseOrNomineeName: spouseOrNominee,
+        primaryPhone: (cust.phone || latestCol?.customerPhone || '—').trim(),
+        secondaryPhone: (cust.nomineePhone || '').trim(),
+        disbDate: formatShortDisbDate(loan?.startDate || cust.registrationDate),
+        loanId: loan?.id || cust.activeLoanId || latestCol?.loanId || '—',
+        loanAmount,
+        outstandingAmount,
+        currentDueNo,
+        collectedDuesNo,
+        arrearAmount,
+        currentDemand,
+        totalDemand,
+        collectedAmount,
+        status: loan?.status || cust.status || 'Active',
+      };
+    });
+
+    const totals: DemandSheetCenterTotals = {
+      clientCount: clients.length,
+      loanAmount: clients.reduce((s, r) => s + r.loanAmount, 0),
+      outstandingAmount: clients.reduce((s, r) => s + r.outstandingAmount, 0),
+      arrearAmount: clients.reduce((s, r) => s + r.arrearAmount, 0),
+      currentDemand: clients.reduce((s, r) => s + r.currentDemand, 0),
+      totalDemand: clients.reduce((s, r) => s + r.totalDemand, 0),
+    };
+
+    allCenters.push({
+      id: seed.id,
+      groupCode: seed.groupCode,
+      centerName: seed.centerName,
+      roEmployeeId: seed.roEmployeeId,
+      roName: seed.roName || 'Unassigned RO',
+      meetingDay: seed.meetingDay,
+      meetingTime: seed.meetingTime,
+      matchesSelectedDay,
+      clients,
+      totals,
+    });
+  }
+
+  // Filter by selected weekday if strictly requested; otherwise prioritize matching-day centers first
+  const filteredCenters = input.onlyMatchingDay
+    ? allCenters.filter((c) => c.matchesSelectedDay)
+    : allCenters;
+
+  filteredCenters.sort((a, b) => {
+    if (a.matchesSelectedDay !== b.matchesSelectedDay) {
+      return a.matchesSelectedDay ? -1 : 1;
+    }
+    return a.centerName.localeCompare(b.centerName, 'en', { sensitivity: 'base' });
+  });
+
+  const grandTotals: DemandSheetCenterTotals = {
+    clientCount: filteredCenters.reduce((s, c) => s + c.totals.clientCount, 0),
+    loanAmount: filteredCenters.reduce((s, c) => s + c.totals.loanAmount, 0),
+    outstandingAmount: filteredCenters.reduce((s, c) => s + c.totals.outstandingAmount, 0),
+    arrearAmount: filteredCenters.reduce((s, c) => s + c.totals.arrearAmount, 0),
+    currentDemand: filteredCenters.reduce((s, c) => s + c.totals.currentDemand, 0),
+    totalDemand: filteredCenters.reduce((s, c) => s + c.totals.totalDemand, 0),
+  };
+
+  return {
+    meetingDay,
+    centers: filteredCenters,
+    grandTotals,
+  };
+}

@@ -18,7 +18,17 @@ import { useUIStore, useAuthStore } from '../../store';
 import { createClientEnrollment } from '../../services/clientService';
 import { creditManagerService } from '../../services/creditManagerService';
 import { getCenters } from '../../services/centerService';
-import { getBranchCollectionGroups } from '../../services/monitoringDataService';
+import { getStoredBranches } from '../../services/branchService';
+import {
+  getBranchCollectionGroups,
+  type BranchCollectionGroup,
+} from '../../services/monitoringDataService';
+import { GroupEnrollmentHub } from './components/GroupEnrollmentHub';
+import {
+  buildEnrollmentFormPatchFromMember,
+  type EnrolledGroupMember,
+} from '../../utils/groupEnrollmentHelpers';
+import { GOLDEN_LEAF_LOGO_DATA_URL } from '../../utils/logoDataUrl';
 import { uploadCustomerPhoto, uploadKYCDocument, uploadImage } from '../../services/cloudinary';
 import { DobInput, Modal } from '../../components/ui';
 import { calculateAge, parseDobToDate } from '../../utils/dateUtils';
@@ -246,37 +256,84 @@ const CustomerRegistrationPage: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Dynamically loaded centers & collection groups (from manual entry / storage)
+  // Active branch context for group enrollment & persistence
+  const selectedStoreBranchId = useUIStore((s) => s.selectedBranchId);
+  const { activeBranchId, activeBranchName } = useMemo(() => {
+    const list = getStoredBranches();
+    const claimId = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
+    const claimName = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
+    const targetToken = claimId || claimName || (selectedStoreBranchId && selectedStoreBranchId !== 'all' ? selectedStoreBranchId : '');
+    const matched = targetToken
+      ? list.find(
+          (b) =>
+            b.id.toLowerCase() === targetToken.toLowerCase() ||
+            (b.code || '').toLowerCase() === targetToken.toLowerCase() ||
+            b.name.toLowerCase() === targetToken.toLowerCase()
+        )
+      : list[0];
+    return {
+      activeBranchId: matched?.id || claimId || 'BR-01',
+      activeBranchName: matched?.name || claimName || 'Main Branch',
+    };
+  }, [currentUser, selectedStoreBranchId]);
+
+  // Group Enrollment Hub state (selected group + member being modified)
+  const [selectedEnrollmentGroup, setSelectedEnrollmentGroup] =
+    useState<BranchCollectionGroup | null>(null);
+  const [editingMember, setEditingMember] = useState<EnrolledGroupMember | null>(null);
+  const [hubRefreshRev, setHubRefreshRev] = useState(0);
+  const formCardRef = useRef<HTMLDivElement>(null);
+
+  // Resilient official Golden Leaf logo src
+  const [logoSrc, setLogoSrc] = useState<string>('/logo-icon.png');
+  const handleLogoError = () => {
+    if (logoSrc === '/logo-icon.png') {
+      setLogoSrc('/logo.png');
+    } else if (logoSrc !== GOLDEN_LEAF_LOGO_DATA_URL) {
+      setLogoSrc(GOLDEN_LEAF_LOGO_DATA_URL);
+    }
+  };
+
+  // Dynamically loaded centers & collection groups (synced live on group creation)
   const [centerOptions, setCenterOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [groupOptions, setGroupOptions] = useState<Array<{ value: string; label: string }>>([]);
 
   useEffect(() => {
-    getCenters().then((centers) => {
-      if (Array.isArray(centers) && centers.length > 0) {
-        setCenterOptions(
-          centers.map((c) => ({
-            value: `${c.shortId} - ${c.name}`,
-            label: `${c.shortId} - ${c.name}`,
+    const syncCentersAndGroups = () => {
+      getCenters().then((centers) => {
+        if (Array.isArray(centers) && centers.length > 0) {
+          setCenterOptions(
+            centers.map((c) => ({
+              value: `${c.shortId} - ${c.name}`,
+              label: `${c.shortId} - ${c.name}`,
+            }))
+          );
+        } else {
+          setCenterOptions([]);
+        }
+      });
+
+      const groups = getBranchCollectionGroups(activeBranchId || null);
+      if (Array.isArray(groups) && groups.length > 0) {
+        setGroupOptions(
+          groups.map((g) => ({
+            value: `${g.id} (${g.name})`,
+            label: `${g.id} (${g.name})`,
           }))
         );
       } else {
-        setCenterOptions([]);
+        setGroupOptions([]);
       }
-    });
+    };
 
-    const branch = currentUser?.customClaims?.branchId || null;
-    const groups = getBranchCollectionGroups(branch);
-    if (Array.isArray(groups) && groups.length > 0) {
-      setGroupOptions(
-        groups.map((g) => ({
-          value: `${g.id} (${g.name})`,
-          label: `${g.id} (${g.name})`,
-        }))
-      );
-    } else {
-      setGroupOptions([]);
-    }
-  }, [currentUser]);
+    syncCentersAndGroups();
+    window.addEventListener('glf-collection-groups-updated', syncCentersAndGroups);
+    window.addEventListener('storage', syncCentersAndGroups);
+    return () => {
+      window.removeEventListener('glf-collection-groups-updated', syncCentersAndGroups);
+      window.removeEventListener('storage', syncCentersAndGroups);
+    };
+  }, [activeBranchId]);
 
   // Auto-generate client ID
   const [generatedClientId] = useState(() => `GLF-C-${Math.floor(10000 + Math.random() * 90000)}`);
@@ -1045,15 +1102,23 @@ const CustomerRegistrationPage: React.FC = () => {
     }
   };
 
-  // Clean reset for next customer registration process (generates new ID and resets to Step 1)
-  const resetForNextCustomer = () => {
+  // Clean reset for next customer registration process (generates new ID and preserves active selected group)
+  const resetForNextCustomer = (targetGroup?: BranchCollectionGroup | null | React.MouseEvent) => {
+    const grp =
+      targetGroup && typeof targetGroup === 'object' && 'id' in targetGroup && 'name' in targetGroup
+        ? (targetGroup as BranchCollectionGroup)
+        : targetGroup === null
+        ? null
+        : selectedEnrollmentGroup;
     setFormData({
       clientId: `GLF-C-${Math.floor(10000 + Math.random() * 90000)}`,
       fullName: '', guardianName: '', phone: '', alternatePhone: '', email: '', dob: '', age: '',
       gender: '', maritalStatus: '', occupation: '', monthlyIncome: '',
       monthlyExpenses: '', houseOwnership: '', yearsInResidence: '', address: '', addressLine2: '',
       landmark: '', city: '', district: '', state: '', pincode: '',
-      branchId: '', centerName: '', groupId: '',
+      branchId: grp?.branchId || activeBranchId || '',
+      centerName: grp ? `${grp.id} - ${grp.name}` : '',
+      groupId: grp ? `${grp.id} (${grp.name})` : '',
       aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
       accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
       nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeAge: '',
@@ -1085,15 +1150,84 @@ const CustomerRegistrationPage: React.FC = () => {
     setEnrolledSuccessData(null);
     setDuplicateKycMatch(null);
     setIsRegisteredCompleted(false);
+    setEditingMember(null);
     lastLocEditRef.current = 'init';
     setPincodeAutoStatus('idle');
     submitLockRef.current = false;
     window.scrollTo({ top: 0, behavior: 'smooth' });
     addToast({
       type: 'info',
-      title: 'Ready for Next Customer',
-      message: 'Registration form is fresh and ready for the next applicant.',
+      title: grp ? `Ready for Next Member in ${grp.name}` : 'Ready for Next Customer',
+      message: grp
+        ? `Registration form is fresh and pre-assigned to ${grp.id} (${grp.name}).`
+        : 'Registration form is fresh and ready for the next applicant.',
     });
+  };
+
+  // Group Enrollment Hub handlers
+  const handleSelectEnrollmentGroup = (group: BranchCollectionGroup | null) => {
+    setSelectedEnrollmentGroup(group);
+    setEditingMember(null);
+    if (group) {
+      setFormData((prev) => ({
+        ...prev,
+        branchId: group.branchId || activeBranchId,
+        centerName: `${group.id} - ${group.name}`,
+        groupId: `${group.id} (${group.name})`,
+      }));
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.centerName;
+        delete next.groupId;
+        return next;
+      });
+    }
+  };
+
+  const handleStartNewMemberInGroup = (group: BranchCollectionGroup) => {
+    setSelectedEnrollmentGroup(group);
+    resetForNextCustomer(group);
+    setTimeout(() => {
+      formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const handleModifyGroupMember = (
+    member: EnrolledGroupMember,
+    group: BranchCollectionGroup
+  ) => {
+    setSelectedEnrollmentGroup(group);
+    setEditingMember(member);
+    const patch = buildEnrollmentFormPatchFromMember(member, group);
+    lastLocEditRef.current = 'auto';
+    setFormData((prev) => ({
+      ...prev,
+      ...patch,
+    }));
+    setPhotoPreview(member.kycData?.photoUrl || member.monitoredCustomer?.customerPhotoUrl || null);
+    setAadhaarPreview(member.kycData?.aadhaarUrl || member.monitoredCustomer?.aadhaarFrontUrl || null);
+    setPanPreview(member.kycData?.panUrl || null);
+    setVoterPreview(member.kycData?.voterUrl || null);
+    setSmartCardPreview(member.kycData?.smartCardUrl || null);
+    setPassbookPreview(member.kycData?.passbookUrl || null);
+    setOtherPreview(member.kycData?.otherDocUrl || null);
+    setErrors({});
+    setDuplicateKycMatch(null);
+    setIsRegisteredCompleted(false);
+    setEnrolledSuccessData(null);
+    submitLockRef.current = false;
+    setMaxCompletedStep(4);
+    setCurrentStep(0);
+
+    addToast({
+      type: 'info',
+      title: `Loaded ${member.clientName} (Client ${member.slotId})`,
+      message: `Full profile loaded for ${member.clientName} in ${group.name}. Review or modify any step and save.`,
+    });
+
+    setTimeout(() => {
+      formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   // Submit and Store Registration
@@ -1163,6 +1297,9 @@ const CustomerRegistrationPage: React.FC = () => {
 
       await createClientEnrollment(kycData, {
         ...formData,
+        branchId: formData.branchId || activeBranchId,
+        branchName: activeBranchName,
+        groupCode: selectedEnrollmentGroup?.id || '',
         interestRateAnnual: loanCalculations.interestRate,
         insuranceFee: loanCalculations.insuranceFee,
         documentFee: loanCalculations.documentFee,
@@ -1170,7 +1307,7 @@ const CustomerRegistrationPage: React.FC = () => {
         netDisbursement: loanCalculations.netDisbursement,
         calculatedEMI: loanCalculations.weeklyEMI,
         totalPayable: loanCalculations.totalPayable,
-        registeredBy: currentUser?.displayName || 'Subash (Field Officer)',
+        registeredBy: currentUser?.displayName || 'Field Officer',
         enrolledDate: new Date().toISOString(),
       });
 
@@ -1183,6 +1320,7 @@ const CustomerRegistrationPage: React.FC = () => {
         alternatePhone: formData.alternatePhone,
         address: formData.addressLine2 ? `${formData.address}, ${formData.addressLine2}` : (formData.address || 'Chennai'),
         city: formData.city,
+        branchId: formData.branchId || activeBranchId,
         centerName: formData.centerName,
         groupName: formData.groupId,
         occupation: formData.occupation,
@@ -1222,11 +1360,14 @@ const CustomerRegistrationPage: React.FC = () => {
 
       setEnrolledSuccessData(enrolledInfo);
       setIsRegisteredCompleted(true);
+      setHubRefreshRev((n) => n + 1);
 
       addToast({
         type: 'success',
-        title: 'Customer Onboarded Successfully!',
-        message: `${formData.fullName} (ID: ${formData.clientId}) successfully enrolled in ${formData.centerName || 'Assigned Center'}!`,
+        title: editingMember ? 'Member Details Updated!' : 'Customer Onboarded Successfully!',
+        message: `${formData.fullName} (ID: ${formData.clientId}) ${
+          editingMember ? 'updated' : 'enrolled'
+        } in ${formData.centerName || 'Assigned Center'}!`,
       });
     } catch (err: any) {
       submitLockRef.current = false;
@@ -1245,35 +1386,60 @@ const CustomerRegistrationPage: React.FC = () => {
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="flex flex-col gap-6 pb-16 font-body pr-1"
+      className="flex flex-col gap-5 pb-16 font-body pr-1"
     >
-      {/* Top Header Card */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+      {/* Group Enrollment & New Group Creation Workspace (Select Group -> View/Modify Members or Create New Group) */}
+      <GroupEnrollmentHub
+        branchId={activeBranchId}
+        branchName={activeBranchName}
+        selectedGroupId={selectedEnrollmentGroup?.id || formData.groupId}
+        editingClientId={editingMember?.clientId || null}
+        onSelectGroup={handleSelectEnrollmentGroup}
+        onModifyMember={handleModifyGroupMember}
+        onStartNewMemberInGroup={handleStartNewMemberInGroup}
+        refreshRevision={hubRefreshRev}
+      />
+
+      {/* Top Header Card + Multi-Step Enrollment Form */}
+      <div
+        ref={formCardRef}
+        className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden"
+      >
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 sm:py-5 border-b border-[#E5E7EB]/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => navigate('/dashboard')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold tracking-wide transition-colors border border-white/15 cursor-pointer shadow-xs active:scale-95"
-                title="Return to Main Dashboard"
-              >
-                <Home size={14} className="text-[#D4AF37]" />
-                <span>Main Page</span>
-              </button>
-              <h1 className="text-base font-bold text-white tracking-wide uppercase font-body">
-                Customer Registration & KYC Portal
-              </h1>
-              <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40">
-                {formData.clientId}
-              </span>
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-white border border-[#D4AF37]/80 p-1 flex items-center justify-center shrink-0 shadow-xs">
+              <img
+                src={logoSrc}
+                alt="Golden Leaf Finance Logo"
+                onError={handleLogoError}
+                className="w-full h-full object-contain"
+              />
             </div>
-            <p className="text-xs text-gray-300 mt-1 pl-4">
-              Golden Leaf Finance • End-to-end verified microfinance applicant onboarding workflow
-            </p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => navigate('/dashboard')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold tracking-wide transition-colors border border-white/15 cursor-pointer shadow-xs active:scale-95"
+                  title="Return to Main Dashboard"
+                >
+                  <Home size={14} className="text-[#D4AF37]" />
+                  <span>Main Page</span>
+                </button>
+                <h1 className="text-base font-bold !text-white text-white tracking-wide uppercase font-display">
+                  Group &amp; Customer Enrollment Portal
+                </h1>
+                <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40">
+                  {formData.clientId}
+                </span>
+              </div>
+              <p className="text-xs text-gray-300 mt-1">
+                Golden Leaf Finance • {activeBranchName} • End-to-end verified microfinance group &amp; applicant enrollment
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 shrink-0">
             <div className="text-right">
               <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider block">Workflow Progress</span>
               <span className="text-xs font-bold text-[#D4AF37]">
@@ -1288,6 +1454,30 @@ const CustomerRegistrationPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Active Modify Member Banner */}
+        {editingMember && selectedEnrollmentGroup && (
+          <div className="px-4 sm:px-6 py-3 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-[#0B1F3A]">
+              <span className="px-2 py-0.5 rounded-md bg-[#D4AF37] text-[#0B1F3A] font-bold font-manrope tabular-nums text-[11px]">
+                Client {editingMember.slotId}
+              </span>
+              <span className="font-bold">
+                Modifying Enrolled Member: {editingMember.clientName.toUpperCase()} ({editingMember.clientId})
+              </span>
+              <span className="text-slate-600 hidden sm:inline">
+                • Group: {selectedEnrollmentGroup.id} — {selectedEnrollmentGroup.name}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleStartNewMemberInGroup(selectedEnrollmentGroup)}
+              className="px-3 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#132C50] text-white font-bold text-[11px] cursor-pointer transition-colors"
+            >
+              + Switch to New Member
+            </button>
+          </div>
+        )}
 
         {/* Multi-Step Stepper Navigation Bar */}
         <div className="p-3 sm:p-5 lg:p-6 bg-[#FAFBFD] border-b border-[#E5E7EB]">

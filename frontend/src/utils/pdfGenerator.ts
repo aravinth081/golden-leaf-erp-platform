@@ -80,6 +80,50 @@ export interface PDFCollectionSheetOptions {
   fileName?: string;
 }
 
+export interface PDFDemandSheetClientRow {
+  cid: string;
+  clientName: string;
+  spouseOrNomineeName?: string;
+  primaryPhone: string;
+  secondaryPhone?: string;
+  disbDate: string;
+  loanAmount: number;
+  outstandingAmount: number;
+  currentDueNo: number;
+  collectedDuesNo: number;
+  arrearAmount: number;
+  currentDemand: number;
+  totalDemand: number;
+}
+
+export interface PDFDemandSheetCenterRow {
+  slNo: number;
+  centerLabel: string;
+  roLabel: string;
+  meetingDay: string;
+  meetingTime: string;
+  clientCount: number;
+  loanAmount: number;
+  outstandingAmount: number;
+  arrearAmount: number;
+  currentDemand: number;
+  totalDemand: number;
+}
+
+export interface PDFDemandSheetOptions {
+  demandType: 'CLIENTWISE' | 'CENTERWISE';
+  branchCode: string;
+  branchName: string;
+  centerLabel: string;
+  roLabel: string;
+  meetingDay: string;
+  meetingTime: string;
+  meetingDate: string;
+  clients?: PDFDemandSheetClientRow[];
+  centers?: PDFDemandSheetCenterRow[];
+  fileName?: string;
+}
+
 export interface PDFAttendanceDayRow {
   dayNumber: number;
   dateStr: string;
@@ -1330,6 +1374,417 @@ export async function generateCollectionSheetPDFBlobUrl(options: PDFCollectionSh
 }
 
 // ──────────────────────────────────────────────────
+// 3B. MFI DEMAND & COLLECTION SHEET PDF GENERATOR (A4 LANDSCAPE)
+// Matches official Microfinance Demand Sheet with Golden Leaf logo,
+// Client-wise / Center-wise breakdown, Cash Denomination grid & 3 Signatures
+// ──────────────────────────────────────────────────
+export function buildDemandSheetPDFDoc(options: PDFDemandSheetOptions, logoBase64?: string): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth(); // 297mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 210mm
+  const marginX = 10;
+  const usableWidth = pageWidth - marginX * 2; // 277mm
+  const fmtNum = (n: number) => Math.round(Number(n || 0)).toLocaleString('en-IN');
+
+  // Outer clean header card
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(11, 31, 58);
+  doc.setLineWidth(0.45);
+  doc.rect(marginX, 8, usableWidth, 26, 'FD');
+
+  // Top navy & gold hairline accent inside header
+  doc.setFillColor(11, 31, 58);
+  doc.rect(marginX, 8, usableWidth, 2.2, 'F');
+  doc.setFillColor(212, 175, 55);
+  doc.rect(marginX, 10.2, usableWidth, 0.7, 'F');
+
+  // Left: Official Golden Leaf Finance Logo + Brand Title
+  const sheetLogo = logoBase64 || GOLDEN_LEAF_LOGO_DATA_URL;
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(212, 175, 55);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(marginX + 3, 13, 18, 18, 2, 2, 'FD');
+  try {
+    doc.addImage(sheetLogo, 'PNG', marginX + 4.2, 14.2, 15.6, 15.6);
+  } catch {
+    doc.addImage(GOLDEN_LEAF_LOGO_DATA_URL, 'PNG', marginX + 4.2, 14.2, 15.6, 15.6);
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(11, 31, 58);
+  doc.text('GOLDEN LEAF FINANCE', marginX + 24, 20.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.setTextColor(154, 114, 9);
+  doc.text(
+    options.demandType === 'CLIENTWISE'
+      ? 'OFFICIAL CLIENT-WISE DEMAND SHEET'
+      : 'OFFICIAL CENTER-WISE DEMAND SHEET',
+    marginX + 24,
+    25.5
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Microfinance Enterprise Operations', marginX + 24, 29.8);
+
+  // Vertical header dividers
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.25);
+  doc.line(marginX + 94, 11.5, marginX + 94, 33.5);
+  doc.line(marginX + 204, 11.5, marginX + 204, 33.5);
+
+  // Middle Column: Branch, Center, RO
+  const midX = marginX + 98;
+  const drawMetaRow = (x: number, y: number, label: string, val: string, maxLen: number) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(label, x, y);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(11, 31, 58);
+    const trimmed = val.length > maxLen ? `${val.slice(0, maxLen - 1)}…` : val;
+    doc.text(`:  ${trimmed}`, x + 22, y);
+  };
+
+  const branchLine = options.branchCode
+    ? `${options.branchCode} - ${options.branchName}`
+    : options.branchName;
+  drawMetaRow(midX, 17, 'Branch', branchLine, 36);
+  drawMetaRow(midX, 23.5, 'Center', options.centerLabel, 36);
+  drawMetaRow(midX, 30, 'RO', options.roLabel, 36);
+
+  // Right Column: Meeting Day, Time, Date
+  const rightX = marginX + 208;
+  drawMetaRow(rightX, 17, 'Meeting Day', options.meetingDay.toUpperCase(), 20);
+  drawMetaRow(rightX, 23.5, 'Meeting Time', options.meetingTime, 20);
+  drawMetaRow(rightX, 30, 'Meeting Date', options.meetingDate, 20);
+
+  const tableStartY = 37.5;
+
+  if (options.demandType === 'CLIENTWISE') {
+    const clients = options.clients || [];
+    const totalLoan = clients.reduce((s, c) => s + Number(c.loanAmount || 0), 0);
+    const totalOut = clients.reduce((s, c) => s + Number(c.outstandingAmount || 0), 0);
+    const totalArr = clients.reduce((s, c) => s + Number(c.arrearAmount || 0), 0);
+    const totalCurr = clients.reduce((s, c) => s + Number(c.currentDemand || 0), 0);
+    const totalDem = clients.reduce((s, c) => s + Number(c.totalDemand || 0), 0);
+
+    const bodyRows = clients.map((c) => {
+      const displayName = c.spouseOrNomineeName
+        ? `${c.clientName.toUpperCase()} / ${c.spouseOrNomineeName.toUpperCase()}`
+        : c.clientName.toUpperCase();
+      const phones = c.secondaryPhone
+        ? `${c.primaryPhone},\n${c.secondaryPhone}`
+        : c.primaryPhone;
+      return [
+        c.cid,
+        displayName,
+        phones,
+        c.disbDate,
+        fmtNum(c.loanAmount),
+        fmtNum(c.outstandingAmount),
+        String(c.currentDueNo),
+        String(c.collectedDuesNo),
+        fmtNum(c.arrearAmount),
+        fmtNum(c.currentDemand),
+        fmtNum(c.totalDemand),
+        '',
+      ];
+    });
+
+    autoTable(doc, {
+      startY: tableStartY,
+      margin: { left: marginX, right: marginX },
+      head: [
+        [
+          { content: 'CID', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+          { content: 'Client Name', rowSpan: 2, styles: { halign: 'left', valign: 'middle' } },
+          { content: 'Mobile Number', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+          { content: 'Disb Date', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+          { content: 'Loan Amt', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
+          { content: 'Outstanding', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
+          { content: 'Dues', colSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+          { content: 'Arrear', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
+          { content: 'Current Demand', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
+          { content: 'Total Demand', rowSpan: 2, styles: { halign: 'right', valign: 'middle' } },
+          { content: 'Collected', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        ],
+        [
+          { content: 'Curr', styles: { halign: 'center', valign: 'middle' } },
+          { content: 'Coll', styles: { halign: 'center', valign: 'middle' } },
+        ],
+      ],
+      body: bodyRows,
+      foot: [
+        [
+          {
+            content: `Total Clients : ${clients.length}`,
+            colSpan: 2,
+            styles: { halign: 'left', fontStyle: 'bold' },
+          },
+          {
+            content: 'Grand Total',
+            colSpan: 2,
+            styles: { halign: 'right', fontStyle: 'bold' },
+          },
+          { content: fmtNum(totalLoan), styles: { halign: 'right', fontStyle: 'bold' } },
+          { content: fmtNum(totalOut), styles: { halign: 'right', fontStyle: 'bold' } },
+          { content: '', styles: { halign: 'center' } },
+          { content: '', styles: { halign: 'center' } },
+          { content: fmtNum(totalArr), styles: { halign: 'right', fontStyle: 'bold' } },
+          { content: fmtNum(totalCurr), styles: { halign: 'right', fontStyle: 'bold' } },
+          { content: fmtNum(totalDem), styles: { halign: 'right', fontStyle: 'bold' } },
+          { content: '', styles: { halign: 'center' } },
+        ],
+      ],
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.4,
+        cellPadding: 2,
+        textColor: [15, 23, 42],
+        lineColor: [100, 116, 139],
+        lineWidth: 0.2,
+        valign: 'middle',
+        overflow: 'linebreak',
+      },
+      headStyles: {
+        fillColor: [11, 31, 58],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 7.4,
+        lineColor: [148, 163, 184],
+        lineWidth: 0.2,
+      },
+      footStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [11, 31, 58],
+        fontStyle: 'bold',
+        fontSize: 7.8,
+        lineColor: [11, 31, 58],
+        lineWidth: 0.25,
+      },
+      columnStyles: {
+        0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 48, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 30, halign: 'center' },
+        3: { cellWidth: 18, halign: 'center' },
+        4: { cellWidth: 23, halign: 'right' },
+        5: { cellWidth: 24, halign: 'right' },
+        6: { cellWidth: 11, halign: 'center' },
+        7: { cellWidth: 11, halign: 'center' },
+        8: { cellWidth: 20, halign: 'right' },
+        9: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
+        11: { cellWidth: 27, halign: 'center' },
+      },
+    });
+  } else {
+    const centers = options.centers || [];
+    const totalClients = centers.reduce((s, c) => s + Number(c.clientCount || 0), 0);
+    const totalLoan = centers.reduce((s, c) => s + Number(c.loanAmount || 0), 0);
+    const totalOut = centers.reduce((s, c) => s + Number(c.outstandingAmount || 0), 0);
+    const totalArr = centers.reduce((s, c) => s + Number(c.arrearAmount || 0), 0);
+    const totalCurr = centers.reduce((s, c) => s + Number(c.currentDemand || 0), 0);
+    const totalDem = centers.reduce((s, c) => s + Number(c.totalDemand || 0), 0);
+
+    autoTable(doc, {
+      startY: tableStartY,
+      margin: { left: marginX, right: marginX },
+      head: [[
+        '#',
+        'Center / Group Name',
+        'RO / Officer',
+        'Meeting Day',
+        'Time',
+        'Clients',
+        'Loan Amt',
+        'Outstanding',
+        'Arrear',
+        'Current Demand',
+        'Total Demand',
+        'Collected',
+      ]],
+      body: centers.map((c) => [
+        String(c.slNo),
+        c.centerLabel,
+        c.roLabel,
+        c.meetingDay,
+        c.meetingTime,
+        String(c.clientCount),
+        fmtNum(c.loanAmount),
+        fmtNum(c.outstandingAmount),
+        fmtNum(c.arrearAmount),
+        fmtNum(c.currentDemand),
+        fmtNum(c.totalDemand),
+        '',
+      ]),
+      foot: [[
+        { content: `Total Centers : ${centers.length}`, colSpan: 5, styles: { halign: 'left', fontStyle: 'bold' } },
+        { content: String(totalClients), styles: { halign: 'center', fontStyle: 'bold' } },
+        { content: fmtNum(totalLoan), styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: fmtNum(totalOut), styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: fmtNum(totalArr), styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: fmtNum(totalCurr), styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: fmtNum(totalDem), styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: '', styles: { halign: 'center' } },
+      ]],
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.4,
+        cellPadding: 2,
+        textColor: [15, 23, 42],
+        lineColor: [100, 116, 139],
+        lineWidth: 0.2,
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [11, 31, 58],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 7.4,
+      },
+      footStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [11, 31, 58],
+        fontStyle: 'bold',
+        fontSize: 7.8,
+        lineColor: [11, 31, 58],
+        lineWidth: 0.25,
+      },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 55, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 36, halign: 'left' },
+        3: { cellWidth: 22, halign: 'center' },
+        4: { cellWidth: 18, halign: 'center' },
+        5: { cellWidth: 15, halign: 'center', fontStyle: 'bold' },
+        6: { cellWidth: 22, halign: 'right' },
+        7: { cellWidth: 22, halign: 'right' },
+        8: { cellWidth: 18, halign: 'right' },
+        9: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+        11: { cellWidth: 19, halign: 'center' },
+      },
+    });
+  }
+
+  let bottomY = ((doc as any).lastAutoTable?.finalY || tableStartY + 30) + 6;
+  if (bottomY + 52 > pageHeight - 12) {
+    doc.addPage();
+    bottomY = 14;
+  }
+
+  // Left: Writable Cash Denomination Table (Rs. 500 -> Coins -> Total)
+  const denomRows = ['Rs. 500', 'Rs. 200', 'Rs. 100', 'Rs. 50', 'Rs. 20', 'Rs. 10', 'Coins', 'Total'];
+  autoTable(doc, {
+    startY: bottomY,
+    margin: { left: marginX, right: pageWidth - marginX - 92 },
+    head: [[{ content: 'Denomination', colSpan: 3, styles: { halign: 'center' } }]],
+    body: denomRows.map((label) => [label, '', '']),
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.2,
+      cellPadding: 1.4,
+      textColor: [15, 23, 42],
+      lineColor: [100, 116, 139],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [11, 31, 58],
+      fontStyle: 'bold',
+      fontSize: 7.5,
+      lineColor: [11, 31, 58],
+      lineWidth: 0.25,
+    },
+    columnStyles: {
+      0: { cellWidth: 28, fontStyle: 'bold', halign: 'center' },
+      1: { cellWidth: 28, halign: 'center' },
+      2: { cellWidth: 36, halign: 'right' },
+    },
+  });
+
+  // Right: 3 Signature Lines (CL Signature, RO Signature, BM Signature)
+  const sigBaseY = bottomY + 38;
+  const sigLabels = ['CL Signature', 'RO Signature', 'BM Signature'];
+  const sigStartX = marginX + 114;
+  const sigGap = 58;
+  const sigLineW = 46;
+
+  sigLabels.forEach((label, idx) => {
+    const sx = sigStartX + idx * sigGap;
+    doc.setDrawColor(11, 31, 58);
+    doc.setLineWidth(0.35);
+    doc.line(sx, sigBaseY, sx + sigLineW, sigBaseY);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(11, 31, 58);
+    doc.text(label, sx + sigLineW / 2, sigBaseY + 5, { align: 'center' });
+  });
+
+  // Footer on every page
+  const totalPages = doc.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(212, 175, 55);
+    doc.setLineWidth(0.35);
+    doc.line(marginX, pageHeight - 10, pageWidth - marginX, pageHeight - 10);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(11, 31, 58);
+    doc.text('Golden Leaf Finance Pvt. Ltd.', marginX, pageHeight - 5.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `|  Official Field Demand Sheet  |  Date: ${options.meetingDate}`,
+      marginX + 42,
+      pageHeight - 5.5
+    );
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(11, 31, 58);
+    doc.text(`Page ${i} of ${totalPages}`, pageWidth - marginX, pageHeight - 5.5, {
+      align: 'right',
+    });
+  }
+
+  return doc;
+}
+
+export async function generateDemandSheetPDF(options: PDFDemandSheetOptions) {
+  const logo = await getLogoBase64();
+  const doc = buildDemandSheetPDFDoc(options, logo);
+  const safeCenter = options.centerLabel.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32);
+  const fileName =
+    options.fileName ||
+    `GLF_Demand_Sheet_${options.demandType}_${safeCenter}_${options.meetingDate}.pdf`;
+  doc.save(fileName);
+}
+
+export async function generateDemandSheetPDFBlobUrl(options: PDFDemandSheetOptions): Promise<string> {
+  const logo = await getLogoBase64();
+  const doc = buildDemandSheetPDFDoc(options, logo);
+  const blob = doc.output('blob');
+  return URL.createObjectURL(blob);
+}
+
+// ──────────────────────────────────────────────────
 // 4. MONTHLY STAFF ATTENDANCE REPORT PDF GENERATOR
 // ──────────────────────────────────────────────────
 export function buildMonthlyAttendancePDFDoc(options: PDFAttendanceOptions, logoBase64?: string): jsPDF {
@@ -2458,6 +2913,7 @@ interface BondRowSpec {
 
 interface BondCertificatePDFData {
   documentTitle: string;
+  officeLabel?: string;
   branchName: string;
   watermarkText: string;
   metaLeftLabel: string;
@@ -2526,7 +2982,7 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
   doc.text(
-    `Registered Office / Branch: ${data.branchName}  |  ${data.documentTitle}`,
+    `${data.officeLabel || 'Registered Office / Branch'}: ${data.branchName}  |  ${data.documentTitle}`,
     105,
     32.5,
     { align: 'center' }
@@ -2784,7 +3240,8 @@ export function buildInvestorBondPDFDoc(
 
   return buildGoldBondCertificatePDFDoc({
     documentTitle: 'Official Capital Contributor Bond Certificate',
-    branchName: investor.branchName || 'Head Office',
+    officeLabel: 'Corporate Entity',
+    branchName: 'Golden Leaf Finance (Total Company)',
     watermarkText: 'GOLDEN LEAF FINANCE',
     metaLeftLabel: 'Investor Bond No:',
     metaLeftValue: bondNumber,
@@ -2864,8 +3321,8 @@ export function buildInvestorBondPDFDoc(
     ],
     sigLeftTitle: 'Investor / Capital Contributor',
     sigLeftSub: investor.fullName,
-    sigCenterTitle: 'Verified By (Branch Manager)',
-    sigCenterSub: investor.branchName || 'Head Office',
+    sigCenterTitle: 'Verified By (Corporate Governance)',
+    sigCenterSub: 'Golden Leaf Finance — Head Office',
     sigRightTitle: 'Authorized Signatory',
     sigRightSub: includeSeal ? 'For Goldenleaf Finance (Official Seal)' : 'For Goldenleaf Finance',
     includeSeal,
@@ -3079,7 +3536,11 @@ export function buildForm16APDFDoc(options: PDFForm16AOptions): jsPDF {
   doc.setFontSize(7.2);
   doc.setTextColor(203, 213, 225);
   doc.text(
-    `Operating Branch: ${options.branchName || 'Head Office'} | Financial Year: ${fy} | Assessment Year: ${ay}`,
+    `${
+      options.isInvestorMode
+        ? 'Corporate Entity: Golden Leaf Finance (Total Company)'
+        : `Operating Branch: ${options.branchName || 'Head Office'}`
+    } | Financial Year: ${fy} | Assessment Year: ${ay}`,
     42,
     23.5
   );

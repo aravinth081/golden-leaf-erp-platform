@@ -5,6 +5,9 @@ export type {
   PDFReportOptions,
   PDFBillOptions,
   PDFCollectionSheetOptions,
+  PDFDemandSheetOptions,
+  PDFDemandSheetClientRow,
+  PDFDemandSheetCenterRow,
   PDFAttendanceDayRow,
   PDFAttendanceOptions,
   PDFForm16AOptions,
@@ -27,6 +30,8 @@ export const generateBillPDF = lazy('generateBillPDF');
 export const generateBillPDFBlobUrl = lazy('generateBillPDFBlobUrl');
 export const generateCollectionSheetPDF = lazy('generateCollectionSheetPDF');
 export const generateCollectionSheetPDFBlobUrl = lazy('generateCollectionSheetPDFBlobUrl');
+export const generateDemandSheetPDF = lazy('generateDemandSheetPDF');
+export const generateDemandSheetPDFBlobUrl = lazy('generateDemandSheetPDFBlobUrl');
 export const generateMonthlyAttendancePDF = lazy('generateMonthlyAttendancePDF');
 export const generateMonthlyAttendancePDFBlobUrl = lazy('generateMonthlyAttendancePDFBlobUrl');
 export const generateEODSettlementPDF = lazy('generateEODSettlementPDF');

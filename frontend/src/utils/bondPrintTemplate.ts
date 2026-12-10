@@ -19,6 +19,7 @@ export interface PrintBondRow {
 
 export interface PrintBondData {
   windowTitle: string;
+  officeLabel?: string;
   branchName: string;
   documentTitle: string;
   watermarkText: string;
@@ -285,7 +286,7 @@ export function buildBondCertificatePrintHtml(data: PrintBondData): string {
           <div class="cert-top">
             <div class="cert-header">
               <h1 class="cert-brand">GOLDENLEAF FINANCE</h1>
-              <p class="cert-subtitle">Registered Office / Branch: ${escapeBondHtml(data.branchName)} | ${escapeBondHtml(data.documentTitle)}</p>
+              <p class="cert-subtitle">${escapeBondHtml(data.officeLabel || 'Registered Office / Branch')}: ${escapeBondHtml(data.branchName)} | ${escapeBondHtml(data.documentTitle)}</p>
             </div>
             <div class="cert-meta">
               <div class="cert-meta-left">

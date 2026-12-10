@@ -1,32 +1,65 @@
 // ──────────────────────────────────────────────────
-// Golden Leaf Finance — Print Collection Sheets (Branch Manager)
-// PDF-Strict • Production-Ready • Data-Driven • SaaS-Level
-// Source of Truth: Finance Collection & Loan Management System PDF
-// Module 13 — Printing: Collection Sheet
+// Golden Leaf Finance — Demand Sheet & Print Collection Sheets
+// Official MFI Demand Sheet Workflow (Branch Manager, Admin & Field CRO):
+// • Demand Date (Today / Tomorrow / Custom) with auto weekday resolution
+// • RO / Branch Employee selector (auto-locked for CRO; branch-scoped for BM)
+// • Demand Type: CLIENTWISE (Center list → Per-Center Demand Sheet) & CENTERWISE
+// • Printable Golden Leaf Finance Demand Sheet with official logo, 11-column MFI grid,
+//   Denomination table (Rs. 500–Coins–Total) & CL / RO / BM Signature lines
+// • A4 Landscape PDF Preview, PDF Download, Direct A4 Print, and CSV Export
 // ──────────────────────────────────────────────────
 
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Printer, FileText, Download, Calendar, Users,
-  Building, Filter, RotateCcw, CheckCircle2,
-  Search, ShieldCheck, Eye, X, ChevronDown, Check,
-  AlertTriangle, MapPin, Layers
+  Printer,
+  FileText,
+  Download,
+  Calendar,
+  Building,
+  RotateCcw,
+  Eye,
+  X,
+  ChevronDown,
+  Check,
+  Search,
+  Users,
+  UserCheck,
+  Clock,
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
-import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
-import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 import {
+  getStoredBranches,
+  fetchBranchesFromSupabase,
+  type DetailedBranch,
+} from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
+import {
+  getBranchCollectionGroups,
+  getBranchAssignableEmployees,
   getMonitoredCollections,
   getMonitoredCustomers,
-  type MonitoredCollection,
+  getMonitoredLoans,
 } from '../../services/monitoringDataService';
 import {
-  generateCollectionSheetPDF,
-  generateCollectionSheetPDFBlobUrl,
-  type PDFCollectionSheetOptions,
+  getStoredStaffProfiles,
+  fetchStaffUsersFromSupabase,
+} from '../../services/staffService';
+import {
+  buildDemandSheetCenters,
+  DENOMINATION_ROWS,
+  formatDateDdMmYyyy,
+  type DemandSheetCenterGroup,
+  type DemandSheetType,
+} from '../../utils/demandSheetBuilder';
+import {
+  generateDemandSheetPDF,
+  generateDemandSheetPDFBlobUrl,
+  type PDFDemandSheetOptions,
 } from '../../utils/pdfLazy';
+import { GOLDEN_LEAF_LOGO_DATA_URL } from '../../utils/logoDataUrl';
 import { SanctionLetterPage } from '../loan/SanctionLetterPage';
+import type { StaffProfile } from '../../types/staff.types';
 
 export interface CollectionSheetRow {
   slNo: number;
@@ -43,74 +76,321 @@ export interface CollectionSheetRow {
   status: string;
 }
 
+function getIsoDateWithOffset(daysOffset: number = 0): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + daysOffset);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export const PrintingPage: React.FC = () => {
   const { addToast, selectedBranchId, setSelectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
   const userBranchClaim = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
-  const userBranchNameClaim = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
-  const userRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager').toString().toLowerCase();
+  const userBranchNameClaim =
+    currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
+  const userRole = (
+    currentUser?.customClaims?.role ||
+    (currentUser as any)?.role ||
+    'branch_manager'
+  )
+    .toString()
+    .toLowerCase();
   const isAdmin = userRole === 'admin' || userRole === 'super_admin';
+  const isCroUser = userRole === 'collection_agent';
   const isBranchScoped = !isAdmin;
 
-  // Top Module Tab: Collection Sheet vs Sanction Letter & Terms
+  // Top Module Tab: Demand & Collection Sheet vs Sanction Letter & Terms (hidden for CRO)
   const [activePrintTab, setActivePrintTab] = useState<'sheet' | 'sanction'>('sheet');
 
-  // Load all system branches
-  const branches = useMemo(() => getStoredBranches(), []);
+  // Branches + live staff hydration
+  const [branches, setBranches] = useState<DetailedBranch[]>(() => getStoredBranches());
+  const [staffProfiles, setStaffProfiles] = useState<StaffProfile[]>(() =>
+    getStoredStaffProfiles()
+  );
+  const [dataRevision, setDataRevision] = useState(0);
 
-  // Determine active branch selection (strictly match login branch when branch-scoped)
+  // Active branch selection (strictly locked to authenticated branch for BM/CRO)
   const [activeBranchId, setActiveBranchId] = useState<string>(() => {
+    const initialList = getStoredBranches();
     if (isBranchScoped) {
       const claim = userBranchClaim || userBranchNameClaim;
       if (claim) {
-        const matched = branches.find(
-          (b) => matchBranchId(claim, b.id) || matchBranchId(claim, b.name) || matchBranchId(claim, b.code)
+        const matched = initialList.find(
+          (b) =>
+            matchBranchId(claim, b.id) ||
+            matchBranchId(claim, b.name) ||
+            (b.code ? matchBranchId(claim, b.code) : false)
         );
         if (matched) return matched.id;
         return claim;
       }
-      const gobi = branches.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805')));
+      const gobi = initialList.find(
+        (b) =>
+          b.name.toLowerCase().includes('gobi') ||
+          (b.code && b.code.toLowerCase().includes('6805'))
+      );
       if (gobi) return gobi.id;
     }
-    if (selectedBranchId) return selectedBranchId;
-    return branches[0]?.id || 'BR-01';
+    if (selectedBranchId && selectedBranchId !== 'all') return selectedBranchId;
+    return initialList[0]?.id || 'BR-01';
   });
 
-  // Keep in sync if global selectedBranchId changes (only for non-branch-scoped)
   useEffect(() => {
-    if (!isBranchScoped && selectedBranchId && selectedBranchId !== activeBranchId) {
+    if (!isBranchScoped && selectedBranchId && selectedBranchId !== 'all' && selectedBranchId !== activeBranchId) {
       setActiveBranchId(selectedBranchId);
     }
   }, [selectedBranchId, isBranchScoped, activeBranchId]);
 
-  // Find active branch details
+  // Read-only cloud hydration for branches & staff (zero writes on read)
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [cloudBranches, cloudStaff] = await Promise.all([
+          fetchBranchesFromSupabase(),
+          fetchStaffUsersFromSupabase(),
+        ]);
+        if (cancelled) return;
+        if (Array.isArray(cloudBranches) && cloudBranches.length > 0) {
+          setBranches(cloudBranches);
+        }
+        if (Array.isArray(cloudStaff) && cloudStaff.length > 0) {
+          setStaffProfiles(cloudStaff);
+        }
+      } catch {
+        // Keep local cache silently
+      }
+    })();
+
+    const bump = () => {
+      setStaffProfiles(getStoredStaffProfiles());
+      setDataRevision((n) => n + 1);
+    };
+    window.addEventListener('glf-collection-groups-updated', bump);
+    window.addEventListener('glf-customers-updated', bump);
+    window.addEventListener('glf-loans-updated', bump);
+    window.addEventListener('glf-collections-updated', bump);
+    window.addEventListener('glf-employees-updated', bump);
+    window.addEventListener('glf-staff-updated', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('glf-collection-groups-updated', bump);
+      window.removeEventListener('glf-customers-updated', bump);
+      window.removeEventListener('glf-loans-updated', bump);
+      window.removeEventListener('glf-collections-updated', bump);
+      window.removeEventListener('glf-employees-updated', bump);
+      window.removeEventListener('glf-staff-updated', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
+
   const activeBranch = useMemo(() => {
     return (
-      branches.find((b) => b.id === activeBranchId) ||
+      branches.find(
+        (b) =>
+          b.id === activeBranchId ||
+          b.code === activeBranchId ||
+          matchBranchId(activeBranchId, b.id)
+      ) ||
       branches[0] || {
         id: activeBranchId,
-        name: 'Main Branch - Anna Nagar',
-        code: 'BR-01',
-        city: 'Chennai',
+        name: userBranchNameClaim || 'Main Branch',
+        code: activeBranchId,
+        city: 'Tamil Nadu',
       }
     );
-  }, [branches, activeBranchId]);
+  }, [branches, activeBranchId, userBranchNameClaim]);
 
-  // System Date / Selected Collection Date (YYYY-MM-DD)
-  const todayDateStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const [selectedDate, setSelectedDate] = useState<string>(todayDateStr);
+  // Real ERP datasets for the active branch
+  const branchGroups = useMemo(() => {
+    void dataRevision;
+    return getBranchCollectionGroups(activeBranch.id);
+  }, [activeBranch.id, dataRevision]);
 
-  // Filter States
-  const [selectedAgent, setSelectedAgent] = useState<string>('all');
-  const [selectedGroup, setSelectedGroup] = useState<string>('all');
-  const [selectedCenter, setSelectedCenter] = useState<string>('all');
+  const branchCustomers = useMemo(() => {
+    void dataRevision;
+    return getMonitoredCustomers(activeBranch.id);
+  }, [activeBranch.id, dataRevision]);
 
-  // Preview Modal State
+  const branchLoans = useMemo(() => {
+    void dataRevision;
+    return getMonitoredLoans(activeBranch.id);
+  }, [activeBranch.id, dataRevision]);
+
+  const branchCollections = useMemo(() => {
+    void dataRevision;
+    return getMonitoredCollections(activeBranch.id, 'all');
+  }, [activeBranch.id, dataRevision]);
+
+  // Enrolled Branch RO / Employee options (real branch employees + agents from collections)
+  const roOptions = useMemo(() => {
+    void dataRevision;
+    const employees = getBranchAssignableEmployees(activeBranch.id, {
+      branches,
+      staffProfiles,
+    });
+    const optionMap = new Map<string, { value: string; code: string; name: string; label: string }>();
+
+    employees.forEach((emp) => {
+      const code = (emp.id || '').trim();
+      const name = emp.name.trim();
+      optionMap.set(name.toLowerCase(), {
+        value: name,
+        code,
+        name,
+        label: code ? `${code} - ${name.toUpperCase()}` : name.toUpperCase(),
+      });
+    });
+
+    // Include any agent names present on groups or collections not yet in staff map
+    branchGroups.forEach((g) => {
+      const name = (g.assignedEmployeeName || '').trim();
+      if (name && !optionMap.has(name.toLowerCase())) {
+        const code = (g.assignedEmployeeId || '').trim();
+        optionMap.set(name.toLowerCase(), {
+          value: name,
+          code,
+          name,
+          label: code ? `${code} - ${name.toUpperCase()}` : name.toUpperCase(),
+        });
+      }
+    });
+
+    branchCollections.forEach((c) => {
+      const name = (c.agentName || '').trim();
+      if (name && !optionMap.has(name.toLowerCase())) {
+        const code = (c.agentId || '').trim();
+        optionMap.set(name.toLowerCase(), {
+          value: name,
+          code,
+          name,
+          label: code ? `${code} - ${name.toUpperCase()}` : name.toUpperCase(),
+        });
+      }
+    });
+
+    return Array.from(optionMap.values());
+  }, [activeBranch.id, branches, staffProfiles, branchGroups, branchCollections, dataRevision]);
+
+  // Logged-in CRO default identity
+  const ownRoName = (currentUser?.displayName || '').trim();
+  const ownRoId = ((currentUser as any)?.employeeId || currentUser?.uid || '').trim();
+
+  // Filter Form State (Draft -> Applied on Submit, also live-initialized for immediate usability)
+  const todayDateStr = useMemo(() => getIsoDateWithOffset(0), []);
+  const tomorrowDateStr = useMemo(() => getIsoDateWithOffset(1), []);
+
+  const [demandDateInput, setDemandDateInput] = useState<string>(todayDateStr);
+  const [roInput, setRoInput] = useState<string>(() => (isCroUser && ownRoName ? ownRoName : 'all'));
+  const [demandTypeInput, setDemandTypeInput] = useState<DemandSheetType>('CLIENTWISE');
+  const [onlyMatchingDayInput, setOnlyMatchingDayInput] = useState<boolean>(false);
+
+  const [appliedFilter, setAppliedFilter] = useState<{
+    demandDate: string;
+    selectedRo: string;
+    demandType: DemandSheetType;
+    onlyMatchingDay: boolean;
+  }>(() => ({
+    demandDate: todayDateStr,
+    selectedRo: isCroUser && ownRoName ? ownRoName : 'all',
+    demandType: 'CLIENTWISE',
+    onlyMatchingDay: false,
+  }));
+
+  // Keep CRO locked to own RO
+  useEffect(() => {
+    if (isCroUser && ownRoName) {
+      setRoInput(ownRoName);
+      setAppliedFilter((prev) => ({ ...prev, selectedRo: ownRoName }));
+    }
+  }, [isCroUser, ownRoName]);
+
+  // Build Demand Sheet centers from real ERP records
+  const demandResult = useMemo(
+    () =>
+      buildDemandSheetCenters({
+        demandDate: appliedFilter.demandDate,
+        selectedRo: appliedFilter.selectedRo,
+        onlyMatchingDay: appliedFilter.onlyMatchingDay,
+        groups: branchGroups,
+        customers: branchCustomers,
+        loans: branchLoans,
+        collections: branchCollections,
+      }),
+    [appliedFilter, branchGroups, branchCustomers, branchLoans, branchCollections]
+  );
+
+  // Selected Center for Client-wise Sheet Preview/Print
+  const [selectedCenterId, setSelectedCenterId] = useState<string | null>(null);
+  const sheetSectionRef = useRef<HTMLDivElement>(null);
+
+  // Auto-select first center when centers change if previous selection no longer exists
+  useEffect(() => {
+    if (demandResult.centers.length === 0) {
+      setSelectedCenterId(null);
+      return;
+    }
+    if (!selectedCenterId || !demandResult.centers.some((c) => c.id === selectedCenterId)) {
+      setSelectedCenterId(demandResult.centers[0].id);
+    }
+  }, [demandResult.centers, selectedCenterId]);
+
+  const activeCenter: DemandSheetCenterGroup | null = useMemo(() => {
+    if (!selectedCenterId) return demandResult.centers[0] || null;
+    return demandResult.centers.find((c) => c.id === selectedCenterId) || demandResult.centers[0] || null;
+  }, [demandResult.centers, selectedCenterId]);
+
+  const handleSubmitFilters = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAppliedFilter({
+      demandDate: demandDateInput || todayDateStr,
+      selectedRo: isCroUser && ownRoName ? ownRoName : roInput,
+      demandType: demandTypeInput,
+      onlyMatchingDay: onlyMatchingDayInput,
+    });
+  };
+
+  const handleResetFilters = () => {
+    const defaultRo = isCroUser && ownRoName ? ownRoName : 'all';
+    setDemandDateInput(todayDateStr);
+    setRoInput(defaultRo);
+    setDemandTypeInput('CLIENTWISE');
+    setOnlyMatchingDayInput(false);
+    setAppliedFilter({
+      demandDate: todayDateStr,
+      selectedRo: defaultRo,
+      demandType: 'CLIENTWISE',
+      onlyMatchingDay: false,
+    });
+  };
+
+  const handleSelectCenterForSheet = (center: DemandSheetCenterGroup) => {
+    setSelectedCenterId(center.id);
+    setTimeout(() => {
+      sheetSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  // Logo resilient src state (Guarantees crisp Golden Leaf logo)
+  const [logoSrc, setLogoSrc] = useState<string>('/logo-icon.png');
+  const handleLogoError = () => {
+    if (logoSrc === '/logo-icon.png') {
+      setLogoSrc('/logo.png');
+    } else if (logoSrc !== GOLDEN_LEAF_LOGO_DATA_URL) {
+      setLogoSrc(GOLDEN_LEAF_LOGO_DATA_URL);
+    }
+  };
+
+  // Preview Modal & PDF state
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
 
-  // Branch Switcher dropdown state
+  // Branch Switcher dropdown state (Admin)
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
   const [focusedBranchIndex, setFocusedBranchIndex] = useState(-1);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -118,139 +398,19 @@ export const PrintingPage: React.FC = () => {
   const listboxContainerRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Fetch actual collection records for the active branch
-  const branchCollections = useMemo(() => {
-    return getMonitoredCollections(activeBranch.id, 'all');
-  }, [activeBranch.id]);
-
-  // Fetch customers for the active branch to enrich spouse/phone info
-  const branchCustomers = useMemo(() => {
-    return getMonitoredCustomers(activeBranch.id);
-  }, [activeBranch.id]);
-
-  // Customer lookup map
-  const customerMap = useMemo(() => {
-    const map = new Map<string, { spouseName: string; phone: string }>();
-    branchCustomers.forEach((c) => {
-      map.set(c.id, {
-        spouseName: (c as any).spouseName || (c as any).guardianName || '—',
-        phone: c.phone || '—',
-      });
-    });
-    return map;
-  }, [branchCustomers]);
-
-  // Dynamically derive unique agents for this branch
-  const availableAgents = useMemo(() => {
-    const set = new Set<string>();
-    branchCollections.forEach((c) => {
-      if (c.agentName) set.add(c.agentName);
-    });
-    return Array.from(set).sort();
-  }, [branchCollections]);
-
-  // Dynamically derive unique groups for this branch
-  const availableGroups = useMemo(() => {
-    const map = new Map<string, string>(); // name -> label
-    branchCollections.forEach((c) => {
-      if (c.groupName) {
-        map.set(c.groupName, c.groupId ? `${c.groupName} (${c.groupId})` : c.groupName);
-      }
-    });
-    return Array.from(map.entries()).map(([name, label]) => ({ name, label }));
-  }, [branchCollections]);
-
-  // Dynamically derive unique centers / routes for this branch
-  const availableCenters = useMemo(() => {
-    const set = new Set<string>();
-    branchCollections.forEach((c) => {
-      if (c.areaRoute) set.add(c.areaRoute);
-      else if (c.area) set.add(c.area);
-    });
-    return Array.from(set).sort();
-  }, [branchCollections]);
-
-  // Filter collections by Date + Agent + Group + Center
-  const filteredRows = useMemo<CollectionSheetRow[]>(() => {
-    let list = branchCollections;
-
-    // 1. Date Filter
-    if (selectedDate === todayDateStr) {
-      list = list.filter((c) => c.date === 'Today' || c.date === todayDateStr);
-    } else {
-      list = list.filter((c) => c.date === selectedDate);
-    }
-
-    // 2. Agent Filter
-    if (selectedAgent !== 'all') {
-      list = list.filter((c) => c.agentName === selectedAgent);
-    }
-
-    // 3. Group Filter
-    if (selectedGroup !== 'all') {
-      list = list.filter((c) => c.groupName === selectedGroup || c.groupId === selectedGroup);
-    }
-
-    // 4. Center Filter
-    if (selectedCenter !== 'all') {
-      list = list.filter((c) => c.areaRoute === selectedCenter || c.area === selectedCenter);
-    }
-
-    return list.map((c, idx) => {
-      const custInfo = customerMap.get(c.customerId);
-      const demand = Number(c.dueAmount || c.expectedAmount || 0);
-      const collected = Number(c.collectedAmount || 0);
-      const pending = Number(c.pendingAmount !== undefined ? c.pendingAmount : Math.max(0, demand - collected));
-
-      let formattedStatus = 'Pending';
-      if (c.status === 'collected') formattedStatus = 'Collected';
-      else if (c.status === 'advance') formattedStatus = 'Advance';
-      else if (c.status === 'partial') formattedStatus = 'Partial';
-      else if (c.status === 'delayed') formattedStatus = 'Delayed';
-      else if (c.status === 'nc') formattedStatus = 'Pending (NC)';
-
-      return {
-        slNo: idx + 1,
-        customerId: c.customerId,
-        customerName: c.customerName,
-        spouseName: custInfo?.spouseName || '—',
-        phone: c.customerPhone || custInfo?.phone || '—',
-        loanId: c.loanId,
-        installmentNo: c.installment || '01 / 20',
-        demandAmount: demand,
-        collectedAmount: collected,
-        pendingAmount: pending,
-        mode: c.paymentMode || 'Cash',
-        status: formattedStatus,
-      };
-    });
-  }, [branchCollections, selectedDate, selectedAgent, selectedGroup, selectedCenter, todayDateStr, customerMap]);
-
-  // Totals calculated strictly from filtered records
-  const totalDemand = useMemo(() => filteredRows.reduce((sum, r) => sum + r.demandAmount, 0), [filteredRows]);
-  const totalCollected = useMemo(() => filteredRows.reduce((sum, r) => sum + r.collectedAmount, 0), [filteredRows]);
-  const totalPending = useMemo(() => filteredRows.reduce((sum, r) => sum + r.pendingAmount, 0), [filteredRows]);
-
-  // Reset filters
-  const handleResetFilters = () => {
-    setSelectedDate(todayDateStr);
-    setSelectedAgent('all');
-    setSelectedGroup('all');
-    setSelectedCenter('all');
-  };
-
-  // Branch dropdown handlers
-  const handleSelectBranch = useCallback((branch: DetailedBranch) => {
-    setActiveBranchId(branch.id);
-    setSelectedBranchId(branch.id);
-    setBranchDropdownOpen(false);
-    setFocusedBranchIndex(-1);
-    // Reset filters on branch switch to ensure clean data
-    setSelectedAgent('all');
-    setSelectedGroup('all');
-    setSelectedCenter('all');
-    triggerButtonRef.current?.focus();
-  }, [setSelectedBranchId]);
+  const handleSelectBranch = useCallback(
+    (branch: DetailedBranch) => {
+      setActiveBranchId(branch.id);
+      setSelectedBranchId(branch.id);
+      setBranchDropdownOpen(false);
+      setFocusedBranchIndex(-1);
+      setRoInput('all');
+      setSelectedCenterId(null);
+      setAppliedFilter((prev) => ({ ...prev, selectedRo: 'all' }));
+      triggerButtonRef.current?.focus();
+    },
+    [setSelectedBranchId]
+  );
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -270,9 +430,7 @@ export const PrintingPage: React.FC = () => {
       e.preventDefault();
       setBranchDropdownOpen(true);
       setFocusedBranchIndex(0);
-      if (listboxContainerRef.current) {
-        listboxContainerRef.current.scrollTop = 0;
-      }
+      if (listboxContainerRef.current) listboxContainerRef.current.scrollTop = 0;
     } else if (e.key === 'Escape') {
       setBranchDropdownOpen(false);
     }
@@ -290,15 +448,6 @@ export const PrintingPage: React.FC = () => {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setFocusedBranchIndex((prev) => (prev > 0 ? prev - 1 : branches.length - 1));
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      setFocusedBranchIndex(0);
-      if (listboxContainerRef.current) {
-        listboxContainerRef.current.scrollTop = 0;
-      }
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      setFocusedBranchIndex(branches.length - 1);
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (focusedBranchIndex >= 0 && focusedBranchIndex < branches.length) {
@@ -308,88 +457,163 @@ export const PrintingPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (branchDropdownOpen) {
-      setFocusedBranchIndex(0);
-      if (listboxContainerRef.current) {
-        listboxContainerRef.current.scrollTop = 0;
-      }
-    } else {
-      setFocusedBranchIndex(-1);
-    }
-  }, [branchDropdownOpen]);
-
-  useEffect(() => {
     if (branchDropdownOpen && focusedBranchIndex >= 0 && optionRefs.current[focusedBranchIndex]) {
       optionRefs.current[focusedBranchIndex]?.focus({ preventScroll: true });
     }
   }, [focusedBranchIndex, branchDropdownOpen]);
 
-  // PDF Options Builder
-  const getSheetPdfOptions = useCallback((): PDFCollectionSheetOptions => {
-    const agentLabel = selectedAgent === 'all' ? 'All Branch CROs' : selectedAgent;
-    const groupLabel = selectedGroup === 'all' ? 'All Collection Groups' : selectedGroup;
-    const centerLabel = selectedCenter === 'all' ? 'All Centers' : selectedCenter;
+  // Resolve header display metadata for the active printable sheet
+  const formattedMeetingDate = useMemo(
+    () => formatDateDdMmYyyy(appliedFilter.demandDate),
+    [appliedFilter.demandDate]
+  );
+
+  const selectedRoDisplayLabel = useMemo(() => {
+    if (appliedFilter.demandType === 'CLIENTWISE' && activeCenter) {
+      return activeCenter.roEmployeeId
+        ? `${activeCenter.roEmployeeId} - ${activeCenter.roName.toUpperCase()}`
+        : activeCenter.roName.toUpperCase();
+    }
+    if (appliedFilter.selectedRo === 'all') return 'ALL BRANCH OFFICERS';
+    const matched = roOptions.find(
+      (r) => r.value.toLowerCase() === appliedFilter.selectedRo.toLowerCase()
+    );
+    if (matched) return matched.label;
+    return ownRoId && isCroUser
+      ? `${ownRoId} - ${appliedFilter.selectedRo.toUpperCase()}`
+      : appliedFilter.selectedRo.toUpperCase();
+  }, [appliedFilter, activeCenter, roOptions, ownRoId, isCroUser]);
+
+  const activeSheetCenterLabel = useMemo(() => {
+    if (appliedFilter.demandType === 'CLIENTWISE' && activeCenter) {
+      return `${activeCenter.groupCode} - ${activeCenter.centerName.toUpperCase()}`;
+    }
+    return `ALL CENTERS (${demandResult.centers.length})`;
+  }, [appliedFilter.demandType, activeCenter, demandResult.centers.length]);
+
+  const activeSheetMeetingDay = useMemo(() => {
+    if (
+      appliedFilter.demandType === 'CLIENTWISE' &&
+      activeCenter &&
+      activeCenter.meetingDay !== 'Unscheduled'
+    ) {
+      return activeCenter.meetingDay.toUpperCase();
+    }
+    return demandResult.meetingDay.toUpperCase();
+  }, [appliedFilter.demandType, activeCenter, demandResult.meetingDay]);
+
+  const activeSheetMeetingTime =
+    appliedFilter.demandType === 'CLIENTWISE' && activeCenter
+      ? activeCenter.meetingTime
+      : '09:30 AM';
+
+  const hasPrintableContent =
+    appliedFilter.demandType === 'CLIENTWISE'
+      ? Boolean(activeCenter)
+      : demandResult.centers.length > 0;
+
+  // Build PDF options matching our A4 Landscape MFI Demand Sheet
+  const buildPdfOptions = useCallback((): PDFDemandSheetOptions => {
+    const branchCode = activeBranch.code || activeBranch.id;
+    if (appliedFilter.demandType === 'CLIENTWISE' && activeCenter) {
+      return {
+        demandType: 'CLIENTWISE',
+        branchCode,
+        branchName: activeBranch.name.toUpperCase(),
+        centerLabel: `${activeCenter.groupCode} - ${activeCenter.centerName.toUpperCase()}`,
+        roLabel: selectedRoDisplayLabel,
+        meetingDay: activeSheetMeetingDay,
+        meetingTime: activeCenter.meetingTime,
+        meetingDate: formattedMeetingDate,
+        clients: activeCenter.clients.map((c) => ({
+          cid: c.cid,
+          clientName: c.clientName,
+          spouseOrNomineeName: c.spouseOrNomineeName,
+          primaryPhone: c.primaryPhone,
+          secondaryPhone: c.secondaryPhone,
+          disbDate: c.disbDate,
+          loanAmount: c.loanAmount,
+          outstandingAmount: c.outstandingAmount,
+          currentDueNo: c.currentDueNo,
+          collectedDuesNo: c.collectedDuesNo,
+          arrearAmount: c.arrearAmount,
+          currentDemand: c.currentDemand,
+          totalDemand: c.totalDemand,
+        })),
+        fileName: `GLF_Demand_Sheet_${activeCenter.groupCode}_${formattedMeetingDate}.pdf`,
+      };
+    }
 
     return {
-      sheetRef: `GLF-SHT-${selectedDate.replace(/-/g, '')}-01`,
-      date: selectedDate,
-      agentName: agentLabel,
-      groupName: groupLabel,
-      centerName: centerLabel,
-      branchName: activeBranch.name,
-      rows: filteredRows.map((r) => ({
-        slNo: r.slNo,
-        customerId: r.customerId,
-        customerName: r.customerName,
-        spouseName: r.spouseName,
-        phone: r.phone,
-        loanId: r.loanId,
-        installmentNo: r.installmentNo,
-        demandAmount: r.demandAmount,
-        collectedAmount: r.collectedAmount,
-        mode: r.mode,
-        status: r.status,
+      demandType: 'CENTERWISE',
+      branchCode,
+      branchName: activeBranch.name.toUpperCase(),
+      centerLabel: `ALL CENTERS (${demandResult.centers.length})`,
+      roLabel: selectedRoDisplayLabel,
+      meetingDay: demandResult.meetingDay.toUpperCase(),
+      meetingTime: '09:30 AM',
+      meetingDate: formattedMeetingDate,
+      centers: demandResult.centers.map((ctr, idx) => ({
+        slNo: idx + 1,
+        centerLabel: `${ctr.groupCode} - ${ctr.centerName.toUpperCase()}`,
+        roLabel: ctr.roEmployeeId ? `${ctr.roEmployeeId} - ${ctr.roName}` : ctr.roName,
+        meetingDay: ctr.meetingDay,
+        meetingTime: ctr.meetingTime,
+        clientCount: ctr.totals.clientCount,
+        loanAmount: ctr.totals.loanAmount,
+        outstandingAmount: ctr.totals.outstandingAmount,
+        arrearAmount: ctr.totals.arrearAmount,
+        currentDemand: ctr.totals.currentDemand,
+        totalDemand: ctr.totals.totalDemand,
       })),
-      fileName: `GLF_Collection_Sheet_${selectedDate}_${activeBranch.code || activeBranch.id}.pdf`,
+      fileName: `GLF_Centerwise_Demand_Sheet_${branchCode}_${formattedMeetingDate}.pdf`,
     };
-  }, [selectedDate, selectedAgent, selectedGroup, selectedCenter, activeBranch, filteredRows]);
+  }, [
+    activeBranch,
+    appliedFilter.demandType,
+    activeCenter,
+    selectedRoDisplayLabel,
+    activeSheetMeetingDay,
+    formattedMeetingDate,
+    demandResult,
+  ]);
 
-  // Actions
-  const handlePrint = () => {
-    if (filteredRows.length === 0) return;
-    window.print();
-  };
-
-  const handlePreviewSheetPDF = async () => {
-    if (filteredRows.length === 0) return;
+  const handlePreviewPDF = async () => {
+    if (!hasPrintableContent) return;
     try {
       setIsGeneratingPDF(true);
-      const opts = getSheetPdfOptions();
-      const url = await generateCollectionSheetPDFBlobUrl(opts);
+      const url = await generateDemandSheetPDFBlobUrl(buildPdfOptions());
       setPreviewBlobUrl(url);
       setIsPreviewOpen(true);
-    } catch (e) {
-      console.error('Failed to generate preview PDF:', e);
-      addToast({ type: 'error', title: 'Preview Error', message: 'Failed to generate PDF preview.' });
+    } catch (err) {
+      console.error('Failed to preview Demand Sheet PDF:', err);
+      addToast({
+        type: 'error',
+        title: 'Preview Failed',
+        message: 'Could not generate Demand Sheet PDF preview.',
+      });
     } finally {
       setIsGeneratingPDF(false);
     }
   };
 
-  const handleDownloadSheetPDF = async () => {
-    if (filteredRows.length === 0) return;
+  const handleDownloadPDF = async () => {
+    if (!hasPrintableContent) return;
     try {
       setIsGeneratingPDF(true);
-      const opts = getSheetPdfOptions();
-      await generateCollectionSheetPDF(opts);
+      await generateDemandSheetPDF(buildPdfOptions());
       addToast({
         type: 'success',
-        title: 'PDF Downloaded',
-        message: `Collection sheet for ${activeBranch.name} downloaded.`,
+        title: 'Demand Sheet PDF Downloaded',
+        message: `${activeSheetCenterLabel} (${formattedMeetingDate}) saved as A4 Landscape PDF.`,
       });
-    } catch (e) {
-      console.error('Failed to download PDF:', e);
-      addToast({ type: 'error', title: 'Download Error', message: 'Failed to generate collection sheet PDF.' });
+    } catch (err) {
+      console.error('Failed to download Demand Sheet PDF:', err);
+      addToast({
+        type: 'error',
+        title: 'Download Failed',
+        message: 'Could not generate Demand Sheet PDF.',
+      });
     } finally {
       setIsGeneratingPDF(false);
     }
@@ -403,702 +627,1059 @@ export const PrintingPage: React.FC = () => {
     }
   };
 
-  // Close modal on Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isPreviewOpen) {
-        handleClosePreview();
-      }
+      if (e.key === 'Escape' && isPreviewOpen) handleClosePreview();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isPreviewOpen, previewBlobUrl]);
 
+  const handlePrintBrowser = () => {
+    if (!hasPrintableContent) return;
+    window.print();
+  };
+
   const handleExportCSV = () => {
-    if (filteredRows.length === 0) return;
-    const headers = [
-      'Sl No,Customer ID,Customer Name,Guardian,Phone,Loan ID,Installment,Demand (INR),Collected (INR),Pending (INR),Payment Mode,Status,Branch,Date'
-    ];
-    const rows = filteredRows.map(
-      (r) =>
-        `${r.slNo},${r.customerId},"${r.customerName}","${r.spouseName}","${r.phone}",${r.loanId},"${r.installmentNo}",${r.demandAmount},${r.collectedAmount},${r.pendingAmount},"${r.mode}","${r.status}","${activeBranch.name}","${selectedDate}"`
-    );
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
+    if (!hasPrintableContent) return;
+    let lines: string[] = [];
+    if (appliedFilter.demandType === 'CLIENTWISE' && activeCenter) {
+      lines.push(
+        'CID,Customer ID,Client Name,Spouse/Nominee,Primary Phone,Secondary Phone,Disb Date,Loan Amt,Outstanding,Curr Due,Coll Dues,Arrear,Current Demand,Total Demand,Collected'
+      );
+      activeCenter.clients.forEach((c) => {
+        lines.push(
+          `"${c.cid}","${c.customerId}","${c.clientName}","${c.spouseOrNomineeName}","${c.primaryPhone}","${c.secondaryPhone}","${c.disbDate}",${c.loanAmount},${c.outstandingAmount},${c.currentDueNo},${c.collectedDuesNo},${c.arrearAmount},${c.currentDemand},${c.totalDemand},""`
+        );
+      });
+    } else {
+      lines.push(
+        'Sl No,Center Code,Center Name,RO Officer,Meeting Day,Meeting Time,Clients,Loan Amt,Outstanding,Arrear,Current Demand,Total Demand,Collected'
+      );
+      demandResult.centers.forEach((ctr, idx) => {
+        lines.push(
+          `${idx + 1},"${ctr.groupCode}","${ctr.centerName}","${ctr.roName}","${ctr.meetingDay}","${ctr.meetingTime}",${ctr.totals.clientCount},${ctr.totals.loanAmount},${ctr.totals.outstandingAmount},${ctr.totals.arrearAmount},${ctr.totals.currentDemand},${ctr.totals.totalDemand},""`
+        );
+      });
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = encodeURI(csvContent);
-    link.download = `GLF_Collection_Sheet_${selectedDate}_${activeBranch.code || activeBranch.id}.csv`;
+    link.href = url;
+    link.download = `GLF_Demand_Sheet_${appliedFilter.demandType}_${formattedMeetingDate}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     addToast({
       type: 'success',
       title: 'CSV Exported',
-      message: `${filteredRows.length} collection records exported as CSV.`,
+      message: `Demand sheet exported for ${formattedMeetingDate}.`,
     });
   };
-
-  // Formatted date for display
-  const displayFormattedDate = useMemo(() => {
-    try {
-      const parts = selectedDate.split('-');
-      if (parts.length === 3) {
-        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-        return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-      }
-    } catch {
-      // fallback
-    }
-    return selectedDate;
-  }, [selectedDate]);
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2 }}
-      className="space-y-6 font-body pb-20 max-w-7xl mx-auto px-2 sm:px-4 lg:px-6 w-full min-w-0"
+      className="space-y-5 font-body pb-20 max-w-full mx-auto px-2 sm:px-4 lg:px-6 w-full min-w-0"
     >
-      {/* ────────────────────────────────────────────────────────── */}
-      {/* TOP MODULE SELECTOR: Collection Sheet vs Sanction Letter   */}
-      {/* ────────────────────────────────────────────────────────── */}
-      <div className="print:hidden bg-white rounded-2xl p-1.5 border border-gray-200 shadow-xs flex items-center gap-1.5 max-w-md">
-        <button
-          type="button"
-          onClick={() => setActivePrintTab('sheet')}
-          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activePrintTab === 'sheet'
-              ? 'bg-[#0B1F3A] text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-          }`}
-        >
-          <Printer size={14} />
-          <span>Daily Collection Sheet</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActivePrintTab('sanction')}
-          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activePrintTab === 'sanction'
-              ? 'bg-[#0B1F3A] text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-          }`}
-        >
-          <FileText size={14} className={activePrintTab === 'sanction' ? 'text-[#D4AF37]' : ''} />
-          <span>Sanction Letter & T&C</span>
-        </button>
-      </div>
+      {/* Top Module Switcher (Hidden on print and hidden for CRO) */}
+      {!isCroUser && (
+        <div className="print:hidden bg-white rounded-2xl p-1.5 border border-slate-200 shadow-2xs flex items-center gap-1.5 max-w-md">
+          <button
+            type="button"
+            onClick={() => setActivePrintTab('sheet')}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              activePrintTab === 'sheet'
+                ? 'bg-[#0B1F3A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <Printer size={14} className={activePrintTab === 'sheet' ? 'text-[#D4AF37]' : ''} />
+            <span>Demand &amp; Collection Sheet</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActivePrintTab('sanction')}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              activePrintTab === 'sanction'
+                ? 'bg-[#0B1F3A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <FileText size={14} className={activePrintTab === 'sanction' ? 'text-[#D4AF37]' : ''} />
+            <span>Sanction Letter &amp; T&amp;C</span>
+          </button>
+        </div>
+      )}
 
-      {activePrintTab === 'sanction' ? (
+      {activePrintTab === 'sanction' && !isCroUser ? (
         <SanctionLetterPage />
       ) : (
         <>
-          {/* ────────────────────────────────────────────────────────── */}
-          {/* 1. HEADER & ACTION BAR (Hidden when printing)              */}
-          {/* ────────────────────────────────────────────────────────── */}
-      <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] relative z-30 print:hidden">
-        <div className="bg-[#0B1F3A] rounded-2xl px-4 sm:px-6 lg:px-8 py-5 text-white border-b border-[#E5E7EB]/10 relative z-30">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            
-            {/* Title & PDF Responsibility */}
-            <div className="flex items-start sm:items-center gap-3">
-              <div>
-                <h1 className="text-base sm:text-lg font-bold text-white tracking-wide uppercase font-body">
-                  PRINT COLLECTION SHEETS
-                </h1>
-                <p className="text-xs text-[#9CA3AF] mt-0.5 font-body">
-                  Generate, preview and print official collection sheets for branch collection operations
-                </p>
-              </div>
-            </div>
-
-            {/* Right: Branch Selector & Print Actions */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* Branch Selector: Static for Branch Manager, Dropdown for Admin */}
-              {isBranchScoped ? (
-                <div className="relative z-40">
-                  <div className="inline-flex items-center gap-2.5 px-3 py-2 bg-white/10 border border-white/20 rounded-xl text-xs font-bold text-white shadow-sm min-h-[38px]">
-                    <Building size={14} className="text-[#D4AF37] shrink-0" />
-                    <span className="truncate max-w-[240px]">{activeBranch?.name || userBranchNameClaim || 'Assigned Branch'}</span>
-                    <span className="text-[10px] text-[#D4AF37] font-semibold">({activeBranch?.code || activeBranch?.id || userBranchClaim})</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="relative z-40" ref={dropdownRef}>
-                  <button
-                    ref={triggerButtonRef}
-                    type="button"
-                    onClick={() => setBranchDropdownOpen((prev) => !prev)}
-                    onKeyDown={handleTriggerKeyDown}
-                    aria-haspopup="listbox"
-                    aria-expanded={branchDropdownOpen}
-                    aria-label={`Select branch. Currently selected: ${activeBranch.name}`}
-                    className="inline-flex items-center justify-between gap-2.5 px-3 py-2 bg-white/10 hover:bg-white/15 active:bg-white/20 border border-white/20 hover:border-[#D4AF37]/50 rounded-xl text-xs font-bold text-white shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-[#D4AF37] cursor-pointer min-h-[38px]"
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      <Building size={14} className="text-[#D4AF37] shrink-0" />
-                      <span className="truncate max-w-[150px] sm:max-w-[200px]">{activeBranch.name}</span>
-                      <span className="text-[10px] text-[#D4AF37] font-semibold">({activeBranch.code || activeBranch.id})</span>
-                    </div>
-                    <ChevronDown
-                      size={14}
-                      className={`text-white/70 transition-transform duration-200 shrink-0 ${branchDropdownOpen ? 'rotate-180 text-[#D4AF37]' : ''}`}
-                    />
-                  </button>
-
-                  <AnimatePresence>
-                    {branchDropdownOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4, scale: 0.98 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                        transition={{ duration: 0.12 }}
-                        className="absolute right-0 top-full mt-2 w-[min(92vw,360px)] bg-white rounded-2xl shadow-[0_20px_60px_rgba(11,31,58,0.35)] border border-[#E2E8F0] z-[100] p-2 ring-1 ring-black/5"
-                      >
-                        {/* Dropdown Header */}
-                        <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between mb-1">
-                          <div className="flex items-center gap-2">
-                            <Building size={14} className="text-[#D4AF37]" />
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 font-mono">
-                              Select Operating Branch
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-bold text-[#0B1F3A] bg-blue-50 px-2.5 py-0.5 rounded-full font-mono border border-blue-100">
-                            {branches.length} Branches
-                          </span>
-                        </div>
-
-                        {/* Navigation hint */}
-                        <div className="px-3.5 py-1 text-[10px] text-gray-400 flex items-center justify-between border-b border-slate-50 mb-1 font-mono">
-                          <span>↑ / ↓ Navigate</span>
-                          <span>↵ Select</span>
-                          <span>Esc Close</span>
-                        </div>
-
-                        {/* Branch Options List */}
-                        <div
-                          ref={listboxContainerRef}
-                          role="listbox"
-                          tabIndex={-1}
-                          aria-label="Operating Branches"
-                          onKeyDown={handleDropdownKeyDown}
-                          className="max-h-72 overflow-y-auto p-0.5 space-y-1 custom-scrollbar focus:outline-none"
-                        >
-                          {branches.map((b, idx) => {
-                            const isSelected = b.id === activeBranch.id;
-                            const isFocused = idx === focusedBranchIndex;
-                            return (
-                              <button
-                                key={b.id}
-                                ref={(el) => {
-                                  optionRefs.current[idx] = el;
-                                }}
-                                role="option"
-                                aria-selected={isSelected}
-                                type="button"
-                                onClick={() => handleSelectBranch(b)}
-                                onMouseEnter={() => setFocusedBranchIndex(idx)}
-                                className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer outline-none ${
-                                  isFocused
-                                    ? isSelected
-                                      ? 'bg-amber-100 text-[#0B1F3A] font-bold border border-amber-300 ring-2 ring-[#D4AF37] shadow-xs'
-                                      : 'bg-slate-100 text-[#0B1F3A] ring-2 ring-[#D4AF37]/70 font-semibold'
-                                    : isSelected
-                                    ? 'bg-amber-50/90 text-[#0B1F3A] font-bold border border-amber-200/80 shadow-xs'
-                                    : 'text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <div className="flex flex-col truncate pr-2">
-                                  <span className={`text-xs truncate ${isSelected ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'}`}>
-                                    {b.name}
-                                  </span>
-                                  <span className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                    {b.code || b.id} • {b.city || 'Tamil Nadu'}
-                                  </span>
-                                </div>
-                                {isSelected && (
-                                  <div className="w-5 h-5 rounded-full bg-[#D4AF37] flex items-center justify-center text-white shrink-0 shadow-xs">
-                                    <Check size={12} strokeWidth={2.5} />
-                                  </div>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              )}
-
-              {/* Action: Preview */}
-              <button
-                type="button"
-                onClick={handlePreviewSheetPDF}
-                disabled={filteredRows.length === 0 || isGeneratingPDF}
-                className="px-3 py-2 min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/25 disabled:opacity-40 disabled:pointer-events-none text-white font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border border-white/20 shadow-xs"
-                title="Preview Collection Sheet"
-              >
-                <Eye size={14} className="text-[#D4AF37]" />
-                <span>Preview</span>
-              </button>
-
-              {/* Action: Download PDF */}
-              <button
-                type="button"
-                onClick={handleDownloadSheetPDF}
-                disabled={filteredRows.length === 0 || isGeneratingPDF}
-                className="px-3.5 py-2 min-h-[38px] rounded-xl bg-gradient-to-r from-[#F5D061] via-[#D4AF37] to-[#C9A227] hover:brightness-105 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none text-[#0B1F3A] font-extrabold text-xs uppercase tracking-wider transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
-                title="Download Collection Sheet as PDF"
-              >
-                <Download size={14} />
-                <span>Download PDF</span>
-              </button>
-
-              {/* Action: Print A4 */}
-              <button
-                type="button"
-                onClick={handlePrint}
-                disabled={filteredRows.length === 0}
-                className="px-3 py-2 min-h-[38px] rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 disabled:opacity-40 disabled:pointer-events-none text-[#0B1F3A] font-bold text-xs uppercase tracking-wider transition-all border border-slate-200 flex items-center gap-1.5 cursor-pointer"
-                title="Print via Browser"
-              >
-                <Printer size={14} />
-                <span>Print A4</span>
-              </button>
-
-              {/* Action: CSV */}
-              <button
-                type="button"
-                onClick={handleExportCSV}
-                disabled={filteredRows.length === 0}
-                className="px-3 py-2 min-h-[38px] rounded-xl bg-white/5 hover:bg-white/15 active:bg-white/20 disabled:opacity-40 disabled:pointer-events-none text-slate-200 hover:text-white font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border border-white/10"
-                title="Export filtered records as CSV spreadsheet"
-              >
-                <FileText size={14} />
-                <span>CSV</span>
-              </button>
-            </div>
-
-          </div>
-        </div>
-
-        {/* ────────────────────────────────────────────────────────── */}
-        {/* Filter Controls (All working together)                     */}
-        {/* ────────────────────────────────────────────────────────── */}
-        <div className="p-4 sm:p-6 bg-[#FAFBFD] border-b border-[#E5E7EB] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-          {/* 1. Date Filter */}
-          <div>
-            <label className="text-gray-500 font-bold uppercase text-[10px] block mb-1">
-              Collection Date
-            </label>
-            <div className="relative inline-flex items-center w-full">
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="w-full px-3 py-2.5 pl-8 min-h-[42px] rounded-xl bg-white border border-gray-200 text-[#0B1F3A] font-semibold focus:outline-none focus:border-[#D4AF37] shadow-xs cursor-pointer"
-              />
-              <Calendar size={13} className="text-[#D4AF37] absolute left-2.5 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* 2. Customer Relationship Officer (CRO) Filter */}
-          <div>
-            <label className="text-gray-500 font-bold uppercase text-[10px] block mb-1">
-              Customer Relationship Officer (CRO)
-            </label>
-            <select
-              value={selectedAgent}
-              onChange={(e) => setSelectedAgent(e.target.value)}
-              className="w-full px-3 py-2 min-h-[42px] rounded-xl bg-white border border-gray-200 text-[#0B1F3A] font-semibold focus:outline-none focus:border-[#D4AF37] shadow-xs cursor-pointer"
-            >
-              <option value="all">All CROs ({availableAgents.length})</option>
-              {availableAgents.map((ag) => (
-                <option key={ag} value={ag}>
-                  {ag}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 3. Collection Group Filter */}
-          <div>
-            <label className="text-gray-500 font-bold uppercase text-[10px] block mb-1">
-              Collection Group
-            </label>
-            <select
-              value={selectedGroup}
-              onChange={(e) => setSelectedGroup(e.target.value)}
-              className="w-full px-3 py-2 min-h-[42px] rounded-xl bg-white border border-gray-200 text-[#0B1F3A] font-semibold focus:outline-none focus:border-[#D4AF37] shadow-xs cursor-pointer"
-            >
-              <option value="all">All Groups ({availableGroups.length})</option>
-              {availableGroups.map((g) => (
-                <option key={g.name} value={g.name}>
-                  {g.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 4. Center / Area Route Filter */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-gray-500 font-bold uppercase text-[10px] block">
-                Center / Route
-              </label>
-              {(selectedAgent !== 'all' || selectedGroup !== 'all' || selectedCenter !== 'all' || selectedDate !== todayDateStr) && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="text-[10px] font-bold text-[#D4AF37] hover:underline cursor-pointer flex items-center gap-0.5"
-                >
-                  <RotateCcw size={10} />
-                  <span>Reset</span>
-                </button>
-              )}
-            </div>
-            <select
-              value={selectedCenter}
-              onChange={(e) => setSelectedCenter(e.target.value)}
-              className="w-full px-3 py-2 min-h-[42px] rounded-xl bg-white border border-gray-200 text-[#0B1F3A] font-semibold focus:outline-none focus:border-[#D4AF37] shadow-xs cursor-pointer"
-            >
-              <option value="all">All Centers ({availableCenters.length})</option>
-              {availableCenters.map((ctr) => (
-                <option key={ctr} value={ctr}>
-                  {ctr}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* ────────────────────────────────────────────────────────── */}
-      {/* 2. PRINTABLE SHEET DOCUMENT CONTAINER                      */}
-      {/* ────────────────────────────────────────────────────────── */}
-      <div className="bg-white p-4 sm:p-8 rounded-2xl border border-gray-200 shadow-sm print:border-none print:shadow-none print:p-0 print:m-0 w-full">
-        {/* Letterhead Header with Branding */}
-        <div className="border-b-2 border-[#0B1F3A] pb-4 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-white flex items-center justify-center border border-[#D4AF37] shadow-sm flex-shrink-0 overflow-hidden p-0.5">
-              <img
-                src="/logo.png"
-                alt="Golden Leaf Logo"
-                className="w-full h-full object-contain rounded-lg"
-                onError={(e) => {
-                  (e.target as any).src = '/logo-icon.png';
-                }}
-              />
-            </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-display font-extrabold text-[#0B1F3A] tracking-wider uppercase leading-none">
-                GOLDEN LEAF FINANCE
-              </h2>
-              <p className="text-[9px] sm:text-[10px] font-bold text-[#D4AF37] tracking-[0.25em] uppercase mt-0.5">
-                MICROFINANCE ENTERPRISE SYSTEMS
-              </p>
-              <p className="text-[11px] text-gray-500 mt-0.5">
-                {activeBranch.name} ({activeBranch.code || activeBranch.id}) • Official Collection Sheet
-              </p>
-            </div>
-          </div>
-
-          <div className="sm:text-right text-xs">
-            <span className="text-[10px] uppercase font-bold text-gray-400 block">Sheet Reference</span>
-            <strong className="font-mono text-[#0B1F3A]">GLF-SHT-{selectedDate.replace(/-/g, '')}-01</strong>
-            <p className="text-gray-500 text-[11px] mt-0.5">
-              Date: <strong>{displayFormattedDate}</strong>
-            </p>
-          </div>
-        </div>
-
-        {/* Metadata Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-[#FAFBFD] p-4 rounded-xl border border-gray-200 mb-6 text-xs">
-          <div>
-            <span className="text-gray-400 text-[10px] uppercase font-bold block">Assigned Officer (CRO)</span>
-            <strong className="text-[#0B1F3A]">
-              {selectedAgent === 'all' ? 'All Branch CROs' : selectedAgent}
-            </strong>
-          </div>
-          <div>
-            <span className="text-gray-400 text-[10px] uppercase font-bold block">Collection Center</span>
-            <strong className="text-[#0B1F3A]">
-              {selectedCenter === 'all' ? 'All Centers' : selectedCenter}
-            </strong>
-          </div>
-          <div>
-            <span className="text-gray-400 text-[10px] uppercase font-bold block">Group Name</span>
-            <strong className="text-[#0B1F3A]">
-              {selectedGroup === 'all' ? 'All Collection Groups' : selectedGroup}
-            </strong>
-          </div>
-          <div>
-            <span className="text-gray-400 text-[10px] uppercase font-bold block">Total Demand</span>
-            <strong className="text-emerald-700 font-mono text-sm font-bold">
-              ₹{totalDemand.toLocaleString('en-IN')}
-            </strong>
-          </div>
-        </div>
-
-        {/* ────────────────────────────────────────────────────────── */}
-        {/* 3. COLLECTION SHEET DATA TABLE (Or Empty State)            */}
-        {/* ────────────────────────────────────────────────────────── */}
-        {filteredRows.length === 0 ? (
-          <div className="py-16 text-center text-xs text-gray-500 font-body space-y-2 border border-dashed border-gray-200 rounded-xl">
-            <div className="p-3 bg-gray-50 rounded-full w-12 h-12 flex items-center justify-center mx-auto text-gray-400">
-              <FileText size={20} />
-            </div>
-            <div className="font-bold text-gray-800 text-sm uppercase tracking-wide">
-              NO COLLECTION RECORDS FOUND
-            </div>
-            <div className="text-gray-400 max-w-sm mx-auto">
-              No collection records are available for the selected filters. Change date, agent, group, or center to view records.
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* Desktop & Tablet Table */}
-            <div className="hidden sm:block overflow-x-auto custom-scrollbar border border-gray-200 rounded-xl">
-              <table className="w-full text-xs text-left border-collapse min-w-[760px]">
-                <thead>
-                  <tr className="bg-[#0B1F3A] text-white">
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px] rounded-tl-lg">#</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px]">Customer ID</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px]">Customer Name</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px]">Loan ID</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px]">Installment</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px] text-right">Demand (₹)</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px] text-right">Collected (₹)</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px] text-right">Pending (₹)</th>
-                    <th className="py-3 px-3.5 font-bold uppercase text-[10px] text-center rounded-tr-lg">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {filteredRows.map((row) => (
-                    <tr key={row.slNo} className="hover:bg-gray-50/80 transition-colors">
-                      <td className="py-3 px-3.5 font-mono text-gray-500">{row.slNo}</td>
-                      <td className="py-3 px-3.5 font-mono font-bold text-[#0B1F3A]">{row.customerId}</td>
-                      <td className="py-3 px-3.5 font-semibold text-gray-900">{row.customerName}</td>
-                      <td className="py-3 px-3.5 font-mono text-gray-600">{row.loanId}</td>
-                      <td className="py-3 px-3.5 font-mono text-gray-700">{row.installmentNo}</td>
-                      <td className="py-3 px-3.5 text-right font-mono font-bold text-gray-900">
-                        ₹{row.demandAmount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3 px-3.5 text-right font-mono font-bold text-[#16A37A]">
-                        ₹{row.collectedAmount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3 px-3.5 text-right font-mono font-bold text-[#D99A19]">
-                        ₹{row.pendingAmount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3 px-3.5 text-center">
-                        <span
-                          className={`inline-flex items-center text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
-                            row.status === 'Collected'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : row.status === 'Advance'
-                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                              : row.status === 'Partial'
-                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                              : row.status === 'Delayed'
-                              ? 'bg-orange-50 text-orange-700 border border-orange-200'
-                              : 'bg-red-50 text-red-700 border border-red-200'
-                          }`}
-                        >
-                          {row.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr className="bg-gray-100 font-bold text-[#0B1F3A] border-t-2 border-[#0B1F3A]">
-                    <td colSpan={5} className="py-3 px-3.5 text-right uppercase text-[11px]">
-                      Totals:
-                    </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-sm text-gray-900">
-                      ₹{totalDemand.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-sm text-[#16A37A]">
-                      ₹{totalCollected.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3 px-3.5 text-right font-mono text-sm text-[#D99A19]">
-                      ₹{totalPending.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3 px-3.5 text-center text-xs text-gray-500 font-normal">
-                      {filteredRows.length} Accounts
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-
-            {/* Mobile Responsive Cards (Zero horizontal page scroll) */}
-            <div className="sm:hidden space-y-3">
-              {filteredRows.map((row) => (
-                <div
-                  key={row.slNo}
-                  className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-2 text-xs font-body"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-[#0B1F3A] text-sm">{row.customerName}</div>
-                      <div className="text-[10px] text-gray-500 font-mono">
-                        #{row.slNo} • {row.customerId} • {row.loanId}
-                      </div>
-                    </div>
-                    <span
-                      className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
-                        row.status === 'Collected'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : row.status === 'Advance'
-                          ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                          : row.status === 'Partial'
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                          : row.status === 'Delayed'
-                          ? 'bg-orange-50 text-orange-700 border border-orange-200'
-                          : 'bg-red-50 text-red-700 border border-red-200'
-                      }`}
-                    >
-                      {row.status}
-                    </span>
-                  </div>
-
-                  <div className="text-[11px] text-gray-600">
-                    Installment: <strong className="font-mono">{row.installmentNo}</strong>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-200/60 font-mono">
-                    <div>
-                      <span className="text-[10px] text-gray-400 block uppercase">Demand</span>
-                      <span className="font-bold text-gray-900 text-xs">
-                        ₹{row.demandAmount.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-gray-400 block uppercase">Collected</span>
-                      <span className="font-bold text-[#16A37A] text-xs">
-                        ₹{row.collectedAmount.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-gray-400 block uppercase">Pending</span>
-                      <span className="font-bold text-[#D99A19] text-xs">
-                        ₹{row.pendingAmount.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-
-              {/* Mobile Totals Summary Card */}
-              <div className="p-4 rounded-xl bg-[#0B1F3A] text-white space-y-2 font-body">
-                <div className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
-                  Collection Sheet Totals ({filteredRows.length} Records)
-                </div>
-                <div className="grid grid-cols-3 gap-2 font-mono text-xs pt-1 border-t border-white/10">
-                  <div>
-                    <span className="text-[10px] text-gray-400 block uppercase">Total Demand</span>
-                    <span className="font-bold text-white">₹{totalDemand.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-gray-400 block uppercase">Total Collected</span>
-                    <span className="font-bold text-[#16A37A]">₹{totalCollected.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] text-gray-400 block uppercase">Total Pending</span>
-                    <span className="font-bold text-[#D99A19]">₹{totalPending.toLocaleString('en-IN')}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* ────────────────────────────────────────────────────────── */}
-      {/* 4. HIGH QUALITY PDF PREVIEW MODAL                           */}
-      {/* ────────────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {isPreviewOpen && previewBlobUrl && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 select-none"
-            role="dialog"
-            aria-modal="true"
-          >
-            {/* Clickable Backdrop Overlay — Clicking anywhere outside closes preview */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              onClick={handleClosePreview}
-              className="fixed inset-0 bg-black/70 backdrop-blur-xs cursor-pointer"
-              aria-label="Close preview backdrop"
-            />
-
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.15 }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden border border-slate-200 relative z-10 select-text"
-            >
-              {/* Modal Header */}
-              <div className="bg-[#0B1F3A] px-4 sm:px-6 py-4 flex items-center justify-between gap-3 border-b border-[#D4AF37]/30 text-white">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-white p-1 border border-[#D4AF37] flex items-center justify-center overflow-hidden">
+          {/* ══════════════════════════════════════════════════════════ */}
+          {/* 1. DEMAND SHEET HEADER & FILTER FORM (Hidden on Print)    */}
+          {/* ══════════════════════════════════════════════════════════ */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_2px_10px_rgba(11,31,58,0.04)] relative z-30 print:hidden">
+            {/* Dark Navy Header Strip */}
+            <div className="bg-[#0B1F3A] rounded-t-2xl px-4 sm:px-6 lg:px-7 py-4 sm:py-5 text-white border-b border-white/10">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-white border border-[#D4AF37]/80 p-1 flex items-center justify-center shrink-0 shadow-xs">
                     <img
-                      src="/logo.png"
-                      alt="Logo"
+                      src={logoSrc}
+                      alt="Golden Leaf Finance"
+                      onError={handleLogoError}
                       className="w-full h-full object-contain"
-                      onError={(e) => {
-                        (e.target as any).src = '/logo-icon.png';
-                      }}
                     />
                   </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider font-body">
-                      Collection Sheet Preview
-                    </h3>
-                    <p className="text-[11px] text-slate-300 font-body">
-                      {activeBranch.name} • {displayFormattedDate} ({filteredRows.length} Records)
+                  <div className="min-w-0">
+                    <h1 className="text-base sm:text-lg font-bold !text-white text-white tracking-wide uppercase font-display truncate">
+                      Demand &amp; Collection Sheet
+                    </h1>
+                    <p className="text-xs text-slate-300 mt-0.5 truncate">
+                      Generate center-wise &amp; client-wise field collection sheets with cash denomination &amp; sign-off
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleDownloadSheetPDF}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F5D061] to-[#D4AF37] text-[#0B1F3A] font-bold text-xs shadow-md hover:brightness-105 transition-all cursor-pointer"
+                {/* Branch Switcher (Static for BM/CRO, Dropdown for Admin) */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {isBranchScoped ? (
+                    <div className="inline-flex items-center gap-2 px-3.5 py-2 bg-white/10 border border-white/20 rounded-xl text-xs font-bold text-white min-h-[38px]">
+                      <Building size={14} className="text-[#D4AF37] shrink-0" />
+                      <span className="truncate max-w-[220px]">
+                        {activeBranch.name}
+                      </span>
+                      <span className="text-[10.5px] text-[#D4AF37] font-manrope tabular-nums">
+                        ({activeBranch.code || activeBranch.id})
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="relative z-40" ref={dropdownRef}>
+                      <button
+                        ref={triggerButtonRef}
+                        type="button"
+                        onClick={() => setBranchDropdownOpen((prev) => !prev)}
+                        onKeyDown={handleTriggerKeyDown}
+                        aria-haspopup="listbox"
+                        aria-expanded={branchDropdownOpen}
+                        className="inline-flex items-center justify-between gap-2.5 px-3.5 py-2 bg-white/10 hover:bg-white/15 border border-white/20 hover:border-[#D4AF37]/60 rounded-xl text-xs font-bold text-white transition-all cursor-pointer min-h-[38px]"
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          <Building size={14} className="text-[#D4AF37] shrink-0" />
+                          <span className="truncate max-w-[180px]">{activeBranch.name}</span>
+                          <span className="text-[10.5px] text-[#D4AF37] font-manrope tabular-nums">
+                            ({activeBranch.code || activeBranch.id})
+                          </span>
+                        </div>
+                        <ChevronDown
+                          size={14}
+                          className={`text-white/70 transition-transform ${
+                            branchDropdownOpen ? 'rotate-180 text-[#D4AF37]' : ''
+                          }`}
+                        />
+                      </button>
+
+                      <AnimatePresence>
+                        {branchDropdownOpen && (
+                          <motion.div
+                            initial={{ opacity: 0, y: 4, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                            transition={{ duration: 0.12 }}
+                            className="absolute right-0 top-full mt-2 w-[min(92vw,340px)] bg-white rounded-2xl shadow-2xl border border-slate-200 z-[100] p-2"
+                          >
+                            <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between mb-1">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                                Operating Branch
+                              </span>
+                              <span className="text-[10px] font-bold text-[#0B1F3A] bg-slate-100 px-2 py-0.5 rounded-full font-manrope tabular-nums">
+                                {branches.length} Branches
+                              </span>
+                            </div>
+                            <div
+                              ref={listboxContainerRef}
+                              role="listbox"
+                              tabIndex={-1}
+                              onKeyDown={handleDropdownKeyDown}
+                              className="max-h-72 overflow-y-auto p-0.5 space-y-1 custom-scrollbar"
+                            >
+                              {branches.map((b, idx) => {
+                                const isSelected = b.id === activeBranch.id;
+                                return (
+                                  <button
+                                    key={b.id}
+                                    ref={(el) => {
+                                      optionRefs.current[idx] = el;
+                                    }}
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    type="button"
+                                    onClick={() => handleSelectBranch(b)}
+                                    onMouseEnter={() => setFocusedBranchIndex(idx)}
+                                    className={`w-full px-3 py-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-amber-50 text-[#0B1F3A] font-bold border border-amber-200'
+                                        : 'text-slate-700 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <div className="min-w-0 pr-2">
+                                      <div className="truncate font-semibold">{b.name}</div>
+                                      <div className="text-[10.5px] text-slate-400 font-manrope tabular-nums">
+                                        {b.code || b.id} • {b.city || 'Tamil Nadu'}
+                                      </div>
+                                    </div>
+                                    {isSelected && (
+                                      <Check size={14} className="text-[#9A7209] shrink-0" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  )}
+
+                  <span className="px-3 py-2 rounded-xl bg-[#D4AF37]/15 text-[#F5D061] border border-[#D4AF37]/30 text-[11px] font-bold font-manrope tabular-nums">
+                    Working Date: {formatDateDdMmYyyy(todayDateStr)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Demand Sheet Filter Form (Matching Reference Video Flow) */}
+            <form
+              onSubmit={handleSubmitFilters}
+              className="p-4 sm:p-6 bg-[#FAFBFD] rounded-b-2xl space-y-4"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* 1. Demand Date */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="demand-sheet-date"
+                      className="text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                    >
+                      Demand Date
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDemandDateInput(todayDateStr)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                          demandDateInput === todayDateStr
+                            ? 'bg-[#0B1F3A] text-white'
+                            : 'bg-slate-200/70 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDemandDateInput(tomorrowDateStr)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                          demandDateInput === tomorrowDateStr
+                            ? 'bg-[#0B1F3A] text-white'
+                            : 'bg-slate-200/70 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        Tomorrow
+                      </button>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <Calendar
+                      size={14}
+                      className="text-[#9A7209] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    />
+                    <input
+                      id="demand-sheet-date"
+                      type="date"
+                      value={demandDateInput}
+                      onChange={(e) => setDemandDateInput(e.target.value)}
+                      className="w-full h-[42px] pl-9 pr-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold font-manrope tabular-nums text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* 2. RO Name (Branch Employee) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="demand-sheet-ro"
+                      className="text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                    >
+                      RO Name (Officer)
+                    </label>
+                    <span className="text-[10px] font-semibold text-slate-400 font-manrope tabular-nums">
+                      {roOptions.length} Branch Staff
+                    </span>
+                  </div>
+                  {isCroUser && ownRoName ? (
+                    <div className="h-[42px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-[#0B1F3A] flex items-center gap-2">
+                      <UserCheck size={14} className="text-[#9A7209] shrink-0" />
+                      <span className="truncate">
+                        {ownRoId ? `${ownRoId} - ${ownRoName.toUpperCase()}` : ownRoName.toUpperCase()}
+                      </span>
+                    </div>
+                  ) : (
+                    <select
+                      id="demand-sheet-ro"
+                      value={roInput}
+                      onChange={(e) => setRoInput(e.target.value)}
+                      className="w-full h-[42px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 cursor-pointer"
+                    >
+                      <option value="all">ALL BRANCH ROs ({roOptions.length})</option>
+                      {roOptions.map((ro) => (
+                        <option key={ro.value} value={ro.value}>
+                          {ro.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {/* 3. Demand Type (CLIENTWISE / CENTERWISE) */}
+                <div>
+                  <label
+                    htmlFor="demand-sheet-type"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5"
                   >
-                    <Download size={14} />
-                    <span>Download PDF</span>
+                    Demand Type
+                  </label>
+                  <select
+                    id="demand-sheet-type"
+                    value={demandTypeInput}
+                    onChange={(e) => setDemandTypeInput(e.target.value as DemandSheetType)}
+                    className="w-full h-[42px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 cursor-pointer"
+                  >
+                    <option value="CLIENTWISE">CLIENTWISE (Detailed Center Sheet)</option>
+                    <option value="CENTERWISE">CENTERWISE (Center Summary Sheet)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Submit / Reset Row + Scheduled Day Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={onlyMatchingDayInput}
+                    onChange={(e) => setOnlyMatchingDayInput(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-[#0B1F3A] focus:ring-[#D4AF37] cursor-pointer"
+                  />
+                  <span>
+                    Show only groups scheduled on{' '}
+                    <strong className="text-[#0B1F3A]">{demandResult.meetingDay}</strong>
+                  </span>
+                </label>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="submit"
+                    className="px-6 h-[40px] rounded-xl bg-[#0B1F3A] hover:bg-[#132C50] text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Search size={13} className="text-[#D4AF37]" />
+                    <span>Submit</span>
                   </button>
                   <button
                     type="button"
-                    onClick={handleClosePreview}
-                    className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
-                    title="Close preview"
+                    onClick={handleResetFilters}
+                    className="px-4 h-[40px] rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5"
                   >
-                    <X size={18} />
+                    <RotateCcw size={13} />
+                    <span>Reset</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          {/* ══════════════════════════════════════════════════════════ */}
+          {/* 2. CENTER / GROUP LIST TABLE (CLIENTWISE MODE - Non-Print) */}
+          {/* ══════════════════════════════════════════════════════════ */}
+          {appliedFilter.demandType === 'CLIENTWISE' && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden print:hidden">
+              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users size={15} className="text-[#9A7209]" />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#0B1F3A] font-display">
+                    Centers / Collection Groups ({demandResult.centers.length})
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[#7A5A0B] text-[10.5px] font-bold">
+                    {demandResult.meetingDay} • {formattedMeetingDate}
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Click <strong>Print</strong> on any center to load its full client-wise Demand Sheet below
+                </span>
+              </div>
+
+              {demandResult.centers.length === 0 ? (
+                <div className="py-12 px-4 text-center space-y-2">
+                  <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                    <Users size={20} />
+                  </div>
+                  <p className="text-sm font-bold text-[#0B1F3A]">
+                    No collection groups found for the selected filters
+                  </p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    {appliedFilter.onlyMatchingDay
+                      ? `No groups are currently scheduled for ${demandResult.meetingDay}. Uncheck "Show only groups scheduled on ${demandResult.meetingDay}" or assign weekdays inside Loan Approvals → Collection Groups.`
+                      : 'Create collection groups and assign branch employees under Loan Approvals → Collection Groups.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left border-collapse min-w-[680px]">
+                    <thead>
+                      <tr className="bg-[#0B1F3A] text-white">
+                        <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider">
+                          Center / Group Name
+                        </th>
+                        <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider">
+                          RO / Officer
+                        </th>
+                        <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider">
+                          Meeting Day &amp; Time
+                        </th>
+                        <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider text-center">
+                          Clients
+                        </th>
+                        <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider text-right">
+                          Total Demand (₹)
+                        </th>
+                        <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider text-center">
+                          Print
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/80">
+                      {demandResult.centers.map((center) => {
+                        const isActive = activeCenter?.id === center.id;
+                        return (
+                          <tr
+                            key={center.id}
+                            className={`transition-colors ${
+                              isActive ? 'bg-amber-50/70' : 'hover:bg-slate-50/90'
+                            }`}
+                          >
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-[#0B1F3A]">
+                                {center.groupCode} — {center.centerName.toUpperCase()}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-slate-700">
+                              {center.roEmployeeId
+                                ? `${center.roEmployeeId} - ${center.roName}`
+                                : center.roName}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                    center.matchesSelectedDay
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                                  }`}
+                                >
+                                  {center.meetingDay}
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-slate-500 font-manrope tabular-nums">
+                                  <Clock size={11} />
+                                  {center.meetingTime}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-center font-manrope tabular-nums font-bold text-[#0B1F3A]">
+                              {center.totals.clientCount}
+                            </td>
+                            <td className="py-3 px-4 text-right font-manrope tabular-nums font-bold text-emerald-700">
+                              ₹{center.totals.totalDemand.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectCenterForSheet(center)}
+                                className={`px-4 py-1.5 rounded-lg font-bold text-xs transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                                  isActive
+                                    ? 'bg-[#D4AF37] text-[#0B1F3A] shadow-xs'
+                                    : 'bg-[#0B1F3A] hover:bg-[#132C50] text-white'
+                                }`}
+                              >
+                                <Printer size={12} />
+                                <span>{isActive ? 'Selected' : 'Print'}</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════ */}
+          {/* 3. PRINTABLE GOLDEN LEAF FINANCE DEMAND SHEET DOCUMENT     */}
+          {/* ══════════════════════════════════════════════════════════ */}
+          {hasPrintableContent && (
+            <div ref={sheetSectionRef} className="space-y-3">
+              {/* Sheet Action Toolbar (Hidden when printing) */}
+              <div className="print:hidden bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#0B1F3A] text-[#D4AF37] font-bold uppercase tracking-wider text-[10.5px]">
+                    {appliedFilter.demandType} SHEET READY
+                  </span>
+                  <span className="font-bold text-[#0B1F3A] truncate max-w-[280px] sm:max-w-md">
+                    {activeSheetCenterLabel}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePreviewPDF}
+                    disabled={isGeneratingPDF}
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] border border-slate-200 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Eye size={13} className="text-[#9A7209]" />
+                    <span>Preview PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPDF}
+                    disabled={isGeneratingPDF}
+                    className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] text-[#0B1F3A] font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Download size={13} />
+                    <span>Download PDF (A4)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintBrowser}
+                    className="px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#132C50] text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                  >
+                    <Printer size={13} className="text-[#D4AF37]" />
+                    <span>Print A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCSV}
+                    className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <FileText size={13} />
+                    <span>CSV</span>
                   </button>
                 </div>
               </div>
 
-              {/* Modal Body: PDF Viewer iFrame */}
-              <div className="flex-1 bg-slate-100 p-2 overflow-hidden">
-                <iframe
-                  src={previewBlobUrl}
-                  className="w-full h-full rounded-xl border border-slate-300 shadow-inner"
-                  title="Collection Sheet Preview"
-                />
+              {/* Official Printable Demand Sheet Container */}
+              <div className="bg-white p-4 sm:p-7 rounded-2xl border-2 border-[#0B1F3A]/85 shadow-sm print:border print:border-slate-800 print:shadow-none print:rounded-none print:p-4 w-full">
+                {/* Official 3-Column Letterhead Header (Logo Left • Branch/Center/RO Mid • Day/Time/Date Right) */}
+                <div className="border-b-2 border-[#0B1F3A] pb-4 mb-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                  {/* Left: Official Golden Leaf Finance Logo */}
+                  <div className="lg:col-span-4 flex items-center gap-3.5">
+                    <div className="w-16 h-16 rounded-2xl bg-white border-2 border-[#D4AF37] p-1.5 flex items-center justify-center shrink-0 shadow-xs">
+                      <img
+                        src={logoSrc}
+                        alt="Golden Leaf Finance Logo"
+                        onError={handleLogoError}
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-base sm:text-lg font-display font-black text-[#0B1F3A] tracking-wide uppercase leading-tight">
+                        GOLDEN LEAF FINANCE
+                      </h2>
+                      <p className="text-[10px] font-bold text-[#9A7209] tracking-[0.18em] uppercase mt-0.5">
+                        {appliedFilter.demandType === 'CLIENTWISE'
+                          ? 'CLIENT-WISE DEMAND SHEET'
+                          : 'CENTER-WISE DEMAND SHEET'}
+                      </p>
+                      <p className="text-[10.5px] text-slate-500 mt-0.5">
+                        Official Field Collection Reference
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Center: Branch, Center, RO */}
+                  <div className="lg:col-span-5 lg:border-l lg:border-slate-200 lg:pl-4 space-y-1 text-xs">
+                    <div className="grid grid-cols-[72px_1fr] gap-1">
+                      <span className="font-bold text-slate-500">Branch</span>
+                      <span className="font-bold text-[#0B1F3A] truncate">
+                        : {activeBranch.code || activeBranch.id} — {activeBranch.name.toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[72px_1fr] gap-1">
+                      <span className="font-bold text-slate-500">Center</span>
+                      <span className="font-bold text-[#0B1F3A] truncate">
+                        : {activeSheetCenterLabel}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[72px_1fr] gap-1">
+                      <span className="font-bold text-slate-500">RO</span>
+                      <span className="font-bold text-[#0B1F3A] truncate">
+                        : {selectedRoDisplayLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Right: Meeting Day, Meeting Time, Meeting Date */}
+                  <div className="lg:col-span-3 lg:border-l lg:border-slate-200 lg:pl-4 space-y-1 text-xs">
+                    <div className="grid grid-cols-[90px_1fr] gap-1">
+                      <span className="font-bold text-slate-500">Meeting Day</span>
+                      <span className="font-bold text-[#0B1F3A] uppercase">
+                        : {activeSheetMeetingDay}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[90px_1fr] gap-1">
+                      <span className="font-bold text-slate-500">Meeting Time</span>
+                      <span className="font-bold text-[#0B1F3A] font-manrope tabular-nums">
+                        : {activeSheetMeetingTime}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[90px_1fr] gap-1">
+                      <span className="font-bold text-slate-500">Meeting Date</span>
+                      <span className="font-bold text-[#0B1F3A] font-manrope tabular-nums">
+                        : {formattedMeetingDate}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Main MFI Demand Table */}
+                <div className="overflow-x-auto border border-slate-700 rounded-lg">
+                  {appliedFilter.demandType === 'CLIENTWISE' && activeCenter ? (
+                    <table className="w-full text-[11.5px] border-collapse min-w-[920px]">
+                      <thead>
+                        <tr className="bg-[#0B1F3A] text-white">
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-center font-bold w-12"
+                          >
+                            CID
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2.5 border border-slate-500 text-left font-bold min-w-[175px]"
+                          >
+                            Client Name
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-center font-bold min-w-[115px]"
+                          >
+                            Mobile Number
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-center font-bold w-20"
+                          >
+                            Disb Date
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-right font-bold w-24"
+                          >
+                            Loan Amt
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-right font-bold w-24"
+                          >
+                            Outstanding
+                          </th>
+                          <th
+                            colSpan={2}
+                            className="py-1.5 px-2 border border-slate-500 text-center font-bold"
+                          >
+                            Dues
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-right font-bold w-20"
+                          >
+                            Arrear
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-right font-bold w-24"
+                          >
+                            Current Demand
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-right font-bold w-24"
+                          >
+                            Total Demand
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="py-2 px-2 border border-slate-500 text-center font-bold w-24"
+                          >
+                            Collected
+                          </th>
+                        </tr>
+                        <tr className="bg-[#132C50] text-white text-[10.5px]">
+                          <th className="py-1 px-2 border border-slate-500 text-center font-bold w-12">
+                            Curr
+                          </th>
+                          <th className="py-1 px-2 border border-slate-500 text-center font-bold w-12">
+                            Coll
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeCenter.clients.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={12}
+                              className="py-8 text-center text-slate-500 font-medium border border-slate-300"
+                            >
+                              No customers enrolled in {activeCenter.centerName} yet. Assign customers under Manage Customers to populate this demand sheet.
+                            </td>
+                          </tr>
+                        ) : (
+                          activeCenter.clients.map((client) => (
+                            <tr
+                              key={client.customerId}
+                              className="hover:bg-slate-50/70 transition-colors"
+                            >
+                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-bold text-[#0B1F3A]">
+                                {client.cid}
+                              </td>
+                              <td className="py-2 px-2.5 border border-slate-300 font-bold text-[#0B1F3A] uppercase leading-snug">
+                                {client.spouseOrNomineeName
+                                  ? `${client.clientName} / ${client.spouseOrNomineeName}`
+                                  : client.clientName}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums text-slate-700 leading-tight">
+                                <div>{client.primaryPhone}</div>
+                                {client.secondaryPhone && (
+                                  <div className="text-[10.5px] text-slate-500">
+                                    {client.secondaryPhone}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums text-slate-700">
+                                {client.disbDate}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-semibold text-slate-800">
+                                {client.loanAmount.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-semibold text-slate-800">
+                                {client.outstandingAmount.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-semibold text-slate-800">
+                                {client.currentDueNo}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-semibold text-slate-800">
+                                {client.collectedDuesNo}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-semibold text-slate-800">
+                                {client.arrearAmount.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-bold text-[#0B1F3A]">
+                                {client.currentDemand.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-bold text-[#0B1F3A]">
+                                {client.totalDemand.toLocaleString('en-IN')}
+                              </td>
+                              {/* Blank writable cell for field officer collection entry */}
+                              <td className="py-2 px-2 border border-slate-300 bg-white">&nbsp;</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-slate-100 font-bold text-[#0B1F3A]">
+                          <td colSpan={2} className="py-2.5 px-2.5 border border-slate-400">
+                            Total Clients :{' '}
+                            <span className="font-manrope tabular-nums">
+                              {activeCenter.totals.clientCount}
+                            </span>
+                          </td>
+                          <td colSpan={2} className="py-2.5 px-2.5 border border-slate-400 text-right">
+                            Grand Total
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {activeCenter.totals.loanAmount.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {activeCenter.totals.outstandingAmount.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-center">—</td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-center">—</td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {activeCenter.totals.arrearAmount.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {activeCenter.totals.currentDemand.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {activeCenter.totals.totalDemand.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 bg-white">&nbsp;</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  ) : (
+                    /* CENTERWISE Consolidated Summary Table */
+                    <table className="w-full text-[11.5px] border-collapse min-w-[880px]">
+                      <thead>
+                        <tr className="bg-[#0B1F3A] text-white">
+                          <th className="py-2.5 px-2 border border-slate-500 text-center w-10">#</th>
+                          <th className="py-2.5 px-2.5 border border-slate-500 text-left">
+                            Center / Group Name
+                          </th>
+                          <th className="py-2.5 px-2.5 border border-slate-500 text-left">
+                            RO / Officer
+                          </th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-center">
+                            Meeting Day
+                          </th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-center">Time</th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-center">
+                            Clients
+                          </th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-right">
+                            Loan Amt
+                          </th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-right">
+                            Outstanding
+                          </th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-right">Arrear</th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-right">
+                            Current Demand
+                          </th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-right">
+                            Total Demand
+                          </th>
+                          <th className="py-2.5 px-2 border border-slate-500 text-center w-24">
+                            Collected
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {demandResult.centers.map((ctr, idx) => (
+                          <tr key={ctr.id} className="hover:bg-slate-50/70">
+                            <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2 px-2.5 border border-slate-300 font-bold text-[#0B1F3A] uppercase">
+                              {ctr.groupCode} — {ctr.centerName}
+                            </td>
+                            <td className="py-2 px-2.5 border border-slate-300 font-semibold text-slate-700">
+                              {ctr.roEmployeeId ? `${ctr.roEmployeeId} - ${ctr.roName}` : ctr.roName}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-center font-semibold">
+                              {ctr.meetingDay}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums">
+                              {ctr.meetingTime}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-bold">
+                              {ctr.totals.clientCount}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums">
+                              {ctr.totals.loanAmount.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums">
+                              {ctr.totals.outstandingAmount.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums">
+                              {ctr.totals.arrearAmount.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-bold">
+                              {ctr.totals.currentDemand.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-bold">
+                              {ctr.totals.totalDemand.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-2 border border-slate-300 bg-white">&nbsp;</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-slate-100 font-bold text-[#0B1F3A]">
+                          <td colSpan={5} className="py-2.5 px-2.5 border border-slate-400">
+                            Total Centers : {demandResult.centers.length}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-center font-manrope tabular-nums">
+                            {demandResult.grandTotals.clientCount}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {demandResult.grandTotals.loanAmount.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {demandResult.grandTotals.outstandingAmount.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {demandResult.grandTotals.arrearAmount.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {demandResult.grandTotals.currentDemand.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
+                            {demandResult.grandTotals.totalDemand.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 px-2 border border-slate-400 bg-white">&nbsp;</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  )}
+                </div>
+
+                {/* Bottom Block: Writable Cash Denomination Grid (Left) + CL / RO / BM Signatures (Right) */}
+                <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
+                  {/* Writable Cash Denomination Table */}
+                  <div className="lg:col-span-4">
+                    <table className="w-full text-xs border-collapse border border-slate-700">
+                      <thead>
+                        <tr className="bg-slate-100 text-[#0B1F3A]">
+                          <th
+                            colSpan={3}
+                            className="py-1.5 px-2 border border-slate-500 text-center font-bold uppercase tracking-wider text-[11px]"
+                          >
+                            Denomination
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {DENOMINATION_ROWS.map((denom) => (
+                          <tr key={denom}>
+                            <td
+                              className={`py-1.5 px-2.5 border border-slate-400 text-center w-24 ${
+                                denom === 'Total'
+                                  ? 'font-extrabold bg-slate-50 text-[#0B1F3A]'
+                                  : 'font-bold text-slate-800'
+                              }`}
+                            >
+                              {denom}
+                            </td>
+                            <td className="py-1.5 px-2 border border-slate-400 w-24">&nbsp;</td>
+                            <td className="py-1.5 px-2 border border-slate-400">&nbsp;</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Three Signature Blocks: CL Signature, RO Signature, BM Signature */}
+                  <div className="lg:col-span-8 grid grid-cols-3 gap-4 sm:gap-8 pt-10 lg:pt-0 pb-1">
+                    {[
+                      { title: 'CL Signature', sub: 'Center Leader' },
+                      { title: 'RO Signature', sub: 'Relationship Officer' },
+                      { title: 'BM Signature', sub: 'Branch Manager' },
+                    ].map((sig) => (
+                      <div key={sig.title} className="text-center">
+                        <div className="h-14 border-b border-slate-800 mb-2" />
+                        <div className="text-xs font-bold text-[#0B1F3A]">{sig.title}</div>
+                        <div className="text-[10px] text-slate-400">{sig.sub}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Working Date Footer Strip */}
+                <div className="mt-5 pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>
+                    <strong className="text-[#0B1F3A]">Current Working Date :</strong>{' '}
+                    <span className="font-manrope tabular-nums">{formatDateDdMmYyyy(todayDateStr)}</span>
+                  </span>
+                  <span className="font-semibold text-slate-600">
+                    Golden Leaf Finance Pvt. Ltd. • Official Field Demand Sheet
+                  </span>
+                </div>
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════ */}
+          {/* 4. A4 LANDSCAPE PDF PREVIEW MODAL                          */}
+          {/* ══════════════════════════════════════════════════════════ */}
+          <AnimatePresence>
+            {isPreviewOpen && previewBlobUrl && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 select-none print:hidden"
+                role="dialog"
+                aria-modal="true"
+              >
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  onClick={handleClosePreview}
+                  className="fixed inset-0 bg-black/70 backdrop-blur-xs cursor-pointer"
+                />
+
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.15 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl h-[86vh] flex flex-col overflow-hidden border border-slate-200 relative z-10 select-text"
+                >
+                  <div className="bg-[#0B1F3A] px-4 sm:px-6 py-4 flex items-center justify-between gap-3 border-b border-[#D4AF37]/30 text-white">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-white p-1 border border-[#D4AF37] flex items-center justify-center shrink-0">
+                        <img
+                          src={logoSrc}
+                          alt="Golden Leaf Finance"
+                          onError={handleLogoError}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold !text-white text-white uppercase tracking-wider truncate">
+                          Demand Sheet PDF Preview (A4 Landscape)
+                        </h3>
+                        <p className="text-[11px] text-slate-300 truncate">
+                          {activeBranch.name} • {activeSheetCenterLabel} • {formattedMeetingDate}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleDownloadPDF}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] text-[#0B1F3A] font-bold text-xs shadow-sm transition-all cursor-pointer"
+                      >
+                        <Download size={14} />
+                        <span>Download PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClosePreview}
+                        className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
+                        title="Close preview"
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 bg-slate-100 p-2 overflow-hidden">
+                    <iframe
+                      src={previewBlobUrl}
+                      className="w-full h-full rounded-xl border border-slate-300 shadow-inner"
+                      title="Golden Leaf Finance Demand Sheet Preview"
+                    />
+                  </div>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>
         </>
       )}
     </motion.div>

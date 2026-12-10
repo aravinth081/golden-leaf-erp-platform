@@ -113,7 +113,8 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
   const handlePrint = () => {
     openBondCertificatePrintWindow({
       windowTitle: `Investor Capital Bond - ${investor.investorId} - ${bondNumber}`,
-      branchName: investor.branchName || 'Head Office',
+      officeLabel: 'Corporate Entity',
+      branchName: 'Golden Leaf Finance (Total Company)',
       documentTitle: 'Official Capital Contributor Bond Certificate',
       watermarkText: 'GOLDEN LEAF FINANCE',
       metaLeftLabel: 'Investor Bond No:',
@@ -192,8 +193,8 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
       ],
       sigLeftTitle: 'Investor / Capital Contributor',
       sigLeftSub: investor.fullName,
-      sigCenterTitle: 'Verified By (Branch Manager)',
-      sigCenterSub: investor.branchName || 'Head Office',
+      sigCenterTitle: 'Verified By (Corporate Governance)',
+      sigCenterSub: 'Golden Leaf Finance — Head Office',
       sigRightTitle: 'Authorized Signatory',
       sigRightSub: sigRightSubText,
       includeSeal,
@@ -443,7 +444,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                 </h1>
               </div>
               <p className="text-[11px] font-sans text-[#475569] font-medium tracking-wide">
-                Registered Office / Branch: {investor.branchName} | Official Capital Contributor Bond Certificate
+                Corporate Entity: Golden Leaf Finance (Total Company) | Official Capital Contributor Bond Certificate
               </p>
             </div>
 
@@ -565,8 +566,8 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
               </div>
 
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Verified By (Branch Manager)</p>
-                <p className="text-[10px] text-[#64748B]">{investor.branchName}</p>
+                <p className="font-semibold text-[#0B1F3A]">Verified By (Corporate Governance)</p>
+                <p className="text-[10px] text-[#64748B]">Golden Leaf Finance — Head Office</p>
               </div>
 
               <div className="sig-box w-[34%] border-t border-[#475569] pt-1.5 relative">

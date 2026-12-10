@@ -6,11 +6,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Users, Plus, Search, Filter, Download, Eye,
-  ShieldCheck, ShieldAlert, IndianRupee, TrendingUp, AlertCircle, Award, Building2
+  ShieldCheck, ShieldAlert, IndianRupee, TrendingUp, AlertCircle, Award
 } from 'lucide-react';
 import type { Investor } from '../../types/investor.types';
-import { getInvestors, getLocalInvestors, updateInvestor } from '../../services/investorService';
-import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../services/branchService';
+import { getInvestors, getLocalInvestors } from '../../services/investorService';
 import { formatINR } from '../../utils/fdCalculations';
 import { Investor360Drawer } from './components/Investor360Drawer';
 import { InvestorRegistrationModal } from './components/InvestorRegistrationModal';
@@ -27,27 +26,7 @@ export const InvestorListPage: React.FC = () => {
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [branchFilter, setBranchFilter] = useState<string>('all');
-  const [branches, setBranches] = useState<DetailedBranch[]>(() => {
-    try {
-      const stored = getStoredBranches();
-      const list = [...stored];
-      const fallbackGobi = {
-        id: 'BR-6805',
-        code: 'GL-BR-002',
-        name: 'GOBI MAIN BRANCH',
-        city: 'Gobichettipalayam',
-        status: 'Active',
-      } as DetailedBranch;
-      if (!list.some((b) => b.code === 'GL-BR-002' || b.name?.toLowerCase().includes('gobi') || b.id === 'BR-6805')) {
-        list.push(fallbackGobi);
-      }
-      return list;
-    } catch {
-      return [];
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
 
   // Modals & Drawers state
   const [selectedInvestor, setSelectedInvestor] = useState<Investor | null>(null);
@@ -70,15 +49,8 @@ export const InvestorListPage: React.FC = () => {
 
   useEffect(() => {
     loadData(true);
-    fetchBranchesFromSupabase().then((b) => {
-      if (b && b.length > 0) setBranches(b);
-    }).catch(() => {});
 
     const handleSync = () => loadData(true);
-    const handleBranches = (e: any) => {
-      if (e.detail && Array.isArray(e.detail)) setBranches(e.detail);
-      else setBranches(getStoredBranches());
-    };
     const handleStorageEvent = (e: StorageEvent) => {
       if (
         e.key &&
@@ -89,11 +61,9 @@ export const InvestorListPage: React.FC = () => {
       }
     };
     window.addEventListener('glf_investor_updated', handleSync);
-    window.addEventListener('glf-branches-updated', handleBranches);
     window.addEventListener('storage', handleStorageEvent);
     return () => {
       window.removeEventListener('glf_investor_updated', handleSync);
-      window.removeEventListener('glf-branches-updated', handleBranches);
       window.removeEventListener('storage', handleStorageEvent);
     };
   }, []);
@@ -108,21 +78,6 @@ export const InvestorListPage: React.FC = () => {
     setSelectedInvestor(newInv);
     setViewingInvestorBond(newInv);
   }, []);
-
-  const handleInlineBranchChange = async (investorId: string, newBranchId: string) => {
-    const branch = branches.find((b) => b.id === newBranchId) || branches[0];
-    if (!branch) return;
-    try {
-      const updated = await updateInvestor(investorId, {
-        branchId: branch.id,
-        branchName: branch.name,
-      });
-      setInvestors((prev) => prev.map((i) => (i.id === investorId ? updated : i)));
-      window.dispatchEvent(new CustomEvent('glf_investor_updated', { detail: updated }));
-    } catch (err) {
-      console.error('Failed to change investor branch inline:', err);
-    }
-  };
 
   // Compute capital metrics strictly from the Investor record itself (never merges FDs)
   const getInvestorStats = (inv: Investor) => {
@@ -163,13 +118,8 @@ export const InvestorListPage: React.FC = () => {
       inv.investorId.toLowerCase().includes(q);
 
     const matchesCategory = categoryFilter === 'all' || inv.category === categoryFilter;
-    const matchesBranch =
-      branchFilter === 'all' ||
-      inv.branchId === branchFilter ||
-      inv.branchName === branchFilter ||
-      branches.find((b) => b.id === branchFilter)?.name === inv.branchName;
 
-    return matchesSearch && matchesCategory && matchesBranch;
+    return matchesSearch && matchesCategory;
   });
 
   const totalCapitalAll = investors.reduce((s, i) => s + getInvestorStats(i).principal, 0);
@@ -183,13 +133,12 @@ export const InvestorListPage: React.FC = () => {
 
   const handleExportCSV = () => {
     if (filteredInvestors.length === 0) return;
-    const headers = ['Investor ID', 'Full Name', 'Branch', 'Category', 'Mobile', 'PAN', 'Total Invested (INR)', 'Monthly Outflow (INR)', 'Agreed Rate', 'Tenure / Payout', 'TDS Declaration', 'KYC Status'];
+    const headers = ['Investor ID', 'Full Name', 'Category', 'Mobile', 'PAN', 'Total Invested (INR)', 'Monthly Outflow (INR)', 'Agreed Rate', 'Tenure / Payout', 'TDS Declaration', 'KYC Status'];
     const rows = filteredInvestors.map((i) => {
       const stats = getInvestorStats(i);
       return [
         i.investorId,
         `"${(i.fullName || '').replace(/"/g, '""')}"`,
-        `"${(i.branchName || '').replace(/"/g, '""')}"`,
         i.category,
         i.primaryMobile,
         i.pan,
@@ -354,19 +303,6 @@ export const InvestorListPage: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap">
           <Filter size={15} className="text-[#64748B]" />
           <select
-            value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-semibold text-[#0B1F3A] bg-white outline-none cursor-pointer"
-          >
-            <option value="all">All Branches ({branches.length})</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name} ({b.code})
-              </option>
-            ))}
-          </select>
-
-          <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             className="px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-semibold text-[#0B1F3A] bg-white outline-none cursor-pointer"
@@ -377,6 +313,7 @@ export const InvestorListPage: React.FC = () => {
             <option value="Promoter">Promoter</option>
             <option value="Shareholder">Shareholder</option>
             <option value="Partnership Firm">Partnership Firm</option>
+            <option value="HUF">HUF</option>
             <option value="Senior Citizen">Senior Citizen</option>
           </select>
         </div>
@@ -389,7 +326,7 @@ export const InvestorListPage: React.FC = () => {
             <thead className="bg-[#FAF8F3] border-b border-slate-200/90 text-[11px] font-semibold text-[#7A5A0B] uppercase tracking-[0.06em] whitespace-nowrap">
               <tr>
                 <th className="px-3.5 py-3">Investor ID</th>
-                <th className="px-3.5 py-3">Investor &amp; Branch</th>
+                <th className="px-3.5 py-3">Investor Name</th>
                 <th className="px-3.5 py-3">Category</th>
                 <th className="px-3.5 py-3">Mobile</th>
                 <th className="px-3.5 py-3">PAN</th>
@@ -418,32 +355,15 @@ export const InvestorListPage: React.FC = () => {
                         {inv.investorId}
                       </td>
 
-                      {/* Name & Branch */}
+                      {/* Investor Name */}
                       <td className="px-3.5 py-3.5">
                         <div className="font-display font-semibold text-[13px] leading-snug text-[#0B1F3A] group-hover:text-[#9A7209] transition-colors whitespace-nowrap">
                           {inv.fullName}
                         </div>
-                        <div className="mt-1 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                          <select
-                            value={
-                              branches.find(
-                                (b) =>
-                                  b.id === inv.branchId ||
-                                  (b.code && b.code.toUpperCase() === inv.branchId?.toUpperCase()) ||
-                                  (b.name && b.name.toLowerCase() === (inv.branchName || '').toLowerCase()) ||
-                                  (b.id === 'BR-6805' && inv.branchId === 'BR-0462')
-                              )?.id || branches[0]?.id || 'BR-01'
-                            }
-                            onChange={(e) => handleInlineBranchChange(inv.id, e.target.value)}
-                            className="mt-1 text-[11px] font-medium text-slate-600 bg-slate-50 hover:bg-amber-50/70 border border-slate-200/90 hover:border-[#D4AF37]/60 rounded-md px-2 py-0.5 outline-none cursor-pointer transition-colors max-w-[215px]"
-                            title="Click to change investor assigned branch"
-                          >
-                            {branches.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                {b.name} ({b.code})
-                              </option>
-                            ))}
-                          </select>
+                        <div className="mt-0.5 text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                          {inv.address?.town
+                            ? `${inv.address.town}${inv.address.state ? `, ${inv.address.state}` : ''}`
+                            : 'Golden Leaf Finance · Corporate'}
                         </div>
                       </td>
 

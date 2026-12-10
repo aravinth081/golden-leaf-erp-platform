@@ -106,14 +106,21 @@ export async function createClientEnrollment(
     let monitoredCusts = rawMonitored ? JSON.parse(rawMonitored) : [];
     if (Array.isArray(monitoredCusts)) {
       monitoredCusts = monitoredCusts.filter((c: any) => c.id !== docId && (!cleanAadhaar || cleanAadhaar.length !== 12 || (c.aadhaarNumber?.replace(/\D/g, '') !== cleanAadhaar && c.kyc?.aadhaarNumber?.replace(/\D/g, '') !== cleanAadhaar)));
+      const parsedGroupCode =
+        formData.groupCode ||
+        (/^([A-Z0-9_-]+)\s*\(/i.exec(resolvedGroup)?.[1]?.toUpperCase()) ||
+        resolvedGroup;
       monitoredCusts.unshift({
         id: docId,
         name: resolvedName,
+        spouseName: formData.guardianName || '',
         phone: formData.phone || formData.mobile || '',
         branchId: formData.branchId || 'BR-01',
         branchName: formData.branchName || 'Main Branch',
         centerName: resolvedCenter,
+        groupId: parsedGroupCode,
         groupName: resolvedGroup,
+        activeLoanAmount: Number(formData.requestedAmount || formData.loanAmount || 0) || undefined,
         address: formData.addressLine2 ? `${formData.address}, ${formData.addressLine2}` : (formData.address || ''),
         city: formData.city || 'Chennai',
         state: formData.state || 'Tamil Nadu',

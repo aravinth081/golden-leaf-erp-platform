@@ -125,6 +125,7 @@ const navItems: NavItem[] = [
       { path: '/reports/all', label: 'All Reports', roles: ['admin'] },
       { path: '/reports/customer', label: 'Customer Report', roles: ['admin'] },
       { path: '/reports/collection', label: 'Collection Report', roles: ['admin'] },
+      { path: '/printing', label: 'Demand Sheet', roles: ['admin'] },
       { path: '/reports/daily', label: 'Daily Overall Report', roles: ['admin'] },
       { path: '/reports/monthly', label: 'Monthly Report', roles: ['admin'] },
       { path: '/reports/pending', label: 'Pending Report', roles: ['admin'] },
@@ -292,6 +293,7 @@ const navItems: NavItem[] = [
     roles: ['collection_agent'],
     subItems: [
       { path: '/collections/weekly', label: 'Weekly Collection', roles: ['collection_agent'] },
+      { path: '/printing', label: 'Demand Sheet', roles: ['collection_agent'] },
       { path: '/collections/advance', label: 'Advance Collection', roles: ['collection_agent'] },
       { path: '/collections/pending', label: 'Pending Collection', roles: ['collection_agent'] },
       { path: '/collections/history', label: 'Collection History', roles: ['collection_agent'] },

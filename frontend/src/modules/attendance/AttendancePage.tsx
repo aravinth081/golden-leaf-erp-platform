@@ -267,7 +267,7 @@ export const AttendancePage: React.FC = () => {
   const [showOnlyMarkedDays, setShowOnlyMarkedDays] = useState(true);
   const [isGeneratingMonthlyPDF, setIsGeneratingMonthlyPDF] = useState(false);
 
-  // Auto-captured browser location state (pre-hydrated from verified login GPS when fresh)
+  // On-demand browser location state (fetched only when marking attendance or refreshing GPS)
   const [siteOpenLocation, setSiteOpenLocation] = useState<AutoLocationData | null>(() => {
     const recent = getRecentVerifiedLocation(2 * 60 * 1000);
     return recent
@@ -281,9 +281,7 @@ export const AttendancePage: React.FC = () => {
         }
       : null;
   });
-  const [isCapturingSiteLocation, setIsCapturingSiteLocation] = useState(
-    () => !getRecentVerifiedLocation(2 * 60 * 1000)
-  );
+  const [isCapturingSiteLocation, setIsCapturingSiteLocation] = useState(false);
   const [siteLocationError, setSiteLocationError] = useState<string | null>(null);
   const [isClockingIn, setIsClockingIn] = useState(false);
   const isClockingInRef = useRef(false);
@@ -296,28 +294,6 @@ export const AttendancePage: React.FC = () => {
   const [modalCheckOut, setModalCheckOut] = useState<string>('05:00 PM');
   const [modalLocationData, setModalLocationData] = useState<AutoLocationData | null>(null);
   const [modalLocationLoading, setModalLocationLoading] = useState(false);
-
-  // Refresh exact browser location immediately when page opens
-  useEffect(() => {
-    const hasFreshPreLoginLoc = Boolean(getRecentVerifiedLocation(2 * 60 * 1000));
-    if (!hasFreshPreLoginLoc) {
-      setIsCapturingSiteLocation(true);
-    }
-    setSiteLocationError(null);
-    fetchLiveDeviceLocation(true)
-      .then((loc) => {
-        setSiteOpenLocation(loc);
-        setSiteLocationError(null);
-        setIsCapturingSiteLocation(false);
-      })
-      .catch((err: any) => {
-        if (!hasFreshPreLoginLoc) {
-          const msg = err?.message || 'Device location is required to mark attendance.';
-          setSiteLocationError(msg);
-        }
-        setIsCapturingSiteLocation(false);
-      });
-  }, []);
 
   const handleDetectRealLocation = async () => {
     setModalLocationLoading(true);
@@ -802,29 +778,31 @@ export const AttendancePage: React.FC = () => {
         hour12: true,
       });
 
-      let loc = siteOpenLocation;
-      if (!loc || loc.lat === 0) {
+      setIsCapturingSiteLocation(true);
+      setSiteLocationError(null);
+      addToast({
+        type: 'info',
+        title: 'Fetching Live GPS',
+        message: 'Capturing your live GPS coordinates to mark attendance...',
+      });
+      let loc: AutoLocationData;
+      try {
+        loc = await fetchLiveDeviceLocation(true);
+        setSiteOpenLocation(loc);
+        setSiteLocationError(null);
+      } catch (err: any) {
+        const msg =
+          err?.message ||
+          'Exact device location is strictly required to clock in. Please enable GPS permissions and try again.';
+        setSiteLocationError(msg);
         addToast({
-          type: 'info',
-          title: 'Acquiring Exact GPS',
-          message: 'Exact device GPS verification is strictly required before clock-in...',
+          type: 'error',
+          title: 'Exact GPS Required',
+          message: msg,
         });
-        try {
-          loc = await fetchLiveDeviceLocation(true);
-          setSiteOpenLocation(loc);
-          setSiteLocationError(null);
-        } catch (err: any) {
-          const msg =
-            err?.message ||
-            'Exact device location is strictly required to clock in. Please enable GPS permissions.';
-          setSiteLocationError(msg);
-          addToast({
-            type: 'error',
-            title: 'Exact GPS Required',
-            message: msg,
-          });
-          return;
-        }
+        return;
+      } finally {
+        setIsCapturingSiteLocation(false);
       }
 
       const evalRes = resolveAttendanceStatusForPunch({
@@ -1153,12 +1131,18 @@ export const AttendancePage: React.FC = () => {
             "mb-6 rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs transition-all",
             siteOpenLocation
               ? "bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white border-emerald-300"
-              : "bg-gradient-to-r from-amber-50 via-orange-50/50 to-white border-amber-300"
+              : siteLocationError
+              ? "bg-gradient-to-r from-amber-50 via-orange-50/50 to-white border-amber-300"
+              : "bg-gradient-to-r from-slate-50 via-blue-50/40 to-white border-slate-200"
           )}>
             <div className="flex items-start sm:items-center gap-3">
               <div className={clsx(
                 "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs",
-                siteOpenLocation ? "bg-emerald-600 text-white" : "bg-amber-500 text-white"
+                siteOpenLocation
+                  ? "bg-emerald-600 text-white"
+                  : siteLocationError
+                  ? "bg-amber-500 text-white"
+                  : "bg-[#0B1F3A] text-[#D4AF37]"
               )}>
                 <Navigation size={18} className={clsx(isCapturingSiteLocation && "animate-spin")} />
               </div>
@@ -1180,10 +1164,12 @@ export const AttendancePage: React.FC = () => {
                       {siteOpenLocation.address} <span className="text-[11px] font-mono text-emerald-800 font-bold">({siteOpenLocation.lat.toFixed(4)}° N, {siteOpenLocation.lng.toFixed(4)}° E)</span>
                     </span>
                   ) : isCapturingSiteLocation ? (
-                    <span className="text-emerald-700 animate-pulse">Acquiring real-time device GPS coordinates via hardware satellite lock...</span>
+                    <span className="text-emerald-700 animate-pulse">Acquiring real-time device GPS coordinates for attendance...</span>
+                  ) : siteLocationError ? (
+                    <span className="text-amber-800">{siteLocationError}</span>
                   ) : (
-                    <span className="text-amber-800">
-                      {siteLocationError || "Location access required: Turn ON device location in your browser/device to mark attendance."}
+                    <span className="text-slate-600">
+                      Location will be fetched automatically when you click Clock In or Clock Out.
                     </span>
                   )}
                 </p>
@@ -1209,7 +1195,7 @@ export const AttendancePage: React.FC = () => {
                 className="px-3.5 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw size={12} className={clsx(isCapturingSiteLocation && "animate-spin")} />
-                <span>{isCapturingSiteLocation ? "Locating..." : "Refresh GPS"}</span>
+                <span>{isCapturingSiteLocation ? "Locating..." : siteOpenLocation ? "Refresh GPS" : "Check GPS"}</span>
               </button>
             </div>
           </div>
@@ -1431,35 +1417,24 @@ export const AttendancePage: React.FC = () => {
             {/* Clock In / Out Action Pill Button */}
             <div className="mt-5 flex items-center justify-center gap-1 max-w-[260px] mx-auto relative">
               {!isClockedIn && !isClockedOut ? (
-                isCapturingSiteLocation ? (
-                  <button
-                    type="button"
-                    disabled
-                    className="flex-1 h-12 rounded-full bg-slate-200 text-slate-600 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed shadow-2xs"
-                  >
-                    <Navigation size={15} className="animate-spin text-[#0B1F3A]" />
-                    <span>Fetching Exact Location...</span>
-                  </button>
-                ) : !siteOpenLocation || siteLocationError ? (
-                  <button
-                    type="button"
-                    onClick={handleDetectRealLocation}
-                    className="flex-1 h-12 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
-                  >
-                    <RefreshCw size={15} />
-                    <span>Retry Exact GPS Location</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleClockIn}
-                    disabled={isClockingIn}
-                    className="flex-1 h-12 rounded-full bg-gradient-to-r from-[#166534] to-[#15803D] hover:brightness-105 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm disabled:opacity-60"
-                  >
-                    <Timer size={16} />
-                    <span>{isClockingIn ? 'Clocking In...' : 'Clock In for Today'}</span>
-                  </button>
-                )
+                <button
+                  type="button"
+                  onClick={handleClockIn}
+                  disabled={isClockingIn || isCapturingSiteLocation}
+                  className="flex-1 h-12 rounded-full bg-gradient-to-r from-[#166534] to-[#15803D] hover:brightness-105 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isClockingIn || isCapturingSiteLocation ? (
+                    <>
+                      <Navigation size={15} className="animate-spin" />
+                      <span>Fetching Location &amp; Clocking In...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Timer size={16} />
+                      <span>Clock In for Today</span>
+                    </>
+                  )}
+                </button>
               ) : isClockedIn && !isClockedOut ? (
                 <button
                   onClick={handleClockOut}
@@ -1491,14 +1466,24 @@ export const AttendancePage: React.FC = () => {
                     {siteOpenLocation.address}
                   </p>
                 </div>
-              ) : (
+              ) : siteLocationError ? (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
                   <span className="font-bold text-amber-900 flex items-center gap-1 text-[11px]">
                     <MapPin size={11} className="text-amber-700" />
-                    Device Location Required
+                    Location Permission Needed
                   </span>
                   <p className="text-[10.5px] text-amber-800 mt-0.5">
-                    Turn ON device GPS to punch attendance.
+                    {siteLocationError}
+                  </p>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <span className="font-bold text-[#0B1F3A] flex items-center gap-1 text-[11px]">
+                    <MapPin size={11} className="text-[#9A7209]" />
+                    GPS Captured on Punch
+                  </span>
+                  <p className="text-[10.5px] text-slate-600 mt-0.5">
+                    Live GPS location will be fetched automatically when you click Clock In.
                   </p>
                 </div>
               )}

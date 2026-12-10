@@ -109,8 +109,8 @@ export interface InvestorFormData {
   district: string;
   state: string;
   pinCode: string;
-  branchId: string;
-  branchName: string;
+  branchId?: string;
+  branchName?: string;
   pan: string;
   aadhaar: string;
   taxDeclaration: TaxDeclaration;

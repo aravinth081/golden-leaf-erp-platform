@@ -620,7 +620,7 @@ export const router = createBrowserRouter([
       {
         path: '/printing',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant', 'collection_agent']}>
             <SuspenseWrapper><PrintingPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),

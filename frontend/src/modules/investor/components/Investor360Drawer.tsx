@@ -16,7 +16,6 @@ import type { Investor } from '../../../types/investor.types';
 import type { FixedDeposit, FDCustomer } from '../../../types/fd.types';
 import { formatINR } from '../../../utils/fdCalculations';
 import { StatusBadge } from '../../../components/ui/Badge';
-import { updateInvestor } from '../../../services/investorService';
 import { updateFDCustomer } from '../../../services/fdService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../../services/branchService';
 import { generateForm16APDF } from '../../../utils/pdfLazy';
@@ -75,6 +74,7 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
   }, [investor]);
 
   useEffect(() => {
+    if (isInvestorMode) return;
     fetchBranchesFromSupabase().then((b) => {
       if (b && b.length > 0) setAvailableBranches(b);
     }).catch(() => {});
@@ -85,9 +85,10 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
     };
     window.addEventListener('glf-branches-updated', handleBranchUpdate);
     return () => window.removeEventListener('glf-branches-updated', handleBranchUpdate);
-  }, []);
+  }, [isInvestorMode]);
 
   const handleSaveBranchChange = async () => {
+    if (isInvestorMode) return;
     const branch =
       availableBranches.find(
         (b) =>
@@ -100,21 +101,13 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
     if (!branch) return;
     try {
       setSavingBranch(true);
-      const updated = isInvestorMode
-        ? await updateInvestor(currentInvestor.id, {
-            branchId: branch.id,
-            branchName: branch.name,
-          })
-        : await updateFDCustomer(currentInvestor.id, {
-            branchId: branch.id,
-            branchName: branch.name,
-          });
+      const updated = await updateFDCustomer(currentInvestor.id, {
+        branchId: branch.id,
+        branchName: branch.name,
+      });
       setCurrentInvestor(updated);
       setIsEditingBranch(false);
       onUpdateInvestor?.(updated);
-      if (isInvestorMode) {
-        window.dispatchEvent(new CustomEvent('glf_investor_updated', { detail: updated }));
-      }
     } catch (err) {
       console.error('Failed to change branch:', err);
       alert('Failed to update branch. Please try again.');
@@ -268,7 +261,9 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
       bankBranch: investor.bankAccount?.branchName || 'Main Branch',
       accountNumber: investor.bankAccount?.accountNumber || 'N/A',
       ifsc: investor.bankAccount?.ifsc || 'N/A',
-      branchName: currentInvestor.branchName || 'Main Branch',
+      branchName: isInvestorMode
+        ? 'Golden Leaf Finance (Total Company)'
+        : currentInvestor.branchName || 'Main Branch',
     });
   };
 
@@ -346,7 +341,10 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
                   </span>
                   <span>·</span>
                   <span className="inline-flex items-center gap-1 font-semibold text-amber-200">
-                    <Building2 size={12} /> {currentInvestor.branchName || 'Main Branch - Anna Nagar'}
+                    <Building2 size={12} />{' '}
+                    {isInvestorMode
+                      ? 'Golden Leaf Finance (Total Company)'
+                      : currentInvestor.branchName || 'Main Branch - Anna Nagar'}
                   </span>
                 </div>
               </div>
@@ -543,99 +541,137 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
                 </div>
               )}
 
-              {/* Assigned Branch & Registered Bank Account Info */}
+              {/* Corporate Investment Scope (Investor) OR Assigned Branch (FD) & Registered Bank Account Info */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Assigned Branch Card */}
-                <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
-                  <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-2">
-                    <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#0B1F3A] flex items-center gap-2">
-                      <Building2 size={15} className="text-[#D4AF37]" />
-                      <span>Assigned Branch</span>
-                    </h3>
-                    {!isEditingBranch ? (
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingBranch(true)}
-                        className="px-2.5 py-1 rounded-lg bg-[#FFFDF7] hover:bg-[#F3E8C8] text-[#8C6808] border border-[#D4AF37]/45 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        Change Branch
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleSaveBranchChange}
-                          disabled={savingBranch}
-                          className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
-                        >
-                          {savingBranch ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle size={12} />}
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsEditingBranch(false);
-                            setSelectedBranchId(currentInvestor.branchId || availableBranches[0]?.id || 'BR-01');
-                          }}
-                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                {isInvestorMode ? (
+                  <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
+                    <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-2">
+                      <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#0B1F3A] flex items-center gap-2">
+                        <Building2 size={15} className="text-[#D4AF37]" />
+                        <span>Corporate Investment Scope</span>
+                      </h3>
+                      <span className="text-[10px] font-bold text-[#8C6808] bg-[#FAF7F0] px-2.5 py-0.5 rounded-full border border-[#D4AF37]/45 whitespace-nowrap">
+                        TOTAL COMPANY
+                      </span>
+                    </div>
 
-                  <div className="p-4">
-                    {!isEditingBranch ? (
-                      <div className="grid grid-cols-2 gap-3 text-xs">
-                        <div>
-                          <span className="text-[11px] text-slate-500 block">Branch Name</span>
-                          <p className="font-bold text-[#0B1F3A] mt-0.5">
-                            {currentInvestor.branchName || 'Main Branch - Anna Nagar'}
-                          </p>
+                    <div className="p-4 grid grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Invested Entity</span>
+                        <p className="font-bold text-[#0B1F3A] mt-0.5">
+                          Golden Leaf Finance (Total Company)
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Capital Pool Scope</span>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                          <span className="font-semibold text-[#0B1F3A]">Company-Wide</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]">
+                            Corporate HQ
+                          </span>
                         </div>
-                        <div>
-                          <span className="text-[11px] text-slate-500 block">Branch Code &amp; Mapping</span>
-                          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                            <span className="font-mono font-bold text-[#0B1F3A]">
-                              {currentInvestor.branchId || 'BR-01'}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]">
-                              Active Mapping
-                            </span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Contributor Category</span>
+                        <p className="font-semibold text-[#0B1F3A] mt-0.5">{currentInvestor.category}</p>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Payout Instruction</span>
+                        <p className="font-semibold text-[#0B1F3A] mt-0.5">{invPayoutFreq} Cycle</p>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  /* Assigned Branch Card (Fixed Deposit Mode Only) */
+                  <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
+                    <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between gap-2">
+                      <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#0B1F3A] flex items-center gap-2">
+                        <Building2 size={15} className="text-[#D4AF37]" />
+                        <span>Assigned Branch</span>
+                      </h3>
+                      {!isEditingBranch ? (
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingBranch(true)}
+                          className="px-2.5 py-1 rounded-lg bg-[#FFFDF7] hover:bg-[#F3E8C8] text-[#8C6808] border border-[#D4AF37]/45 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          Change Branch
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleSaveBranchChange}
+                            disabled={savingBranch}
+                            className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                          >
+                            {savingBranch ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle size={12} />}
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsEditingBranch(false);
+                              setSelectedBranchId(currentInvestor.branchId || availableBranches[0]?.id || 'BR-01');
+                            }}
+                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-4">
+                      {!isEditingBranch ? (
+                        <div className="grid grid-cols-2 gap-3 text-xs">
+                          <div>
+                            <span className="text-[11px] text-slate-500 block">Branch Name</span>
+                            <p className="font-bold text-[#0B1F3A] mt-0.5">
+                              {currentInvestor.branchName || 'Main Branch - Anna Nagar'}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-[11px] text-slate-500 block">Branch Code &amp; Mapping</span>
+                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                              <span className="font-mono font-bold text-[#0B1F3A]">
+                                {currentInvestor.branchId || 'BR-01'}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]">
+                                Active Mapping
+                              </span>
+                            </div>
+                          </div>
+                          <div>
+                            <span className="text-[11px] text-slate-500 block">Depositor Category</span>
+                            <p className="font-semibold text-[#0B1F3A] mt-0.5">{currentInvestor.category}</p>
+                          </div>
+                          <div>
+                            <span className="text-[11px] text-slate-500 block">Payout Instruction</span>
+                            <p className="font-semibold text-[#0B1F3A] mt-0.5">Per FD Schedule</p>
                           </div>
                         </div>
-                        <div>
-                          <span className="text-[11px] text-slate-500 block">Contributor Category</span>
-                          <p className="font-semibold text-[#0B1F3A] mt-0.5">{currentInvestor.category}</p>
+                      ) : (
+                        <div className="space-y-2">
+                          <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                            Select New Branch Mapping:
+                          </label>
+                          <select
+                            value={selectedBranchId}
+                            onChange={(e) => setSelectedBranchId(e.target.value)}
+                            className="w-full px-3 py-2.5 rounded-xl border border-[#D4AF37] text-xs font-bold text-[#0B1F3A] bg-white outline-none cursor-pointer"
+                          >
+                            {availableBranches.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name} ({b.code})
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                        <div>
-                          <span className="text-[11px] text-slate-500 block">Payout Instruction</span>
-                          <p className="font-semibold text-[#0B1F3A] mt-0.5">
-                            {isInvestorMode ? `${invPayoutFreq} Cycle` : 'Per FD Schedule'}
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                          Select New Branch Mapping:
-                        </label>
-                        <select
-                          value={selectedBranchId}
-                          onChange={(e) => setSelectedBranchId(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-xl border border-[#D4AF37] text-xs font-bold text-[#0B1F3A] bg-white outline-none cursor-pointer"
-                        >
-                          {availableBranches.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.name} ({b.code})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Registered Bank Account Card */}
                 <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
