@@ -6,16 +6,19 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CheckCircle2, XCircle, Eye, Search, RotateCcw, Clock,
   ShieldCheck, User, FileText, X, Building, ArrowRight,
   CheckSquare, FileCheck, AlertTriangle, ChevronDown, Check,
-  Layers, MapPin
+  Layers, MapPin, Users, Plus
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
 import { creditManagerService, normalizeBranchId, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
+import { getBranchCollectionGroups } from '../../services/monitoringDataService';
+import { BranchCollectionGroupsPanel } from '../collection/components/BranchCollectionGroupsPanel';
 import { SanctionLetterModal } from '../loan/components/SanctionLetterModal';
 import { type SanctionLetterRecord } from '../../types/sanctionLetter.types';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
@@ -101,8 +104,11 @@ const VerificationPill: React.FC<{ label: string; status: string }> = ({ label, 
   );
 };
 
+type ApprovalTabKey = 'Pending' | 'Approved' | 'Rejected' | 'All' | 'Groups';
+
 // ─── Main Component ───
 export const ApprovalQueuePage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { addToast, selectedBranchId, setSelectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
   const userBranchClaim = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
@@ -188,8 +194,45 @@ export const ApprovalQueuePage: React.FC = () => {
   // Force re-render after mutations
   const [refreshKey, setRefreshKey] = useState(0);
 
-  // Tab state
-  const [activeTab, setActiveTab] = useState<'Pending' | 'Approved' | 'Rejected' | 'All'>('Pending');
+  // Tab state (supports ?tab=groups URL parameter)
+  const [activeTab, setActiveTab] = useState<ApprovalTabKey>(() =>
+    searchParams.get('tab') === 'groups' ? 'Groups' : 'Pending'
+  );
+  const [openCreateGroupTrigger, setOpenCreateGroupTrigger] = useState(0);
+  const [groupsCount, setGroupsCount] = useState<number>(() =>
+    getBranchCollectionGroups(activeBranchId === 'all' ? null : activeBranchId).length
+  );
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'groups') {
+      setActiveTab('Groups');
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const syncGroupsCount = () => {
+      setGroupsCount(
+        getBranchCollectionGroups(activeBranchId === 'all' ? null : activeBranchId).length
+      );
+    };
+    syncGroupsCount();
+    window.addEventListener('glf-collection-groups-updated', syncGroupsCount);
+    window.addEventListener('storage', syncGroupsCount);
+    return () => {
+      window.removeEventListener('glf-collection-groups-updated', syncGroupsCount);
+      window.removeEventListener('storage', syncGroupsCount);
+    };
+  }, [activeBranchId]);
+
+  const handleTabChange = (nextTab: ApprovalTabKey) => {
+    setActiveTab(nextTab);
+    if (nextTab === 'Groups') {
+      setSearchParams({ tab: 'groups' }, { replace: true });
+    } else if (searchParams.get('tab')) {
+      setSearchParams({}, { replace: true });
+    }
+  };
+
   const [searchQuery, setSearchQuery] = useState('');
 
   // Action Modal State
@@ -281,11 +324,12 @@ export const ApprovalQueuePage: React.FC = () => {
   const approvedApps = useMemo(() => allBMQueue.filter(a => a.branchManagerApprovalStatus === 'Approved'), [allBMQueue]);
   const rejectedApps = useMemo(() => allBMQueue.filter(a => a.branchManagerApprovalStatus === 'Rejected'), [allBMQueue]);
 
-  const counts = {
+  const counts: Record<ApprovalTabKey, number> = {
     Pending: pendingApps.length,
     Approved: approvedApps.length,
     Rejected: rejectedApps.length,
     All: allBMQueue.length,
+    Groups: groupsCount,
   };
 
   // Branch pending counts for dropdown badges
@@ -484,11 +528,12 @@ export const ApprovalQueuePage: React.FC = () => {
   }, [modalState, remarksInput, currentUser, activeBranchId, addToast]);
 
   // ─── Tab config ───
-  const tabConfig = [
-    { key: 'Pending' as const, icon: Clock, label: 'Pending Approval' },
-    { key: 'Approved' as const, icon: CheckCircle2, label: 'Approved' },
-    { key: 'Rejected' as const, icon: XCircle, label: 'Rejected' },
-    { key: 'All' as const, icon: FileText, label: 'All Applications' },
+  const tabConfig: { key: ApprovalTabKey; icon: React.ComponentType<{ size?: number }>; label: string }[] = [
+    { key: 'Pending', icon: Clock, label: 'Pending Approval' },
+    { key: 'Approved', icon: CheckCircle2, label: 'Approved' },
+    { key: 'Rejected', icon: XCircle, label: 'Rejected' },
+    { key: 'All', icon: FileText, label: 'All Applications' },
+    { key: 'Groups', icon: Users, label: 'Collection Groups' },
   ];
 
   return (
@@ -502,12 +547,23 @@ export const ApprovalQueuePage: React.FC = () => {
                 Branch Manager • Loan Approval Queue
               </h1>
             </div>
-            <p className="text-[11px] text-gray-400 mt-1 pl-4">
-              Review and approve loan applications verified by Credit Manager
+            <p className="text-[11px] text-gray-300 mt-1">
+              Review verified loan applications and manage branch collection groups, staff & weekly collection days
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                handleTabChange('Groups');
+                setOpenCreateGroupTrigger((n) => n + 1);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] active:bg-[#b08d24] text-[#0B1F3A] font-bold text-[11px] uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer min-h-[38px]"
+            >
+              <Plus size={14} className="stroke-[2.5]" />
+              <span>Create Group</span>
+            </button>
             <span className="text-[11px] font-mono font-bold px-3 py-2 rounded-xl bg-[#D4AF37]/15 text-[#D4AF37] border border-[#D4AF37]/20">
               {counts.Pending} Pending Action
             </span>
@@ -655,7 +711,7 @@ export const ApprovalQueuePage: React.FC = () => {
           {tabConfig.map(({ key, icon: Icon, label }) => (
             <button
               key={key}
-              onClick={() => setActiveTab(key)}
+              onClick={() => handleTabChange(key)}
               className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 min-h-[44px] ${
                 activeTab === key
                   ? 'bg-[#0B1F3A] text-white shadow-md'
@@ -664,7 +720,7 @@ export const ApprovalQueuePage: React.FC = () => {
             >
               <Icon size={13} />
               <span className="hidden sm:inline">{label}</span>
-              <span className="sm:hidden">{key}</span>
+              <span className="sm:hidden">{key === 'Groups' ? 'Groups' : key}</span>
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
                 activeTab === key ? 'bg-[#D4AF37] text-[#0B1F3A]' : 'bg-gray-100 text-gray-700'
               }`}>
@@ -675,7 +731,20 @@ export const ApprovalQueuePage: React.FC = () => {
         </div>
       </div>
 
-      {/* ═══ Search Bar ═══ */}
+      {activeTab === 'Groups' ? (
+        <BranchCollectionGroupsPanel
+          embedded
+          externalBranchId={activeBranchId}
+          externalBranch={activeBranch || null}
+          externalBranches={branches}
+          externalIsBranchScoped={isBranchScoped}
+          onSelectExternalBranch={handleBranchSelect}
+          openCreateTrigger={openCreateGroupTrigger}
+          onGroupsCountChange={setGroupsCount}
+        />
+      ) : (
+        <>
+          {/* ═══ Search Bar ═══ */}
       <div className="flex items-center gap-3 bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm">
         <div className="relative flex-1 max-w-md">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -850,6 +919,8 @@ export const ApprovalQueuePage: React.FC = () => {
           ))
         )}
       </div>
+        </>
+      )}
 
       {/* ═══ Action Confirmation Modal ═══ */}
       <AnimatePresence>

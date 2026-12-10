@@ -211,7 +211,6 @@ const navItems: NavItem[] = [
   },
   { path: '/fixed-deposits', label: 'Fixed Deposit (FD)', icon: <Landmark size={20} />, roles: ['branch_manager'] },
   { path: '/customers', label: 'Manage Customers', icon: <Users size={20} />, roles: ['branch_manager'] },
-  { path: '/collection-groups', label: 'Create Collection Groups', icon: <Grid size={20} />, roles: ['branch_manager'] },
   { path: '/collections/daily', label: 'View Daily Collections', icon: <Wallet size={20} />, roles: ['branch_manager'] },
   { path: '/approvals', label: 'Approve Loans', icon: <CheckSquare size={20} />, roles: ['branch_manager'] },
   { path: '/daily-closing', label: 'Daily Closing', icon: <Lock size={20} />, roles: ['branch_manager'] },

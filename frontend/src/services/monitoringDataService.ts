@@ -21,7 +21,9 @@ import {
   mergeEmployeeDirectory,
   doesEmployeeMatchBranch,
   PDF_ROLE_LABELS,
+  type PDFEmployee,
 } from '../utils/employeeDirectoryMerge';
+import type { StaffProfile } from '../types/staff.types';
 import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
@@ -77,11 +79,28 @@ const SEED_CUSTOMERS: MonitoredCustomer[] = [];
 const CUSTOMER_STORAGE_KEY = 'glf_monitored_customers_master';
 const GROUPS_STORAGE_KEY = 'glf_collection_groups_master';
 
+export const COLLECTION_WEEKDAYS = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+] as const;
+
+export type CollectionWeekday = (typeof COLLECTION_WEEKDAYS)[number];
+
 export interface BranchCollectionGroup {
   id: string;
   name: string;
   branchId: string;
   branchName?: string;
+  assignedEmployeeId?: string;
+  assignedEmployeeName?: string;
+  assignedEmployeeRole?: string;
+  collectionDay?: CollectionWeekday;
+  updatedAt?: string;
 }
 
 export const SEED_COLLECTION_GROUPS: BranchCollectionGroup[] = [];
@@ -145,13 +164,39 @@ export function getBranchCollectionGroups(branchId?: string | null): BranchColle
   }
 
   if (!branchId || branchId === 'all') return list.filter(Boolean);
-  return list.filter(
-    (g) =>
-      Boolean(g) &&
-      (g.branchId?.toLowerCase() === branchId.toLowerCase() ||
-        g.branchName?.toLowerCase() === branchId.toLowerCase() ||
-        (branchId === 'BR-01' && (g.branchId === 'b1' || g.branchName?.toLowerCase().includes('anna nagar'))))
+  const targetNorm = branchId.trim().toLowerCase();
+  let matchedBranch: DetailedBranch | undefined;
+  try {
+    const branches = getStoredBranches();
+    matchedBranch = branches.find(
+      (b) =>
+        b.id.trim().toLowerCase() === targetNorm ||
+        (b.code || '').trim().toLowerCase() === targetNorm ||
+        b.name.trim().toLowerCase() === targetNorm
+    );
+  } catch {
+    matchedBranch = undefined;
+  }
+
+  const validTokens = new Set<string>(
+    [targetNorm, matchedBranch?.id, matchedBranch?.code, matchedBranch?.name]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toLowerCase())
   );
+
+  return list.filter((g) => {
+    if (!g) return false;
+    const gBranchId = (g.branchId || '').trim().toLowerCase();
+    const gBranchName = (g.branchName || '').trim().toLowerCase();
+    if (validTokens.has(gBranchId) || validTokens.has(gBranchName)) return true;
+    if (
+      validTokens.has('br-01') &&
+      (gBranchId === 'b1' || gBranchName.includes('anna nagar'))
+    ) {
+      return true;
+    }
+    return false;
+  });
 }
 
 export function saveBranchCollectionGroups(groups: BranchCollectionGroup[]): void {
@@ -208,6 +253,7 @@ export function updateBranchCollectionGroup(
     ...existing,
     ...patch,
     id: groupId,
+    updatedAt: patch.updatedAt ?? new Date().toISOString(),
   };
   all[index] = updatedGroup;
   saveBranchCollectionGroups(all);
@@ -237,6 +283,90 @@ export function deleteBranchCollectionGroup(groupId: string): boolean {
   if (filtered.length === all.length) return false;
   saveBranchCollectionGroups(filtered);
   return true;
+}
+
+/**
+ * Returns active, non-admin enrolled employees belonging strictly to the requested branch
+ * (merging staff_users profiles + employee documents without inventing mock names).
+ */
+export function getBranchAssignableEmployees(
+  branchIdOrName?: string | null,
+  overrides?: {
+    staffProfiles?: StaffProfile[];
+    employeeDocs?: Partial<PDFEmployee>[];
+    branches?: DetailedBranch[];
+  }
+): PDFEmployee[] {
+  const branches = overrides?.branches ?? getStoredBranches();
+  const staffProfiles = overrides?.staffProfiles ?? getStoredStaffProfiles();
+
+  let employeeDocs: Partial<PDFEmployee>[] = overrides?.employeeDocs ?? [];
+  if (!overrides?.employeeDocs) {
+    try {
+      const storageObj =
+        typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage
+          : typeof globalThis !== 'undefined'
+          ? (globalThis as any).localStorage
+          : undefined;
+      if (storageObj) {
+        const stored =
+          storageObj.getItem('glf_pdf_strict_employees_master') ||
+          storageObj.getItem('glf_employees_cache');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            employeeDocs = parsed.filter(
+              (e: any) =>
+                e &&
+                typeof e === 'object' &&
+                (!e.source || e.source !== 'staff_users' || e.status === 'RELIEVED (INACTIVE)')
+            );
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Error loading stored employee docs for group assignment:', e);
+    }
+  }
+
+  const merged = mergeEmployeeDirectory(staffProfiles, employeeDocs, branches).filter(
+    (emp) => emp.status === 'active' && emp.role !== 'admin'
+  );
+
+  let scoped = merged;
+  const targetClean = (branchIdOrName || '').trim();
+  if (targetClean && targetClean.toLowerCase() !== 'all') {
+    const norm = targetClean.toLowerCase();
+    const targetBranch = branches.find(
+      (b) =>
+        b.id.trim().toLowerCase() === norm ||
+        (b.code || '').trim().toLowerCase() === norm ||
+        b.name.trim().toLowerCase() === norm
+    );
+
+    scoped = merged.filter((emp) => {
+      if (targetBranch) {
+        return doesEmployeeMatchBranch(emp, targetBranch);
+      }
+      const empBranchId = (emp.branchId || '').trim().toLowerCase();
+      const empBranchName = (emp.branchName || '').trim().toLowerCase();
+      return empBranchId === norm || empBranchName === norm;
+    });
+  }
+
+  const roleRank = (role: PDFEmployee['role']): number => {
+    if (role === 'collection_agent') return 0;
+    if (role === 'credit_manager') return 1;
+    if (role === 'branch_manager') return 2;
+    return 3;
+  };
+
+  return [...scoped].sort((a, b) => {
+    const rDiff = roleRank(a.role) - roleRank(b.role);
+    if (rDiff !== 0) return rDiff;
+    return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+  });
 }
 
 // ══════════════════════════════════════════════════════════
