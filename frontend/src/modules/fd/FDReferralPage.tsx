@@ -14,7 +14,7 @@ export const FDReferralPage: React.FC = () => {
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [employeeCode, setEmployeeCode] = useState(user?.employeeId || user?.phoneNumber || 'GLF-CRO-0042');
+  const [employeeCode, setEmployeeCode] = useState('');
   const [notes, setNotes] = useState('');
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -31,8 +31,8 @@ export const FDReferralPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim() || customerPhone.trim().length !== 10) {
-      alert('Please provide valid customer name and 10-digit mobile number.');
+    if (!customerName.trim() || customerPhone.trim().length !== 10 || !employeeCode.trim()) {
+      alert('Please provide valid customer name, 10-digit mobile number, and referring Employee Code / ID.');
       return;
     }
 
@@ -41,7 +41,7 @@ export const FDReferralPage: React.FC = () => {
       await submitFDReferral(
         customerName,
         customerPhone,
-        employeeCode,
+        employeeCode.trim(),
         user?.uid || 'user_cro',
         user?.displayName || 'CRO Staff',
         user?.customClaims?.branchId || 'branch_chennai',
@@ -51,6 +51,7 @@ export const FDReferralPage: React.FC = () => {
       setSubmittedSuccess(true);
       setCustomerName('');
       setCustomerPhone('');
+      setEmployeeCode('');
       setNotes('');
       await loadReferrals();
       setTimeout(() => setSubmittedSuccess(false), 4000);
@@ -205,7 +206,7 @@ export const FDReferralPage: React.FC = () => {
                     type="text"
                     value={employeeCode}
                     onChange={(e) => setEmployeeCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. GLF-CRO-0042"
+                    placeholder="Enter employee ID"
                     className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200/90 bg-slate-50/50 focus:bg-white focus:border-[#0B1F3A]/40 focus:ring-2 focus:ring-[#0B1F3A]/5 font-manrope tabular-nums text-xs font-semibold text-[#0B1F3A] placeholder:text-slate-400 outline-none transition-all"
                     required
                   />

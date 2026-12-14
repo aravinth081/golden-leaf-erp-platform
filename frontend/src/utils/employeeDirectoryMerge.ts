@@ -135,7 +135,7 @@ export function normalizeEmployeeStatus(status?: string | null): PDFEmployeeStat
 
 export function isCorporateHQBranchName(value?: string | null): boolean {
   const norm = normalizeToken(value);
-  return norm.includes('corporate hq') || norm.includes('all branches');
+  return norm.includes('corporate hq') || norm.includes('all branches') || norm === 'all';
 }
 
 function isGenericBranchPlaceholder(value?: string | null): boolean {

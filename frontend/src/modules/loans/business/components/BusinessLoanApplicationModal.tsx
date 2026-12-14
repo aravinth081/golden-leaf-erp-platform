@@ -24,6 +24,14 @@ import {
 import { useUIStore, useAuthStore } from '../../../../store';
 import { DobInput } from '../../../../components/ui';
 import { calculateAge, parseDobToDate } from '../../../../utils/dateUtils';
+import {
+  LOAN_COLLECTION_CYCLES,
+  calculateCycleInstallment,
+  getCycleDefaultTenure,
+  getCyclePerInstallmentSuffix,
+  getCycleUnitLabel,
+  addCycleDateOffset,
+} from '../../../../utils/loanCycleRules';
 
 interface BusinessLoanApplicationModalProps {
   isOpen: boolean;
@@ -177,7 +185,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     }
   };
 
-  // Calculations
+  // Calculations (shared rule engine across Daily / Weekly / 15 Days / Monthly)
   const calculations = useMemo(() => {
     const principal = typeof requestedAmount === 'number' ? requestedAmount : (parseFloat(String(requestedAmount)) || 0);
     const rate = typeof interestRate === 'number' ? interestRate : (parseFloat(String(interestRate)) || 0);
@@ -185,39 +193,21 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     const totalDeductions = procFee + docCharges + insuranceCharges;
     const netDisbursal = Math.max(0, principal - totalDeductions);
 
-    let totalInterest = 0;
-    let totalRepayable = 0;
-    let exactEmi = 0;
-
-    if (interestType === 'FLAT') {
-      let tenureFractionOfYear = 0;
-      if (collectionFrequency === 'Daily') tenureFractionOfYear = tenureUnits / 365;
-      else if (collectionFrequency === 'Weekly') tenureFractionOfYear = tenureUnits / 52;
-      else tenureFractionOfYear = tenureUnits / 12;
-
-      totalInterest = Math.round(principal * (rate / 100) * tenureFractionOfYear);
-      totalRepayable = principal + totalInterest;
-      exactEmi = tenureUnits > 0 ? Math.ceil(totalRepayable / tenureUnits) : 0;
-    } else {
-      // Reducing Balance approximation
-      const r = rate / 12 / 100;
-      const n = collectionFrequency === 'Monthly' ? tenureUnits : Math.ceil(tenureUnits / 30);
-      if (r > 0 && n > 0) {
-        exactEmi = Math.round((principal * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
-      } else {
-        exactEmi = n > 0 ? Math.round(principal / n) : 0;
-      }
-      totalRepayable = exactEmi * n;
-      totalInterest = Math.max(0, totalRepayable - principal);
-    }
+    const cycleResult = calculateCycleInstallment({
+      principal,
+      tenureUnits,
+      annualInterestRate: rate,
+      frequency: collectionFrequency,
+      interestType,
+    });
 
     return {
       procFee,
       totalDeductions,
       netDisbursal,
-      totalInterest,
-      totalRepayable,
-      exactEmi,
+      totalInterest: cycleResult.totalInterest,
+      totalRepayable: cycleResult.totalPayable,
+      exactEmi: cycleResult.installmentAmount,
     };
   }, [
     requestedAmount,
@@ -335,7 +325,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     }
 
     const startDate = new Date().toISOString().slice(0, 10);
-    const endDate = new Date(Date.now() + tenureUnits * (collectionFrequency === 'Daily' ? 86400000 : collectionFrequency === 'Weekly' ? 7 * 86400000 : 30 * 86400000)).toISOString().slice(0, 10);
+    const endDate = addCycleDateOffset(startDate, collectionFrequency, tenureUnits);
 
     const newLoan = businessLoanService.createApplication({
       branchId: currentUser?.customClaims?.branchId || 'BR-01',
@@ -920,18 +910,16 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
 
                   <div>
                     <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Collection Frequency</label>
-                    <div className="flex gap-1.5">
-                      {(['Daily', 'Weekly', 'Monthly'] as BusinessRepaymentFrequency[]).map((mode) => (
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {LOAN_COLLECTION_CYCLES.map((mode) => (
                         <button
                           key={mode}
                           type="button"
                           onClick={() => {
                             setCollectionFrequency(mode);
-                            if (mode === 'Daily') setTenureUnits(100);
-                            else if (mode === 'Weekly') setTenureUnits(25);
-                            else setTenureUnits(12);
+                            setTenureUnits(getCycleDefaultTenure(mode));
                           }}
-                          className={`flex-1 py-1.5 rounded-lg font-bold text-[10px] transition-all cursor-pointer ${
+                          className={`py-1.5 rounded-lg font-bold text-[10px] transition-all cursor-pointer ${
                             collectionFrequency === mode
                               ? 'bg-[#0B1F3A] text-white shadow-xs'
                               : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
@@ -945,12 +933,13 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
 
                   <div>
                     <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">
-                      Tenure ({collectionFrequency === 'Daily' ? 'Days' : collectionFrequency === 'Weekly' ? 'Weeks' : 'Months'})
+                      Tenure ({getCycleUnitLabel(collectionFrequency)})
                     </label>
                     <input
                       type="number"
+                      min={1}
                       value={tenureUnits}
-                      onChange={(e) => setTenureUnits(parseInt(e.target.value) || 10)}
+                      onChange={(e) => setTenureUnits(Math.max(1, parseInt(e.target.value, 10) || 1))}
                       className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold"
                     />
                   </div>
@@ -998,7 +987,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                       Exact Installment ({collectionFrequency}):
                     </span>
                     <strong className="text-[#0B1F3A] font-bold font-mono text-sm">
-                      ₹{calculations.exactEmi.toLocaleString('en-IN')}.00 / {collectionFrequency === 'Daily' ? 'Day' : collectionFrequency === 'Weekly' ? 'Wk' : 'Mo'}
+                      ₹{calculations.exactEmi.toLocaleString('en-IN')}.00 {getCyclePerInstallmentSuffix(collectionFrequency)}
                     </strong>
                   </div>
                   <div className="flex justify-between items-center text-[10px] text-gray-600">

@@ -109,6 +109,13 @@ const LOCATION_ALIASES: Record<string, string> = {
   kancheepuram: 'kanchipuram',
   tirupur: 'tiruppur',
   tirupathur: 'tirupattur',
+  rishivandhiyam: 'rishivandiyam',
+  rishivanthiyam: 'rishivandiyam',
+  thirukoilur: 'tirukoilur',
+  thirukovilur: 'tirukoilur',
+  tirukkovilur: 'tirukoilur',
+  ulundurpettai: 'ulundurpet',
+  shankarapuram: 'sankarapuram',
   madras: 'chennai',
   pondicherry: 'puducherry',
   pondy: 'puducherry',
@@ -144,6 +151,13 @@ const API_QUERY_EXPANSIONS: Record<string, string> = {
   kancheepuram: 'Kanchipuram',
   tirupur: 'Tiruppur',
   tirupathur: 'Tirupattur',
+  rishivandhiyam: 'Rishivandiyam',
+  rishivanthiyam: 'Rishivandiyam',
+  thirukoilur: 'Tirukoilur',
+  thirukovilur: 'Tirukoilur',
+  tirukkovilur: 'Tirukoilur',
+  ulundurpettai: 'Ulundurpet',
+  shankarapuram: 'Sankarapuram',
   madras: 'Chennai',
   pondicherry: 'Puducherry',
   pondy: 'Puducherry',
@@ -179,6 +193,85 @@ const stripPostOfficeSuffix = (name: string): string => {
   return (name || '')
     .replace(/\s+(H\.?O\.?|S\.?O\.?|B\.?O\.?|G\.?P\.?O\.?|HO|SO|BO|GPO)$/i, '')
     .trim();
+};
+
+/** Normalizes common Indian/Tamil English transliteration differences for scoring and matching. */
+export const phoneticLocationKey = (value: string): string => {
+  const cleaned = stripPostOfficeSuffix(value || '')
+    .toLowerCase()
+    .replace(/[.,'-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned
+    .replace(/chh/g, 'ch')
+    .replace(/zh/g, 'l')
+    .replace(/sh/g, 's')
+    .replace(/ph/g, 'f')
+    .replace(/([dtkbg])h/g, '$1')
+    .replace(/oo/g, 'u')
+    .replace(/ee/g, 'i')
+    .replace(/aa/g, 'a')
+    .replace(/iy/g, 'i')
+    .replace(/w/g, 'v')
+    .replace(/([a-z])\1+/g, '$1')
+    .replace(/\s+/g, '');
+};
+
+const levenshteinDistance = (a: string, b: string): number => {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let currPrev = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const next = Math.min(prev[j] + 1, currPrev + 1, prev[j - 1] + cost);
+      prev[j - 1] = currPrev;
+      currPrev = next;
+    }
+    prev[b.length] = currPrev;
+  }
+  return prev[b.length];
+};
+
+const buildIndiaPostSearchVariants = (term: string): Array<{ query: string; isStem: boolean }> => {
+  const clean = (term || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return [];
+
+  const seen = new Set<string>();
+  const variants: Array<{ query: string; isStem: boolean }> = [];
+  const push = (q: string, isStem = false) => {
+    const trimmed = q.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed.length >= 3 && !seen.has(key)) {
+      seen.add(key);
+      variants.push({ query: trimmed, isStem });
+    }
+  };
+
+  push(clean);
+
+  // Variant 2: strip Indian English aspirated 'h' (dh->d, th->t, bh->b, kh->k, gh->g) & zh->l
+  const deAspirated = clean.replace(/zh/gi, 'l').replace(/([dtkbg])h/gi, '$1');
+  push(deAspirated);
+
+  // Variant 3: long vowels + double consonants + sh->s simplified
+  const vowelSimplified = deAspirated
+    .replace(/sh/gi, 's')
+    .replace(/oo/gi, 'u')
+    .replace(/ee/gi, 'i')
+    .replace(/aa/gi, 'a')
+    .replace(/([a-z])\1+/gi, '$1');
+  push(vowelSimplified);
+
+  // Variant 4: prefix stem for longer single-word village names (validated strictly with phonetic similarity)
+  if (!clean.includes(' ') && deAspirated.length >= 9) {
+    push(deAspirated.slice(0, Math.min(7, deAspirated.length - 2)), true);
+  }
+
+  return variants.slice(0, 4);
 };
 
 // 1. High-precision exact PIN code dictionary (Tamil Nadu & major nodes)
@@ -340,7 +433,12 @@ const EXACT_PINCODE_MAP: Record<string, { city: string; state: string; district:
   '606601': { city: 'Tiruvannamalai', state: 'Tamil Nadu', district: 'Tiruvannamalai' },
   '605601': { city: 'Villupuram', state: 'Tamil Nadu', district: 'Villupuram' },
   '605602': { city: 'Villupuram', state: 'Tamil Nadu', district: 'Villupuram', taluk: 'Villupuram' },
+  '605757': { city: 'Tirukoilur', state: 'Tamil Nadu', district: 'Kallakurichi', taluk: 'Tirukoilur' },
+  '606107': { city: 'Ulundurpet', state: 'Tamil Nadu', district: 'Kallakurichi', taluk: 'Ulundurpet' },
+  '606201': { city: 'Chinnasalem', state: 'Tamil Nadu', district: 'Kallakurichi', taluk: 'Chinnasalem' },
   '606202': { city: 'Kallakurichi', state: 'Tamil Nadu', district: 'Kallakurichi' },
+  '606205': { city: 'Rishivandiyam', state: 'Tamil Nadu', district: 'Kallakurichi', taluk: 'Vanapuram' },
+  '606401': { city: 'Sankarapuram', state: 'Tamil Nadu', district: 'Kallakurichi', taluk: 'Sankarapuram' },
   '607001': { city: 'Cuddalore', state: 'Tamil Nadu', district: 'Cuddalore' },
   '607801': { city: 'Neyveli', state: 'Tamil Nadu', district: 'Cuddalore' },
   '608001': { city: 'Chidambaram', state: 'Tamil Nadu', district: 'Cuddalore' },
@@ -612,6 +710,11 @@ export const CITY_PINCODE_DIRECTORY: CityPincodeEntry[] = [
   { city: 'Tiruvannamalai', district: 'Tiruvannamalai', state: 'Tamil Nadu', pincode: '606601' },
   { city: 'Villupuram', district: 'Villupuram', state: 'Tamil Nadu', pincode: '605602' },
   { city: 'Kallakurichi', district: 'Kallakurichi', state: 'Tamil Nadu', pincode: '606202' },
+  { city: 'Rishivandiyam', district: 'Kallakurichi', state: 'Tamil Nadu', pincode: '606205', aliases: ['Rishivandhiyam', 'Rishivanthiyam'] },
+  { city: 'Sankarapuram', district: 'Kallakurichi', state: 'Tamil Nadu', pincode: '606401', aliases: ['Shankarapuram'] },
+  { city: 'Chinnasalem', district: 'Kallakurichi', state: 'Tamil Nadu', pincode: '606201' },
+  { city: 'Tirukoilur', district: 'Kallakurichi', state: 'Tamil Nadu', pincode: '605757', aliases: ['Thirukoilur', 'Thirukovilur', 'Tirukkovilur'] },
+  { city: 'Ulundurpet', district: 'Kallakurichi', state: 'Tamil Nadu', pincode: '606107', aliases: ['Ulundurpettai'] },
   { city: 'Cuddalore', district: 'Cuddalore', state: 'Tamil Nadu', pincode: '607001' },
   { city: 'Neyveli', district: 'Cuddalore', state: 'Tamil Nadu', pincode: '607801' },
   { city: 'Chidambaram', district: 'Cuddalore', state: 'Tamil Nadu', pincode: '608001' },
@@ -1456,158 +1559,184 @@ export const fetchPincodeByLocation = async (params: {
     return localExact || resolvePincodeByLocationSync({ district: cleanDistrict, state: cleanState, preferDistrictFallback: true });
   }
 
-  const { signal, cleanup } = createTimedAbort(params.timeoutMs ?? 6000, params.signal);
+  const targetCityNorm = cityNorm || normalizeLocationName(apiSearchTerm);
+  const targetPhonetic = phoneticLocationKey(targetCityNorm || apiSearchTerm);
+  const queriedTerms = new Set<string>();
 
-  try {
-    const res = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(apiSearchTerm)}`, {
-      signal,
-    });
-    cleanup();
+  const queryIndiaPostScored = async (
+    searchTerm: string,
+    isStem: boolean,
+    timeoutMs: number
+  ): Promise<{ result?: LocationPincodeResult; networkError?: boolean; aborted?: boolean }> => {
+    const cleanTerm = searchTerm.trim();
+    if (!cleanTerm) return {};
+    queriedTerms.add(cleanTerm.toLowerCase());
 
-    if (params.signal?.aborted) return null;
+    const { signal, cleanup } = createTimedAbort(timeoutMs, params.signal);
+    try {
+      const res = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(cleanTerm)}`, {
+        signal,
+      });
+      cleanup();
 
-    if (res.ok) {
+      if (params.signal?.aborted) return { aborted: true };
+      if (!res.ok) return {};
+
       const json = await res.json();
-      if (Array.isArray(json) && json.length > 0 && json[0].Status === 'Success' && Array.isArray(json[0].PostOffice)) {
-        const validOffices = json[0].PostOffice.filter(
-          (o: any) => o && /^\d{6}$/.test(String(o.Pincode || '').trim())
+      if (!Array.isArray(json) || json.length === 0 || json[0].Status !== 'Success' || !Array.isArray(json[0].PostOffice)) {
+        return {};
+      }
+
+      const validOffices = json[0].PostOffice.filter(
+        (o: any) => o && /^\d{6}$/.test(String(o.Pincode || '').trim())
+      );
+      if (validOffices.length === 0) return {};
+
+      let candidates = validOffices;
+      if (distNorm) {
+        const distMatched = validOffices.filter(
+          (o: any) => normalizeLocationName(o.District || '') === distNorm
         );
-
-        if (validOffices.length > 0) {
-          let candidates = validOffices;
-          if (distNorm) {
-            const distMatched = validOffices.filter(
-              (o: any) => normalizeLocationName(o.District || '') === distNorm
-            );
-            if (distMatched.length > 0) {
-              candidates = distMatched;
-            }
-          }
-
-          const targetCityNorm = cityNorm || normalizeLocationName(apiSearchTerm);
-          const scored = candidates
-            .map((o: any) => {
-              const rawName = String(o.Name || '').trim();
-              const cleanName = stripPostOfficeSuffix(rawName);
-              const nameNorm = normalizeLocationName(cleanName);
-              const blockNorm = normalizeLocationName(o.Block && o.Block !== 'NA' ? String(o.Block) : '');
-              const oDistNorm = normalizeLocationName(o.District || '');
-              const oStateNorm = normalizeLocationName(o.State || '');
-
-              let score = 0;
-              if (targetCityNorm) {
-                if (nameNorm === targetCityNorm) score += 120;
-                else if (nameNorm.startsWith(targetCityNorm)) score += 60;
-                else if (nameNorm.includes(targetCityNorm)) score += 30;
-                if (blockNorm && blockNorm === targetCityNorm) score += 45;
-              }
-              if (distNorm && oDistNorm === distNorm) score += 100;
-              if (stateNorm && oStateNorm === stateNorm) score += 25;
-              score += getBranchTypeScore(o.BranchType);
-              score += getDeliveryScore(o.DeliveryStatus);
-
-              return {
-                raw: o,
-                score,
-                option: {
-                  name: rawName || cleanName,
-                  pincode: String(o.Pincode).trim(),
-                  city: cleanName || cleanCity || String(o.District || '').trim(),
-                  district: String(o.District || cleanDistrict || '').trim(),
-                  state: String(o.State || cleanState || 'Tamil Nadu').trim(),
-                  branchType: o.BranchType ? String(o.BranchType) : undefined,
-                  deliveryStatus: o.DeliveryStatus ? String(o.DeliveryStatus) : undefined,
-                } as PostOfficeOption,
-              };
-            })
-            .sort((a: { score: number; option: PostOfficeOption }, b: { score: number; option: PostOfficeOption }) => {
-              if (b.score !== a.score) return b.score - a.score;
-              return Number(a.option.pincode) - Number(b.option.pincode);
-            });
-
-          const best = scored[0].option;
-          const apiOptions = scored.map((s: { option: PostOfficeOption }) => s.option);
-
-          // If local exact match exists for this city+district (or city-only), preserve verified HPO/SO primary PIN
-          // while keeping rich API sub-office options!
-          const districtFallback =
-            !cleanCity && distNorm
-              ? resolvePincodeByLocationSync({ district: cleanDistrict, state: cleanState, preferDistrictFallback: true })
-              : null;
-
-          let result: LocationPincodeResult;
-          if (localExact) {
-            const localPinInApi = apiOptions.find((o: PostOfficeOption) => o.pincode === localExact.pincode);
-            const primaryOption: PostOfficeOption = localPinInApi || {
-              name: localExact.postOfficeName || localExact.city,
-              pincode: localExact.pincode,
-              city: localExact.city,
-              district: localExact.district,
-              state: localExact.state,
-            };
-            result = {
-              pincode: localExact.pincode,
-              city: localExact.city,
-              district: localExact.district,
-              state: localExact.state,
-              matchLevel: 'exact_city',
-              postOfficeName: localPinInApi?.name || localExact.postOfficeName,
-              options: deduplicatePostOfficeOptions([primaryOption, ...apiOptions, ...localExact.options], 12),
-              source: 'api',
-            };
-          } else if (districtFallback) {
-            const primaryOption: PostOfficeOption = {
-              name: districtFallback.postOfficeName || best.name,
-              pincode: districtFallback.pincode,
-              city: districtFallback.city,
-              district: districtFallback.district,
-              state: districtFallback.state,
-              branchType: 'Head Post Office',
-            };
-            result = {
-              pincode: districtFallback.pincode,
-              city: districtFallback.city,
-              district: districtFallback.district,
-              state: districtFallback.state,
-              matchLevel: 'api_district',
-              postOfficeName: districtFallback.postOfficeName || best.name,
-              options: deduplicatePostOfficeOptions([primaryOption, ...apiOptions, ...districtFallback.options], 12),
-              source: 'api',
-            };
-          } else {
-            // Check whether API returned a match in the requested district when city was entered
-            const matchesEnteredDistrict = !distNorm || normalizeLocationName(best.district) === distNorm;
-            if (!matchesEnteredDistrict && cleanCity) {
-              // India Post didn't return an office in the entered district — keep best match only if unambiguous
-              // or fall through to Nominatim / district fallback below
-            } else {
-              result = {
-                pincode: best.pincode,
-                city: cleanCity ? best.city : best.district,
-                district: best.district || cleanDistrict,
-                state: best.state || cleanState || 'Tamil Nadu',
-                matchLevel: cleanCity ? 'api_exact' : 'api_district',
-                postOfficeName: best.name,
-                options: deduplicatePostOfficeOptions(apiOptions, 12),
-                source: 'api',
-              };
-              if (locationCache.size > 500) locationCache.clear();
-              locationCache.set(cacheKey, result);
-              return result;
-            }
-          }
-
-          if (result!) {
-            if (locationCache.size > 500) locationCache.clear();
-            locationCache.set(cacheKey, result);
-            return result;
-          }
+        if (distMatched.length > 0) {
+          candidates = distMatched;
         }
       }
+
+      const scored = candidates
+        .map((o: any) => {
+          const rawName = String(o.Name || '').trim();
+          const cleanName = stripPostOfficeSuffix(rawName);
+          const nameNorm = normalizeLocationName(cleanName);
+          const namePhonetic = phoneticLocationKey(cleanName);
+          const blockRaw = o.Block && o.Block !== 'NA' ? String(o.Block) : '';
+          const blockNorm = normalizeLocationName(blockRaw);
+          const blockPhonetic = phoneticLocationKey(blockRaw);
+          const oDistNorm = normalizeLocationName(o.District || '');
+          const oStateNorm = normalizeLocationName(o.State || '');
+
+          let cityMatchScore = 0;
+          if (targetCityNorm) {
+            if (nameNorm === targetCityNorm) cityMatchScore += 140;
+            else if (targetPhonetic && namePhonetic === targetPhonetic) cityMatchScore += 125;
+            else if (nameNorm.startsWith(targetCityNorm)) cityMatchScore += 70;
+            else if (targetPhonetic && namePhonetic && namePhonetic.startsWith(targetPhonetic)) cityMatchScore += 60;
+            else if (nameNorm.includes(targetCityNorm)) cityMatchScore += 35;
+            else if (targetPhonetic && namePhonetic && targetPhonetic.includes(namePhonetic) && namePhonetic.length >= 4) cityMatchScore += 30;
+            else if (targetPhonetic && namePhonetic && levenshteinDistance(namePhonetic, targetPhonetic) <= 2) cityMatchScore += 95;
+            if (blockNorm && blockNorm === targetCityNorm) cityMatchScore += 45;
+            else if (targetPhonetic && blockPhonetic && blockPhonetic === targetPhonetic) cityMatchScore += 35;
+          }
+
+          let score = cityMatchScore;
+          if (distNorm && oDistNorm === distNorm) score += 100;
+          if (stateNorm && oStateNorm === stateNorm) score += 25;
+          score += getBranchTypeScore(o.BranchType);
+          score += getDeliveryScore(o.DeliveryStatus);
+
+          return {
+            raw: o,
+            cityMatchScore,
+            score,
+            option: {
+              name: rawName || cleanName,
+              pincode: String(o.Pincode).trim(),
+              city: cleanName || cleanCity || String(o.District || '').trim(),
+              district: String(o.District || cleanDistrict || '').trim(),
+              state: String(o.State || cleanState || 'Tamil Nadu').trim(),
+              branchType: o.BranchType ? String(o.BranchType) : undefined,
+              deliveryStatus: o.DeliveryStatus ? String(o.DeliveryStatus) : undefined,
+            } as PostOfficeOption,
+          };
+        })
+        .filter((item: { cityMatchScore: number }) => (!isStem || item.cityMatchScore >= 60))
+        .sort((a: { score: number; option: PostOfficeOption }, b: { score: number; option: PostOfficeOption }) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return Number(a.option.pincode) - Number(b.option.pincode);
+        });
+
+      if (scored.length === 0) return {};
+
+      const best = scored[0].option;
+      const apiOptions = scored.map((s: { option: PostOfficeOption }) => s.option);
+
+      const districtFallback =
+        !cleanCity && distNorm
+          ? resolvePincodeByLocationSync({ district: cleanDistrict, state: cleanState, preferDistrictFallback: true })
+          : null;
+
+      let result: LocationPincodeResult | undefined;
+      if (localExact) {
+        const localPinInApi = apiOptions.find((o: PostOfficeOption) => o.pincode === localExact.pincode);
+        const primaryOption: PostOfficeOption = localPinInApi || {
+          name: localExact.postOfficeName || localExact.city,
+          pincode: localExact.pincode,
+          city: localExact.city,
+          district: localExact.district,
+          state: localExact.state,
+        };
+        result = {
+          pincode: localExact.pincode,
+          city: localExact.city,
+          district: localExact.district,
+          state: localExact.state,
+          matchLevel: 'exact_city',
+          postOfficeName: localPinInApi?.name || localExact.postOfficeName,
+          options: deduplicatePostOfficeOptions([primaryOption, ...apiOptions, ...localExact.options], 12),
+          source: 'api',
+        };
+      } else if (districtFallback) {
+        const primaryOption: PostOfficeOption = {
+          name: districtFallback.postOfficeName || best.name,
+          pincode: districtFallback.pincode,
+          city: districtFallback.city,
+          district: districtFallback.district,
+          state: districtFallback.state,
+          branchType: 'Head Post Office',
+        };
+        result = {
+          pincode: districtFallback.pincode,
+          city: districtFallback.city,
+          district: districtFallback.district,
+          state: districtFallback.state,
+          matchLevel: 'api_district',
+          postOfficeName: districtFallback.postOfficeName || best.name,
+          options: deduplicatePostOfficeOptions([primaryOption, ...apiOptions, ...districtFallback.options], 12),
+          source: 'api',
+        };
+      } else {
+        const matchesEnteredDistrict = !distNorm || normalizeLocationName(best.district) === distNorm;
+        if (matchesEnteredDistrict || !cleanCity) {
+          result = {
+            pincode: best.pincode,
+            city: cleanCity ? best.city : best.district,
+            district: best.district || cleanDistrict,
+            state: best.state || cleanState || 'Tamil Nadu',
+            matchLevel: cleanCity ? 'api_exact' : 'api_district',
+            postOfficeName: best.name,
+            options: deduplicatePostOfficeOptions(apiOptions, 12),
+            source: 'api',
+          };
+        }
+      }
+
+      return { result };
+    } catch {
+      cleanup();
+      if (params.signal?.aborted) return { aborted: true };
+      return { networkError: true };
     }
-  } catch {
-    cleanup();
-    if (params.signal?.aborted) return null;
+  };
+
+  const searchVariants = buildIndiaPostSearchVariants(apiSearchTerm);
+  for (const variant of searchVariants) {
+    const attempt = await queryIndiaPostScored(variant.query, variant.isStem, params.timeoutMs ?? 6000);
+    if (attempt.aborted) return null;
+    if (attempt.result) {
+      if (locationCache.size > 500) locationCache.clear();
+      locationCache.set(cacheKey, attempt.result);
+      return attempt.result;
+    }
+    if (attempt.networkError) break;
   }
 
   // Fallback 1: verified local exact city match
@@ -1617,7 +1746,7 @@ export const fetchPincodeByLocation = async (params: {
     return localExact;
   }
 
-  // Fallback 2: OpenStreetMap Nominatim for towns/villages missing from India Post name search
+  // Fallback 2: OpenStreetMap Nominatim for towns/villages (prefer canonical place -> India Post verification first)
   if (cleanCity.length >= 3 && !params.signal?.aborted) {
     const nomAbort = createTimedAbort(params.timeoutMs ?? 5000, params.signal);
     try {
@@ -1634,33 +1763,91 @@ export const fetchPincodeByLocation = async (params: {
 
       if (nomRes.ok) {
         const nomJson = await nomRes.json();
-        if (Array.isArray(nomJson)) {
-          for (const item of nomJson) {
-            const addr = item?.address;
-            const rawPin = String(addr?.postcode || '').replace(/\D/g, '');
-            if (rawPin.length !== 6) continue;
-            const nomDistRaw = String(addr?.state_district || addr?.county || '').replace(/\s+District$/i, '').trim();
-            const nomDistNorm = normalizeLocationName(nomDistRaw);
-            if (distNorm && nomDistNorm && nomDistNorm !== distNorm) {
-              continue;
+        if (Array.isArray(nomJson) && nomJson.length > 0) {
+          const scoredNom = nomJson
+            .map((item: any) => {
+              const addr = item?.address;
+              const rawPin = String(addr?.postcode || '').replace(/\D/g, '');
+              const nomDistRaw = String(addr?.state_district || addr?.county || '').replace(/\s+District$/i, '').trim();
+              const nomDistNorm = normalizeLocationName(nomDistRaw);
+              if (distNorm && nomDistNorm && nomDistNorm !== distNorm) return null;
+
+              const nomState = String(addr?.state || cleanState || 'Tamil Nadu').trim();
+              const nomStateNorm = normalizeLocationName(nomState);
+              const nomPlace = String(
+                addr?.village || addr?.town || addr?.city || addr?.hamlet || addr?.suburb || item?.name || ''
+              ).trim();
+              const nomPlaceNorm = normalizeLocationName(nomPlace);
+              const nomPlacePhonetic = phoneticLocationKey(nomPlace);
+
+              let placeScore = 0;
+              if (nomPlaceNorm && targetCityNorm) {
+                if (nomPlaceNorm === targetCityNorm) placeScore += 120;
+                else if (targetPhonetic && nomPlacePhonetic === targetPhonetic) placeScore += 105;
+                else if (nomPlaceNorm.startsWith(targetCityNorm) || targetCityNorm.startsWith(nomPlaceNorm)) placeScore += 60;
+                else if (targetPhonetic && nomPlacePhonetic && levenshteinDistance(nomPlacePhonetic, targetPhonetic) <= 2) placeScore += 80;
+                else if (nomPlaceNorm.includes(targetCityNorm)) placeScore += 30;
+              }
+
+              const addressType = String(item?.addresstype || item?.type || '').toLowerCase();
+              const isLocalityNode = ['village', 'town', 'city', 'suburb', 'hamlet', 'municipality'].includes(addressType) ||
+                Boolean(addr?.village || addr?.town || addr?.city || addr?.hamlet);
+
+              let totalScore = placeScore;
+              if (stateNorm && nomStateNorm) {
+                totalScore += nomStateNorm === stateNorm ? 45 : -45;
+              }
+              if (distNorm && nomDistNorm === distNorm) totalScore += 40;
+              if (isLocalityNode) totalScore += 25;
+
+              return {
+                rawPin,
+                nomPlace,
+                nomDistrict: nomDistRaw || cleanDistrict || nomPlace || cleanCity,
+                nomState,
+                placeScore,
+                isLocalityNode,
+                totalScore,
+              };
+            })
+            .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+            .sort((a, b) => b.totalScore - a.totalScore);
+
+          // Step 2a: If Nominatim gave us a canonical village/town spelling not yet tried on India Post,
+          // resolve via India Post first so we get the official India Post PIN instead of stale OSM postcodes.
+          for (const candidate of scoredNom.slice(0, 2)) {
+            if (candidate.nomPlace.length >= 3 && !queriedTerms.has(candidate.nomPlace.toLowerCase())) {
+              const apiFromNom = await queryIndiaPostScored(candidate.nomPlace, false, params.timeoutMs ?? 4000);
+              if (apiFromNom.aborted) return null;
+              if (apiFromNom.result) {
+                if (locationCache.size > 500) locationCache.clear();
+                locationCache.set(cacheKey, apiFromNom.result);
+                return apiFromNom.result;
+              }
+              if (apiFromNom.networkError) break;
             }
-            const nomState = String(addr?.state || cleanState || 'Tamil Nadu').trim();
-            const nomCity = String(addr?.city || addr?.town || addr?.village || cleanCity).trim();
-            const nomDistrict = nomDistRaw || cleanDistrict || nomCity;
+          }
+
+          // Step 2b: Fall back to highest-scored Nominatim result with valid 6-digit postcode & place match
+          const bestNom = scoredNom.find(
+            (c) => c.rawPin.length === 6 && (c.placeScore > 0 || c.isLocalityNode)
+          );
+          if (bestNom) {
+            const nomCity = bestNom.nomPlace || cleanCity;
             const nomResult: LocationPincodeResult = {
-              pincode: rawPin,
+              pincode: bestNom.rawPin,
               city: nomCity,
-              district: nomDistrict,
-              state: nomState,
+              district: bestNom.nomDistrict,
+              state: bestNom.nomState,
               matchLevel: 'nominatim',
               postOfficeName: nomCity,
               options: [
                 {
                   name: nomCity,
-                  pincode: rawPin,
+                  pincode: bestNom.rawPin,
                   city: nomCity,
-                  district: nomDistrict,
-                  state: nomState,
+                  district: bestNom.nomDistrict,
+                  state: bestNom.nomState,
                 },
               ],
               source: 'nominatim',

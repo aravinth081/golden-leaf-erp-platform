@@ -44,6 +44,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 import {
@@ -102,10 +103,9 @@ const DemandCollectionPage: React.FC = () => {
   const addToast = useUIStore((s) => s.addToast);
 
   const userRole = (user?.customClaims?.role || (user as any)?.role || '').toString().toLowerCase();
-  const isAdmin = userRole === 'admin' || userRole === 'super_admin';
   const userBranchClaim = user?.customClaims?.branchId || (user as any)?.branchId;
   const userBranchNameClaim = user?.customClaims?.branchName || (user as any)?.branchName;
-  const isBranchScoped = !isAdmin;
+  const isBranchScoped = !canSwitchAllBranches(userRole);
 
   // ── 1. AUTHENTICATED BRANCH CONTEXT & ISOLATION ──
   const [branches, setBranches] = useState<DetailedBranch[]>([]);
@@ -171,9 +171,18 @@ const DemandCollectionPage: React.FC = () => {
       }
     }
 
-    // 2. Fallback for company-wide admin: Explicit branch selection from UI store
-    if (!targetBranch && selectedBranchId && !isBranchScoped) {
-      targetBranch = stored.find((b) => b.id === selectedBranchId || b.code === selectedBranchId);
+    // 2. Active branch selection for All-Branch Switch roles
+    if (!targetBranch && !isBranchScoped) {
+      const preferred = selectedBranchId || userBranchClaim || userBranchNameClaim;
+      if (preferred) {
+        targetBranch = stored.find(
+          (b) =>
+            b.id === preferred ||
+            b.code === preferred ||
+            matchBranchId(preferred, b.id) ||
+            matchBranchId(preferred, b.name)
+        );
+      }
     }
 
     // 3. Fallback: First stored branch
@@ -214,7 +223,7 @@ const DemandCollectionPage: React.FC = () => {
   }, [isBranchScoped, setSelectedBranchId]);
 
   const handleBranchSelect = (branch: DetailedBranch) => {
-    setSelectedBranchId(branch.id);
+    useAuthStore.getState().switchActiveBranch(branch.id, branch.name);
     setCurrentBranch(branch);
     setIsBranchDropdownOpen(false);
     // Reset filters when switching branch

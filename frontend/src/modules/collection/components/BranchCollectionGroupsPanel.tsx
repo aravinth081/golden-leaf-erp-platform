@@ -25,8 +25,12 @@ import {
   Check,
   Save,
   RotateCcw,
+  Phone,
+  IndianRupee,
+  Calculator,
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../../store';
+import { canSwitchAllBranches } from '../../../types';
 import {
   getStoredBranches,
   fetchBranchesFromSupabase,
@@ -37,6 +41,14 @@ import {
   fetchStaffUsersFromSupabase,
 } from '../../../services/staffService';
 import { matchBranchId } from '../../../services/creditManagerService';
+import { calculateGroupLoanFees } from '../../../services/groupLoanSlabService';
+import {
+  LOAN_COLLECTION_CYCLES,
+  getCycleDefaultTenure,
+  getCyclePerInstallmentSuffix,
+  getCycleUnitLabel,
+  type LoanCollectionCycle,
+} from '../../../utils/loanCycleRules';
 import {
   COLLECTION_WEEKDAYS,
   type CollectionWeekday,
@@ -175,11 +187,12 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   const addToast = useUIStore((s) => s.addToast);
 
   const rawRole = (user?.customClaims?.role || (user as any)?.role || '').toString().toLowerCase();
-  const isAdmin = rawRole === 'admin' || rawRole === 'super_admin';
   const userBranchClaim = user?.customClaims?.branchId || (user as any)?.branchId;
   const userBranchNameClaim = user?.customClaims?.branchName || (user as any)?.branchName;
   const isBranchScoped =
-    typeof externalIsBranchScoped === 'boolean' ? externalIsBranchScoped : !isAdmin;
+    typeof externalIsBranchScoped === 'boolean'
+      ? externalIsBranchScoped
+      : !canSwitchAllBranches(rawRole);
 
   // ── 1. BRANCH CONTEXT ──
   const [branches, setBranches] = useState<DetailedBranch[]>(() =>
@@ -502,8 +515,24 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   const [idError, setIdError] = useState('');
   const [groupNameInput, setGroupNameInput] = useState('');
   const [nameError, setNameError] = useState('');
+  const [createGroupPhone, setCreateGroupPhone] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [createEmployeeId, setCreateEmployeeId] = useState('');
   const [createCollectionDay, setCreateCollectionDay] = useState<CollectionWeekday | ''>('');
+  const [createFrequency, setCreateFrequency] = useState<LoanCollectionCycle>('Weekly');
+  const [createLoanAmount, setCreateLoanAmount] = useState<string>('25000');
+  const [createTenorUnits, setCreateTenorUnits] = useState<string>('25');
+
+  const createFeeCalc = useMemo(
+    () =>
+      calculateGroupLoanFees(
+        Number(createLoanAmount) || 0,
+        Number(createTenorUnits) || 0,
+        undefined,
+        createFrequency
+      ),
+    [createLoanAmount, createTenorUnits, createFrequency]
+  );
 
   const selectedModalBranch =
     resolveBranchByToken(modalBranchId, branches) || effectiveBranch || branches[0];
@@ -528,13 +557,36 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   // ── 7. INSIDE-GROUP DETAILS & ASSIGNMENT MODAL STATE ──
   const [detailEmployeeId, setDetailEmployeeId] = useState('');
   const [detailCollectionDay, setDetailCollectionDay] = useState<CollectionWeekday | ''>('');
+  const [detailGroupPhone, setDetailGroupPhone] = useState('');
+  const [detailFrequency, setDetailFrequency] = useState<LoanCollectionCycle>('Weekly');
+  const [detailLoanAmount, setDetailLoanAmount] = useState<string>('');
+  const [detailTenorUnits, setDetailTenorUnits] = useState<string>('');
   const assignmentSectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!selectedGroupDetails) return;
     setDetailEmployeeId(selectedGroupDetails.assignedEmployeeId || '');
     setDetailCollectionDay(selectedGroupDetails.collectionDay || '');
+    setDetailGroupPhone(selectedGroupDetails.groupPhone || '');
+    setDetailFrequency(selectedGroupDetails.collectionFrequency || 'Weekly');
+    setDetailLoanAmount(
+      selectedGroupDetails.loanAmount ? String(selectedGroupDetails.loanAmount) : ''
+    );
+    setDetailTenorUnits(
+      selectedGroupDetails.tenorWeeks ? String(selectedGroupDetails.tenorWeeks) : ''
+    );
   }, [selectedGroupDetails]);
+
+  const detailFeeCalc = useMemo(
+    () =>
+      calculateGroupLoanFees(
+        Number(detailLoanAmount) || 0,
+        Number(detailTenorUnits) || 0,
+        undefined,
+        detailFrequency
+      ),
+    [detailLoanAmount, detailTenorUnits, detailFrequency]
+  );
 
   const detailsModalEmployees = useMemo(() => {
     if (!selectedGroupDetails) return [];
@@ -553,9 +605,21 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     if (!selectedGroupDetails) return false;
     return (
       detailEmployeeId !== (selectedGroupDetails.assignedEmployeeId || '') ||
-      detailCollectionDay !== (selectedGroupDetails.collectionDay || '')
+      detailCollectionDay !== (selectedGroupDetails.collectionDay || '') ||
+      detailGroupPhone.trim() !== (selectedGroupDetails.groupPhone || '').trim() ||
+      detailFrequency !== (selectedGroupDetails.collectionFrequency || 'Weekly') ||
+      (Number(detailLoanAmount) || 0) !== (selectedGroupDetails.loanAmount || 0) ||
+      (Number(detailTenorUnits) || 0) !== (selectedGroupDetails.tenorWeeks || 0)
     );
-  }, [selectedGroupDetails, detailEmployeeId, detailCollectionDay]);
+  }, [
+    selectedGroupDetails,
+    detailEmployeeId,
+    detailCollectionDay,
+    detailGroupPhone,
+    detailFrequency,
+    detailLoanAmount,
+    detailTenorUnits,
+  ]);
 
   // ── 8. DROPDOWN & KEYBOARD HANDLERS ──
   useEffect(() => {
@@ -591,7 +655,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   }, [isCreateModalOpen, selectedGroupDetails, isModalBranchDropdownOpen]);
 
   const handleSelectBranch = (branch: DetailedBranch) => {
-    setSelectedBranchId(branch.id);
+    useAuthStore.getState().switchActiveBranch(branch.id, branch.name);
     setInternalBranch(branch);
     setIsBranchDropdownOpen(false);
     addToast({
@@ -647,8 +711,13 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     setIdError('');
     setGroupNameInput('');
     setNameError('');
+    setCreateGroupPhone('');
+    setPhoneError('');
     setCreateEmployeeId('');
     setCreateCollectionDay('');
+    setCreateFrequency('Weekly');
+    setCreateLoanAmount('25000');
+    setCreateTenorUnits('25');
     setIsCreateModalOpen(true);
   }, [activeBranchId, effectiveBranch, branches]);
 
@@ -665,6 +734,9 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     e.preventDefault();
     const trimmedId = groupIdInput.trim().toUpperCase();
     const trimmedName = groupNameInput.trim();
+    const cleanPhone = createGroupPhone.replace(/\D/g, '').slice(0, 10);
+    const parsedAmount = Math.max(0, Number(createLoanAmount) || 0);
+    const parsedTenor = Math.max(1, Math.round(Number(createTenorUnits) || getCycleDefaultTenure(createFrequency)));
     let hasError = false;
 
     if (!trimmedId) {
@@ -695,6 +767,11 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
       }
     }
 
+    if (cleanPhone && cleanPhone.length < 10) {
+      setPhoneError('Enter a valid 10-digit group phone number.');
+      hasError = true;
+    }
+
     if (hasError) return;
 
     try {
@@ -704,10 +781,12 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
       const chosenEmp = createEmployeeId
         ? createModalEmployees.find((emp) => emp.id === createEmployeeId)
         : undefined;
+      const feeSummary = calculateGroupLoanFees(parsedAmount, parsedTenor, undefined, createFrequency);
 
       const newGroup: BranchCollectionGroup = {
         id: trimmedId,
         name: trimmedName,
+        ...(cleanPhone ? { groupPhone: cleanPhone } : {}),
         branchId: targetBranch?.id || modalBranchId,
         branchName: targetBranchName,
         ...(chosenEmp
@@ -718,6 +797,20 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
             }
           : {}),
         ...(createCollectionDay ? { collectionDay: createCollectionDay } : {}),
+        collectionFrequency: createFrequency,
+        ...(parsedAmount > 0
+          ? {
+              loanAmount: parsedAmount,
+              tenorWeeks: parsedTenor,
+              interestRateAnnual: feeSummary.interestRate,
+              installmentAmount: feeSummary.weeklyEMI,
+              totalInterest: feeSummary.totalInterest,
+              totalPayable: feeSummary.totalPayable,
+              netDisbursement: feeSummary.netDisbursement,
+            }
+          : {
+              tenorWeeks: parsedTenor,
+            }),
         updatedAt: new Date().toISOString(),
       };
 
@@ -730,19 +823,20 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
         loadData();
       }
 
-      if (!chosenEmp || !createCollectionDay) {
+      const cycleText = `${parsedTenor} ${getCycleUnitLabel(createFrequency)} • ₹${feeSummary.weeklyEMI.toLocaleString('en-IN')} ${getCyclePerInstallmentSuffix(createFrequency)}`;
+      if (!chosenEmp || (!createCollectionDay && (createFrequency === 'Weekly' || createFrequency === '15 Days'))) {
         // Post-creation inside-group flow: open created group directly so BM can pick employee & day
         setSelectedGroupDetails(newGroup);
         addToast({
           type: 'success',
-          title: 'Group Created — Complete Assignment',
-          message: `Group "${trimmedName}" created. Assign a branch employee and collection day inside this group.`,
+          title: 'Group Created — Complete Staff Assignment',
+          message: `"${trimmedName}" (${cycleText}) saved and visible to CRO. Assign a worked member & collection day inside.`,
         });
       } else {
         addToast({
           type: 'success',
-          title: 'Group Created & Assigned',
-          message: `"${trimmedName}" assigned to ${chosenEmp.name} (Every ${createCollectionDay}).`,
+          title: 'Group Created & Synced to CRO',
+          message: `"${trimmedName}" assigned to ${chosenEmp.name} • ${parsedAmount > 0 ? `₹${parsedAmount.toLocaleString('en-IN')} (${cycleText})` : createFrequency}.`,
         });
       }
     } catch (err) {
@@ -761,6 +855,10 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     const matchedEmp = detailEmployeeId
       ? detailsModalEmployees.find((emp) => emp.id === detailEmployeeId)
       : undefined;
+    const cleanPhone = detailGroupPhone.replace(/\D/g, '').slice(0, 10);
+    const parsedAmount = Math.max(0, Number(detailLoanAmount) || 0);
+    const parsedTenor = Math.max(1, Math.round(Number(detailTenorUnits) || getCycleDefaultTenure(detailFrequency)));
+    const feeSummary = calculateGroupLoanFees(parsedAmount, parsedTenor, undefined, detailFrequency);
 
     const patch: Partial<BranchCollectionGroup> = {
       assignedEmployeeId: detailEmployeeId || undefined,
@@ -773,6 +871,15 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
           : selectedGroupDetails.assignedEmployeeRole
         : undefined,
       collectionDay: detailCollectionDay || undefined,
+      groupPhone: cleanPhone || undefined,
+      collectionFrequency: detailFrequency,
+      loanAmount: parsedAmount > 0 ? parsedAmount : undefined,
+      tenorWeeks: parsedTenor,
+      interestRateAnnual: parsedAmount > 0 ? feeSummary.interestRate : undefined,
+      installmentAmount: parsedAmount > 0 ? feeSummary.weeklyEMI : undefined,
+      totalInterest: parsedAmount > 0 ? feeSummary.totalInterest : undefined,
+      totalPayable: parsedAmount > 0 ? feeSummary.totalPayable : undefined,
+      netDisbursement: parsedAmount > 0 ? feeSummary.netDisbursement : undefined,
       updatedAt: new Date().toISOString(),
     };
 
@@ -781,7 +888,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
       addToast({
         type: 'error',
         title: 'Update Failed',
-        message: 'Could not save employee and collection day assignment.',
+        message: 'Could not save employee, phone, and group loan terms.',
       });
       return;
     }
@@ -792,12 +899,12 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     const empSummary = updated.assignedEmployeeName
       ? `${updated.assignedEmployeeName}`
       : 'Unassigned';
-    const daySummary = updated.collectionDay ? `Every ${updated.collectionDay}` : 'Day Not Set';
+    const daySummary = updated.collectionDay ? `Every ${updated.collectionDay}` : detailFrequency;
 
     addToast({
       type: 'success',
-      title: 'Group Assignment Saved',
-      message: `${updated.name}: Staff set to ${empSummary} • Schedule: ${daySummary}.`,
+      title: 'Group Terms & Staff Saved (Synced to CRO)',
+      message: `${updated.name}: Staff set to ${empSummary} • ${daySummary}${parsedAmount > 0 ? ` • ₹${parsedAmount.toLocaleString('en-IN')} / ${parsedTenor} ${getCycleUnitLabel(detailFrequency)}` : ''}.`,
     });
   };
 
@@ -1101,10 +1208,16 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                             : 'No Members Yet'}
                         </span>
                       </span>
+                      {group.groupPhone && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-[#0B1F3A] border border-slate-200/80 text-[10.5px] font-bold font-manrope tabular-nums">
+                          <Phone size={10} className="text-[#D4AF37]" />
+                          <span>{group.groupPhone}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  {/* Assigned Employee & Weekly Day Strip */}
+                  {/* Assigned Employee & Schedule Strip */}
                   <div className="grid grid-cols-2 gap-2 pt-0.5">
                     <div
                       className={`rounded-xl p-2.5 border ${
@@ -1118,7 +1231,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                           size={10}
                           className={hasEmployee ? 'text-emerald-600' : 'text-amber-600'}
                         />
-                        <span>Assigned Staff</span>
+                        <span>Worked Staff</span>
                       </span>
                       <span
                         className={`text-xs font-bold block truncate mt-0.5 ${
@@ -1137,7 +1250,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
 
                     <div
                       className={`rounded-xl p-2.5 border ${
-                        group.collectionDay
+                        group.collectionDay || group.collectionFrequency
                           ? 'bg-blue-50/50 border-blue-200/70'
                           : 'bg-slate-50 border-slate-200/80'
                       }`}
@@ -1145,22 +1258,49 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                       <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
                         <Calendar
                           size={10}
-                          className={group.collectionDay ? 'text-blue-600' : 'text-slate-400'}
+                          className={group.collectionDay || group.collectionFrequency ? 'text-blue-600' : 'text-slate-400'}
                         />
-                        <span>Collection Day</span>
+                        <span>{group.collectionFrequency || 'Weekly'} Cycle</span>
                       </span>
                       <span
                         className={`text-xs font-bold block truncate mt-0.5 ${
-                          group.collectionDay ? 'text-[#0B1F3A]' : 'text-slate-500'
+                          group.collectionDay ? 'text-[#0B1F3A]' : 'text-slate-600'
                         }`}
                       >
-                        {group.collectionDay ? `Every ${group.collectionDay}` : 'Day Not Set'}
+                        {group.collectionDay
+                          ? `Every ${group.collectionDay}`
+                          : group.collectionFrequency || 'Day Not Set'}
                       </span>
-                      <span className="text-[10px] text-slate-400 font-medium block truncate">
-                        Weekly Schedule
+                      <span className="text-[10px] text-slate-500 font-medium block truncate font-manrope tabular-nums">
+                        {group.tenorWeeks
+                          ? `${group.tenorWeeks} ${getCycleUnitLabel(group.collectionFrequency || 'Weekly')}`
+                          : 'Weekly Schedule'}
                       </span>
                     </div>
                   </div>
+
+                  {/* Group Loan Amount & Installment Terms Ribbon */}
+                  {(group.loanAmount || group.installmentAmount) && (
+                    <div className="rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                          Loan Amount
+                        </span>
+                        <span className="font-manrope font-extrabold text-[#0B1F3A] tabular-nums">
+                          ₹{(group.loanAmount || 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                          Per {getCycleUnitLabel(group.collectionFrequency || 'Weekly').replace(/s$/, '')} Payable
+                        </span>
+                        <span className="font-manrope font-extrabold text-emerald-700 tabular-nums">
+                          ₹{(group.installmentAmount || 0).toLocaleString('en-IN')}{' '}
+                          {getCyclePerInstallmentSuffix(group.collectionFrequency || 'Weekly')}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Bottom Card Action */}
@@ -1201,7 +1341,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
               initial={{ scale: 0.96, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.96, opacity: 0 }}
-              className="bg-white rounded-2xl border border-slate-200 w-[min(95vw,540px)] max-h-[90dvh] overflow-hidden shadow-2xl relative font-sans flex flex-col !m-0 cursor-default"
+              className="bg-white rounded-2xl border border-slate-200 w-[min(95vw,660px)] max-h-[90dvh] overflow-hidden shadow-2xl relative font-sans flex flex-col !m-0 cursor-default"
             >
               {/* Modal Header */}
               <div className="bg-[#0B1F3A] px-5 sm:px-6 py-4 flex items-center justify-between text-white border-b border-white/10 shrink-0">
@@ -1210,7 +1350,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                     Create Collection Group
                   </h3>
                   <p className="text-[11px] text-slate-300 mt-0.5">
-                    Create group and assign branch employee & collection day
+                    Set group name, phone, worked staff, cycle &amp; loan installment plan
                   </p>
                 </div>
                 <button
@@ -1325,9 +1465,9 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                   )}
                 </div>
 
-                {/* 2. Group Identifier & Name */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
+                {/* 2. Group Identifier, Name & Group Contact Phone */}
+                <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
+                  <div className="sm:col-span-2">
                     <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                       Group ID <span className="text-rose-500">*</span>
                     </label>
@@ -1376,19 +1516,54 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                       </p>
                     )}
                   </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="create-group-phone"
+                      className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+                    >
+                      Group Phone Number
+                    </label>
+                    <div className="relative">
+                      <Phone
+                        size={13}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                      />
+                      <input
+                        id="create-group-phone"
+                        type="tel"
+                        maxLength={10}
+                        value={createGroupPhone}
+                        onChange={(e) => {
+                          setCreateGroupPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
+                          if (phoneError) setPhoneError('');
+                        }}
+                        placeholder="10-digit group mobile"
+                        className={`w-full pl-8 pr-3 py-2.5 rounded-xl bg-white border ${
+                          phoneError ? 'border-rose-400 ring-2 ring-rose-100' : 'border-slate-200'
+                        } text-xs font-manrope tabular-nums font-bold text-[#0B1F3A] placeholder:text-slate-400 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 transition-all`}
+                      />
+                    </div>
+                    {phoneError && (
+                      <p className="text-[10.5px] font-medium text-rose-500 mt-1 flex items-center gap-1">
+                        <AlertCircle size={11} />
+                        <span>{phoneError}</span>
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                {/* 3. Branch Employee Assignment */}
+                {/* 3. Branch Employee Assignment (Active Worked Staff Only) */}
                 <div className="pt-1 border-t border-slate-100">
                   <div className="flex items-center justify-between mb-1.5">
                     <label
                       htmlFor="create-group-employee"
                       className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider"
                     >
-                      Assign Branch Employee
+                      Assign Group — Worked Member
                     </label>
-                    <span className="text-[10.5px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md font-manrope tabular-nums">
-                      {createModalEmployees.length} Branch Staff
+                    <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md font-manrope tabular-nums">
+                      {createModalEmployees.length} Active Worked Staff
                     </span>
                   </div>
                   <select
@@ -1403,6 +1578,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                     {createModalEmployees.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.name} — {formatShortRole(emp.role)} ({emp.id})
+                        {emp.branchName ? ` • ${emp.branchName}` : ''}
                       </option>
                     ))}
                   </select>
@@ -1410,7 +1586,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                     <p className="text-[10.5px] text-amber-700 mt-1 flex items-center gap-1">
                       <AlertCircle size={11} className="shrink-0" />
                       <span>
-                        No active employees are currently enrolled under{' '}
+                        No active worked employees are currently enrolled under{' '}
                         {selectedModalBranch?.name || modalBranchId}. You can create the group now
                         and assign staff once enrolled.
                       </span>
@@ -1418,16 +1594,181 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                   )}
                 </div>
 
-                {/* 4. Weekly Collection Day (Day-of-week ONLY — no date picker) */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Collection Day (Day Only)
-                  </label>
-                  <WeekdaySelector
-                    value={createCollectionDay}
-                    onChange={setCreateCollectionDay}
-                    idPrefix="create"
-                  />
+                {/* 4. Collection Frequency (Daily / Weekly / 15 Days / Monthly) & Collection Day */}
+                <div className="pt-1 border-t border-slate-100 space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                      Collection Frequency (Unified Loan Rule)
+                    </label>
+                    <div className="grid grid-cols-4 gap-2">
+                      {LOAN_COLLECTION_CYCLES.map((cycle) => {
+                        const isSelected = createFrequency === cycle;
+                        return (
+                          <button
+                            key={cycle}
+                            type="button"
+                            onClick={() => {
+                              setCreateFrequency(cycle);
+                              setCreateTenorUnits(String(getCycleDefaultTenure(cycle)));
+                            }}
+                            className={`py-2 px-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-xs ring-2 ring-[#D4AF37]/30'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {cycle}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {(createFrequency === 'Weekly' || createFrequency === '15 Days') && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                        Collection Day (Day Only)
+                      </label>
+                      <WeekdaySelector
+                        value={createCollectionDay}
+                        onChange={setCreateCollectionDay}
+                        idPrefix="create"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 5. Group Loan Amount (Manual Type + Quick Select), Weeks/Installments & Live Payable Summary */}
+                <div className="rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0B1F3A]">
+                      <Calculator size={14} className="text-[#9A7209]" />
+                      <span>Group Loan Amount &amp; {getCycleUnitLabel(createFrequency)} Plan</span>
+                    </div>
+                    <span className="text-[10px] font-bold text-[#7A5A0B] bg-white border border-[#E6D5A7] px-2 py-0.5 rounded-full">
+                      Rate: {createFeeCalc.interestRate}% p.a. ({createFrequency})
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="create-group-loan-amount"
+                        className="block text-[10.5px] font-bold text-slate-700 uppercase tracking-wider mb-1"
+                      >
+                        Loan Amount (Manual Entry ₹)
+                      </label>
+                      <div className="relative">
+                        <IndianRupee
+                          size={13}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
+                        />
+                        <input
+                          id="create-group-loan-amount"
+                          type="number"
+                          min={0}
+                          step={500}
+                          value={createLoanAmount}
+                          onChange={(e) => setCreateLoanAmount(e.target.value)}
+                          placeholder="Type amount e.g. 25000"
+                          className="w-full pl-8 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-extrabold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {[10000, 15000, 20000, 25000, 30000, 50000].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setCreateLoanAmount(String(amt))}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                              Number(createLoanAmount) === amt
+                                ? 'bg-[#0B1F3A] text-white'
+                                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            ₹{amt >= 1000 ? `${amt / 1000}k` : amt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="create-group-tenor"
+                        className="block text-[10.5px] font-bold text-slate-700 uppercase tracking-wider mb-1"
+                      >
+                        Tenure ({getCycleUnitLabel(createFrequency)})
+                      </label>
+                      <input
+                        id="create-group-tenor"
+                        type="number"
+                        min={1}
+                        value={createTenorUnits}
+                        onChange={(e) => setCreateTenorUnits(e.target.value)}
+                        placeholder="e.g. 25"
+                        className="w-full px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-extrabold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20"
+                      />
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {(createFrequency === 'Daily'
+                          ? [60, 100, 150, 200]
+                          : createFrequency === 'Weekly'
+                          ? [15, 20, 25, 30, 50]
+                          : [6, 12, 18, 24]
+                        ).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setCreateTenorUnits(String(preset))}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                              Number(createTenorUnits) === preset
+                                ? 'bg-[#0B1F3A] text-white'
+                                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {preset} {createFrequency === 'Daily' ? 'D' : createFrequency === 'Weekly' ? 'W' : createFrequency === '15 Days' ? 'C' : 'M'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Clear Live Payable Preview */}
+                  <div className="rounded-xl bg-[#0B1F3A] text-white p-3.5 grid grid-cols-3 gap-2 text-center shadow-xs">
+                    <div className="border-r border-white/10 pr-2">
+                      <span className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-300 block">
+                        Loan Amount
+                      </span>
+                      <span className="text-sm font-black font-manrope tabular-nums text-white mt-0.5 block">
+                        ₹{createFeeCalc.principal.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="border-r border-white/10 px-2">
+                      <span className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-300 block">
+                        Total {getCycleUnitLabel(createFrequency)}
+                      </span>
+                      <span className="text-sm font-black font-manrope tabular-nums text-[#F5D061] mt-0.5 block">
+                        {createFeeCalc.weeks} {getCycleUnitLabel(createFrequency)}
+                      </span>
+                    </div>
+                    <div className="pl-2">
+                      <span className="text-[9.5px] font-semibold uppercase tracking-wider text-emerald-300 block">
+                        Payable {getCyclePerInstallmentSuffix(createFrequency)}
+                      </span>
+                      <span className="text-sm font-black font-manrope tabular-nums text-emerald-300 mt-0.5 block">
+                        ₹{createFeeCalc.weeklyEMI.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between text-[10.5px] text-slate-600 font-medium px-0.5 gap-2">
+                    <span>
+                      Interest: <strong>₹{createFeeCalc.totalInterest.toLocaleString('en-IN')}</strong> • Total Repayable:{' '}
+                      <strong>₹{createFeeCalc.totalPayable.toLocaleString('en-IN')}</strong>
+                    </span>
+                    <span>
+                      Net Disbursal: <strong className="text-emerald-700">₹{createFeeCalc.netDisbursement.toLocaleString('en-IN')}</strong>
+                    </span>
+                  </div>
                 </div>
 
                 {/* Buttons */}
@@ -1492,7 +1833,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
               {/* Body */}
               <div className="p-5 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar">
                 {/* Summary Strip */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
                       Enrolled Customers
@@ -1503,7 +1844,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Assigned Employee
+                      Worked Staff
                     </span>
                     <span className="text-xs sm:text-sm font-bold text-[#0B1F3A] truncate block mt-1">
                       {selectedGroupDetails.assignedEmployeeName || 'Unassigned'}
@@ -1511,17 +1852,38 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Collection Day
+                      Schedule &amp; Phone
                     </span>
                     <span className="text-xs sm:text-sm font-bold text-[#0B1F3A] truncate block mt-1">
                       {selectedGroupDetails.collectionDay
                         ? `Every ${selectedGroupDetails.collectionDay}`
+                        : selectedGroupDetails.collectionFrequency || 'Weekly'}
+                    </span>
+                    {selectedGroupDetails.groupPhone && (
+                      <span className="text-[11px] font-manrope font-semibold text-slate-500 block">
+                        {selectedGroupDetails.groupPhone}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                      Loan / Payable
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-emerald-700 font-manrope tabular-nums truncate block mt-1">
+                      {selectedGroupDetails.loanAmount
+                        ? `₹${selectedGroupDetails.loanAmount.toLocaleString('en-IN')}`
                         : 'Not Set'}
                     </span>
+                    {selectedGroupDetails.installmentAmount ? (
+                      <span className="text-[11px] font-manrope font-semibold text-slate-600 block">
+                        ₹{selectedGroupDetails.installmentAmount.toLocaleString('en-IN')}{' '}
+                        {getCyclePerInstallmentSuffix(selectedGroupDetails.collectionFrequency || 'Weekly')}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 
-                {/* Inside-Group Employee & Day Assignment Section */}
+                {/* Inside-Group Employee, Phone & Loan Cycle Assignment Section */}
                 <div
                   ref={assignmentSectionRef}
                   className="p-4 sm:p-5 rounded-2xl bg-[#FAF8F3]/70 border border-[#E6D5A7] space-y-4"
@@ -1530,55 +1892,154 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                     <div>
                       <h4 className="text-xs font-bold uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5">
                         <UserCheck size={14} className="text-[#9A7209]" />
-                        <span>Branch Employee & Weekly Day Assignment</span>
+                        <span>Worked Employee, Phone &amp; Loan Plan</span>
                       </h4>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Select which{' '}
-                        {selectedGroupDetails.branchName || currentBranchName} employee handles this
-                        group and pick the collection day.
+                        Updates sync immediately to CRO Customer Enrollment for{' '}
+                        {selectedGroupDetails.branchName || currentBranchName}.
                       </p>
                     </div>
-                    <span className="text-[10.5px] font-bold text-[#7A5A0B] bg-white border border-[#E6D5A7] px-2.5 py-1 rounded-full font-manrope tabular-nums">
-                      {detailsModalEmployees.length} Branch Employees
+                    <span className="text-[10.5px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2.5 py-1 rounded-full font-manrope tabular-nums">
+                      {detailsModalEmployees.length} Worked Staff
                     </span>
                   </div>
 
-                  {/* Branch Employee Dropdown */}
-                  <div>
-                    <label
-                      htmlFor="detail-group-employee"
-                      className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5"
-                    >
-                      Branch Employee
-                    </label>
-                    <select
-                      id="detail-group-employee"
-                      value={detailEmployeeId}
-                      onChange={(e) => setDetailEmployeeId(e.target.value)}
-                      className="w-full h-[42px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 cursor-pointer"
-                    >
-                      <option value="">-- Unassigned / Select Branch Employee --</option>
-                      {hasPreservedAssignedEmployee && detailEmployeeId && (
-                        <option value={detailEmployeeId}>
-                          {selectedGroupDetails.assignedEmployeeName || detailEmployeeId} (Currently
-                          Assigned • {detailEmployeeId})
-                        </option>
-                      )}
-                      {detailsModalEmployees.map((emp) => (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.name} — {formatShortRole(emp.role)} ({emp.id})
-                        </option>
-                      ))}
-                    </select>
-                    {detailsModalEmployees.length === 0 && (
-                      <p className="text-[11px] text-amber-700 mt-1 flex items-center gap-1">
-                        <AlertCircle size={12} className="shrink-0" />
-                        <span>
-                          No active employees found for{' '}
-                          {selectedGroupDetails.branchName || currentBranchName}.
+                  {/* Branch Employee Dropdown & Phone */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="detail-group-employee"
+                        className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+                      >
+                        Worked Branch Employee
+                      </label>
+                      <select
+                        id="detail-group-employee"
+                        value={detailEmployeeId}
+                        onChange={(e) => setDetailEmployeeId(e.target.value)}
+                        className="w-full h-[42px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 cursor-pointer"
+                      >
+                        <option value="">-- Unassigned / Select Worked Employee --</option>
+                        {hasPreservedAssignedEmployee && detailEmployeeId && (
+                          <option value={detailEmployeeId}>
+                            {selectedGroupDetails.assignedEmployeeName || detailEmployeeId} (Currently
+                            Assigned • {detailEmployeeId})
+                          </option>
+                        )}
+                        {detailsModalEmployees.map((emp) => (
+                          <option key={emp.id} value={emp.id}>
+                            {emp.name} — {formatShortRole(emp.role)} ({emp.id})
+                            {emp.branchName ? ` • ${emp.branchName}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="detail-group-phone"
+                        className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+                      >
+                        Group Phone
+                      </label>
+                      <input
+                        id="detail-group-phone"
+                        type="tel"
+                        maxLength={10}
+                        value={detailGroupPhone}
+                        onChange={(e) =>
+                          setDetailGroupPhone(e.target.value.replace(/\D/g, '').slice(0, 10))
+                        }
+                        placeholder="10-digit mobile"
+                        className="w-full h-[42px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-bold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20"
+                      />
+                    </div>
+                  </div>
+                  {detailsModalEmployees.length === 0 && (
+                    <p className="text-[11px] text-amber-700 flex items-center gap-1">
+                      <AlertCircle size={12} className="shrink-0" />
+                      <span>
+                        No active worked employees found for{' '}
+                        {selectedGroupDetails.branchName || currentBranchName}.
+                      </span>
+                    </p>
+                  )}
+
+                  {/* Frequency + Loan Amount + Tenure */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                        Collection Frequency
+                      </label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {LOAN_COLLECTION_CYCLES.map((cycle) => (
+                          <button
+                            key={cycle}
+                            type="button"
+                            onClick={() => {
+                              setDetailFrequency(cycle);
+                              if (!detailTenorUnits) {
+                                setDetailTenorUnits(String(getCycleDefaultTenure(cycle)));
+                              }
+                            }}
+                            className={`py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                              detailFrequency === cycle
+                                ? 'bg-[#0B1F3A] text-white border-[#0B1F3A]'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {cycle}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                      <div>
+                        <label
+                          htmlFor="detail-group-loan-amount"
+                          className="block text-[10.5px] font-bold text-slate-700 uppercase tracking-wider mb-1"
+                        >
+                          Loan Amount (₹)
+                        </label>
+                        <input
+                          id="detail-group-loan-amount"
+                          type="number"
+                          min={0}
+                          step={500}
+                          value={detailLoanAmount}
+                          onChange={(e) => setDetailLoanAmount(e.target.value)}
+                          placeholder="e.g. 25000"
+                          className="w-full h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-bold text-[#0B1F3A]"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="detail-group-tenor"
+                          className="block text-[10.5px] font-bold text-slate-700 uppercase tracking-wider mb-1"
+                        >
+                          Tenure ({getCycleUnitLabel(detailFrequency)})
+                        </label>
+                        <input
+                          id="detail-group-tenor"
+                          type="number"
+                          min={1}
+                          value={detailTenorUnits}
+                          onChange={(e) => setDetailTenorUnits(e.target.value)}
+                          placeholder="e.g. 25"
+                          className="w-full h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-bold text-[#0B1F3A]"
+                        />
+                      </div>
+                      <div className="rounded-xl bg-[#0B1F3A] text-white px-3 py-2 text-right">
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-300 block">
+                          Per {getCycleUnitLabel(detailFrequency).replace(/s$/, '')} Amount
                         </span>
-                      </p>
-                    )}
+                        <span className="text-sm font-black font-manrope tabular-nums">
+                          ₹{detailFeeCalc.weeklyEMI.toLocaleString('en-IN')}{' '}
+                          {getCyclePerInstallmentSuffix(detailFrequency)}
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
                   {/* Weekly Day Selector */}
@@ -1616,7 +2077,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                       }`}
                     >
                       <Save size={13} className={detailAssignmentDirty ? 'text-[#D4AF37]' : ''} />
-                      <span>Save Staff & Day Assignment</span>
+                      <span>Save Group Details &amp; Assignment</span>
                     </button>
                   </div>
                 </div>

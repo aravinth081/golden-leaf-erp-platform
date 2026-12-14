@@ -1,12 +1,12 @@
 // ──────────────────────────────────────────────────
 // Golden Leaf Finance — Leave & On-Duty (OD) Management Service
 // Multi-Tier Approval Workflow:
-// 1. CRO & Credit Manager -> Approved by Branch Manager
-// 2. Branch Manager -> Granted by System Admin
+// 1. CRO, Credit Manager & Branch Staff -> Approved by Branch Manager (or HR/Admin)
+// 2. Branch Manager, HR Manager, Area Manager -> Granted by System Admin
 // 3. Admin does not apply for leave
 // ──────────────────────────────────────────────────
 
-import type { UserRole } from '../types';
+import type { AuthUser, UserRole } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 export type LeaveCategory = 'LEAVE' | 'OD';
@@ -28,7 +28,7 @@ export type LeaveType =
 
 export type LeaveStatus =
   | 'PENDING_BRANCH_MANAGER' // Awaiting Branch Manager confirmation (for CRO & Credit Manager)
-  | 'PENDING_ADMIN'          // Awaiting Admin permission (for Branch Manager)
+  | 'PENDING_ADMIN'          // Awaiting Admin permission (for Branch Manager, HR, Area Manager)
   | 'APPROVED'               // Fully Approved
   | 'REJECTED'               // Rejected
   | 'CANCELLED';             // Cancelled by applicant
@@ -36,6 +36,7 @@ export type LeaveStatus =
 export interface LeaveODRequest {
   id: string;
   employeeId: string;
+  userUid?: string;
   employeeName: string;
   role: UserRole;
   roleTitle: string;
@@ -48,15 +49,15 @@ export interface LeaveODRequest {
   durationDays: number;
   isHalfDay: boolean;
   halfDaySession?: 'Morning' | 'Afternoon';
-  reason: string; // Comment registered by applicant explaining why they are taking leave/OD
-  destinationLocation?: string; // For OD operations
+  reason: string;
+  destinationLocation?: string;
   emergencyContact?: string;
   status: LeaveStatus;
-  appliedAt: string; // ISO
+  appliedAt: string;
   appliedAtDisplay: string;
   approverRole: 'branch_manager' | 'admin';
   approvedBy?: string;
-  approvalRemarks?: string; // Comments from approver explaining decision
+  approvalRemarks?: string;
   actionedAt?: string;
   actionedAtDisplay?: string;
 }
@@ -69,12 +70,56 @@ export interface LeaveBalance {
 }
 
 const STORAGE_KEY = 'glf_leave_od_records_v12';
-
-const SEED_REQUESTS: LeaveODRequest[] = [];
 let isLeaveCloudSynced = false;
 
+/**
+ * Determines whether a Leave/OD request requires Admin approval (PENDING_ADMIN)
+ * vs Branch Manager approval (PENDING_BRANCH_MANAGER).
+ * Note: Credit Manager (CM) is branch-level credit staff and reports to Branch Manager,
+ * so ONLY Branch Manager, HR Manager, Area Manager, and Admin escalate to Admin.
+ */
+export function requiresAdminLeaveApproval(
+  role?: string | null,
+  roleTitle?: string | null,
+  employeeName?: string | null
+): boolean {
+  const normRole = (role || '').toString().toLowerCase().trim();
+  const normTitle = (roleTitle || '').toString().toLowerCase().trim();
+
+  if (
+    normRole === 'branch_manager' ||
+    normRole === 'hr_payroll_manager' ||
+    normRole === 'hr' ||
+    normRole === 'area_manager' ||
+    normRole === 'admin'
+  ) {
+    return true;
+  }
+
+  // Credit Managers & CROs report to Branch Manager
+  if (normRole === 'credit_manager' || normRole === 'collection_agent') {
+    return false;
+  }
+
+  if (
+    normTitle.includes('branch manager') ||
+    normTitle.includes('area manager') ||
+    normTitle.includes('hr') ||
+    normTitle.includes('payroll') ||
+    normTitle.includes('system admin')
+  ) {
+    return true;
+  }
+
+  if (employeeName && employeeName.toLowerCase().includes('vinayagam')) {
+    return true;
+  }
+
+  return false;
+}
+
 export function getStoredLeaveRequests(): LeaveODRequest[] {
-  if (!isLeaveCloudSynced && isSupabaseConfigured() && supabase) {
+  if (!isLeaveCloudSynced && typeof window !== 'undefined' && isSupabaseConfigured() && supabase) {
     isLeaveCloudSynced = true;
     void (async () => {
       try {
@@ -88,9 +133,7 @@ export function getStoredLeaveRequests(): LeaveODRequest[] {
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudRecords));
           } catch {}
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('glf_leave_updated', { detail: { records: cloudRecords } }));
-          }
+          window.dispatchEvent(new CustomEvent('glf_leave_updated', { detail: { records: cloudRecords } }));
         }
       } catch (e) {
         console.warn('[Supabase] Failed to fetch leave requests:', e);
@@ -99,33 +142,30 @@ export function getStoredLeaveRequests(): LeaveODRequest[] {
   }
 
   try {
+    if (typeof localStorage === 'undefined') return [];
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
+    if (!raw) return [];
+
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      // Auto-sanitize existing pending requests from HR or Managers to PENDING_ADMIN
       let hasChanges = false;
       const sanitized = parsed.map((r: LeaveODRequest) => {
-        const isHigherRole =
-          r.role === 'branch_manager' ||
-          r.role === 'hr_payroll_manager' ||
-          (r.role as string) === 'hr' ||
-          r.role === 'area_manager' ||
-          (r.roleTitle && (
-            r.roleTitle.toLowerCase().includes('hr') ||
-            r.roleTitle.toLowerCase().includes('manager') ||
-            r.roleTitle.toLowerCase().includes('head')
-          )) ||
-          (r.employeeName && r.employeeName.toLowerCase().includes('vinayagam'));
+        const needsAdmin = requiresAdminLeaveApproval(r.role, r.roleTitle, r.employeeName);
 
-        if (isHigherRole && r.status === 'PENDING_BRANCH_MANAGER') {
+        if (needsAdmin && r.status === 'PENDING_BRANCH_MANAGER') {
           hasChanges = true;
           return {
             ...r,
             status: 'PENDING_ADMIN' as LeaveStatus,
             approverRole: 'admin' as const,
+          };
+        }
+        if (!needsAdmin && r.status === 'PENDING_ADMIN' && r.role === 'credit_manager') {
+          hasChanges = true;
+          return {
+            ...r,
+            status: 'PENDING_BRANCH_MANAGER' as LeaveStatus,
+            approverRole: 'branch_manager' as const,
           };
         }
         return r;
@@ -147,7 +187,9 @@ export function getStoredLeaveRequests(): LeaveODRequest[] {
 
 export function saveStoredLeaveRequests(records: LeaveODRequest[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('glf_leave_updated', { detail: { records } }));
     }
@@ -155,7 +197,7 @@ export function saveStoredLeaveRequests(records: LeaveODRequest[]): void {
     console.error('Failed to save leave requests:', e);
   }
 
-  if (isSupabaseConfigured() && supabase && records.length > 0) {
+  if (typeof window !== 'undefined' && isSupabaseConfigured() && supabase && records.length > 0) {
     const upsertRows = records.map((rec) => ({
       collection: 'leave_requests',
       id: rec.id,
@@ -164,14 +206,18 @@ export function saveStoredLeaveRequests(records: LeaveODRequest[]): void {
       created_at: rec.appliedAt || new Date().toISOString(),
       updated_at: new Date().toISOString(),
     }));
-    supabase.from('documents').upsert(upsertRows).then(({ error }) => {
-      if (error) console.warn('[Supabase] Leave requests sync error:', error);
-    }, (e: unknown) => console.warn('[Supabase] Leave requests sync failed:', e));
+    supabase.from('documents').upsert(upsertRows).then(
+      ({ error }) => {
+        if (error) console.warn('[Supabase] Leave requests sync error:', error);
+      },
+      (e: unknown) => console.warn('[Supabase] Leave requests sync failed:', e)
+    );
   }
 }
 
 export interface CreateLeaveInput {
   employeeId: string;
+  userUid?: string;
   employeeName: string;
   role: UserRole;
   roleTitle: string;
@@ -189,38 +235,63 @@ export interface CreateLeaveInput {
   emergencyContact?: string;
 }
 
+function datesOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
+  return aStart <= bEnd && bStart <= aEnd;
+}
+
 export function submitLeaveODRequest(input: CreateLeaveInput): LeaveODRequest {
   const current = getStoredLeaveRequests();
-  const now = new Date();
-  const appliedAtDisplay = now.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }) + ', ' + now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
 
-  // WORKFLOW RULE:
-  // 1. Branch Manager, HR / Payroll Manager, Area Manager -> PENDING_ADMIN (strictly requires Admin permission)
-  // 2. Field Staff (CRO, Credit Manager, etc.) -> PENDING_BRANCH_MANAGER (requires Branch Manager confirmation)
-  const isRequiresAdminApproval =
-    input.role === 'branch_manager' ||
-    input.role === 'hr_payroll_manager' ||
-    (input.role as string) === 'hr' ||
-    input.role === 'area_manager' ||
-    input.role === 'admin' ||
-    (input.roleTitle && (
-      input.roleTitle.toLowerCase().includes('branch manager') ||
-      input.roleTitle.toLowerCase().includes('hr') ||
-      input.roleTitle.toLowerCase().includes('payroll') ||
-      input.roleTitle.toLowerCase().includes('head') ||
-      input.roleTitle.toLowerCase().includes('manager')
-    )) ||
-    (input.employeeName && input.employeeName.toLowerCase().includes('vinayagam'));
+  if (input.endDate < input.startDate) {
+    throw new Error('End date cannot be earlier than start date.');
+  }
+
+  // Prevent duplicate overlapping active Leave/OD applications for the same employee
+  const overlapping = current.find((r) => {
+    if (r.status === 'REJECTED' || r.status === 'CANCELLED') return false;
+    const sameEmp =
+      (input.userUid && r.userUid && r.userUid === input.userUid) ||
+      r.employeeId.toLowerCase() === input.employeeId.toLowerCase();
+    if (!sameEmp) return false;
+    // Allow combining different categories? Still prevent duplicate same-category overlap on same dates
+    if (r.category !== input.category) return false;
+    return datesOverlap(input.startDate, input.endDate, r.startDate, r.endDate);
+  });
+
+  if (overlapping) {
+    throw new Error(
+      `You already have an active ${overlapping.category} request (${overlapping.id}: ${overlapping.startDate} to ${overlapping.endDate}).`
+    );
+  }
+
+  const now = new Date();
+  const appliedAtDisplay =
+    now.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }) +
+    ', ' +
+    now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+
+  const isRequiresAdminApproval = requiresAdminLeaveApproval(
+    input.role,
+    input.roleTitle,
+    input.employeeName
+  );
 
   const status: LeaveStatus = isRequiresAdminApproval ? 'PENDING_ADMIN' : 'PENDING_BRANCH_MANAGER';
   const approverRole: 'branch_manager' | 'admin' = isRequiresAdminApproval ? 'admin' : 'branch_manager';
 
+  // Generate unique non-colliding sequential ID
+  const prefix = `LOD-${now.getFullYear()}-`;
+  const maxSeq = current.reduce((max, r) => {
+    const m = r.id.match(new RegExp(`^${prefix}(\\d+)$`));
+    return m ? Math.max(max, parseInt(m[1], 10)) : max;
+  }, current.length);
+
   const newRecord: LeaveODRequest = {
-    id: `LOD-${now.getFullYear()}-${String(current.length + 1).padStart(3, '0')}`,
+    id: `${prefix}${String(maxSeq + 1).padStart(3, '0')}`,
     ...input,
     status,
     approverRole,
@@ -233,11 +304,53 @@ export function submitLeaveODRequest(input: CreateLeaveInput): LeaveODRequest {
   return newRecord;
 }
 
+function isAdminApproverRole(approverRole?: string): boolean {
+  const norm = (approverRole || '').toLowerCase().trim();
+  return norm === 'admin' || norm === 'system admin' || norm === 'managing director';
+}
+
+function isBranchApproverRole(approverRole?: string): boolean {
+  const norm = (approverRole || '').toLowerCase().trim();
+  return (
+    isAdminApproverRole(approverRole) ||
+    norm === 'branch_manager' ||
+    norm === 'branch manager' ||
+    norm === 'hr_payroll_manager' ||
+    norm === 'hr manager' ||
+    norm === 'hr' ||
+    norm === 'area_manager' ||
+    norm === 'area manager'
+  );
+}
+
+function isSelfAction(
+  target: LeaveODRequest,
+  approverName: string,
+  approverEmployeeId?: string
+): boolean {
+  if (
+    approverEmployeeId &&
+    target.employeeId &&
+    approverEmployeeId.toLowerCase().trim() === target.employeeId.toLowerCase().trim()
+  ) {
+    return true;
+  }
+  if (
+    approverName &&
+    target.employeeName &&
+    approverName.toLowerCase().trim() === target.employeeName.toLowerCase().trim()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function approveLeaveODRequest(
   requestId: string,
   approverName: string,
   approverRole: string,
-  approvalRemarks?: string
+  approvalRemarks?: string,
+  approverEmployeeId?: string
 ): LeaveODRequest | null {
   const current = getStoredLeaveRequests();
   const idx = current.findIndex((r) => r.id === requestId);
@@ -245,31 +358,31 @@ export function approveLeaveODRequest(
 
   const target = current[idx];
 
-  // ANTI SELF-APPROVAL CHECK:
-  if (
-    approverName &&
-    target.employeeName &&
-    target.employeeName.toLowerCase().trim() === approverName.toLowerCase().trim()
-  ) {
-    throw new Error('Self-approval is strictly prohibited. Your leave/OD request must be approved by Admin / Management.');
+  if (target.status !== 'PENDING_BRANCH_MANAGER' && target.status !== 'PENDING_ADMIN') {
+    throw new Error(`This request is already ${target.status.toLowerCase()} and cannot be approved again.`);
   }
 
-  // PENDING_ADMIN requires Admin permission:
-  const isApproverAdmin =
-    approverRole === 'admin' ||
-    approverRole === 'System Admin' ||
-    approverRole === 'Managing Director';
+  if (isSelfAction(target, approverName, approverEmployeeId)) {
+    throw new Error('Self-approval is strictly prohibited. Another authorized approver must confirm this request.');
+  }
 
-  if (target.status === 'PENDING_ADMIN' && !isApproverAdmin) {
+  if (target.status === 'PENDING_ADMIN' && !isAdminApproverRole(approverRole)) {
     throw new Error('This request requires Head Office Admin approval.');
   }
 
+  if (target.status === 'PENDING_BRANCH_MANAGER' && !isBranchApproverRole(approverRole)) {
+    throw new Error('Only Branch Manager, HR, or Admin can approve staff Leave/OD requests.');
+  }
+
   const now = new Date();
-  const actionedAtDisplay = now.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }) + ', ' + now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  const actionedAtDisplay =
+    now.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }) +
+    ', ' +
+    now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
 
   const updatedRecord: LeaveODRequest = {
     ...target,
@@ -289,7 +402,8 @@ export function rejectLeaveODRequest(
   requestId: string,
   approverName: string,
   approverRole: string,
-  approvalRemarks: string
+  approvalRemarks: string,
+  approverEmployeeId?: string
 ): LeaveODRequest | null {
   const current = getStoredLeaveRequests();
   const idx = current.findIndex((r) => r.id === requestId);
@@ -297,31 +411,31 @@ export function rejectLeaveODRequest(
 
   const target = current[idx];
 
-  // ANTI SELF-APPROVAL CHECK:
-  if (
-    approverName &&
-    target.employeeName &&
-    target.employeeName.toLowerCase().trim() === approverName.toLowerCase().trim()
-  ) {
+  if (target.status !== 'PENDING_BRANCH_MANAGER' && target.status !== 'PENDING_ADMIN') {
+    throw new Error(`This request is already ${target.status.toLowerCase()} and cannot be rejected.`);
+  }
+
+  if (isSelfAction(target, approverName, approverEmployeeId)) {
     throw new Error('Self-rejection is invalid. Please withdraw your application from My Applications tab.');
   }
 
-  // PENDING_ADMIN requires Admin permission:
-  const isApproverAdmin =
-    approverRole === 'admin' ||
-    approverRole === 'System Admin' ||
-    approverRole === 'Managing Director';
-
-  if (target.status === 'PENDING_ADMIN' && !isApproverAdmin) {
+  if (target.status === 'PENDING_ADMIN' && !isAdminApproverRole(approverRole)) {
     throw new Error('This request requires Head Office Admin authorization.');
   }
 
+  if (target.status === 'PENDING_BRANCH_MANAGER' && !isBranchApproverRole(approverRole)) {
+    throw new Error('Only Branch Manager, HR, or Admin can reject staff Leave/OD requests.');
+  }
+
   const now = new Date();
-  const actionedAtDisplay = now.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }) + ', ' + now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  const actionedAtDisplay =
+    now.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }) +
+    ', ' +
+    now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
 
   const updatedRecord: LeaveODRequest = {
     ...target,
@@ -342,14 +456,28 @@ export function cancelLeaveODRequest(requestId: string): boolean {
   const idx = current.findIndex((r) => r.id === requestId);
   if (idx === -1) return false;
 
+  if (current[idx].status === 'APPROVED') {
+    return false;
+  }
+
   current[idx].status = 'CANCELLED';
   saveStoredLeaveRequests(current);
   return true;
 }
 
-export function getLeaveBalance(employeeId: string): LeaveBalance {
+export function getLeaveBalance(employeeId: string, employeeName?: string, userUid?: string): LeaveBalance {
   const all = getStoredLeaveRequests();
-  const approved = all.filter((r) => r.employeeId === employeeId && r.status === 'APPROVED');
+  const currentMonthPrefix = new Date().toISOString().slice(0, 7);
+  const currentYearPrefix = currentMonthPrefix.slice(0, 4);
+
+  const approved = all.filter((r) => {
+    if (r.status !== 'APPROVED') return false;
+    const matchesId =
+      (userUid && r.userUid && r.userUid === userUid) ||
+      (employeeId && r.employeeId && r.employeeId.toLowerCase() === employeeId.toLowerCase()) ||
+      (employeeName && r.employeeName && r.employeeName.toLowerCase().trim() === employeeName.toLowerCase().trim());
+    return matchesId;
+  });
 
   let clUsed = 0;
   let slUsed = 0;
@@ -358,8 +486,10 @@ export function getLeaveBalance(employeeId: string): LeaveBalance {
 
   approved.forEach((r) => {
     if (r.category === 'OD') {
-      odCount += r.durationDays;
-    } else {
+      if (r.startDate.startsWith(currentMonthPrefix) || r.endDate.startsWith(currentMonthPrefix)) {
+        odCount += r.durationDays;
+      }
+    } else if (r.startDate.startsWith(currentYearPrefix) || r.endDate.startsWith(currentYearPrefix)) {
       if (r.leaveType.includes('Casual')) clUsed += r.durationDays;
       else if (r.leaveType.includes('Sick') || r.leaveType.includes('Medical')) slUsed += r.durationDays;
       else otherUsed += r.durationDays;
@@ -390,4 +520,116 @@ export function getLeaveBalance(employeeId: string): LeaveBalance {
     },
     onDutyDaysThisMonth: odCount,
   };
+}
+
+export interface UserLeaveIdentity {
+  employeeId?: string;
+  userUid?: string;
+  employeeName?: string;
+}
+
+export function resolveUserLeaveIdentity(user?: AuthUser | null): UserLeaveIdentity {
+  if (!user) return {};
+  const role = user.customClaims?.role;
+  const fallbackId =
+    role === 'collection_agent'
+      ? 'EMP-004'
+      : role === 'branch_manager'
+      ? 'EMP-002'
+      : role === 'credit_manager'
+      ? 'EMP-010'
+      : role === 'hr_payroll_manager'
+      ? 'EMP-003'
+      : user.uid || 'EMP-001';
+  const employeeId = user.employeeId || fallbackId;
+  const employeeName =
+    user.displayName && user.displayName.trim().toLowerCase() !== 'agent'
+      ? user.displayName.trim()
+      : user.email?.split('@')[0] || undefined;
+
+  return {
+    employeeId,
+    userUid: user.uid,
+    employeeName,
+  };
+}
+
+export function matchesLeaveOwner(req: LeaveODRequest, identity: UserLeaveIdentity): boolean {
+  if (identity.userUid && req.userUid && req.userUid === identity.userUid) return true;
+  if (
+    identity.employeeId &&
+    req.employeeId &&
+    req.employeeId.toLowerCase().trim() === identity.employeeId.toLowerCase().trim()
+  ) {
+    return true;
+  }
+  if (
+    identity.employeeName &&
+    req.employeeName &&
+    req.employeeName.toLowerCase().trim() === identity.employeeName.toLowerCase().trim()
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeIdentityInput(identityOrUser?: UserLeaveIdentity | AuthUser | null): UserLeaveIdentity {
+  if (!identityOrUser) return {};
+  if ('uid' in identityOrUser || 'customClaims' in identityOrUser) {
+    return resolveUserLeaveIdentity(identityOrUser as AuthUser);
+  }
+  return identityOrUser as UserLeaveIdentity;
+}
+
+/**
+ * Returns the active Leave request (category === 'LEAVE', not REJECTED/CANCELLED)
+ * for the given user/identity on `dateStr` (YYYY-MM-DD), or null if none.
+ */
+export function getActiveLeaveForDate(
+  dateStr: string,
+  identityOrUser?: UserLeaveIdentity | AuthUser | null
+): LeaveODRequest | null {
+  if (!dateStr) return null;
+  const identity = normalizeIdentityInput(identityOrUser);
+  if (!identity.userUid && !identity.employeeId && !identity.employeeName) return null;
+
+  const all = getStoredLeaveRequests();
+  return (
+    all.find(
+      (r) =>
+        r.category === 'LEAVE' &&
+        r.status !== 'REJECTED' &&
+        r.status !== 'CANCELLED' &&
+        matchesLeaveOwner(r, identity) &&
+        dateStr >= r.startDate &&
+        dateStr <= r.endDate
+    ) || null
+  );
+}
+
+/**
+ * Returns active Leave (priority) or active On-Duty (OD) request covering `dateStr`.
+ */
+export function getActiveLeaveOrOdForDate(
+  dateStr: string,
+  identityOrUser?: UserLeaveIdentity | AuthUser | null
+): LeaveODRequest | null {
+  const activeLeave = getActiveLeaveForDate(dateStr, identityOrUser);
+  if (activeLeave) return activeLeave;
+  if (!dateStr) return null;
+  const identity = normalizeIdentityInput(identityOrUser);
+  if (!identity.userUid && !identity.employeeId && !identity.employeeName) return null;
+
+  const all = getStoredLeaveRequests();
+  return (
+    all.find(
+      (r) =>
+        r.category === 'OD' &&
+        r.status !== 'REJECTED' &&
+        r.status !== 'CANCELLED' &&
+        matchesLeaveOwner(r, identity) &&
+        dateStr >= r.startDate &&
+        dateStr <= r.endDate
+    ) || null
+  );
 }

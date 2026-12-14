@@ -3,7 +3,7 @@
 // Exact BambooHR Timesheet Architecture & Layout
 // ──────────────────────────────────────────────────
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Clock,
@@ -36,6 +36,8 @@ import {
   Sparkles,
   RefreshCw,
   ExternalLink,
+  Search,
+  LocateFixed,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -56,7 +58,6 @@ import {
   acquireExactDeviceLocation,
   reverseGeocodeCoords as reverseGeocodeExact,
   saveVerifiedLocation,
-  getRecentVerifiedLocation,
 } from '../../utils/exactLocation';
 import { resolveAttendanceStatusForPunch } from '../../utils/attendanceRules';
 import {
@@ -67,7 +68,13 @@ import {
 import { LeaveODPanel } from './LeaveODPanel';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { ResignationExitPanel } from './ResignationExitPanel';
-import { getStoredLeaveRequests } from '../../services/leaveService';
+import {
+  getStoredLeaveRequests,
+  getActiveLeaveForDate,
+  getActiveLeaveOrOdForDate,
+  resolveUserLeaveIdentity,
+} from '../../services/leaveService';
+import { resignationService, isHRRole, isResignationRelievedStatus } from '../../services/resignationService';
 
 export interface TimesheetDayRecord {
   dateStr: string; // YYYY-MM-DD
@@ -81,6 +88,9 @@ export interface TimesheetDayRecord {
   overtime?: string; // "2h Overtime"
   tagType?: 'vacation' | 'holiday' | 'regular' | 'weekend' | 'leave';
   tagLabel?: string; // "8 hours Vacation", "Golden Leaf Day", etc.
+  leaveBlocked?: boolean;
+  leaveStatus?: string;
+  leaveTypeLabel?: string;
   status: 'present' | 'late' | 'absent' | 'leave' | 'weekend' | 'unmarked';
   locationIn?: { lat: number; lng: number; address?: string };
   locationOut?: { lat: number; lng: number; address?: string };
@@ -120,7 +130,7 @@ export interface AutoLocationData {
   address: string;
   accuracy: number;
   timestamp: string;
-  source: 'gps' | 'network';
+  source: 'gps';
 }
 
 export const reverseGeocodeCoords = async (lat: number, lng: number): Promise<string> => {
@@ -131,7 +141,7 @@ export const fetchLiveDeviceLocation = async (_strictGpsOnly: boolean = true): P
   const exactLoc = await acquireExactDeviceLocation({
     targetAccuracyMeters: 50,
     refineWindowMs: 3000,
-    timeoutMs: 15000,
+    timeoutMs: 12000,
   });
   saveVerifiedLocation(exactLoc);
   return {
@@ -148,31 +158,18 @@ export const fetchRealCurrentLocation = async (): Promise<AutoLocationData> => {
   return fetchLiveDeviceLocation(true);
 };
 
-const getCurrentLocation = async (): Promise<{ lat: number; lng: number; address?: string } | undefined> => {
-  try {
-    const loc = await fetchLiveDeviceLocation(true);
-    return { lat: loc.lat, lng: loc.lng, address: loc.address };
-  } catch {
-    return undefined;
-  }
-};
-
 export const AttendancePage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const addToast = useUIStore((s) => s.addToast);
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Admin handles the entire platform and does not have staff attendance, leave, or resignation
-  useEffect(() => {
-    if (currentUser?.customClaims?.role === 'admin') {
-      navigate('/dashboard', { replace: true });
-    }
-  }, [currentUser, navigate]);
-
   // Active Tab: Timesheet vs Leave & OD Panel vs Resignation & Exit Clearance
   const [activeTab, setActiveTab] = useState<'timesheet' | 'leave_od' | 'resignation'>('timesheet');
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
+  const [pendingResignationCount, setPendingResignationCount] = useState<number>(0);
+  const [leaveUpdateTick, setLeaveUpdateTick] = useState<number>(0);
+  const leaveIdentity = useMemo(() => resolveUserLeaveIdentity(currentUser), [currentUser]);
 
   // Sync activeTab with URL search params (e.g. ?tab=leave or ?tab=od or ?tab=resignation)
   useEffect(() => {
@@ -185,27 +182,56 @@ export const AttendancePage: React.FC = () => {
     }
   }, [location.search]);
 
-  // Track pending leave approvals count for Branch Manager and Admin
+  // Track pending leave approvals count for Branch Manager, HR, and Admin
   useEffect(() => {
     const updateCount = () => {
       const allReqs = getStoredLeaveRequests();
       const role = currentUser?.customClaims?.role;
-      if (role === 'branch_manager') {
-        // Pending CRO and Credit Manager requests awaiting Branch Manager confirmation
-        setPendingApprovalsCount(allReqs.filter((r) => r.status === 'PENDING_BRANCH_MANAGER').length);
+      const empId = currentUser?.employeeId || currentUser?.uid || '';
+      const dispName = (currentUser?.displayName || '').toLowerCase().trim();
+      const nonSelfPending = allReqs.filter((r) => {
+        if (empId && r.employeeId && r.employeeId.toLowerCase() === empId.toLowerCase()) return false;
+        if (dispName && r.employeeName && r.employeeName.toLowerCase().trim() === dispName) return false;
+        return true;
+      });
+      if (role === 'branch_manager' || isHRRole(role)) {
+        // Pending CRO and Credit Manager requests awaiting Branch Manager / HR confirmation
+        setPendingApprovalsCount(nonSelfPending.filter((r) => r.status === 'PENDING_BRANCH_MANAGER').length);
       } else if (role === 'admin') {
-        // Pending Branch Manager requests awaiting Admin permission
-        setPendingApprovalsCount(allReqs.filter((r) => r.status === 'PENDING_ADMIN').length);
+        // Pending Manager / HR requests awaiting Admin permission
+        setPendingApprovalsCount(nonSelfPending.filter((r) => r.status === 'PENDING_ADMIN').length);
       } else {
         setPendingApprovalsCount(0);
       }
+
+      const allRes = resignationService.getResignations();
+      if (role === 'branch_manager') {
+        setPendingResignationCount(allRes.filter((r) => r.status === 'SUBMITTED_STAGE_1_PENDING').length);
+      } else if (isHRRole(role)) {
+        setPendingResignationCount(
+          allRes.filter(
+            (r) =>
+              r.status === 'STAGE_1_APPROVED_STAGE_2_PENDING' ||
+              r.status === 'STAGE_3_APPROVED_STAGE_4_PENDING'
+          ).length
+        );
+      } else if (role === 'admin') {
+        setPendingResignationCount(
+          allRes.filter((r) => !isResignationRelievedStatus(r.status) && r.status !== 'REJECTED').length
+        );
+      } else {
+        setPendingResignationCount(0);
+      }
+      setLeaveUpdateTick((t) => t + 1);
     };
 
     updateCount();
     window.addEventListener('glf_leave_updated', updateCount);
+    window.addEventListener('glf_resignation_updated', updateCount);
     window.addEventListener('storage', updateCount);
     return () => {
       window.removeEventListener('glf_leave_updated', updateCount);
+      window.removeEventListener('glf_resignation_updated', updateCount);
       window.removeEventListener('storage', updateCount);
     };
   }, [currentUser?.customClaims?.role]);
@@ -267,23 +293,16 @@ export const AttendancePage: React.FC = () => {
   const [showOnlyMarkedDays, setShowOnlyMarkedDays] = useState(true);
   const [isGeneratingMonthlyPDF, setIsGeneratingMonthlyPDF] = useState(false);
 
-  // On-demand browser location state (fetched only when marking attendance or refreshing GPS)
-  const [siteOpenLocation, setSiteOpenLocation] = useState<AutoLocationData | null>(() => {
-    const recent = getRecentVerifiedLocation(2 * 60 * 1000);
-    return recent
-      ? {
-          lat: recent.lat,
-          lng: recent.lng,
-          address: recent.address,
-          accuracy: recent.accuracy,
-          timestamp: recent.timestamp,
-          source: 'gps',
-        }
-      : null;
-  });
+  // Strict real-time live device GPS location state (applies across all roles)
+  const [siteOpenLocation, setSiteOpenLocation] = useState<AutoLocationData | null>(null);
   const [isCapturingSiteLocation, setIsCapturingSiteLocation] = useState(false);
   const [siteLocationError, setSiteLocationError] = useState<string | null>(null);
+  const [locationPermissionState, setLocationPermissionState] = useState<
+    'checking' | 'granted' | 'prompt' | 'denied' | 'unsupported'
+  >('checking');
+  const [showGoogleMapPanel, setShowGoogleMapPanel] = useState<boolean>(true);
   const [isClockingIn, setIsClockingIn] = useState(false);
+  const [isClockingOut, setIsClockingOut] = useState(false);
   const isClockingInRef = useRef(false);
 
   // Modal editing state
@@ -295,39 +314,135 @@ export const AttendancePage: React.FC = () => {
   const [modalLocationData, setModalLocationData] = useState<AutoLocationData | null>(null);
   const [modalLocationLoading, setModalLocationLoading] = useState(false);
 
-  const handleDetectRealLocation = async () => {
-    setModalLocationLoading(true);
-    setIsCapturingSiteLocation(true);
-    setSiteLocationError(null);
-    addToast({
-      type: 'info',
-      title: 'Acquiring Live GPS',
-      message: 'Accessing real-time device GPS coordinates via Google Maps precision...',
-    });
+  const isLiveGpsReady = Boolean(
+    siteOpenLocation &&
+      siteOpenLocation.source === 'gps' &&
+      siteOpenLocation.lat !== 0 &&
+      siteOpenLocation.lng !== 0 &&
+      !siteLocationError
+  );
 
-    try {
-      const loc = await fetchLiveDeviceLocation(true);
-      setModalLocationData(loc);
-      setSiteOpenLocation(loc);
-      setSiteLocationError(null);
-      addToast({
-        type: 'success',
-        title: 'Live GPS Pinpointed',
-        message: `${loc.address} (${loc.lat.toFixed(4)}°, ${loc.lng.toFixed(4)}°) ±${loc.accuracy}m`,
-      });
-    } catch (err: any) {
-      const msg = err?.message || 'Please enable location permissions in your browser/device to verify your live position.';
-      setSiteLocationError(msg);
-      addToast({
-        type: 'error',
-        title: 'Live Location Access Needed',
-        message: msg,
-      });
-    } finally {
-      setModalLocationLoading(false);
-      setIsCapturingSiteLocation(false);
+  const googleMapEmbedUrl = useMemo(() => {
+    if (isLiveGpsReady && siteOpenLocation) {
+      return `https://maps.google.com/maps?q=${siteOpenLocation.lat},${siteOpenLocation.lng}&z=17&output=embed`;
     }
-  };
+    return '';
+  }, [isLiveGpsReady, siteOpenLocation]);
+
+  const handleDetectRealLocation = useCallback(
+    async (silentPrompt = false) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setLocationPermissionState('unsupported');
+        setSiteOpenLocation(null);
+        setSiteLocationError(
+          'Real-time device location is not supported in this browser. Open Attendance in Chrome, Edge, or Safari with Location ON.'
+        );
+        return null;
+      }
+
+      setModalLocationLoading(true);
+      setIsCapturingSiteLocation(true);
+      setSiteLocationError(null);
+
+      try {
+        const loc = await fetchLiveDeviceLocation(true);
+        setModalLocationData(loc);
+        setSiteOpenLocation(loc);
+        setLocationPermissionState('granted');
+        setSiteLocationError(null);
+        setShowGoogleMapPanel(true);
+        if (!silentPrompt) {
+          addToast({
+            type: 'success',
+            title: 'Live Map Location Verified',
+            message: `${loc.address} (${loc.lat.toFixed(5)}°, ${loc.lng.toFixed(5)}°) ±${loc.accuracy}m`,
+          });
+        }
+        return loc;
+      } catch (err: any) {
+        const rawMsg =
+          err?.message ||
+          'Please turn ON real-time Map Location and click Allow to detect your exact current location before punching Attendance.';
+        setSiteOpenLocation(null);
+        setSiteLocationError(rawMsg);
+        if (rawMsg.toLowerCase().includes('denied')) {
+          setLocationPermissionState('denied');
+        }
+        return null;
+      } finally {
+        setModalLocationLoading(false);
+        setIsCapturingSiteLocation(false);
+      }
+    },
+    [addToast]
+  );
+
+  // Strictly request & enforce live device location on entering Attendance (applies to ALL roles)
+  useEffect(() => {
+    if (activeTab !== 'timesheet') return;
+    let cancelled = false;
+    let permStatusObj: PermissionStatus | null = null;
+
+    const initRealtimeLocationGate = async () => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        if (!cancelled) {
+          setLocationPermissionState('unsupported');
+          setSiteOpenLocation(null);
+          setSiteLocationError(
+            'Device Geolocation is unavailable. Turn ON Location in a supported browser to punch attendance.'
+          );
+        }
+        return;
+      }
+
+      try {
+        if (navigator.permissions?.query) {
+          permStatusObj = await navigator.permissions.query({
+            name: 'geolocation' as PermissionName,
+          });
+          if (!cancelled) {
+            setLocationPermissionState(permStatusObj.state);
+          }
+          permStatusObj.onchange = () => {
+            if (cancelled || !permStatusObj) return;
+            setLocationPermissionState(permStatusObj.state);
+            if (permStatusObj.state === 'granted') {
+              void handleDetectRealLocation(false);
+            } else if (permStatusObj.state === 'denied') {
+              setSiteOpenLocation(null);
+              setSiteLocationError(
+                'Location permission is blocked. Allow Location in your browser address bar & turn ON device Location to unlock Attendance Punch.'
+              );
+            }
+          };
+
+          if (permStatusObj.state === 'denied') {
+            if (!cancelled) {
+              setSiteOpenLocation(null);
+              setSiteLocationError(
+                'Browser Location access is blocked. Click the Location / Site icon in Chrome address bar → Allow Location (and ensure Windows Location is ON), then click Turn On Map Location.'
+              );
+            }
+            return;
+          }
+        }
+      } catch {
+        // Fallback directly to geolocation prompt below
+      }
+
+      if (!cancelled) {
+        await handleDetectRealLocation(true);
+      }
+    };
+
+    void initRealtimeLocationGate();
+    return () => {
+      cancelled = true;
+      if (permStatusObj) {
+        permStatusObj.onchange = null;
+      }
+    };
+  }, [activeTab, handleDetectRealLocation, addToast]);
 
   const handleOpenDayDetail = (day: TimesheetDayRecord) => {
     setSelectedDayDetail(day);
@@ -335,6 +450,11 @@ export const AttendancePage: React.FC = () => {
     setModalHoursWorked(day.hoursFormatted || `${day.hoursWorked || 8}h 00m`);
     setModalCheckIn(day.checkIn || getLiveLaptopTime());
     setModalCheckOut(day.checkOut || '05:00 PM');
+
+    if (day.leaveBlocked || getActiveLeaveForDate(day.dateStr, leaveIdentity)) {
+      setModalLocationLoading(false);
+      return;
+    }
 
     // If day was already marked and has verified recorded location, show it
     if (day.status === 'present' && day.locationIn) {
@@ -350,7 +470,7 @@ export const AttendancePage: React.FC = () => {
       return;
     }
 
-    // Live data strictly enforced: fetch real live device location on modal open
+    // Live data strictly enforced: fetch real live current device location on modal open
     setModalLocationLoading(true);
     if (siteOpenLocation && siteOpenLocation.source === 'gps') {
       setModalLocationData(siteOpenLocation);
@@ -363,7 +483,7 @@ export const AttendancePage: React.FC = () => {
         setModalLocationLoading(false);
       })
       .catch((err: any) => {
-        setSiteLocationError(err?.message || 'Device location required');
+        setSiteLocationError(err?.message || 'Turn ON live device location to confirm attendance.');
         setModalLocationLoading(false);
       });
   };
@@ -658,6 +778,14 @@ export const AttendancePage: React.FC = () => {
     let absentCount = 0;
     let totalMinutes = 0;
 
+    const allApprovedLeaves = getStoredLeaveRequests().filter((r) => {
+      if (r.status !== 'APPROVED') return false;
+      const empIdMatch = currentUser?.employeeId && r.employeeId.toLowerCase() === currentUser.employeeId.toLowerCase();
+      const uidMatch = currentUser?.uid && r.userUid === currentUser.uid;
+      const nameMatch = currentUser?.displayName && r.employeeName.toLowerCase().trim() === currentUser.displayName.toLowerCase().trim();
+      return Boolean(empIdMatch || uidMatch || nameMatch);
+    });
+
     for (let dayNum = 1; dayNum <= totalDaysInMonth; dayNum++) {
       const d = new Date(year, month, dayNum);
       const dateStr = formatDateISO(d);
@@ -665,8 +793,10 @@ export const AttendancePage: React.FC = () => {
       const dateDisplay = `${d.toLocaleString('en-US', { month: 'short' })} ${String(dayNum).padStart(2, '0')}`;
       const isSunday = d.getDay() === 0;
 
-      // Look up in records, or match from userAttendanceHistory
+      // Look up in records, or match from userAttendanceHistory, or active/approved Leave/OD
       const rec = records[dateStr] || userAttendanceHistory.find((h) => h.dateStr === dateStr);
+      const activeLeaveForDay = getActiveLeaveForDate(dateStr, leaveIdentity);
+      const approvedLeaveOrOd = allApprovedLeaves.find((l) => dateStr >= l.startDate && dateStr <= l.endDate);
 
       let status = isSunday ? 'Weekly Off' : 'Absent';
       let checkIn = '—';
@@ -674,21 +804,33 @@ export const AttendancePage: React.FC = () => {
       let hoursWorked = '—';
       let location = '—';
 
-      if (rec) {
-        if (rec.status === 'present' || rec.checkIn) {
-          status = rec.status === 'late' ? 'Late' : 'Present';
-          checkIn = rec.checkIn || getLiveLaptopTime();
-          checkOut = rec.checkOut || '05:00 PM';
-          hoursWorked = rec.hoursFormatted || `${rec.hoursWorked || 8}h 00m`;
-          location = rec.locationAddress || rec.locationIn?.address || siteOpenLocation?.address || 'Live GPS Verified Field Location';
+      if (activeLeaveForDay) {
+        status = `Leave (${activeLeaveForDay.leaveType})`;
+        absentCount++;
+      } else if (rec && (rec.status === 'present' || rec.status === 'late' || rec.checkIn)) {
+        status = rec.status === 'late' ? 'Late' : 'Present';
+        checkIn = rec.checkIn || getLiveLaptopTime();
+        checkOut = rec.checkOut || '05:00 PM';
+        hoursWorked = rec.hoursFormatted || `${rec.hoursWorked || 8}h 00m`;
+        location = rec.locationAddress || rec.locationIn?.address || siteOpenLocation?.address || 'Live GPS Verified Field Location';
+        presentCount++;
+        totalMinutes += (rec.hoursWorked || 8) * 60;
+      } else if (approvedLeaveOrOd) {
+        if (approvedLeaveOrOd.category === 'OD') {
+          status = `On-Duty (${approvedLeaveOrOd.isHalfDay ? approvedLeaveOrOd.halfDaySession || 'Half Day' : 'Full Day'})`;
+          checkIn = approvedLeaveOrOd.isHalfDay && approvedLeaveOrOd.halfDaySession === 'Afternoon' ? '01:30 PM' : '09:00 AM';
+          checkOut = approvedLeaveOrOd.isHalfDay && approvedLeaveOrOd.halfDaySession === 'Morning' ? '01:30 PM' : '06:00 PM';
+          hoursWorked = approvedLeaveOrOd.isHalfDay ? '4h 30m' : '8h 00m';
+          location = approvedLeaveOrOd.destinationLocation || 'Approved Field Duty (OD)';
           presentCount++;
-          totalMinutes += (rec.hoursWorked || 8) * 60;
-        } else if (rec.status === 'leave' || rec.tagType === 'leave' || rec.tagType === 'vacation') {
-          status = rec.tagLabel || 'Leave';
+          totalMinutes += approvedLeaveOrOd.isHalfDay ? 270 : 480;
+        } else {
+          status = `Approved Leave (${approvedLeaveOrOd.leaveType})`;
           absentCount++;
-        } else if (isSunday) {
-          status = 'Weekly Off';
         }
+      } else if (rec && (rec.status === 'leave' || rec.tagType === 'leave' || rec.tagType === 'vacation')) {
+        status = rec.tagLabel || 'Leave';
+        absentCount++;
       } else if (isSunday) {
         status = 'Weekly Off';
       }
@@ -707,9 +849,16 @@ export const AttendancePage: React.FC = () => {
 
     const totalHoursFormatted = `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`;
 
-    // Filter for preview if showOnlyMarkedDays is true (showing days with marked attendance)
+    // Filter for preview if showOnlyMarkedDays is true (showing days with marked attendance, OD, or approved Leave)
     const displayedRows = showOnlyMarkedDays
-      ? allDays.filter((r) => r.status.toLowerCase().includes('present') || r.status.toLowerCase().includes('late') || r.checkIn !== '—')
+      ? allDays.filter(
+          (r) =>
+            r.status.toLowerCase().includes('present') ||
+            r.status.toLowerCase().includes('late') ||
+            r.status.toLowerCase().includes('on-duty') ||
+            r.status.toLowerCase().includes('leave') ||
+            r.checkIn !== '—'
+        )
       : allDays;
 
     return {
@@ -721,7 +870,7 @@ export const AttendancePage: React.FC = () => {
       allDays,
       displayedRows,
     };
-  }, [previewMonthStr, records, userAttendanceHistory, siteOpenLocation, showOnlyMarkedDays]);
+  }, [previewMonthStr, records, userAttendanceHistory, siteOpenLocation, showOnlyMarkedDays, leaveIdentity, leaveUpdateTick]);
 
   // Handle Download Monthly Attendance PDF
   const handleDownloadMonthlyPDF = async () => {
@@ -759,13 +908,32 @@ export const AttendancePage: React.FC = () => {
     }
   };
 
-  // Today's specific record
+  // Today's specific record & active Leave check (applies across ALL roles)
+  const todayLeave = useMemo(
+    () => getActiveLeaveForDate(todayStr, leaveIdentity),
+    [todayStr, leaveIdentity, leaveUpdateTick]
+  );
   const todayRecord = records[todayStr];
-  const isClockedIn = Boolean(todayRecord?.checkIn && !todayRecord?.checkOut);
-  const isClockedOut = Boolean(todayRecord?.checkIn && todayRecord?.checkOut);
+  const isClockedIn = Boolean(!todayLeave && todayRecord?.checkIn && !todayRecord?.checkOut);
+  const isClockedOut = Boolean(!todayLeave && todayRecord?.checkIn && todayRecord?.checkOut);
 
-  // Clock in handler — strictly requires verified exact GPS and awaits immediate cloud sync
+  // Clock in handler — strictly blocks on Leave days AND strictly requires live Location ON
   const handleClockIn = async () => {
+    const activeLeave = getActiveLeaveForDate(todayStr, leaveIdentity);
+    if (activeLeave) {
+      addToast({
+        type: 'error',
+        title: 'Attendance Blocked (On Leave)',
+        message: `You applied for ${activeLeave.leaveType} on ${todayStr}. Attendance cannot be marked on a Leave day.`,
+      });
+      return;
+    }
+
+    if (!isLiveGpsReady) {
+      await handleDetectRealLocation(false);
+      return;
+    }
+
     if (isClockingInRef.current) return;
     isClockingInRef.current = true;
     setIsClockingIn(true);
@@ -780,11 +948,6 @@ export const AttendancePage: React.FC = () => {
 
       setIsCapturingSiteLocation(true);
       setSiteLocationError(null);
-      addToast({
-        type: 'info',
-        title: 'Fetching Live GPS',
-        message: 'Capturing your live GPS coordinates to mark attendance...',
-      });
       let loc: AutoLocationData;
       try {
         loc = await fetchLiveDeviceLocation(true);
@@ -793,11 +956,11 @@ export const AttendancePage: React.FC = () => {
       } catch (err: any) {
         const msg =
           err?.message ||
-          'Exact device location is strictly required to clock in. Please enable GPS permissions and try again.';
+          'Exact real-time current location is strictly required to clock in. Turn ON live location and retry.';
         setSiteLocationError(msg);
         addToast({
           type: 'error',
-          title: 'Exact GPS Required',
+          title: 'Live Location Required',
           message: msg,
         });
         return;
@@ -885,57 +1048,78 @@ export const AttendancePage: React.FC = () => {
     }
   };
 
-  // Clock out handler — updates local timesheet + syncs checkout immediately to cloud monitoring
+  // Clock out handler — strictly requires live current device location ON + syncs checkout immediately
   const handleClockOut = async () => {
-    const nowTime = new Date().toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    });
-    const checkInTime = todayRecord?.checkIn || getLiveLaptopTime();
+    if (!isLiveGpsReady) {
+      await handleDetectRealLocation(false);
+      return;
+    }
 
-    addToast({
-      type: 'info',
-      title: 'Fetching Location',
-      message: 'Securely capturing your exact location for checkout...',
-    });
+    setIsClockingOut(true);
+    try {
+      const nowTime = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+      const checkInTime = todayRecord?.checkIn || getLiveLaptopTime();
 
-    const loc = await getCurrentLocation();
+      setIsCapturingSiteLocation(true);
+      let loc: AutoLocationData;
+      try {
+        loc = await fetchLiveDeviceLocation(true);
+        setSiteOpenLocation(loc);
+        setSiteLocationError(null);
+      } catch (err: any) {
+        const msg =
+          err?.message ||
+          'Real-time current location must stay ON to Clock Out. Turn ON live location and retry.';
+        setSiteLocationError(msg);
+        addToast({
+          type: 'error',
+          title: 'Live Location Required',
+          message: msg,
+        });
+        return;
+      } finally {
+        setIsCapturingSiteLocation(false);
+      }
 
-    await recordLiveGPSCheckoutAsync({
-      employeeId: currentUser?.uid || employee.id || 'EMP-004',
-      employeeName: employee.name || currentUser?.displayName || 'Staff Member',
-      date: todayStr,
-      gps: loc
-        ? {
-            lat: loc.lat,
-            lng: loc.lng,
-            address: loc.address || `${loc.lat.toFixed(4)}° N, ${loc.lng.toFixed(4)}° E`,
-            accuracy: 10,
-          }
-        : undefined,
-    });
+      await recordLiveGPSCheckoutAsync({
+        employeeId: currentUser?.uid || employee.id || 'EMP-004',
+        employeeName: employee.name || currentUser?.displayName || 'Staff Member',
+        date: todayStr,
+        gps: {
+          lat: loc.lat,
+          lng: loc.lng,
+          address: loc.address || `${loc.lat.toFixed(4)}° N, ${loc.lng.toFixed(4)}° E`,
+          accuracy: loc.accuracy || 10,
+        },
+      });
 
-    const updated = {
-      ...records,
-      [todayStr]: {
-        ...todayRecord,
-        timeRange: `${checkInTime} - ${nowTime}`,
-        checkOut: nowTime,
-        hoursWorked: 8,
-        hoursFormatted: '8h 00m',
-        locationOut: loc,
-      },
-    };
+      const updated = {
+        ...records,
+        [todayStr]: {
+          ...todayRecord,
+          timeRange: `${checkInTime} - ${nowTime}`,
+          checkOut: nowTime,
+          hoursWorked: 8,
+          hoursFormatted: '8h 00m',
+          locationOut: { lat: loc.lat, lng: loc.lng, address: loc.address },
+        },
+      };
 
-    persistRecords(updated);
-    setShowClockDropdown(false);
+      persistRecords(updated);
+      setShowClockDropdown(false);
 
-    addToast({
-      type: 'info',
-      title: 'Clocked Out Successfully',
-      message: `Clocked out for ${employee.name} at ${nowTime}`,
-    });
+      addToast({
+        type: 'success',
+        title: 'Clocked Out Successfully with Live GPS',
+        message: `Clocked out for ${employee.name} at ${loc.address} (${nowTime})`,
+      });
+    } finally {
+      setIsClockingOut(false);
+    }
   };
 
   // Compute 7 days of the selected week (Mon - Sun)
@@ -954,6 +1138,28 @@ export const AttendancePage: React.FC = () => {
       const isTomorrow = dStr === tomorrowStr;
 
       const existing = records[dStr];
+      const activeLeaveOrOd = getActiveLeaveOrOdForDate(dStr, leaveIdentity);
+
+      // If the user applied for Leave on this date (past, today, or future), mark as LEAVE & block attendance
+      if (activeLeaveOrOd && activeLeaveOrOd.category === 'LEAVE') {
+        const leaveApprovalText =
+          activeLeaveOrOd.status === 'APPROVED' ? 'Approved Leave' : 'Leave Applied';
+        days.push({
+          dateStr: dStr,
+          dayName: dayNames[i],
+          dateDisplay: `${monthShort} ${dayNum}`,
+          hoursWorked: 0,
+          hoursFormatted: 'Leave',
+          timeRange: `${activeLeaveOrOd.leaveType}${activeLeaveOrOd.isHalfDay ? ` (${activeLeaveOrOd.halfDaySession} Half Day)` : ''} • ${leaveApprovalText}`,
+          status: 'leave',
+          tagType: 'leave',
+          tagLabel: `LEAVE • ${activeLeaveOrOd.leaveType}`,
+          leaveBlocked: true,
+          leaveStatus: activeLeaveOrOd.status,
+          leaveTypeLabel: activeLeaveOrOd.leaveType,
+        });
+        continue;
+      }
 
       // If it's a future day, strictly disallow any recorded hours or checkins
       if (isFuture) {
@@ -963,17 +1169,34 @@ export const AttendancePage: React.FC = () => {
           dateDisplay: `${monthShort} ${dayNum}`,
           hoursWorked: 0,
           hoursFormatted: '0h 00m',
-          timeRange: isTomorrow
-            ? "Tomorrow's Shift (Scheduled 9:00 AM - 5:00 PM)"
-            : isSunday
-            ? "Weekly Off"
-            : "Upcoming Scheduled Shift",
+          timeRange:
+            activeLeaveOrOd?.category === 'OD'
+              ? `On-Duty (${activeLeaveOrOd.leaveType})`
+              : isTomorrow
+              ? "Tomorrow's Shift (Scheduled 9:00 AM - 5:00 PM)"
+              : isSunday
+              ? 'Weekly Off'
+              : 'Upcoming Scheduled Shift',
           status: isSunday ? 'weekend' : 'unmarked',
           tagType: isSunday ? 'weekend' : undefined,
-          tagLabel: isTomorrow ? 'Tomorrow' : isSunday ? 'Weekly Off' : 'Upcoming',
+          tagLabel:
+            activeLeaveOrOd?.category === 'OD'
+              ? `On-Duty (OD) • ${activeLeaveOrOd.leaveType}`
+              : isTomorrow
+              ? 'Tomorrow'
+              : isSunday
+              ? 'Weekly Off'
+              : 'Upcoming',
         });
       } else if (existing) {
-        days.push(existing);
+        if (activeLeaveOrOd?.category === 'OD' && !existing.tagLabel) {
+          days.push({
+            ...existing,
+            tagLabel: `On-Duty (OD) • ${activeLeaveOrOd.leaveType}`,
+          });
+        } else {
+          days.push(existing);
+        }
       } else {
         days.push({
           dateStr: dStr,
@@ -983,12 +1206,17 @@ export const AttendancePage: React.FC = () => {
           hoursFormatted: '0h 00m',
           status: isSunday ? 'weekend' : 'unmarked',
           tagType: isSunday ? 'weekend' : undefined,
-          tagLabel: isSunday ? 'Weekly Off' : undefined,
+          tagLabel:
+            activeLeaveOrOd?.category === 'OD'
+              ? `On-Duty (OD) • ${activeLeaveOrOd.leaveType}`
+              : isSunday
+              ? 'Weekly Off'
+              : undefined,
         });
       }
     }
     return days;
-  }, [currentWeekMonday, records, todayStr, tomorrowStr]);
+  }, [currentWeekMonday, records, todayStr, tomorrowStr, leaveIdentity, leaveUpdateTick]);
 
   // Week range label (e.g., "Sep 21–27" or "Sep 16–22")
   const weekRangeLabel = useMemo(() => {
@@ -1116,7 +1344,12 @@ export const AttendancePage: React.FC = () => {
           )}
         >
           <FileText size={15} className={activeTab === 'resignation' ? 'text-rose-600' : 'text-slate-500'} />
-          <span>Resignation & Handover Clearance</span>
+          <span>Resignation &amp; Handover Clearance</span>
+          {pendingResignationCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black leading-none shadow-xs animate-pulse">
+              {pendingResignationCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -1126,78 +1359,171 @@ export const AttendancePage: React.FC = () => {
         <ResignationExitPanel />
       ) : (
         <>
-          {/* Real-time Device GPS Status Banner */}
-          <div className={clsx(
-            "mb-6 rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs transition-all",
-            siteOpenLocation
-              ? "bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white border-emerald-300"
-              : siteLocationError
-              ? "bg-gradient-to-r from-amber-50 via-orange-50/50 to-white border-amber-300"
-              : "bg-gradient-to-r from-slate-50 via-blue-50/40 to-white border-slate-200"
-          )}>
-            <div className="flex items-start sm:items-center gap-3">
-              <div className={clsx(
-                "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs",
-                siteOpenLocation
-                  ? "bg-emerald-600 text-white"
-                  : siteLocationError
-                  ? "bg-amber-500 text-white"
-                  : "bg-[#0B1F3A] text-[#D4AF37]"
-              )}>
-                <Navigation size={18} className={clsx(isCapturingSiteLocation && "animate-spin")} />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>Live Device GPS Location</span>
-                    {siteOpenLocation && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                        GPS Active &amp; Verified (±{siteOpenLocation.accuracy}m)
+          {/* Mandatory Real-Time Current Device Location Gate & Google Maps Live View (All Roles) */}
+          <div className="mb-6 space-y-3">
+            <div className={clsx(
+              "rounded-2xl p-4 border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs transition-all",
+              isLiveGpsReady
+                ? "bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white border-emerald-300"
+                : "bg-gradient-to-r from-amber-50 via-orange-50/60 to-white border-amber-400"
+            )}>
+              <div className="flex items-start sm:items-center gap-3">
+                <div className={clsx(
+                  "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs",
+                  isLiveGpsReady
+                    ? "bg-emerald-600 text-white"
+                    : "bg-amber-600 text-white"
+                )}>
+                  <Navigation size={18} className={clsx(isCapturingSiteLocation && "animate-spin")} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1.5 flex-wrap">
+                      <span>Real-Time Current Location</span>
+                      {isLiveGpsReady && siteOpenLocation ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+                          Location ON • Punch Unlocked (±{siteOpenLocation.accuracy}m)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-300">
+                          <Lock size={10} />
+                          Turn On Live Location • Punch Locked
+                        </span>
+                      )}
+                    </h4>
+                  </div>
+                  <p className="text-xs text-slate-700 font-semibold mt-1">
+                    {isLiveGpsReady && siteOpenLocation ? (
+                      <span>
+                        {siteOpenLocation.address}{' '}
+                        <span className="text-[11px] font-mono text-emerald-800 font-bold">
+                          ({siteOpenLocation.lat.toFixed(5)}° N, {siteOpenLocation.lng.toFixed(5)}° E)
+                        </span>
+                      </span>
+                    ) : isCapturingSiteLocation ? (
+                      <span className="text-amber-800 animate-pulse">
+                        Requesting your real-time device location... Click Allow in the browser prompt to show your live location &amp; unlock Attendance Punch.
+                      </span>
+                    ) : (
+                      <span className="text-amber-900">
+                        {siteLocationError ||
+                          'Please turn ON your real-time device Location to display your exact current position and unlock Attendance Punch.'}
                       </span>
                     )}
-                  </h4>
-                </div>
-                <p className="text-xs text-slate-700 font-semibold mt-0.5">
-                  {siteOpenLocation ? (
-                    <span>
-                      {siteOpenLocation.address} <span className="text-[11px] font-mono text-emerald-800 font-bold">({siteOpenLocation.lat.toFixed(4)}° N, {siteOpenLocation.lng.toFixed(4)}° E)</span>
-                    </span>
-                  ) : isCapturingSiteLocation ? (
-                    <span className="text-emerald-700 animate-pulse">Acquiring real-time device GPS coordinates for attendance...</span>
-                  ) : siteLocationError ? (
-                    <span className="text-amber-800">{siteLocationError}</span>
-                  ) : (
-                    <span className="text-slate-600">
-                      Location will be fetched automatically when you click Clock In or Clock Out.
-                    </span>
+                  </p>
+                  {!isLiveGpsReady && locationPermissionState === 'denied' && (
+                    <p className="text-[11px] text-amber-800/90 mt-1 font-medium">
+                      Tip: Click the <strong>Site Settings / Location</strong> icon in your browser address bar → select <strong>Allow Location</strong> (and ensure Windows/Device Location is ON), then click <strong>Turn On Live Location</strong>.
+                    </p>
                   )}
-                </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap self-end sm:self-center shrink-0">
+                {isLiveGpsReady && siteOpenLocation && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowGoogleMapPanel((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                    >
+                      <MapPin size={12} className="text-[#0B1F3A]" />
+                      <span>{showGoogleMapPanel ? 'Hide Map' : 'Show Live Map'}</span>
+                    </button>
+                    <a
+                      href={`https://www.google.com/maps?q=${siteOpenLocation.lat},${siteOpenLocation.lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs"
+                    >
+                      <ExternalLink size={12} />
+                      <span>Open Google Maps</span>
+                    </a>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleDetectRealLocation(false)}
+                  disabled={isCapturingSiteLocation}
+                  className={clsx(
+                    "px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer disabled:opacity-50",
+                    isLiveGpsReady
+                      ? "bg-[#0B1F3A] hover:bg-[#163864] text-white"
+                      : "bg-amber-600 hover:bg-amber-700 text-white"
+                  )}
+                >
+                  <LocateFixed size={13} className={clsx(isCapturingSiteLocation && "animate-spin")} />
+                  <span>
+                    {isCapturingSiteLocation
+                      ? "Detecting Live GPS..."
+                      : isLiveGpsReady
+                      ? "Refresh Live Location"
+                      : "Turn On Live Location"}
+                  </span>
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-              {siteOpenLocation && (
-                <a
-                  href={`https://www.google.com/maps?q=${siteOpenLocation.lat},${siteOpenLocation.lng}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs"
-                >
-                  <ExternalLink size={12} />
-                  <span>Google Maps</span>
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={handleDetectRealLocation}
-                disabled={isCapturingSiteLocation}
-                className="px-3.5 py-1.5 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw size={12} className={clsx(isCapturingSiteLocation && "animate-spin")} />
-                <span>{isCapturingSiteLocation ? "Locating..." : siteOpenLocation ? "Refresh GPS" : "Check GPS"}</span>
-              </button>
-            </div>
+            {showGoogleMapPanel && (
+              isLiveGpsReady && siteOpenLocation && googleMapEmbedUrl ? (
+                <div className="bg-white rounded-2xl border border-emerald-200 shadow-2xs overflow-hidden">
+                  <div className="relative h-[220px] bg-slate-100">
+                    <iframe
+                      title="Verified Live Current Location Map"
+                      src={googleMapEmbedUrl}
+                      className="w-full h-full border-0"
+                      loading="lazy"
+                      referrerPolicy="no-referrer-when-downgrade"
+                    />
+                    <div className="absolute top-2.5 left-2.5 px-3 py-1 rounded-lg bg-[#0B1F3A]/90 backdrop-blur-xs text-white text-[10.5px] font-bold flex items-center gap-1.5 shadow-sm">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>
+                        Live Map Location: {siteOpenLocation.lat.toFixed(5)}°, {siteOpenLocation.lng.toFixed(5)}° (±{siteOpenLocation.accuracy}m)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl border border-amber-300 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
+                      <MapPin size={20} />
+                    </div>
+                    <div className="space-y-1">
+                      <h5 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                        Turn On Map Location to Identify Current Spot
+                      </h5>
+                      <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
+                        Your live map will appear automatically once device Location is enabled. Only verified real-time coordinates can mark Attendance across all roles.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-amber-900 pt-1">
+                        <span>1. Click the Location icon in your browser address bar → Select <strong>Allow</strong></span>
+                        <span>2. Ensure Windows / Phone <strong>Location Services</strong> is ON</span>
+                        <span>3. Click <strong>Turn On Map Location</strong></span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    <a
+                      href="ms-settings:privacy-location"
+                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-bold transition-all whitespace-nowrap"
+                    >
+                      Device Location Settings
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleDetectRealLocation(false)}
+                      disabled={isCapturingSiteLocation}
+                      className="px-4 py-2 rounded-xl bg-[#166534] hover:bg-[#14532D] text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <LocateFixed size={13} className={clsx(isCapturingSiteLocation && 'animate-spin')} />
+                      <span>{isCapturingSiteLocation ? 'Locating...' : 'Turn On Map Location'}</span>
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
           </div>
 
           {/* ──────────────────────────────────────────────────
@@ -1245,15 +1571,17 @@ export const AttendancePage: React.FC = () => {
           {/* Daily Rows List */}
           <div className="divide-y divide-[#F1F3F5]">
             {weekDays.map((day) => {
+              const isLeaveBlocked = Boolean(day.leaveBlocked || day.status === 'leave');
               const isCurrentDay = day.dateStr === todayStr;
               const isFuture = day.dateStr > todayStr;
               const isTomorrow = day.dateStr === tomorrowStr;
               const isPast = day.dateStr < todayStr;
               const isMarked = Boolean(
-                day.checkIn ||
-                  (day.hoursWorked && day.hoursWorked > 0) ||
-                  day.status === 'present' ||
-                  day.status === 'absent'
+                !isLeaveBlocked &&
+                  (day.checkIn ||
+                    (day.hoursWorked && day.hoursWorked > 0) ||
+                    day.status === 'present' ||
+                    day.status === 'absent')
               );
 
               return (
@@ -1262,7 +1590,9 @@ export const AttendancePage: React.FC = () => {
                   onClick={() => handleOpenDayDetail(day)}
                   className={clsx(
                     'py-5 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 group cursor-pointer transition-colors rounded-2xl px-3 -mx-3 border border-transparent',
-                    isCurrentDay
+                    isLeaveBlocked
+                      ? 'bg-rose-50/70 border-rose-200/80 shadow-xs'
+                      : isCurrentDay
                       ? 'bg-[#F0FDF4]/70 border-emerald-200/60 shadow-xs'
                       : isTomorrow
                       ? 'bg-sky-50/40 hover:bg-sky-50/80'
@@ -1272,7 +1602,9 @@ export const AttendancePage: React.FC = () => {
                   {/* Left Day Badge Box */}
                   <div className={clsx(
                     "w-[100px] sm:w-[110px] h-[68px] rounded-2xl p-2.5 flex flex-col justify-center flex-shrink-0 shadow-2xs transition-colors",
-                    isCurrentDay
+                    isLeaveBlocked
+                      ? "bg-rose-50 border-2 border-rose-300"
+                      : isCurrentDay
                       ? "bg-emerald-50 border-2 border-emerald-400"
                       : isTomorrow
                       ? "bg-sky-50 border border-sky-300"
@@ -1282,20 +1614,23 @@ export const AttendancePage: React.FC = () => {
                   )}>
                     <div className="flex items-center justify-between">
                       <span className={clsx("text-sm font-bold leading-none",
+                        isLeaveBlocked ? 'text-rose-800' :
                         isCurrentDay ? 'text-emerald-800' :
                         isTomorrow ? 'text-sky-800' :
                         isMarked ? 'text-blue-700' : 'text-[#1E293B]'
                       )}>
                         {day.dayName}
                       </span>
-                      {isCurrentDay && (
+                      {isLeaveBlocked ? (
+                        <Lock size={11} className="text-rose-600" />
+                      ) : isCurrentDay ? (
                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="Today" />
-                      )}
-                      {isTomorrow && (
+                      ) : isTomorrow ? (
                         <span className="text-[9px] font-extrabold uppercase text-sky-700 bg-sky-100 px-1 rounded">TOM</span>
-                      )}
+                      ) : null}
                     </div>
                     <span className={clsx("text-xs mt-1 font-medium",
+                      isLeaveBlocked ? 'text-rose-700' :
                       isCurrentDay ? 'text-emerald-700' :
                       isTomorrow ? 'text-sky-600' :
                       isMarked ? 'text-blue-600' : 'text-[#64748B]'
@@ -1307,35 +1642,51 @@ export const AttendancePage: React.FC = () => {
                   {/* Middle Hours & Details */}
                   <div className="flex-1 space-y-1">
                     {/* Hours Worked */}
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <div className={clsx(
                         "text-sm font-bold",
-                        isCurrentDay ? "text-emerald-950" : "text-[#1E293B]"
+                        isLeaveBlocked ? "text-rose-900" : isCurrentDay ? "text-emerald-950" : "text-[#1E293B]"
                       )}>
                         {day.hoursFormatted}
                       </div>
 
-                      {isCurrentDay && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                          TODAY
-                        </span>
-                      )}
-                      {isTomorrow && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-100 text-sky-800 border border-sky-200 flex items-center gap-1">
-                          <Clock size={10} />
-                          TOMORROW'S ATTENDANCE
-                        </span>
-                      )}
-                      {isFuture && !isTomorrow && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                          UPCOMING
-                        </span>
-                      )}
-                      {isPast && isMarked && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 flex items-center gap-1">
-                          <Lock size={9} />
-                          LOCKED RECORD
-                        </span>
+                      {isLeaveBlocked ? (
+                        <>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-1">
+                            <Lock size={10} />
+                            LEAVE • ATTENDANCE BLOCKED
+                          </span>
+                          {isCurrentDay && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                              TODAY
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {isCurrentDay && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              TODAY
+                            </span>
+                          )}
+                          {isTomorrow && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-100 text-sky-800 border border-sky-200 flex items-center gap-1">
+                              <Clock size={10} />
+                              TOMORROW'S ATTENDANCE
+                            </span>
+                          )}
+                          {isFuture && !isTomorrow && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                              UPCOMING
+                            </span>
+                          )}
+                          {isPast && isMarked && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 flex items-center gap-1">
+                              <Lock size={9} />
+                              LOCKED RECORD
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -1343,7 +1694,7 @@ export const AttendancePage: React.FC = () => {
                     {day.timeRange && (
                       <div className={clsx(
                         "text-xs font-medium",
-                        isTomorrow ? "text-sky-700" : "text-[#64748B]"
+                        isLeaveBlocked ? "text-rose-700" : isTomorrow ? "text-sky-700" : "text-[#64748B]"
                       )}>
                         {day.timeRange}
                       </div>
@@ -1375,7 +1726,7 @@ export const AttendancePage: React.FC = () => {
                   {/* Right: Quick Action icon on hover */}
                   <div className="hidden sm:flex items-center justify-end text-slate-400 group-hover:text-[#166534] transition-colors pr-2">
                     <span className="text-xs font-semibold opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                      {isTomorrow ? "View Tomorrow" : isFuture ? "Upcoming" : isPast ? "View Record" : "Today's Duty"} <ChevronRight size={14} />
+                      {isLeaveBlocked ? "On Leave (Locked)" : isTomorrow ? "View Tomorrow" : isFuture ? "Upcoming" : isPast ? "View Record" : "Today's Duty"} <ChevronRight size={14} />
                     </span>
                   </div>
                 </div>
@@ -1390,61 +1741,129 @@ export const AttendancePage: React.FC = () => {
           <div className="text-center pt-2">
             {/* Round Avatar with User Photo / Initials */}
             <div className="w-16 h-16 rounded-full mx-auto bg-[#ECFDF5] border-2 border-white shadow-md flex items-center justify-center overflow-hidden mb-3.5">
-              <div className="w-full h-full bg-gradient-to-tr from-[#166534] to-[#15803D] text-white font-bold text-lg flex items-center justify-center">
+              <div className={`w-full h-full font-bold text-lg flex items-center justify-center ${todayLeave ? 'bg-rose-600 text-white' : 'bg-gradient-to-tr from-[#166534] to-[#15803D] text-white'}`}>
                 {employee.name.slice(0, 2).toUpperCase()}
               </div>
             </div>
 
             {/* Status Label */}
-            <p className="text-xs font-bold uppercase tracking-wider text-[#64748B]">
-              {isClockedIn ? 'Currently Clocked In' : 'Not Clocked In'}
+            <p className={`text-xs font-bold uppercase tracking-wider ${todayLeave ? 'text-rose-700' : 'text-[#64748B]'}`}>
+              {todayLeave ? 'On Leave — Attendance Blocked' : isClockedIn ? 'Currently Clocked In' : 'Not Clocked In'}
             </p>
 
-            {/* Big Forest Green Stat: "8h 00m Today" */}
-            <h2 className="text-3xl font-bold text-[#14532D] tracking-tight mt-1">
-              {todayRecord?.hoursFormatted || '8h 00m'} Today
+            {/* Big Forest Green Stat: "8h 00m Today" or "LEAVE" */}
+            <h2 className={`text-3xl font-bold tracking-tight mt-1 ${todayLeave ? 'text-rose-700' : 'text-[#14532D]'}`}>
+              {todayLeave ? 'ON LEAVE' : `${todayRecord?.hoursFormatted || '8h 00m'} Today`}
             </h2>
 
             {/* Last Event Detail */}
             <p className="text-xs text-[#64748B] mt-1.5 font-medium">
-              {isClockedIn
+              {todayLeave
+                ? `${todayLeave.leaveType} (${todayLeave.startDate === todayLeave.endDate ? todayLeave.startDate : `${todayLeave.startDate} to ${todayLeave.endDate}`})`
+                : isClockedIn
                 ? `Clocked In: ${todayRecord?.checkIn || liveLaptopTime}`
                 : isClockedOut
                   ? `Clocked Out: Today at ${todayRecord?.checkOut}`
-                  : 'Clocked Out: Sep 25 at 5:00 PM'}
+                  : 'Ready to punch in'}
             </p>
 
-            {/* Clock In / Out Action Pill Button */}
-            <div className="mt-5 flex items-center justify-center gap-1 max-w-[260px] mx-auto relative">
-              {!isClockedIn && !isClockedOut ? (
+            {/* Clock In / Out Action Pill Button — Strictly gated by Live Location ON */}
+            <div className="mt-5 flex flex-col items-center justify-center gap-2 max-w-[280px] mx-auto relative">
+              {todayLeave ? (
                 <button
                   type="button"
-                  onClick={handleClockIn}
-                  disabled={isClockingIn || isCapturingSiteLocation}
-                  className="flex-1 h-12 rounded-full bg-gradient-to-r from-[#166534] to-[#15803D] hover:brightness-105 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
+                  disabled
+                  data-testid="leave-attendance-blocked"
+                  className="w-full h-12 rounded-full bg-rose-50 border-2 border-rose-300 text-rose-800 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed shadow-2xs"
                 >
-                  {isClockingIn || isCapturingSiteLocation ? (
-                    <>
-                      <Navigation size={15} className="animate-spin" />
-                      <span>Fetching Location &amp; Clocking In...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Timer size={16} />
-                      <span>Clock In for Today</span>
-                    </>
-                  )}
+                  <Lock size={15} className="text-rose-600 shrink-0" />
+                  <span>On Leave — Attendance Blocked</span>
                 </button>
+              ) : !isClockedIn && !isClockedOut ? (
+                isLiveGpsReady ? (
+                  <button
+                    type="button"
+                    onClick={handleClockIn}
+                    disabled={isClockingIn || isCapturingSiteLocation}
+                    className="w-full h-12 rounded-full bg-gradient-to-r from-[#166534] to-[#15803D] hover:brightness-105 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {isClockingIn || isCapturingSiteLocation ? (
+                      <>
+                        <Navigation size={15} className="animate-spin" />
+                        <span>Verifying Live Location &amp; Clocking In...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Timer size={16} />
+                        <span>Clock In for Today</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="w-full space-y-2">
+                    <button
+                      type="button"
+                      disabled
+                      data-testid="gps-required-clockin-blocked"
+                      className="w-full h-11 rounded-full bg-slate-100 border border-slate-300 text-slate-500 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
+                    >
+                      <Lock size={14} className="text-amber-600 shrink-0" />
+                      <span>Turn On Location to Clock In</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDetectRealLocation(false)}
+                      disabled={isCapturingSiteLocation}
+                      className="w-full h-10 rounded-full bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-60"
+                    >
+                      <Navigation size={13} className={clsx(isCapturingSiteLocation && 'animate-spin')} />
+                      <span>{isCapturingSiteLocation ? 'Detecting Live GPS...' : 'Turn On Live Location'}</span>
+                    </button>
+                  </div>
+                )
               ) : isClockedIn && !isClockedOut ? (
-                <button
-                  onClick={handleClockOut}
-                  className="flex-1 h-12 rounded-full bg-[#166534] hover:bg-[#14532D] text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
-                >
-                  <CheckCircle2 size={16} />
-                  <span>Clock Out</span>
-                </button>
+                isLiveGpsReady ? (
+                  <button
+                    type="button"
+                    onClick={handleClockOut}
+                    disabled={isClockingOut || isCapturingSiteLocation}
+                    className="w-full h-12 rounded-full bg-[#166534] hover:bg-[#14532D] text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm disabled:opacity-60"
+                  >
+                    {isClockingOut || isCapturingSiteLocation ? (
+                      <>
+                        <Navigation size={15} className="animate-spin" />
+                        <span>Verifying Location &amp; Clocking Out...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={16} />
+                        <span>Clock Out</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="w-full space-y-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full h-11 rounded-full bg-slate-100 border border-slate-300 text-slate-500 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
+                    >
+                      <Lock size={14} className="text-amber-600 shrink-0" />
+                      <span>Turn On Location to Clock Out</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDetectRealLocation(false)}
+                      disabled={isCapturingSiteLocation}
+                      className="w-full h-10 rounded-full bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-60"
+                    >
+                      <Navigation size={13} className={clsx(isCapturingSiteLocation && 'animate-spin')} />
+                      <span>{isCapturingSiteLocation ? 'Detecting Live GPS...' : 'Turn On Live Location'}</span>
+                    </button>
+                  </div>
+                )
               ) : (
-                <div className="flex-1 h-12 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 font-bold text-xs flex items-center justify-center gap-2 shadow-2xs">
+                <div className="w-full h-12 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 font-bold text-xs flex items-center justify-center gap-2 shadow-2xs">
                   <ShieldCheck size={16} className="text-emerald-700" />
                   <span>Today's Attendance Locked</span>
                 </div>
@@ -1453,12 +1872,12 @@ export const AttendancePage: React.FC = () => {
 
             {/* Live GPS indicator in right column */}
             <div className="mt-3.5 max-w-[280px] mx-auto text-left">
-              {siteOpenLocation ? (
+              {isLiveGpsReady && siteOpenLocation ? (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-emerald-900 flex items-center gap-1 text-[11px]">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                      GPS Verified
+                      Live Current Location ON
                     </span>
                     <span className="text-[10px] font-mono text-emerald-700">±{siteOpenLocation.accuracy}m</span>
                   </div>
@@ -1466,24 +1885,15 @@ export const AttendancePage: React.FC = () => {
                     {siteOpenLocation.address}
                   </p>
                 </div>
-              ) : siteLocationError ? (
-                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+              ) : (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs">
                   <span className="font-bold text-amber-900 flex items-center gap-1 text-[11px]">
                     <MapPin size={11} className="text-amber-700" />
-                    Location Permission Needed
+                    Live Location Required
                   </span>
                   <p className="text-[10.5px] text-amber-800 mt-0.5">
-                    {siteLocationError}
-                  </p>
-                </div>
-              ) : (
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <span className="font-bold text-[#0B1F3A] flex items-center gap-1 text-[11px]">
-                    <MapPin size={11} className="text-[#9A7209]" />
-                    GPS Captured on Punch
-                  </span>
-                  <p className="text-[10.5px] text-slate-600 mt-0.5">
-                    Live GPS location will be fetched automatically when you click Clock In.
+                    {siteLocationError ||
+                      'Real-time device location must be ON before punching In or Out.'}
                   </p>
                 </div>
               )}
@@ -1572,6 +1982,8 @@ export const AttendancePage: React.FC = () => {
           ────────────────────────────────────────────────── */}
       <AnimatePresence>
         {selectedDayDetail && (() => {
+          const dayLeave = getActiveLeaveForDate(selectedDayDetail.dateStr, leaveIdentity);
+          const isLeaveLocked = Boolean(dayLeave || selectedDayDetail.leaveBlocked);
           const isFutureDay = selectedDayDetail.dateStr > todayStr;
           const isTomorrow = selectedDayDetail.dateStr === tomorrowStr;
           const isPastDay = selectedDayDetail.dateStr < todayStr;
@@ -1582,7 +1994,7 @@ export const AttendancePage: React.FC = () => {
               selectedDayDetail.status === 'present' ||
               selectedDayDetail.status === 'absent'
           );
-          const isLocked = isFutureDay || isPastDay || (isToday && isAlreadyMarked);
+          const isLocked = isLeaveLocked || isFutureDay || isPastDay || (isToday && isAlreadyMarked);
 
           return (
             <div
@@ -1600,7 +2012,9 @@ export const AttendancePage: React.FC = () => {
                 {/* Modal Header */}
                 <div className={clsx(
                   "px-5 sm:px-6 py-3.5 border-b flex items-center justify-between relative overflow-hidden text-white flex-shrink-0",
-                  isTomorrow
+                  isLeaveLocked
+                    ? "bg-gradient-to-r from-[#881337] via-[#9F1239] to-[#BE123C] border-rose-800/40"
+                    : isTomorrow
                     ? "bg-gradient-to-r from-[#0369A1] via-[#0284C7] to-[#0EA5E9] border-sky-800/40"
                     : isFutureDay
                     ? "bg-gradient-to-r from-[#334155] via-[#475569] to-[#64748B] border-slate-700/40"
@@ -1610,11 +2024,13 @@ export const AttendancePage: React.FC = () => {
                 )}>
                   <div className="relative z-10 flex items-center gap-3">
                     <span className="p-2 rounded-xl bg-white/15 text-white backdrop-blur-xs shadow-inner flex items-center justify-center">
-                      {isTomorrow ? <Clock size={18} /> : isPastDay ? <Lock size={18} /> : <CalendarIcon size={18} />}
+                      {isLeaveLocked || isPastDay ? <Lock size={18} /> : isTomorrow ? <Clock size={18} /> : <CalendarIcon size={18} />}
                     </span>
                     <div>
                       <h3 className="text-base sm:text-lg font-extrabold text-white tracking-tight leading-tight">
-                        {isTomorrow
+                        {isLeaveLocked
+                          ? `On Leave — ${selectedDayDetail.dayName}, ${selectedDayDetail.dateDisplay}`
+                          : isTomorrow
                           ? `Tomorrow's Attendance — ${selectedDayDetail.dayName}, ${selectedDayDetail.dateDisplay}`
                           : isFutureDay
                           ? `Upcoming Date — ${selectedDayDetail.dayName}, ${selectedDayDetail.dateDisplay}`
@@ -1624,12 +2040,12 @@ export const AttendancePage: React.FC = () => {
                       </h3>
                       <div className="flex items-center gap-2 mt-0.5">
                         <span className="text-[11px] font-semibold text-white/90 tracking-wide">
-                          {isTomorrow ? "Tomorrow's Shift" : isFutureDay ? "Upcoming Shift" : isPastDay ? "Archived Timesheet" : "Live Duty Entry"}
+                          {isLeaveLocked ? "Leave Applied (Attendance Blocked)" : isTomorrow ? "Tomorrow's Shift" : isFutureDay ? "Upcoming Shift" : isPastDay ? "Archived Timesheet" : "Live Duty Entry"}
                         </span>
                         <span className="w-1 h-1 rounded-full bg-white/60"></span>
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-white bg-black/25 px-2 py-0.5 rounded-full border border-white/20 backdrop-blur-xs">
                           {isLocked ? <Lock size={11} /> : <ShieldCheck size={11} />}
-                          {isTomorrow ? "Tomorrow" : isFutureDay ? "Future Date" : isPastDay ? "Locked Entry" : isAlreadyMarked ? "Attendance Marked & Locked" : "Open for Today"}
+                          {isLeaveLocked ? "On Leave (Locked)" : isTomorrow ? "Tomorrow" : isFutureDay ? "Future Date" : isPastDay ? "Locked Entry" : isAlreadyMarked ? "Attendance Marked & Locked" : "Open for Today"}
                         </span>
                       </div>
                     </div>
@@ -1646,7 +2062,19 @@ export const AttendancePage: React.FC = () => {
                 {/* Modal Body */}
                 <div className="p-4 sm:p-5 overflow-y-auto bg-slate-50/50 space-y-4 flex-1">
                   {/* Notice Banner */}
-                  {isTomorrow ? (
+                  {isLeaveLocked ? (
+                    <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 flex items-start gap-2.5">
+                      <div className="p-1.5 rounded-xl bg-rose-100 text-rose-700 shrink-0">
+                        <Lock size={16} />
+                      </div>
+                      <div className="text-xs">
+                        <strong className="block font-bold">On Leave — Attendance Blocked</strong>
+                        <p className="text-[11px] text-rose-800 mt-0.5">
+                          Leave is active for {selectedDayDetail.dateDisplay} ({dayLeave?.leaveType || selectedDayDetail.leaveTypeLabel || 'Leave'}). Attendance marking and clock-in are blocked on leave days.
+                        </p>
+                      </div>
+                    </div>
+                  ) : isTomorrow ? (
                     <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 flex items-start gap-2.5">
                       <div className="p-1.5 rounded-xl bg-sky-100 text-sky-700 shrink-0">
                         <Clock size={16} />
@@ -1855,7 +2283,7 @@ export const AttendancePage: React.FC = () => {
                         {!isLocked && (
                           <button
                             type="button"
-                            onClick={handleDetectRealLocation}
+                            onClick={() => void handleDetectRealLocation(false)}
                             disabled={modalLocationLoading}
                             className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-white hover:bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-300 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
                           >
@@ -1970,25 +2398,24 @@ export const AttendancePage: React.FC = () => {
                           onClick={async () => {
                             let currentGps = modalLocationData || siteOpenLocation;
 
-                            // STRICT LIVE GPS REQUIREMENT:
-                            // Attendance can ONLY be confirmed with authentic real-time device GPS!
-                            if (!currentGps || currentGps.source !== 'gps' || !currentGps.lat) {
+                            // STRICT LIVE CURRENT DEVICE GPS REQUIREMENT (All Roles):
+                            if (!currentGps || currentGps.source !== 'gps' || !currentGps.lat || !currentGps.lng) {
                               try {
                                 setModalLocationLoading(true);
                                 addToast({
                                   type: 'info',
                                   title: 'Acquiring Live GPS',
-                                  message: 'Accessing real-time device GPS coordinates via Google Maps precision...',
+                                  message: 'Capturing real-time device GPS coordinates...',
                                 });
                                 currentGps = await fetchLiveDeviceLocation(true);
                                 setModalLocationData(currentGps);
                                 setSiteOpenLocation(currentGps);
                                 setSiteLocationError(null);
                               } catch (err: any) {
-                                const msg = err?.message || 'Attendance can ONLY be confirmed with authentic live device GPS. Please allow location access in your browser.';
+                                const msg = err?.message || 'Attendance can ONLY be confirmed with real-time current device location. Please allow Location access and retry.';
                                 addToast({
                                   type: 'error',
-                                  title: 'Live GPS Required',
+                                  title: 'Live Location Required',
                                   message: msg,
                                 });
                                 setSiteLocationError(msg);
@@ -2101,11 +2528,20 @@ export const AttendancePage: React.FC = () => {
                             });
                             setSelectedDayDetail(null);
                           }}
-                          disabled={modalLocationLoading}
-                          className="flex-1 h-9 rounded-full bg-gradient-to-r from-[#0F3822] via-[#166534] to-[#047857] hover:from-[#166534] hover:to-[#047857] text-xs font-bold text-white transition-all cursor-pointer shadow-md hover:shadow-lg shadow-emerald-900/20 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          disabled={
+                            modalLocationLoading ||
+                            (!isLiveGpsReady && !(modalLocationData && modalLocationData.lat !== 0 && !siteLocationError))
+                          }
+                          className="flex-1 h-9 rounded-full bg-gradient-to-r from-[#0F3822] via-[#166534] to-[#047857] hover:from-[#166534] hover:to-[#047857] text-xs font-bold text-white transition-all cursor-pointer shadow-md hover:shadow-lg shadow-emerald-900/20 flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <ShieldCheck size={15} />
-                          <span>{modalLocationLoading ? 'Verifying Live GPS...' : 'Confirm & Lock Attendance'}</span>
+                          <span>
+                            {modalLocationLoading
+                              ? 'Verifying Live GPS...'
+                              : isLiveGpsReady || (modalLocationData && modalLocationData.lat !== 0 && !siteLocationError)
+                              ? 'Confirm & Lock Attendance'
+                              : 'Turn On Location to Confirm'}
+                          </span>
                         </button>
                       </>
                     )}

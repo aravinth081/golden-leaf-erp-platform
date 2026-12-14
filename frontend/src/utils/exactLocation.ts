@@ -10,7 +10,7 @@ export interface ExactLocationData {
   address: string;
   accuracy: number;
   timestamp: string;
-  source: 'gps';
+  source: 'gps' | 'network' | 'google_maps';
   fetchedAt: number;
 }
 
@@ -181,10 +181,32 @@ export function acquireExactDeviceLocation(options?: {
       });
     };
 
+    let retriedStandardAccuracy = false;
+
     const failWithError = (err: { code?: number; message?: string }) => {
       if (settled) return;
       if (bestPos && err.code !== 1) {
         void finalizeWithPosition(bestPos);
+        return;
+      }
+      // On desktops/laptops where high-accuracy GNSS times out or is unavailable,
+      // retry once with browser OS/Wi-Fi geolocation before failing. Never fallback on permission denied (code 1).
+      if (!retriedStandardAccuracy && (err.code === 2 || err.code === 3)) {
+        retriedStandardAccuracy = true;
+        options?.onProgress?.({ phase: 'Retrying live browser/Wi-Fi location...' });
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            void finalizeWithPosition(pos);
+          },
+          (fallbackErr) => {
+            failWithError(fallbackErr);
+          },
+          {
+            enableHighAccuracy: false,
+            timeout: 8000,
+            maximumAge: 0,
+          }
+        );
         return;
       }
       settled = true;
@@ -193,13 +215,13 @@ export function acquireExactDeviceLocation(options?: {
       let msg = 'Exact live device location is required before continuing.';
       if (err.code === 1) {
         msg =
-          'Location permission was denied. Please allow Location access in your browser/device settings and retry.';
+          'Location permission was denied. Click the Site Settings / Location icon in your browser address bar to Allow Location, ensure device Location is ON, and retry.';
       } else if (err.code === 2) {
         msg =
-          'GPS signal unavailable. Please turn ON your device Location / GPS service and retry.';
+          'Live location signal unavailable. Please turn ON your device Location Services and retry.';
       } else if (err.code === 3) {
         msg =
-          'Exact GPS location timed out. Please move near an open area or enable High-Accuracy Location and retry.';
+          'Live location timed out. Ensure device Location is ON and click Turn On Live Location to retry.';
       }
       reject(new Error(msg));
     };
@@ -293,4 +315,265 @@ export function getRecentVerifiedLocation(
   } catch {
     return null;
   }
+}
+
+/**
+ * Resolves live approximate network/ISP coordinates when hardware GPS is denied on desktop,
+ * then reverse-geocodes a readable street/locality label for Google Maps display.
+ */
+export async function resolveNetworkApproxLocation(): Promise<ExactLocationData> {
+  const nowTimestamp = new Date().toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+
+  try {
+    const res = await fetchWithTimeout(
+      'https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en',
+      undefined,
+      4500
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const lat = Number(data.latitude);
+      const lng = Number(data.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+        const address = await reverseGeocodeCoords(lat, lng);
+        const loc: ExactLocationData = {
+          lat: Number(lat.toFixed(6)),
+          lng: Number(lng.toFixed(6)),
+          address,
+          accuracy: 250,
+          timestamp: nowTimestamp,
+          source: 'network',
+          fetchedAt: Date.now(),
+        };
+        saveVerifiedLocation(loc);
+        return loc;
+      }
+    }
+  } catch {
+    // Fall through to secondary provider
+  }
+
+  try {
+    const res = await fetchWithTimeout('https://get.geojs.io/v1/ip/geo.json', undefined, 4500);
+    if (res.ok) {
+      const data = await res.json();
+      const lat = Number(data.latitude);
+      const lng = Number(data.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+        const fallbackLabel = [data.city, data.region, data.country].filter(Boolean).join(', ');
+        const geocoded = await reverseGeocodeCoords(lat, lng).catch(() => '');
+        const address =
+          geocoded && !geocoded.includes('(GPS Verified)')
+            ? geocoded
+            : fallbackLabel || `${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E`;
+        const loc: ExactLocationData = {
+          lat: Number(lat.toFixed(6)),
+          lng: Number(lng.toFixed(6)),
+          address,
+          accuracy: 250,
+          timestamp: nowTimestamp,
+          source: 'network',
+          fetchedAt: Date.now(),
+        };
+        saveVerifiedLocation(loc);
+        return loc;
+      }
+    }
+  } catch {
+    // Fall through to tertiary provider
+  }
+
+  try {
+    const res = await fetchWithTimeout('https://ipwho.is/', undefined, 4500);
+    if (res.ok) {
+      const data = await res.json();
+      const lat = Number(data.latitude);
+      const lng = Number(data.longitude);
+      if (data?.success !== false && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+        const fallbackLabel = [data.city, data.region, data.country].filter(Boolean).join(', ');
+        const geocoded = await reverseGeocodeCoords(lat, lng).catch(() => '');
+        const address =
+          geocoded && !geocoded.includes('(GPS Verified)')
+            ? geocoded
+            : fallbackLabel || `${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E`;
+        const loc: ExactLocationData = {
+          lat: Number(lat.toFixed(6)),
+          lng: Number(lng.toFixed(6)),
+          address,
+          accuracy: 250,
+          timestamp: nowTimestamp,
+          source: 'network',
+          fetchedAt: Date.now(),
+        };
+        saveVerifiedLocation(loc);
+        return loc;
+      }
+    }
+  } catch {
+    // Fall through to next provider
+  }
+
+  try {
+    const res = await fetchWithTimeout('https://ipapi.co/json/', undefined, 4500);
+    if (res.ok) {
+      const data = await res.json();
+      const lat = Number(data.latitude);
+      const lng = Number(data.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+        const fallbackLabel = [data.city, data.region, data.country_name].filter(Boolean).join(', ');
+        const geocoded = await reverseGeocodeCoords(lat, lng).catch(() => '');
+        const address =
+          geocoded && !geocoded.includes('(GPS Verified)')
+            ? geocoded
+            : fallbackLabel || `${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E`;
+        const loc: ExactLocationData = {
+          lat: Number(lat.toFixed(6)),
+          lng: Number(lng.toFixed(6)),
+          address,
+          accuracy: 250,
+          timestamp: nowTimestamp,
+          source: 'network',
+          fetchedAt: Date.now(),
+        };
+        saveVerifiedLocation(loc);
+        return loc;
+      }
+    }
+  } catch {
+    // Fall through to error
+  }
+
+  throw new Error(
+    'Unable to auto-detect network location. Search your area or paste Google Maps coordinates below.'
+  );
+}
+
+function extractLatLngFromGoogleMapsText(rawInput: string): { lat: number; lng: number } | null {
+  const input = rawInput.trim();
+  const patterns = [
+    /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
+    /[?&](?:q|ll|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+    /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/,
+  ];
+
+  for (const regex of patterns) {
+    const match = input.match(regex);
+    if (match) {
+      const lat = Number(match[1]);
+      const lng = Number(match[2]);
+      if (
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        Math.abs(lat) <= 90 &&
+        Math.abs(lng) <= 180 &&
+        (lat !== 0 || lng !== 0)
+      ) {
+        return { lat, lng };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a pasted Google Maps link, coordinate pair ("11.4540, 77.4422"),
+ * or place/area search query into pinned coordinates & address for Attendance.
+ */
+export async function resolveGoogleMapsLocationInput(rawInput: string): Promise<ExactLocationData> {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error('Enter a location name, branch area, coordinates, or Google Maps link.');
+  }
+
+  const nowTimestamp = new Date().toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+
+  const directCoords = extractLatLngFromGoogleMapsText(trimmed);
+  if (directCoords) {
+    const address = await reverseGeocodeCoords(directCoords.lat, directCoords.lng);
+    const loc: ExactLocationData = {
+      lat: Number(directCoords.lat.toFixed(6)),
+      lng: Number(directCoords.lng.toFixed(6)),
+      address,
+      accuracy: 25,
+      timestamp: nowTimestamp,
+      source: 'google_maps',
+      fetchedAt: Date.now(),
+    };
+    saveVerifiedLocation(loc);
+    return loc;
+  }
+
+  // If URL contains a ?q=Place+Name search query, extract it
+  let searchQuery = trimmed;
+  try {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      const urlObj = new URL(trimmed);
+      const qParam = urlObj.searchParams.get('q') || urlObj.searchParams.get('query');
+      if (qParam) searchQuery = qParam;
+    }
+  } catch {
+    // Keep raw text as searchQuery
+  }
+
+  const encoded = encodeURIComponent(searchQuery);
+  const endpoints = [
+    `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&q=${encoded}`,
+    `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encoded}`,
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetchWithTimeout(
+        endpoint,
+        { headers: { 'Accept-Language': 'en' } },
+        4500
+      );
+      if (!res.ok) continue;
+      const items = await res.json();
+      if (Array.isArray(items) && items.length > 0) {
+        const hit = items[0];
+        const lat = Number(hit.lat);
+        const lng = Number(hit.lon);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+          const address =
+            typeof hit.display_name === 'string' && hit.display_name.trim()
+              ? hit.display_name
+                  .split(',')
+                  .slice(0, 4)
+                  .map((s: string) => s.trim())
+                  .join(', ')
+              : await reverseGeocodeCoords(lat, lng);
+
+          const loc: ExactLocationData = {
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            address,
+            accuracy: 25,
+            timestamp: nowTimestamp,
+            source: 'google_maps',
+            fetchedAt: Date.now(),
+          };
+          saveVerifiedLocation(loc);
+          return loc;
+        }
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+
+  throw new Error(
+    `Could not find "${searchQuery}" on map. Try typing your town/street name or paste coordinates from Google Maps (e.g. 11.4540, 77.4422).`
+  );
 }

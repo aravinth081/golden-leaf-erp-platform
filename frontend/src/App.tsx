@@ -9,6 +9,7 @@ import { router } from './routes/AppRouter';
 import { ToastContainer, ErrorBoundary } from './components/ui';
 import { useAuthListener } from './hooks/useAuthListener';
 import { fetchBranchesFromSupabase } from './services/branchService';
+import { goldLoanService } from './services/goldLoanService';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -24,11 +25,20 @@ const AppInner: React.FC = () => {
   // Listen to Firebase Auth state changes and sync with Zustand store
   useAuthListener();
 
-  // Fetch branches from Supabase on mount to ensure all branches (e.g. GOBI MAIN BRANCH) are loaded
+  // Fetch branches from Supabase on mount and keep daily Gobichettipalayam gold rate synced
   useEffect(() => {
     fetchBranchesFromSupabase().catch((err) =>
       console.warn('[App] Initial branches load warning:', err)
     );
+    goldLoanService.ensureDailyGoldRateSynced().catch(() => {});
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        goldLoanService.ensureDailyGoldRateSynced().catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+
+    return () => window.clearInterval(intervalId);
   }, []);
 
   return (

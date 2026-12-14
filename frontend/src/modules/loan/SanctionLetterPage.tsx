@@ -148,7 +148,7 @@ export const SanctionLetterPage: React.FC = () => {
       foreclosureLockInDays: 180,
       partPaymentChargesText: '4% of Principal Loan Outstanding + GST as applicable',
 
-      authorisedOfficerName: app.approvedBy?.split(' (')[0] || 'Authorised Branch Officer',
+      authorisedOfficerName: app.approvedBy?.split(' (')[0] || 'Authorized Admin',
       authorisedOfficerEmpId: 'GLF-OFFICER',
 
       isElectronicallySigned: true,
@@ -192,7 +192,7 @@ export const SanctionLetterPage: React.FC = () => {
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-              Official bilingual sanction letters, schedule of charges, and 28 legal covenants compliant with the Information Technology Act, 2000 and Indian Contract Act, 1872.
+              Official bilingual sanction letters, schedule of charges, and essential legal covenants compliant with the Information Technology Act, 2000 and Indian Contract Act, 1872.
             </p>
           </div>
 

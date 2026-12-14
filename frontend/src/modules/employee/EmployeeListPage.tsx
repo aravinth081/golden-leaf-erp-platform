@@ -289,6 +289,7 @@ const AssignmentControls: React.FC<{
   const showHQOption =
     form.role === 'admin' ||
     form.role === 'hr_payroll_manager' ||
+    form.role === 'collection_agent' ||
     form.branchId === CORPORATE_HQ_FILTER;
   const hasKnownBranch =
     form.branchId === CORPORATE_HQ_FILTER || branches.some((b) => b.id === form.branchId);
@@ -304,7 +305,10 @@ const AssignmentControls: React.FC<{
           disabled={!canEditRole}
           onChange={(e) => {
             const nextRole = e.target.value as PDFRole;
-            const allowsHQ = nextRole === 'admin' || nextRole === 'hr_payroll_manager';
+            const allowsHQ =
+              nextRole === 'admin' ||
+              nextRole === 'hr_payroll_manager' ||
+              nextRole === 'collection_agent';
             const firstActive = branches.find((b) => b.status === 'Active') || branches[0];
             const nextBranchId =
               !allowsHQ && form.branchId === CORPORATE_HQ_FILTER
@@ -338,7 +342,11 @@ const AssignmentControls: React.FC<{
           className="w-full px-3.5 h-10 rounded-xl border border-slate-200/90 focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 text-[13px] text-[#0B1F3A] bg-white font-medium cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed transition-all"
         >
           {showHQOption && (
-            <option value={CORPORATE_HQ_FILTER}>Corporate HQ (All Branches)</option>
+            <option value={CORPORATE_HQ_FILTER}>
+              {form.role === 'collection_agent'
+                ? 'All Branches (Multi-Branch CRO Access)'
+                : 'Corporate HQ (All Branches)'}
+            </option>
           )}
           {!hasKnownBranch && form.branchId && (
             <option value={form.branchId}>{resolveBranchName(form.branchId)}</option>
@@ -774,7 +782,10 @@ export const EmployeeListPage: React.FC = () => {
       ? payload.role
       : target.role;
 
-    const allowsHQ = effectiveRole === 'admin' || effectiveRole === 'hr_payroll_manager';
+    const allowsHQ =
+      effectiveRole === 'admin' ||
+      effectiveRole === 'hr_payroll_manager' ||
+      effectiveRole === 'collection_agent';
     const isHQSelection =
       payload.branchId === CORPORATE_HQ_FILTER ||
       (allowsHQ && (!payload.branchId || isCorporateHQBranchName(payload.branchId)));
@@ -784,12 +795,16 @@ export const EmployeeListPage: React.FC = () => {
       : undefined;
 
     const resolvedBranchId = isHQSelection
-      ? ''
+      ? effectiveRole === 'collection_agent'
+        ? 'ALL'
+        : ''
       : matchedBranch
       ? matchedBranch.id
       : payload.branchId;
     const resolvedBranchName = isHQSelection
-      ? 'Corporate HQ (All Branches)'
+      ? effectiveRole === 'collection_agent'
+        ? 'All Branches (Multi-Branch CRO)'
+        : 'Corporate HQ (All Branches)'
       : matchedBranch
       ? matchedBranch.name
       : resolveBranchName(payload.branchId);

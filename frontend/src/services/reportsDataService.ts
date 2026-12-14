@@ -2891,3 +2891,495 @@ export function getBranchReport(branchId?: string | null): BranchReportRow[] {
     };
   });
 }
+
+// ══════════════════════════════════════════════════════════
+// 11. ADVANCE COLLECTION REPORT (DEDICATED BM & ADMIN TRACKER)
+// Captures every Advance Collection from Group Loans (AdvanceCollectionPage)
+// and Business Loans (collectionType === 'ADVANCE') with Member, Collector,
+// Amount, Date, Exact Time, Receipt & Mode breakdown.
+// ══════════════════════════════════════════════════════════
+
+export interface AdvanceCollectionReportRow {
+  id: string;
+  rawDate: string;
+  dateDisplay: string;
+  dayOfWeek: string;
+  time: string;
+  receiptNumber: string;
+  loanId: string;
+  loanVertical: 'Group Loan' | 'Business Loan';
+  groupName: string;
+  centerName: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  collectedBy: string;
+  collectorId?: string;
+  regularEmi: number;
+  advanceAmount: number;
+  excessAboveEmi: number;
+  installmentsCovered: number;
+  paymentMode: string;
+  branchId: string;
+  branchName: string;
+  remarks: string;
+  status: 'Advance';
+}
+
+export interface AdvanceCollectorSummary {
+  collectorName: string;
+  collectorId?: string;
+  branchName: string;
+  receiptCount: number;
+  uniqueMembersCount: number;
+  totalAdvanceAmount: number;
+  cashAmount: number;
+  digitalAmount: number;
+  latestDateDisplay: string;
+  latestTime: string;
+}
+
+export interface AdvanceMemberSummary {
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  groupName: string;
+  loanId: string;
+  branchName: string;
+  collectors: string[];
+  receiptCount: number;
+  totalAdvanceAmount: number;
+  latestDateDisplay: string;
+  latestTime: string;
+}
+
+export interface AdvanceCollectionReportResult {
+  rows: AdvanceCollectionReportRow[];
+  collectorSummaries: AdvanceCollectorSummary[];
+  memberSummaries: AdvanceMemberSummary[];
+  availableGroups: string[];
+  availableCollectors: string[];
+  recordedDates: string[];
+  periodLabel: string;
+  startDateLabel: string;
+  endDateLabel: string;
+  totals: {
+    totalReceipts: number;
+    totalAdvanceAmount: number;
+    todayAdvanceAmount: number;
+    uniqueMembersCount: number;
+    recordedDays: number;
+    cashAdvance: number;
+    digitalAdvance: number;
+    activeCollectorsCount: number;
+    activeGroupsCount: number;
+  };
+}
+
+export function getAdvanceCollectionReport(
+  options: CollectionReportOptions = {}
+): AdvanceCollectionReportResult {
+  const todayStr = getTodayStr();
+  const mode: CollectionReportPeriodMode = options.mode ?? 'all';
+  const sortOrder: 'asc' | 'desc' = options.sortOrder ?? 'desc';
+  const monthStr =
+    options.month && /^\d{4}-\d{2}$/.test(options.month) ? options.month : todayStr.slice(0, 7);
+
+  const branches = getStoredBranches();
+  const groups = getBranchCollectionGroups(null);
+  const customers = getMonitoredCustomers(null);
+  const loans = getMonitoredLoans(null);
+
+  const groupNameById = new Map<string, string>();
+  groups.forEach((g) => {
+    if (g?.id && g?.name) groupNameById.set(g.id.trim().toLowerCase(), g.name);
+  });
+
+  const customerMap = new Map<string, (typeof customers)[number]>();
+  customers.forEach((c) => {
+    if (c?.id) customerMap.set(c.id.trim().toLowerCase(), c);
+  });
+
+  const loanMap = new Map<string, (typeof loans)[number]>();
+  loans.forEach((l) => {
+    if (l?.id) loanMap.set(l.id.trim().toLowerCase(), l);
+  });
+
+  const allRows: AdvanceCollectionReportRow[] = [];
+  const seenReceipts = new Set<string>();
+
+  const registerRow = (row: AdvanceCollectionReportRow, dedupKey: string) => {
+    const cleanReceipt = (row.receiptNumber || '').trim().toLowerCase();
+    const receiptKey =
+      cleanReceipt && cleanReceipt !== 'pending' && cleanReceipt !== '-'
+        ? `adv-rcpt:${cleanReceipt}`
+        : dedupKey;
+    if (seenReceipts.has(receiptKey)) return;
+    seenReceipts.add(receiptKey);
+    allRows.push(row);
+  };
+
+  // 1. Group Loan Advance Collections (glf_monitored_collections_master)
+  const monitoredCols = getMonitoredCollections(null, 'all');
+  for (const col of monitoredCols) {
+    if (!col || !matchesCollectionBranch(options.branchId, col.branchId, col.branchName, branches)) {
+      continue;
+    }
+    const isExplicitAdvance =
+      col.status === 'advance' ||
+      /advance/i.test(col.installment || '') ||
+      /advance/i.test(col.paymentMode || '');
+    const dueNum = Number(col.dueAmount ?? col.expectedAmount) || 0;
+    const collectedNum = Number(col.collectedAmount) || 0;
+    const hasOverpayment = dueNum > 0 && collectedNum > dueNum;
+
+    if (!isExplicitAdvance && !hasOverpayment) continue;
+
+    const cust = col.customerId ? customerMap.get(col.customerId.trim().toLowerCase()) : undefined;
+    const loan = col.loanId ? loanMap.get(col.loanId.trim().toLowerCase()) : undefined;
+    const advAmt = isExplicitAdvance ? collectedNum : Math.max(0, collectedNum - dueNum);
+    if (advAmt <= 0) continue;
+
+    const rawDate = normalizeCollectionDateToYmd(col.date);
+    const { dateDisplay, dayOfWeek } = formatAttendanceDateDisplay(rawDate);
+    const branchInfo = resolveCollectionBranch(col.branchId, col.branchName, branches);
+    const resolvedGroup =
+      (col.groupName || '').trim() ||
+      (col.groupId ? groupNameById.get(col.groupId.trim().toLowerCase()) : undefined) ||
+      (cust?.groupName || '').trim() ||
+      (col.areaRoute || '').trim() ||
+      'General Group';
+    const regularEmi = dueNum || loan?.weeklyAmount || 0;
+
+    registerRow(
+      {
+        id: col.id,
+        rawDate,
+        dateDisplay,
+        dayOfWeek,
+        time: extractCollectionTimeLabel(col.date, col.time),
+        receiptNumber:
+          col.receiptNumber && col.receiptNumber !== 'Pending'
+            ? col.receiptNumber
+            : `RCP-ADV-${col.id.slice(-4)}`,
+        loanId: col.loanId || loan?.id || '-',
+        loanVertical: 'Group Loan',
+        groupName: resolvedGroup,
+        centerName: (col.area || col.areaRoute || cust?.centerName || resolvedGroup).trim(),
+        customerId: col.customerId || cust?.id || '-',
+        customerName: (col.customerName || cust?.name || 'Registered Member').trim(),
+        customerPhone: (col.customerPhone || cust?.phone || '').trim() || '-',
+        collectedBy: (col.agentName || '').trim() || 'Branch Staff',
+        collectorId: col.agentId,
+        regularEmi,
+        advanceAmount: advAmt,
+        excessAboveEmi: regularEmi > 0 ? Math.max(0, advAmt - regularEmi) : advAmt,
+        installmentsCovered:
+          regularEmi > 0 ? Math.max(1, Math.round((advAmt / regularEmi) * 10) / 10) : 1,
+        paymentMode: (col.paymentMode || 'Cash').replace(/\s*\(Advance Collection\)\s*/i, '').trim(),
+        branchId: branchInfo.branchId,
+        branchName: branchInfo.branchName,
+        remarks: (col.ncRemarks || 'Advance collection payment received').trim(),
+        status: 'Advance',
+      },
+      `gl-adv:${col.id}`
+    );
+  }
+
+  // 2. Business Loan Advance Collections
+  let bizLoans: ReturnType<typeof businessLoanService.getLoans> = [];
+  try {
+    bizLoans = businessLoanService.getLoans();
+  } catch {}
+  for (const loan of bizLoans) {
+    if (!loan || !matchesCollectionBranch(options.branchId, loan.branchId, loan.branchName, branches)) {
+      continue;
+    }
+    const branchInfo = resolveCollectionBranch(loan.branchId, loan.branchName, branches);
+    const groupLabel = loan.businessName ? `Business: ${loan.businessName}` : 'Business Loan';
+    for (const rec of loan.collections || []) {
+      if (rec.collectionType !== 'ADVANCE') continue;
+      const advAmt = Number(rec.amountPaid) || 0;
+      if (advAmt <= 0) continue;
+
+      const rawDate = normalizeCollectionDateToYmd(rec.collectionDate);
+      const { dateDisplay, dayOfWeek } = formatAttendanceDateDisplay(rawDate);
+      const regularEmi = Number(loan.exactEmiPerPeriod) || 0;
+
+      registerRow(
+        {
+          id: rec.id || `BL-ADV-${loan.id}-${rec.receiptNo}`,
+          rawDate,
+          dateDisplay,
+          dayOfWeek,
+          time: extractCollectionTimeLabel(rec.collectionDate),
+          receiptNumber: rec.receiptNo || '-',
+          loanId: rec.loanId || loan.id,
+          loanVertical: 'Business Loan',
+          groupName: groupLabel,
+          centerName: loan.shopAddress || branchInfo.branchName,
+          customerId: loan.id,
+          customerName: loan.customerName || 'Business Borrower',
+          customerPhone: loan.primaryMobile || '-',
+          collectedBy:
+            (rec.collectedByCroName || loan.originatingCroName || '').trim() || 'Branch CRO',
+          collectorId: rec.collectedByCroId || loan.originatingCroId,
+          regularEmi,
+          advanceAmount: advAmt,
+          excessAboveEmi: regularEmi > 0 ? Math.max(0, advAmt - regularEmi) : advAmt,
+          installmentsCovered: Number(rec.installmentsCovered) || 1,
+          paymentMode: rec.paymentMode || 'CASH',
+          branchId: branchInfo.branchId,
+          branchName: branchInfo.branchName,
+          remarks: (rec.notes || 'Business Loan Advance Collection').trim(),
+          status: 'Advance',
+        },
+        `bl-adv:${loan.id}:${rec.id || rec.receiptNo}`
+      );
+    }
+  }
+
+  const todayAdvanceAmount = allRows.reduce(
+    (sum, r) => (r.rawDate === todayStr ? sum + r.advanceAmount : sum),
+    0
+  );
+
+  const yesterdayStr = getYesterdayStr();
+  const targetSpecificDate =
+    options.date && parseLocalYmd(options.date) ? options.date : todayStr;
+
+  const periodScopedRows = allRows.filter((r) => {
+    if (mode === 'today') return r.rawDate === todayStr;
+    if (mode === 'yesterday') return r.rawDate === yesterdayStr;
+    if (mode === 'date') return r.rawDate === targetSpecificDate;
+    if (mode === 'month') return r.rawDate.startsWith(`${monthStr}-`);
+    return true;
+  });
+
+  let periodLabel = '';
+  let startDateLabel = '';
+  let endDateLabel = '';
+
+  if (mode === 'today') {
+    const disp = formatAttendanceDateDisplay(todayStr).dateDisplay;
+    periodLabel = `Today (${disp})`;
+    startDateLabel = disp;
+    endDateLabel = disp;
+  } else if (mode === 'yesterday') {
+    const disp = formatAttendanceDateDisplay(yesterdayStr).dateDisplay;
+    periodLabel = `Yesterday (${disp})`;
+    startDateLabel = disp;
+    endDateLabel = disp;
+  } else if (mode === 'date') {
+    const disp = formatAttendanceDateDisplay(targetSpecificDate).dateDisplay;
+    periodLabel = disp;
+    startDateLabel = disp;
+    endDateLabel = disp;
+  } else if (mode === 'month') {
+    const bounds = getMonthBounds(monthStr);
+    periodLabel = bounds.monthLabel;
+    startDateLabel = bounds.startDateLabel;
+    endDateLabel = bounds.endDateLabel;
+  } else {
+    periodLabel = 'All-Time Advance Register';
+    const sortedDates = Array.from(new Set(periodScopedRows.map((r) => r.rawDate))).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    if (sortedDates.length > 0) {
+      startDateLabel = formatAttendanceDateDisplay(sortedDates[0]).dateDisplay;
+      endDateLabel = formatAttendanceDateDisplay(sortedDates[sortedDates.length - 1]).dateDisplay;
+    } else {
+      startDateLabel = formatAttendanceDateDisplay(todayStr).dateDisplay;
+      endDateLabel = startDateLabel;
+    }
+  }
+
+  const availableGroups = Array.from(
+    new Set(periodScopedRows.map((r) => r.groupName).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const availableCollectors = Array.from(
+    new Set(periodScopedRows.map((r) => r.collectedBy).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const gFilter = (options.groupFilter || '').trim();
+  const cFilter = (options.collectorFilter || '').trim();
+
+  const filteredRows = periodScopedRows.filter((r) => {
+    if (gFilter && gFilter !== 'all' && r.groupName !== gFilter) return false;
+    if (cFilter && cFilter !== 'all' && r.collectedBy !== cFilter) return false;
+    return true;
+  });
+
+  const rows = [...filteredRows].sort((a, b) => {
+    const dateDiff =
+      sortOrder === 'asc'
+        ? a.rawDate.localeCompare(b.rawDate)
+        : b.rawDate.localeCompare(a.rawDate);
+    if (dateDiff !== 0) return dateDiff;
+    const tDiff = collectionTimeSortScore(b.time) - collectionTimeSortScore(a.time);
+    if (tDiff !== 0) return sortOrder === 'desc' ? tDiff : -tDiff;
+    return a.customerName.localeCompare(b.customerName);
+  });
+
+  const collectorMap = new Map<
+    string,
+    {
+      collectorName: string;
+      collectorId?: string;
+      branchName: string;
+      receiptCount: number;
+      membersSet: Set<string>;
+      totalAdvanceAmount: number;
+      cashAmount: number;
+      digitalAmount: number;
+      latestRawDate: string;
+      latestDateDisplay: string;
+      latestTime: string;
+    }
+  >();
+
+  const memberMap = new Map<
+    string,
+    {
+      customerId: string;
+      customerName: string;
+      customerPhone: string;
+      groupName: string;
+      loanId: string;
+      branchName: string;
+      collectorsSet: Set<string>;
+      receiptCount: number;
+      totalAdvanceAmount: number;
+      latestRawDate: string;
+      latestDateDisplay: string;
+      latestTime: string;
+    }
+  >();
+
+  let totalAdvanceAmount = 0;
+  let cashAdvance = 0;
+  let digitalAdvance = 0;
+
+  for (const r of rows) {
+    totalAdvanceAmount += r.advanceAmount;
+    const isDigital = isDigitalPaymentMode(r.paymentMode);
+    if (isDigital) digitalAdvance += r.advanceAmount;
+    else cashAdvance += r.advanceAmount;
+
+    const cKey = `${r.collectedBy.trim().toLowerCase()}::${r.branchName.trim().toLowerCase()}`;
+    let cEntry = collectorMap.get(cKey);
+    if (!cEntry) {
+      cEntry = {
+        collectorName: r.collectedBy,
+        collectorId: r.collectorId,
+        branchName: r.branchName,
+        receiptCount: 0,
+        membersSet: new Set<string>(),
+        totalAdvanceAmount: 0,
+        cashAmount: 0,
+        digitalAmount: 0,
+        latestRawDate: r.rawDate,
+        latestDateDisplay: r.dateDisplay,
+        latestTime: r.time,
+      };
+      collectorMap.set(cKey, cEntry);
+    }
+    cEntry.receiptCount++;
+    cEntry.membersSet.add(r.customerId || r.customerName);
+    cEntry.totalAdvanceAmount += r.advanceAmount;
+    if (isDigital) cEntry.digitalAmount += r.advanceAmount;
+    else cEntry.cashAmount += r.advanceAmount;
+    if (r.rawDate >= cEntry.latestRawDate) {
+      cEntry.latestRawDate = r.rawDate;
+      cEntry.latestDateDisplay = r.dateDisplay;
+      if (r.time && r.time !== '—') cEntry.latestTime = r.time;
+    }
+
+    const mKey = `${(r.customerId || r.customerName).trim().toLowerCase()}::${r.loanId.trim().toLowerCase()}`;
+    let mEntry = memberMap.get(mKey);
+    if (!mEntry) {
+      mEntry = {
+        customerId: r.customerId,
+        customerName: r.customerName,
+        customerPhone: r.customerPhone,
+        groupName: r.groupName,
+        loanId: r.loanId,
+        branchName: r.branchName,
+        collectorsSet: new Set<string>(),
+        receiptCount: 0,
+        totalAdvanceAmount: 0,
+        latestRawDate: r.rawDate,
+        latestDateDisplay: r.dateDisplay,
+        latestTime: r.time,
+      };
+      memberMap.set(mKey, mEntry);
+    }
+    mEntry.receiptCount++;
+    mEntry.totalAdvanceAmount += r.advanceAmount;
+    mEntry.collectorsSet.add(r.collectedBy);
+    if (r.rawDate >= mEntry.latestRawDate) {
+      mEntry.latestRawDate = r.rawDate;
+      mEntry.latestDateDisplay = r.dateDisplay;
+      if (r.time && r.time !== '—') mEntry.latestTime = r.time;
+    }
+  }
+
+  const collectorSummaries: AdvanceCollectorSummary[] = Array.from(collectorMap.values())
+    .sort((a, b) => b.totalAdvanceAmount - a.totalAdvanceAmount)
+    .map((c) => ({
+      collectorName: c.collectorName,
+      collectorId: c.collectorId,
+      branchName: c.branchName,
+      receiptCount: c.receiptCount,
+      uniqueMembersCount: c.membersSet.size,
+      totalAdvanceAmount: c.totalAdvanceAmount,
+      cashAmount: c.cashAmount,
+      digitalAmount: c.digitalAmount,
+      latestDateDisplay: c.latestDateDisplay,
+      latestTime: c.latestTime,
+    }));
+
+  const memberSummaries: AdvanceMemberSummary[] = Array.from(memberMap.values())
+    .sort((a, b) => b.totalAdvanceAmount - a.totalAdvanceAmount)
+    .map((m) => ({
+      customerId: m.customerId,
+      customerName: m.customerName,
+      customerPhone: m.customerPhone,
+      groupName: m.groupName,
+      loanId: m.loanId,
+      branchName: m.branchName,
+      collectors: Array.from(m.collectorsSet),
+      receiptCount: m.receiptCount,
+      totalAdvanceAmount: m.totalAdvanceAmount,
+      latestDateDisplay: m.latestDateDisplay,
+      latestTime: m.latestTime,
+    }));
+
+  const recordedDates = Array.from(new Set(rows.map((r) => r.rawDate))).sort((a, b) =>
+    a.localeCompare(b)
+  );
+
+  return {
+    rows,
+    collectorSummaries,
+    memberSummaries,
+    availableGroups,
+    availableCollectors,
+    recordedDates,
+    periodLabel,
+    startDateLabel,
+    endDateLabel,
+    totals: {
+      totalReceipts: rows.length,
+      totalAdvanceAmount,
+      todayAdvanceAmount,
+      uniqueMembersCount: memberMap.size,
+      recordedDays: recordedDates.length,
+      cashAdvance,
+      digitalAdvance,
+      activeCollectorsCount: collectorMap.size,
+      activeGroupsCount: new Set(rows.map((r) => r.groupName)).size,
+    },
+  };
+}

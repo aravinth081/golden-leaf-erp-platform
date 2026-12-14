@@ -14,6 +14,7 @@ import { getActiveStaffProfiles } from '../../../services/staffService';
 import { STAFF_ROLE_META } from '../../../types/staff.types';
 import { type ResignationRecord } from '../../../types/resignation.types';
 import { useAuthStore, useUIStore } from '../../../store';
+import { type UserRole } from '../../../types';
 
 interface Stage1PortfolioReassignmentModalProps {
   isOpen: boolean;
@@ -50,6 +51,8 @@ export const Stage1PortfolioReassignmentModal: React.FC<Stage1PortfolioReassignm
   useEffect(() => {
     if (availableStaff.length > 0 && !replacementId) {
       setReplacementId(availableStaff[0].id);
+    } else if (availableStaff.length === 0 && !replacementId) {
+      setReplacementId('BRANCH-POOL');
     }
   }, [availableStaff, replacementId]);
 
@@ -57,34 +60,34 @@ export const Stage1PortfolioReassignmentModal: React.FC<Stage1PortfolioReassignm
 
   const hasUnassignedItems = record.activePortfolioItems.length > 0;
   const selectedReplacement = availableStaff.find((r) => r.id === replacementId);
+  const actorRole = ((currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager') as UserRole);
+  const actorEmpId = currentUser?.employeeId || currentUser?.uid;
 
   const handleExecuteReassignment = (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!replacementId) {
-      addToast({
-        type: 'error',
-        title: 'Replacement Employee Required',
-        message: 'You must select an active replacement employee ID before completing Stage 1 clearance.',
-      });
-      return;
-    }
+    const effectiveReplacementId = replacementId || 'BRANCH-POOL';
+    const effectiveReplacementName =
+      selectedReplacement?.name || 'Branch Manager Custody Pool';
 
     setIsSubmitting(true);
     try {
       resignationService.reassignPortfolioAndApproveStage1(
         record.id,
-        replacementId,
-        selectedReplacement?.name || 'Authorized Replacement Officer',
+        effectiveReplacementId,
+        effectiveReplacementName,
         currentUser?.displayName || 'Branch Manager',
         comments,
-        routeDetails
+        routeDetails,
+        actorRole,
+        actorEmpId,
+        currentUser?.uid
       );
 
       addToast({
         type: 'success',
-        title: 'Stage 1 Clearance & Portfolio Transferred',
-        message: `Successfully transferred ${record.activePortfolioItems.length} active customer accounts to ${selectedReplacement?.name}. Stage 1 gate unlocked.`,
+        title: 'Stage 1 BM Approval Completed',
+        message: `Stage 1 accepted for ${record.employeeName}. Request moved to Stage 2 (HR Review & Acceptance).`,
       });
 
       onSuccess();
@@ -195,13 +198,16 @@ export const Stage1PortfolioReassignmentModal: React.FC<Stage1PortfolioReassignm
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-[#0B1F3A] focus:border-[#0B1F3A] focus:outline-none bg-slate-50"
                 >
                   {availableStaff.length === 0 ? (
-                    <option value="">No other active staff available (Register staff in Admin panel)</option>
+                    <option value="BRANCH-POOL">Branch Manager Custody Pool (Direct BM Handover)</option>
                   ) : (
-                    availableStaff.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} ({r.id}) — {r.role}
-                      </option>
-                    ))
+                    <>
+                      <option value="BRANCH-POOL">Branch Manager Custody Pool (Direct BM Handover)</option>
+                      {availableStaff.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} ({r.id}) — {r.role}
+                        </option>
+                      ))}
+                    </>
                   )}
                 </select>
               </div>

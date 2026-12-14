@@ -3,6 +3,7 @@ import type * as Pdf from './pdfGenerator';
 
 export type {
   PDFReportOptions,
+  PDFReportSection,
   PDFBillOptions,
   PDFCollectionSheetOptions,
   PDFDemandSheetOptions,

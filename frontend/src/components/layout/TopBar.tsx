@@ -13,7 +13,9 @@ import { useNavigate, Link } from 'react-router-dom';
 const goldenLeafLogoUrl = '/logo-icon.png';
 import { useAuthStore, useUIStore } from '../../store';
 import { Avatar } from '../ui/Avatar';
-import { ROLE_LABELS } from '../../types';
+import { canSwitchAllBranches, ROLE_LABELS } from '../../types';
+import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
 
 // Isolated self-updating clock component for 2xl screens to avoid whole-TopBar re-renders
 const TopBarFinancialClock: React.FC = React.memo(() => {
@@ -45,26 +47,69 @@ const TopBarFinancialClock: React.FC = React.memo(() => {
 export const TopBar: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const switchActiveBranch = useAuthStore((s) => s.switchActiveBranch);
   const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
   const setSidebarCollapsed = useUIStore((s) => s.setSidebarCollapsed);
   const isSidebarOpen = useUIStore((s) => s.isSidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const isMobile = useUIStore((s) => s.isMobile);
+  const selectedBranchId = useUIStore((s) => s.selectedBranchId);
+  const addToast = useUIStore((s) => s.addToast);
   const navigate = useNavigate();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showBranchMenu, setShowBranchMenu] = useState(false);
+  const [branches, setBranches] = useState<DetailedBranch[]>(() => {
+    try {
+      return getStoredBranches();
+    } catch {
+      return [];
+    }
+  });
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const branchMenuRef = useRef<HTMLDivElement>(null);
 
+  const userRole = user?.customClaims?.role;
+  const homeBranchId = user?.customClaims?.homeBranchId || user?.customClaims?.branchId;
+  const homeBranchName = user?.customClaims?.homeBranchName || user?.customClaims?.branchName;
+  const hasBranchSwitchAccess = canSwitchAllBranches(userRole, homeBranchId, homeBranchName);
+  const activeClaimBranchId = selectedBranchId || user?.customClaims?.branchId;
+  const activeMatchedBranch = branches.find(
+    (b) =>
+      activeClaimBranchId &&
+      (matchBranchId(activeClaimBranchId, b.id) ||
+        matchBranchId(activeClaimBranchId, b.code) ||
+        matchBranchId(activeClaimBranchId, b.name))
+  );
 
+  useEffect(() => {
+    const syncBranches = () => {
+      try {
+        setBranches(getStoredBranches());
+      } catch {
+        // Ignore storage read errors
+      }
+    };
+    window.addEventListener('glf-branches-updated', syncBranches);
+    window.addEventListener('storage', syncBranches);
+    return () => {
+      window.removeEventListener('glf-branches-updated', syncBranches);
+      window.removeEventListener('storage', syncBranches);
+    };
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
       if (profileMenuRef.current && !profileMenuRef.current.contains(event.target as Node)) {
         setShowProfileMenu(false);
       }
+      if (branchMenuRef.current && !branchMenuRef.current.contains(event.target as Node)) {
+        setShowBranchMenu(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setShowProfileMenu(false);
+        setShowBranchMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -76,6 +121,20 @@ export const TopBar: React.FC = () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  const handleBranchSwitch = (branch: DetailedBranch) => {
+    const res = switchActiveBranch(branch.id, branch.name);
+    setShowBranchMenu(false);
+    setShowProfileMenu(false);
+    if (res) {
+      addToast({
+        type: 'info',
+        title: 'Branch Switched',
+        message: `All screens updated to ${branch.name} (${branch.code}).`,
+        duration: 2500,
+      });
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -102,6 +161,7 @@ export const TopBar: React.FC = () => {
     roleName.toLowerCase().replace(/[^a-z]/g, '');
 
   const branchLabel =
+    activeMatchedBranch?.name ||
     user?.customClaims?.branchName ||
     (user?.customClaims?.branchId
       ? `Branch ${user.customClaims.branchId}`
@@ -188,14 +248,115 @@ export const TopBar: React.FC = () => {
 
         {/* Right section: System Status & User Profile Trigger */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Operational Branch Context Badge */}
-          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-[#0B1F3A]">
-            <Building2 size={13} className="text-[#D4AF37]" />
-            <span className="truncate max-w-[190px]">
-              {user?.customClaims?.branchName ||
-                (user?.customClaims?.branchId ? `Branch ${user.customClaims.branchId}` : 'Corporate HQ (All Branches)')}
-            </span>
-          </div>
+          {/* Operational Branch Context Switcher / Badge */}
+          {hasBranchSwitchAccess && branches.length > 0 ? (
+            <div className="relative" ref={branchMenuRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setBranches(getStoredBranches());
+                  setShowBranchMenu((prev) => !prev);
+                }}
+                aria-expanded={showBranchMenu}
+                aria-haspopup="listbox"
+                title="Switch Active Operating Branch"
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-[11px] font-bold transition-all cursor-pointer shadow-2xs ${
+                  showBranchMenu
+                    ? 'bg-[#0B1F3A] text-white border-[#D4AF37] ring-2 ring-[#D4AF37]/30'
+                    : 'bg-slate-50 hover:bg-amber-50/70 border-slate-200 hover:border-[#D4AF37]/60 text-[#0B1F3A]'
+                }`}
+              >
+                <Building2 size={13} className="text-[#D4AF37] shrink-0" />
+                <span className="truncate max-w-[115px] sm:max-w-[185px]">
+                  {activeMatchedBranch
+                    ? `${activeMatchedBranch.name}${activeMatchedBranch.code ? ` (${activeMatchedBranch.code})` : ''}`
+                    : branchLabel}
+                </span>
+                <ChevronDown
+                  size={13}
+                  className={`shrink-0 transition-transform ${showBranchMenu ? 'rotate-180 text-[#D4AF37]' : 'text-slate-400'}`}
+                />
+              </button>
+
+              {showBranchMenu && (
+                <div
+                  role="listbox"
+                  aria-label="Switch Operating Branch"
+                  className="absolute right-0 mt-2 w-72 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-2 z-50"
+                >
+                  <div className="px-2.5 py-2 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                        All-Branch Switch Access
+                      </p>
+                      <p className="text-xs font-bold text-[#0B1F3A]">
+                        Select Branch to View &amp; Manage
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-extrabold text-amber-800">
+                      {branches.length} Branches
+                    </span>
+                  </div>
+
+                  <div className="max-h-72 overflow-y-auto py-1 space-y-1">
+                    {branches.map((branch) => {
+                      const isActive =
+                        activeMatchedBranch?.id === branch.id ||
+                        (activeClaimBranchId ? matchBranchId(activeClaimBranchId, branch.id) : false);
+                      const isHome = homeBranchId ? matchBranchId(homeBranchId, branch.id) : false;
+
+                      return (
+                        <button
+                          key={branch.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          onClick={() => handleBranchSwitch(branch)}
+                          className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-[#0B1F3A] text-white'
+                              : 'hover:bg-slate-50 text-[#0B1F3A]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold truncate">{branch.name}</span>
+                              {isHome && (
+                                <span
+                                  className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                    isActive
+                                      ? 'bg-[#D4AF37]/25 text-[#F5D061]'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  Home
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className={`text-[10.5px] truncate ${
+                                isActive ? 'text-slate-300' : 'text-slate-500'
+                              }`}
+                            >
+                              {branch.code} &bull; {branch.city || branch.state || 'Branch Office'}
+                            </div>
+                          </div>
+                          {isActive && (
+                            <CheckCircle2 size={15} className="text-[#D4AF37] shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-[#0B1F3A]">
+              <Building2 size={13} className="text-[#D4AF37]" />
+              <span className="truncate max-w-[190px]">{branchLabel}</span>
+            </div>
+          )}
 
           {/* Live Financial Clock (IST) */}
           <TopBarFinancialClock />

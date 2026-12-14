@@ -184,10 +184,10 @@ function main() {
   assert(
     allMembers.length === 2 &&
       allMembers[0].clientName === 'ANITHA' &&
-      allMembers[0].slotId === '1.1' &&
+      allMembers[0].slotId === '1' &&
       allMembers[1].clientName === 'RAJESWARI' &&
-      allMembers[1].slotId === '1.2',
-    `Group roster returns only ANITHA HOUSE members deduplicated with slots 1.1 & 1.2 (got ${allMembers.map((m) => `${m.slotId}:${m.clientName}`).join(', ')})`
+      allMembers[1].slotId === '2',
+    `Group roster returns only ANITHA HOUSE members deduplicated with slots 1 & 2 (got ${allMembers.map((m) => `${m.slotId}:${m.clientName}`).join(', ')})`
   );
 
   const approvedOnly = getEnrolledMembersForGroup(

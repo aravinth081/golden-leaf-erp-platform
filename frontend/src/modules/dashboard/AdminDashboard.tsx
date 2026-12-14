@@ -1790,9 +1790,9 @@ export const AdminDashboard: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {[
             {
-              title: 'Loan Management',
-              subtitle: 'Sanctions, dues & portfolio',
-              path: '/admin/loans',
+              title: 'Loan & TXN Approvals',
+              subtitle: 'Final admin sanction & UTR ledger',
+              path: '/admin/loans?tab=approvals',
               Icon: Briefcase,
             },
             {

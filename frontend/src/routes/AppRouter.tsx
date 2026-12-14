@@ -808,11 +808,11 @@ export const router = createBrowserRouter([
         ),
       },
 
-      // ── ATTENDANCE & SEARCH (Operational Staff Only — Admin is exempt) ──
+      // ── ATTENDANCE & SEARCH ──
       {
         path: '/attendance',
         element: (
-          <ProtectedRoute allowedRoles={['hr_payroll_manager', 'branch_manager', 'credit_manager', 'collection_agent']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'branch_manager', 'credit_manager', 'collection_agent']}>
             <SuspenseWrapper><AttendancePage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -844,7 +844,7 @@ export const router = createBrowserRouter([
       {
         path: '/my-payslips',
         element: (
-          <ProtectedRoute allowedRoles={['hr_payroll_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'area_manager', 'auditor', 'accountant', 'recovery_officer']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'area_manager', 'auditor', 'accountant', 'recovery_officer']}>
             <SuspenseWrapper><MyPayslipsPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -860,6 +860,14 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'accountant', 'auditor']}>
             <SuspenseWrapper><ReportsPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/reports/employee',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'accountant', 'auditor']}>
+            <SuspenseWrapper><ReportViewPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
       },

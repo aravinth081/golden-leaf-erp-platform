@@ -7,6 +7,7 @@
 import type { AuthUser } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
+import { getActiveLeaveForDate } from './leaveService';
 
 export interface AttendanceCheckInRecord {
   user_id: string;
@@ -246,6 +247,12 @@ function buildAndPersistCheckIn(
   gps?: { lat?: number; lng?: number; address?: string }
 ): { record: AttendanceCheckInRecord; syncPromise: Promise<void> } {
   const todayStr = getTodayDateString();
+  const activeLeave = getActiveLeaveForDate(todayStr, user);
+  if (activeLeave) {
+    throw new Error(
+      `Attendance Blocked: You have an active Leave (${activeLeave.leaveType}) on ${todayStr}. Attendance cannot be marked on a leave day.`
+    );
+  }
   const timeStr = customTime || getNowTimeString();
   const nowIso = new Date().toISOString();
 

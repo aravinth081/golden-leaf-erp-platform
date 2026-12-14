@@ -14,7 +14,15 @@ import {
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
 import { getTodayCheckInRecord } from '../../services/attendanceGateService';
-import { getMonitoredCollections } from '../../services/monitoringDataService';
+import {
+  getMonitoredCollections,
+  getBranchCollectionGroups,
+  type BranchCollectionGroup,
+} from '../../services/monitoringDataService';
+import {
+  getCyclePerInstallmentSuffix,
+  getCycleUnitLabel,
+} from '../../utils/loanCycleRules';
 import { Avatar } from '../../components/ui/Avatar';
 
 interface FieldStop {
@@ -38,30 +46,44 @@ export const AgentDashboard: React.FC = () => {
   const userBranchClaim = currentUser?.customClaims?.branchId || 'BR-01';
 
   const [stops, setStops] = useState<FieldStop[]>(initialStops);
+  const [branchGroups, setBranchGroups] = useState<BranchCollectionGroup[]>([]);
   const [filterTab, setFilterTab] = useState<'all' | 'pending' | 'collected'>('all');
   const [collectingStop, setCollectingStop] = useState<FieldStop | null>(null);
   const [collectMode, setCollectMode] = useState<'Cash' | 'UPI'>('UPI');
 
-  // Load genuine field stops from live collections
+  // Load genuine field stops & BM-created Collection Groups from live sync
   useEffect(() => {
-    const todayCols = getMonitoredCollections(userBranchClaim, 'today');
-    if (todayCols && todayCols.length > 0) {
-      const mappedStops: FieldStop[] = todayCols.map((c) => ({
-        id: c.id,
-        customer: c.customerName,
-        phone: c.customerPhone || '—',
-        loanId: c.loanId,
-        center: c.areaRoute || 'Center Route',
-        group: c.groupName || 'Group',
-        address: c.geoLocation || `${c.branchName}`,
-        amount: c.expectedAmount || c.dueAmount || c.collectedAmount || 0,
-        installmentNo: c.installment || 'Installment',
-        status: c.status === 'collected' ? 'collected' : 'pending',
-      }));
-      setStops(mappedStops);
-    } else {
-      setStops([]);
-    }
+    const syncFieldState = () => {
+      setBranchGroups(getBranchCollectionGroups(userBranchClaim));
+      const todayCols = getMonitoredCollections(userBranchClaim, 'today');
+      if (todayCols && todayCols.length > 0) {
+        const mappedStops: FieldStop[] = todayCols.map((c) => ({
+          id: c.id,
+          customer: c.customerName,
+          phone: c.customerPhone || '—',
+          loanId: c.loanId,
+          center: c.areaRoute || 'Center Route',
+          group: c.groupName || 'Group',
+          address: c.geoLocation || `${c.branchName}`,
+          amount: c.expectedAmount || c.dueAmount || c.collectedAmount || 0,
+          installmentNo: c.installment || 'Installment',
+          status: c.status === 'collected' ? 'collected' : 'pending',
+        }));
+        setStops(mappedStops);
+      } else {
+        setStops([]);
+      }
+    };
+
+    syncFieldState();
+    window.addEventListener('glf-collection-groups-updated', syncFieldState);
+    window.addEventListener('glf-collections-updated', syncFieldState);
+    window.addEventListener('storage', syncFieldState);
+    return () => {
+      window.removeEventListener('glf-collection-groups-updated', syncFieldState);
+      window.removeEventListener('glf-collections-updated', syncFieldState);
+      window.removeEventListener('storage', syncFieldState);
+    };
   }, [userBranchClaim]);
 
   // Close modal on Escape
@@ -273,6 +295,99 @@ export const AgentDashboard: React.FC = () => {
             <span className="text-[11px] font-bold leading-tight">My Payslips</span>
           </Link>
         </div>
+      </div>
+
+      {/* BM-Created Branch Collection Groups (Auto-Synced to CRO) */}
+      <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 sm:p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <span className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider font-body flex items-center gap-1.5">
+              <Users size={14} className="text-[#D4AF37]" />
+              <span>Branch Collection Groups (Assigned by BM)</span>
+            </span>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Groups created in Branch Manager appear here with loan amount, cycle, phone &amp; payable schedule.
+            </p>
+          </div>
+          <Link
+            to="/client/enrollment"
+            className="text-[11px] font-bold text-[#0B1F3A] hover:text-[#9A7209] inline-flex items-center gap-1"
+          >
+            <span>Open Enrollment Hub</span>
+            <ArrowRight size={13} />
+          </Link>
+        </div>
+
+        {branchGroups.length === 0 ? (
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500 flex items-center justify-between gap-3">
+            <span>No collection groups created for this branch yet. Ask Branch Manager or create one inside Enrollment Hub.</span>
+            <Link
+              to="/client/enrollment"
+              className="px-3 py-1.5 rounded-lg bg-[#0B1F3A] text-white font-bold text-[11px] shrink-0"
+            >
+              Enroll Member
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {branchGroups.slice(0, 6).map((grp) => {
+              const freq = grp.collectionFrequency || 'Weekly';
+              return (
+                <div
+                  key={grp.id}
+                  className="rounded-xl border border-slate-200 bg-[#FAFBFD] p-3.5 flex flex-col justify-between gap-2.5 hover:border-[#D4AF37]/70 transition-colors"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-[#0B1F3A] text-[#F5D061] text-[10px] font-bold font-manrope tabular-nums">
+                        {grp.id}
+                      </span>
+                      <span className="text-[10.5px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/70 px-2 py-0.5 rounded-full">
+                        {freq}
+                        {grp.collectionDay ? ` • ${grp.collectionDay}` : ''}
+                      </span>
+                    </div>
+                    <h3 className="text-xs font-extrabold text-[#0B1F3A] uppercase truncate mt-2">
+                      {grp.name}
+                    </h3>
+                    <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1">
+                      {grp.assignedEmployeeName && (
+                        <span>Staff: <strong className="text-slate-700">{grp.assignedEmployeeName}</strong></span>
+                      )}
+                      {grp.groupPhone && (
+                        <span className="font-manrope tabular-nums">Ph: <strong>{grp.groupPhone}</strong></span>
+                      )}
+                    </div>
+                  </div>
+
+                  {grp.loanAmount ? (
+                    <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-2 flex items-center justify-between text-[11px] font-manrope tabular-nums">
+                      <div>
+                        <span className="text-[9.5px] text-slate-400 font-bold uppercase block">Loan &amp; Tenure</span>
+                        <span className="font-extrabold text-[#0B1F3A]">
+                          ₹{grp.loanAmount.toLocaleString('en-IN')} • {grp.tenorWeeks || 0} {getCycleUnitLabel(freq)}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9.5px] text-slate-400 font-bold uppercase block">Payable</span>
+                        <span className="font-extrabold text-emerald-700">
+                          ₹{(grp.installmentAmount || 0).toLocaleString('en-IN')} {getCyclePerInstallmentSuffix(freq)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <Link
+                    to={`/client/enrollment?groupId=${encodeURIComponent(grp.id)}`}
+                    className="w-full py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#132F58] text-white font-bold text-[11px] text-center transition-colors"
+                  >
+                    Enroll Member in Group
+                  </Link>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Main Stop Schedule & Direct Collection Table */}

@@ -8,6 +8,7 @@ import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Printer, ShieldCheck, FileText, CheckCircle2, AlertCircle } from 'lucide-react';
 import { type ResignationRecord } from '../../../types/resignation.types';
+import { getWorkflowStepsForRecord, isResignationRelievedStatus } from '../../../services/resignationService';
 
 interface NoDuesClearanceModalProps {
   isOpen: boolean;
@@ -259,7 +260,9 @@ export const NoDuesClearanceModal: React.FC<NoDuesClearanceModalProps> = ({
                       6. Portal Login Deactivation
                     </td>
                     <td className="py-2.5 px-3.5 font-bold text-indigo-900">
-                      {record.stage3.loginDeactivated ? 'Executed — RELIEVED (INACTIVE)' : 'Scheduled on LWD'}
+                      {record.stage4?.loginDeactivated || record.stage3.loginDeactivated || isResignationRelievedStatus(record.status)
+                        ? 'Executed — RELIEVED (INACTIVE)'
+                        : 'Scheduled on Final Release'}
                     </td>
                   </tr>
                 </tbody>
@@ -291,68 +294,36 @@ export const NoDuesClearanceModal: React.FC<NoDuesClearanceModalProps> = ({
             <div>
               <div className="text-xs font-black uppercase tracking-wider text-[#0B1F3A] mb-2 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#D4AF37]"></span>
-                <span>8.4 Approval & Signature Section</span>
+                <span>8.4 Approval &amp; Signature Section</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-                {/* Employee Signature */}
-                <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 flex flex-col justify-between h-28">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Employee Signature</div>
-                  <div className="font-bold text-[#0B1F3A] text-xs">
-                    {record.employeeName}
+              {(() => {
+                const steps = getWorkflowStepsForRecord(record);
+                return (
+                  <div className={`grid grid-cols-2 ${steps.length === 1 ? 'sm:grid-cols-2' : 'sm:grid-cols-5'} gap-3 text-center`}>
+                    <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 flex flex-col justify-between min-h-[104px]">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">Employee Signature</div>
+                      <div className="font-bold text-[#0B1F3A] text-xs">{record.employeeName}</div>
+                      <div className="text-[10px] text-slate-400 font-mono">ID: {record.employeeId}</div>
+                    </div>
+                    {steps.map((step) => (
+                      <div key={step.stageNumber} className="border border-slate-300 rounded-xl p-3 bg-slate-50 flex flex-col justify-between min-h-[104px]">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">{step.title}</div>
+                        <div className="font-bold text-emerald-800 text-xs">
+                          {step.isCompleted ? (
+                            <>
+                              <div>✓ Approved</div>
+                              <div className="text-[10px] font-medium text-slate-600">{step.approvedBy || step.roleLabel}</div>
+                            </>
+                          ) : (
+                            <span className="text-amber-600 italic">Pending ({step.roleLabel})</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-400">{step.approvedAt || '—'}</div>
+                      </div>
+                    ))}
                   </div>
-                  <div className="text-[10px] text-slate-400 font-mono">
-                    ID: {record.employeeId}
-                  </div>
-                </div>
-
-                {/* Stage 1 BM Signature */}
-                <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 flex flex-col justify-between h-28">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Stage 1 — Branch Manager</div>
-                  <div className="font-bold text-emerald-800 text-xs">
-                    {record.stage1.isApproved ? (
-                      <>
-                        <div>✓ Approved</div>
-                        <div className="text-[10px] font-medium text-slate-600">{record.stage1.approvedBy}</div>
-                      </>
-                    ) : (
-                      <span className="text-amber-600 italic">Pending Reassignment</span>
-                    )}
-                  </div>
-                  <div className="text-[10px] text-slate-400">{record.stage1.approvedAt || '—'}</div>
-                </div>
-
-                {/* Stage 2 HR Signature */}
-                <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 flex flex-col justify-between h-28">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Stage 2 — HR Department</div>
-                  <div className="font-bold text-emerald-800 text-xs">
-                    {record.stage2.isApproved ? (
-                      <>
-                        <div>✓ Verified & Approved</div>
-                        <div className="text-[10px] font-medium text-slate-600">{record.stage2.approvedBy}</div>
-                      </>
-                    ) : (
-                      <span className="text-amber-600 italic">Awaiting Notice Gate</span>
-                    )}
-                  </div>
-                  <div className="text-[10px] text-slate-400">{record.stage2.approvedAt || '—'}</div>
-                </div>
-
-                {/* Stage 3 Admin Signature */}
-                <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 flex flex-col justify-between h-28">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Stage 3 — Admin Final</div>
-                  <div className="font-bold text-emerald-800 text-xs">
-                    {record.stage3.isApproved ? (
-                      <>
-                        <div>✓ Final Clearance</div>
-                        <div className="text-[10px] font-medium text-slate-600">{record.stage3.approvedBy}</div>
-                      </>
-                    ) : (
-                      <span className="text-amber-600 italic">Pending Final Authorization</span>
-                    )}
-                  </div>
-                  <div className="text-[10px] text-slate-400">{record.stage3.approvedAt || '—'}</div>
-                </div>
-              </div>
+                );
+              })()}
 
               <div className="text-right text-[11px] font-bold text-slate-600 mt-4">
                 For Goldenleaf Finance Limited

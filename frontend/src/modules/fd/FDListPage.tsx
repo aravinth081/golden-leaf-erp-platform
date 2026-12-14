@@ -29,7 +29,10 @@ import { PrematureClosureModal } from './components/PrematureClosureModal';
 import { LAFDLienModal } from './components/LAFDLienModal';
 import { MaturityLadderHeatmap } from './components/MaturityLadderHeatmap';
 import { Investor360Drawer } from '../investor/components/Investor360Drawer';
-import { useAuthStore } from '../../store';
+import { useAuthStore, useUIStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
+import { getStoredBranches } from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
 
 type TabKey = 'active' | 'pending' | 'payouts' | 'maturing' | 'preclose';
 
@@ -43,16 +46,29 @@ const TAB_TITLES: Record<TabKey, string> = {
 
 export const FDListPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  const switchActiveBranch = useAuthStore((s) => s.switchActiveBranch);
+  const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const role = user?.customClaims?.role || 'admin';
   const isAdmin = role === 'admin' || role === 'area_manager';
-  const isBranchManager = role === 'branch_manager';
-  const userBranchId = isBranchManager ? user?.customClaims?.branchId : undefined;
+  const hasBranchSwitchAccess = canSwitchAllBranches(role);
+  const branches = useMemo(() => getStoredBranches(), []);
+  const userBranchId = useMemo(() => {
+    const rawBranch = selectedBranchId || user?.customClaims?.branchId;
+    if (rawBranch === 'all') return undefined;
+    if (rawBranch) {
+      const matched = branches.find((b) => matchBranchId(rawBranch, b.id) || matchBranchId(rawBranch, b.code));
+      return matched?.id || rawBranch;
+    }
+    return isAdmin ? undefined : user?.customClaims?.branchId;
+  }, [selectedBranchId, user?.customClaims?.branchId, branches, isAdmin]);
 
   const [activeTab, setActiveTab] = useState<TabKey>('active');
   const [fds, setFDs] = useState<FixedDeposit[]>(() => {
     try {
       const local = getLocalFDs();
-      return userBranchId ? local.filter((f) => f.branchId === userBranchId) : local;
+      return userBranchId
+        ? local.filter((f) => matchBranchId(userBranchId, f.branchId))
+        : local;
     } catch {
       return [];
     }
@@ -60,7 +76,9 @@ export const FDListPage: React.FC = () => {
   const [fdCustomers, setFdCustomers] = useState<FDCustomer[]>(() => {
     try {
       const local = getLocalFDCustomers();
-      return userBranchId ? local.filter((i) => i.branchId === userBranchId) : local;
+      return userBranchId
+        ? local.filter((i) => matchBranchId(userBranchId, i.branchId))
+        : local;
     } catch {
       return [];
     }
@@ -263,7 +281,30 @@ export const FDListPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {hasBranchSwitchAccess && branches.length > 0 && (
+            <select
+              value={userBranchId || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) {
+                  useUIStore.getState().setSelectedBranchId('all');
+                } else {
+                  const chosen = branches.find((b) => b.id === val);
+                  switchActiveBranch(val, chosen?.name);
+                }
+              }}
+              aria-label="Filter FD by Branch"
+              className="px-3 py-2 rounded-xl bg-white border border-slate-200/90 text-[#0B1F3A] font-semibold text-xs cursor-pointer shadow-2xs"
+            >
+              {isAdmin && <option value="">All Branches</option>}
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          )}
           {isAdmin && (
             <button
               onClick={() => setShowHeatmap(!showHeatmap)}

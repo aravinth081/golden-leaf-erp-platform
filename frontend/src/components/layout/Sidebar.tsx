@@ -19,7 +19,9 @@ import {
   Landmark, Send, DollarSign, Building2
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
-import { ROLE_LABELS, type UserRole } from '../../types';
+import { canSwitchAllBranches, ROLE_LABELS, type UserRole } from '../../types';
+import { getStoredBranches } from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
 import { Avatar } from '../ui/Avatar';
 import { preloadRoute, preloadPriorityRoutes } from '../../utils/lazyWithRetry';
 const goldenLeafLogo = '/logo-icon.png';
@@ -56,18 +58,53 @@ const navItems: NavItem[] = [
     subItems: [
       { path: '/fixed-deposits', label: 'All Operations & Tabs', roles: ['admin'] },
       { path: '/fixed-deposits/rates', label: 'Rate Slabs & Settings', roles: ['admin'] },
+      { path: '/fixed-deposits/referral', label: 'FD Lead Referral', roles: ['admin'] },
+    ],
+  },
+  {
+    path: '/customers-menu',
+    label: 'Customers & Centers',
+    icon: <UserCheck size={20} />,
+    roles: ['admin'],
+    subItems: [
+      { path: '/customers', label: 'Manage Customers', roles: ['admin'] },
+      { path: '/client/enrollment', label: 'Customer Registration', roles: ['admin'] },
+      { path: '/client-search', label: 'Customer Search', roles: ['admin'] },
+      { path: '/locate-center', label: 'Locate Center', roles: ['admin'] },
+      { path: '/collection-groups', label: 'Collection Groups', roles: ['admin'] },
     ],
   },
   {
     path: '/loans',
-    label: 'Loans',
+    label: 'Loans & Approvals',
     icon: <Briefcase size={20} />,
     roles: ['admin'],
     subItems: [
+      { path: '/admin/loans?tab=approvals', label: 'Final Approval & TXN Release', roles: ['admin'] },
       { path: '/admin/loans', label: 'Group Loans', roles: ['admin'] },
       { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest Slabs', roles: ['admin'] },
       { path: '/loans/gold', label: 'Gold Loans', roles: ['admin'] },
       { path: '/loans/business', label: 'Business Loans', roles: ['admin'] },
+      { path: '/approvals', label: 'Approve Loans (BM Queue)', roles: ['admin'] },
+      { path: '/verification/customer', label: 'Verification & Customer Approval', roles: ['admin'] },
+      { path: '/verification/recommend', label: 'Loan Recommendation', roles: ['admin'] },
+    ],
+  },
+  {
+    path: '/collections-menu',
+    label: 'Collections & Closing',
+    icon: <Wallet size={20} />,
+    roles: ['admin'],
+    subItems: [
+      { path: '/collections/daily', label: 'Daily Collections', roles: ['admin'] },
+      { path: '/collections/weekly', label: 'Weekly Collection', roles: ['admin'] },
+      { path: '/collections/advance', label: 'Advance Collection', roles: ['admin'] },
+      { path: '/collections/pending', label: 'Pending Collection', roles: ['admin'] },
+      { path: '/collections/history', label: 'Collection History', roles: ['admin'] },
+      { path: '/collections/late', label: 'Late Collection', roles: ['admin'] },
+      { path: '/daily-closing', label: 'Daily Closing', roles: ['admin'] },
+      { path: '/collections/eod', label: 'EOD Register & Settlements', roles: ['admin'] },
+      { path: '/printing', label: 'Print Collection Sheets', roles: ['admin'] },
     ],
   },
   {
@@ -89,11 +126,13 @@ const navItems: NavItem[] = [
       { path: '/admin/staff-profiles', label: 'Staff Profile Management', roles: ['admin'] },
       { path: '/admin/compensation', label: 'Fix Role & Staff Pay', roles: ['admin'] },
       { path: '/admin/roles-permissions', label: 'Roles & Permissions', roles: ['admin'] },
+      { path: '/employee-reset', label: 'Reset Employee Password', roles: ['admin'] },
+      { path: '/my-payslips', label: 'My Payslips', roles: ['admin'] },
     ],
   },
   {
     path: '/admin/staff-profiles',
-    label: 'Staff Profiles (Admin)',
+    label: 'Staff Profiles',
     icon: <UserCog size={20} />,
     roles: ['admin'],
   },
@@ -113,7 +152,9 @@ const navItems: NavItem[] = [
       { path: '/admin/loans', label: 'Loan Monitoring', roles: ['admin'] },
       { path: '/admin/collections', label: 'Collection Monitoring', roles: ['admin'] },
       { path: '/admin/attendance', label: 'Attendance Monitoring', roles: ['admin'] },
+      { path: '/admin/attendance?tab=resignation', label: 'Resignation & Exit Approvals', roles: ['admin'] },
       { path: '/admin/eod', label: 'EOD Settlement Audit & PDF', roles: ['admin'] },
+      { path: '/system-monitoring', label: 'System Health Monitoring', roles: ['admin'] },
     ],
   },
   {
@@ -125,6 +166,7 @@ const navItems: NavItem[] = [
       { path: '/reports/all', label: 'All Reports', roles: ['admin'] },
       { path: '/reports/customer', label: 'Customer Report', roles: ['admin'] },
       { path: '/reports/collection', label: 'Collection Report', roles: ['admin'] },
+      { path: '/reports/advance', label: 'Advance Collection Report', roles: ['admin'] },
       { path: '/printing', label: 'Demand Sheet', roles: ['admin'] },
       { path: '/reports/daily', label: 'Daily Overall Report', roles: ['admin'] },
       { path: '/reports/monthly', label: 'Monthly Report', roles: ['admin'] },
@@ -137,8 +179,19 @@ const navItems: NavItem[] = [
     ],
   },
   { path: '/sanction-letter', label: 'Sanction Letter & T&C', icon: <FileCheck size={20} />, roles: ['admin'] },
+  { path: '/attendance', label: 'Attendance, Leave & Exit', icon: <Clock size={20} />, roles: ['admin'] },
   { path: '/hr-payroll', label: 'HR & Payroll Finance', icon: <DollarSign size={20} />, roles: ['admin'] },
-  { path: '/audit-logs', label: 'Audit Logs', icon: <ShieldAlert size={20} />, roles: ['admin'] },
+  {
+    path: '/system-menu',
+    label: 'Settings & Security',
+    icon: <Settings size={20} />,
+    roles: ['admin'],
+    subItems: [
+      { path: '/settings', label: 'Platform Settings', roles: ['admin'] },
+      { path: '/admin/security', label: 'Security Controls', roles: ['admin'] },
+      { path: '/audit-logs', label: 'Audit Logs', roles: ['admin'] },
+    ],
+  },
 
   // ── HR & PAYROLL FINANCE MANAGER (COMPANY-WIDE) ──
   { path: '/dashboard', label: 'HR & Payroll Dashboard', icon: <LayoutDashboard size={20} />, roles: ['hr_payroll_manager'] },
@@ -150,7 +203,7 @@ const navItems: NavItem[] = [
     subItems: [
       { path: '/hr-payroll', label: 'Payroll Engine & NEFT', roles: ['hr_payroll_manager'] },
       { path: '/employees', label: 'Employee Master & KYC', roles: ['hr_payroll_manager'] },
-      { path: '/attendance', label: 'Attendance & Leave Approvals', roles: ['hr_payroll_manager'] },
+      { path: '/attendance', label: 'Attendance, Leave & Exit', roles: ['hr_payroll_manager'] },
     ],
   },
   {
@@ -228,6 +281,7 @@ const navItems: NavItem[] = [
       { path: '/reports/all', label: 'All Reports', roles: ['branch_manager'] },
       { path: '/reports/customer', label: 'Customer Report', roles: ['branch_manager'] },
       { path: '/reports/collection', label: 'Collection Report', roles: ['branch_manager'] },
+      { path: '/reports/advance', label: 'Advance Collection Report', roles: ['branch_manager'] },
       { path: '/reports/daily', label: 'Daily Overall Report', roles: ['branch_manager'] },
       { path: '/reports/monthly', label: 'Monthly Report', roles: ['branch_manager'] },
       { path: '/reports/pending', label: 'Pending Report', roles: ['branch_manager'] },
@@ -254,11 +308,8 @@ const navItems: NavItem[] = [
     ],
   },
   { path: '/fixed-deposits/referral', label: 'FD Lead Referral', icon: <Send size={20} />, roles: ['credit_manager'] },
-  { path: '/verification/customer', label: 'Customer Verification', icon: <UserCheck size={20} />, roles: ['credit_manager'] },
-  { path: '/verification/kyc', label: 'KYC Verification', icon: <ShieldCheck size={20} />, roles: ['credit_manager'] },
-  { path: '/verification/docs', label: 'Document Verification', icon: <FileCheck size={20} />, roles: ['credit_manager'] },
+  { path: '/verification/customer', label: 'Verification & Approval', icon: <ShieldCheck size={20} />, roles: ['credit_manager'] },
   { path: '/verification/recommend', label: 'Loan Recommendation', icon: <CreditCard size={20} />, roles: ['credit_manager'] },
-  { path: '/verification/approval', label: 'Customer Approval', icon: <CheckCircle2 size={20} />, roles: ['credit_manager'] },
   { path: '/sanction-letter', label: 'Sanction Letter & T&C', icon: <FileCheck size={20} />, roles: ['credit_manager'] },
   { path: '/attendance', label: 'Attendance, Leave & Exit', icon: <Clock size={20} />, roles: ['credit_manager'] },
   { path: '/my-payslips', label: 'My Payslips', icon: <FileText size={20} />, roles: ['credit_manager'] },
@@ -310,17 +361,22 @@ let savedSidebarScrollTop = 0;
 export const Sidebar: React.FC = () => {
   const [expandedMenus, setExpandedMenus] = React.useState<Record<string, boolean>>({
     '/fixed-deposits': true,
+    '/customers-menu': true,
     '/loans': true,
+    '/collections-menu': true,
     '/branches': true,
     '/employees': true,
     '/admin/monitoring': true,
     '/reports': true,
+    '/system-menu': true,
     '/client': true,
     '/collections': true,
   });
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const switchActiveBranch = useAuthStore((s) => s.switchActiveBranch);
+  const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
   const setSidebarCollapsed = useUIStore((s) => s.setSidebarCollapsed);
   const isSidebarOpen = useUIStore((s) => s.isSidebarOpen);
@@ -350,7 +406,25 @@ export const Sidebar: React.FC = () => {
     displayName.toLowerCase().replace(/[^a-z]/g, '') ===
     displayRoleName.toLowerCase().replace(/[^a-z]/g, '');
 
+  const allBranches = React.useMemo(() => {
+    try {
+      return getStoredBranches();
+    } catch {
+      return [];
+    }
+  }, [user?.customClaims?.branchId, selectedBranchId]);
+
+  const activeClaimBranchId = selectedBranchId || user?.customClaims?.branchId;
+  const activeMatchedBranch = allBranches.find(
+    (b) =>
+      activeClaimBranchId &&
+      (matchBranchId(activeClaimBranchId, b.id) ||
+        matchBranchId(activeClaimBranchId, b.code) ||
+        matchBranchId(activeClaimBranchId, b.name))
+  );
+
   const branchLabel =
+    activeMatchedBranch?.name ||
     user?.customClaims?.branchName ||
     (user?.customClaims?.branchId
       ? `Branch ${user.customClaims.branchId}`
@@ -359,6 +433,11 @@ export const Sidebar: React.FC = () => {
       : 'Main Branch - Anna Nagar');
 
   const profileSubtitle = isNameSameAsRole ? branchLabel : displayRoleName;
+  const hasAllBranchSwitch = canSwitchAllBranches(
+    userRole,
+    user?.customClaims?.homeBranchId || user?.customClaims?.branchId,
+    user?.customClaims?.homeBranchName || user?.customClaims?.branchName
+  );
 
   const handleLogout = () => {
     logout();
@@ -484,11 +563,29 @@ export const Sidebar: React.FC = () => {
     }
   }, [isSidebarOpen, isSidebarCollapsed, isMobile, location.pathname, syncNavigationPosition]);
 
+  const UNIFIED_VERIFICATION_PATHS = [
+    '/verification/customer',
+    '/verification/kyc',
+    '/verification/docs',
+    '/verification/approval',
+  ];
+
   // Check if a nav item or any of its sub-items is active
   const isItemActive = (item: NavItem): boolean => {
+    if (
+      item.path === '/verification/customer' &&
+      UNIFIED_VERIFICATION_PATHS.includes(location.pathname)
+    ) {
+      return true;
+    }
     if (location.pathname === item.path) return true;
     if (item.subItems) {
-      return item.subItems.some(sub => location.pathname === sub.path || location.pathname.startsWith(sub.path + '/'));
+      return item.subItems.some(
+        (sub) =>
+          (sub.path === '/verification/customer' && UNIFIED_VERIFICATION_PATHS.includes(location.pathname)) ||
+          location.pathname === sub.path ||
+          location.pathname.startsWith(sub.path + '/')
+      );
     }
     // For items without sub-items, check prefix match (except parent-group paths)
     if (!item.subItems && item.path !== '/client' && item.path !== '/collections' && item.path !== '/reports' && item.path !== '/admin/monitoring') {
@@ -664,7 +761,10 @@ export const Sidebar: React.FC = () => {
                     >
                       <div className="pl-9 pr-3 py-1.5 flex flex-col gap-1">
                         {item.subItems!.filter(sub => userRole && sub.roles.includes(userRole)).map(sub => {
-                          const isSubActive = location.pathname === sub.path || location.pathname.startsWith(sub.path + '/');
+                          const isSubActive =
+                            (sub.path === '/verification/customer' && UNIFIED_VERIFICATION_PATHS.includes(location.pathname)) ||
+                            location.pathname === sub.path ||
+                            location.pathname.startsWith(sub.path + '/');
                           return (
                             <NavLink
                               key={sub.path}
@@ -697,7 +797,7 @@ export const Sidebar: React.FC = () => {
           })}
         </nav>
 
-        {/* Bottom section — User Profile & Sign Out (Executive Luxury SaaS) */}
+        {/* Bottom section — User Profile & Sign Out */}
         <div className="border-t border-[#1E3A5F]/50 p-2.5 sm:p-3 bg-gradient-to-b from-[#08172E] to-[#040C18] space-y-2">
           {/* Executive Profile Card */}
           <div className="p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.08] hover:border-[#D4AF37]/35 transition-all duration-300 group relative">

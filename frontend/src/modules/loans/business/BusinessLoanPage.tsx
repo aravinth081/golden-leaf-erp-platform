@@ -30,11 +30,14 @@ import { BusinessLoanSanctionLetterModal } from './components/BusinessLoanSancti
 import { BusinessLoanReceiptModal } from './components/BusinessLoanReceiptModal';
 import { BusinessLoanNOCModal } from './components/BusinessLoanNOCModal';
 import { useAuthStore, useUIStore } from '../../../store';
+import { matchBranchId } from '../../../services/creditManagerService';
+import { BranchSwitchPill } from '../../../components/layout/BranchSwitchPill';
 import { type BusinessLoanDocumentSection } from '../../../utils/businessLoanSchedule';
 
 type BusinessQueueTab =
   | 'active'
   | 'pending_cm'
+  | 'pending_bm'
   | 'returned_cro'
   | 'pending_admin'
   | 'today_collection'
@@ -52,13 +55,19 @@ export const BusinessLoanPage: React.FC = () => {
   const rawRole = (currentUser?.customClaims?.role || '').toLowerCase();
   const isCRO = rawRole === 'collection_agent' || rawRole === 'recovery_officer';
   const isCM = rawRole === 'credit_manager' || rawRole === 'admin';
-  const { addToast: _addToast } = useUIStore();
+  const isBM = rawRole === 'branch_manager' || rawRole === 'admin';
+  const { addToast: _addToast, selectedBranchId } = useUIStore();
+  const activeBranchId = selectedBranchId || currentUser?.customClaims?.branchId || null;
 
   // Search & Active Tab
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<BusinessQueueTab>(() => {
-    if (isCM && businessLoanService.getLoans().some((l) => l.status === 'SUBMITTED_BY_CRO')) {
+    const existing = businessLoanService.getLoans();
+    if (isCM && existing.some((l) => l.status === 'SUBMITTED_BY_CRO' && !l.cmReviewedBy)) {
       return 'pending_cm';
+    }
+    if (isBM && existing.some((l) => l.status === 'SUBMITTED_BY_CRO' && Boolean(l.cmReviewedBy))) {
+      return 'pending_bm';
     }
     return 'active';
   });
@@ -92,23 +101,44 @@ export const BusinessLoanPage: React.FC = () => {
   } | null>(null);
   const [nocModalLoan, setNocModalLoan] = useState<BusinessLoanRecord | null>(null);
 
-  // Load all loans
+  // Load all loans scoped to active switched branch
   const allLoans = useMemo(() => {
-    return businessLoanService.getLoans();
+    const loans = businessLoanService.getLoans();
+    if (!activeBranchId || activeBranchId === 'all') return loans;
+    return loans.filter((l) => matchBranchId(activeBranchId, l.branchId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshKey]);
+  }, [refreshKey, activeBranchId]);
 
-  // Live KPI metrics
+  // Live KPI metrics scoped to active branch
   const kpiStats = useMemo(() => {
-    return businessLoanService.getLiveCollectionStats();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allLoans, refreshKey]);
+    const active = allLoans.filter((l) => l.status === 'ACTIVE_COLLECTING');
+    const todayDate = new Date().toLocaleDateString('en-IN');
+    let totalCollectedTillTime = 0;
+    let pendingCollection = 0;
+    let todayCollected = 0;
+    active.forEach((l) => {
+      totalCollectedTillTime += l.totalCollectedTillDate;
+      pendingCollection += l.pendingOutstandingBalance;
+      (l.collections || []).forEach((c) => {
+        if (c.collectionDate.includes(todayDate)) {
+          todayCollected += c.amountPaid;
+        }
+      });
+    });
+    return {
+      todayCollected,
+      totalCollectedTillTime,
+      pendingCollection,
+      activeLoansCount: active.length,
+    };
+  }, [allLoans]);
 
   // Tab Counts
   const tabCounts = useMemo(() => {
     return {
       active: allLoans.filter((l) => l.status === 'ACTIVE_COLLECTING').length,
-      pending_cm: allLoans.filter((l) => l.status === 'SUBMITTED_BY_CRO').length,
+      pending_cm: allLoans.filter((l) => l.status === 'SUBMITTED_BY_CRO' && !l.cmReviewedBy).length,
+      pending_bm: allLoans.filter((l) => l.status === 'SUBMITTED_BY_CRO' && Boolean(l.cmReviewedBy)).length,
       returned_cro: allLoans.filter((l) => l.status === 'RETURNED_TO_CRO').length,
       pending_admin: allLoans.filter((l) => l.status === 'BRANCH_VERIFIED').length,
       today_collection: allLoans.filter((l) => l.status === 'ACTIVE_COLLECTING' && l.collections && l.collections.length > 0).length,
@@ -124,7 +154,9 @@ export const BusinessLoanPage: React.FC = () => {
     if (activeTab === 'active') {
       list = list.filter((l) => l.status === 'ACTIVE_COLLECTING');
     } else if (activeTab === 'pending_cm') {
-      list = list.filter((l) => l.status === 'SUBMITTED_BY_CRO');
+      list = list.filter((l) => l.status === 'SUBMITTED_BY_CRO' && !l.cmReviewedBy);
+    } else if (activeTab === 'pending_bm') {
+      list = list.filter((l) => l.status === 'SUBMITTED_BY_CRO' && Boolean(l.cmReviewedBy));
     } else if (activeTab === 'returned_cro') {
       list = list.filter((l) => l.status === 'RETURNED_TO_CRO');
     } else if (activeTab === 'pending_admin') {
@@ -188,14 +220,17 @@ export const BusinessLoanPage: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsNewApplicationOpen(true)}
-            className="h-10 px-4 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-semibold text-xs shadow-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all shrink-0 self-start lg:self-auto"
-          >
-            <Plus size={15} strokeWidth={2.5} />
-            <span>New Business Loan</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start lg:self-auto">
+            <BranchSwitchPill allowAllForAdmin />
+            <button
+              type="button"
+              onClick={() => setIsNewApplicationOpen(true)}
+              className="h-10 px-4 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-semibold text-xs shadow-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all"
+            >
+              <Plus size={15} strokeWidth={2.5} />
+              <span>New Business Loan</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -335,14 +370,16 @@ export const BusinessLoanPage: React.FC = () => {
           {[
             { id: 'active', label: 'Active Loans', count: tabCounts.active },
             { id: 'pending_cm', label: 'Pending CM Verification', count: tabCounts.pending_cm },
+            { id: 'pending_bm', label: 'Pending BM Sanction', count: tabCounts.pending_bm },
             { id: 'returned_cro', label: 'Returned to CRO', count: tabCounts.returned_cro },
-            { id: 'pending_admin', label: 'Pending Admin Disbursement', count: tabCounts.pending_admin },
+            { id: 'pending_admin', label: 'Pending Admin Approval & TXN', count: tabCounts.pending_admin },
             { id: 'today_collection', label: "Today's Collection", count: tabCounts.today_collection },
             { id: 'pre_closure', label: 'Pre-Closure Queue', count: tabCounts.pre_closure },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             const isActionQueue =
               tab.id === 'pending_cm' ||
+              tab.id === 'pending_bm' ||
               tab.id === 'returned_cro' ||
               tab.id === 'pending_admin' ||
               tab.id === 'pre_closure';

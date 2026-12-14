@@ -9,8 +9,7 @@ import {
   Printer, Globe, ShieldCheck,
   FileText, Edit3, X,
   AlertTriangle, SlidersHorizontal,
-  ChevronDown, ChevronUp,
-  Search, ChevronsUpDown, Scale
+  Search, Scale
 } from 'lucide-react';
 import {
   LOAN_TERMS_28_CLAUSES,
@@ -55,7 +54,6 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
   const [language, setLanguage] = useState<DocumentLanguage>('en');
   const [activeSection, setActiveSection] = useState<DocumentViewSection>('all');
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
-  const [collapsedClauses, setCollapsedClauses] = useState<Record<number, boolean>>({});
   const [clauseSearch, setClauseSearch] = useState('');
 
   // Default initial data populated from the user's reference loan
@@ -156,21 +154,6 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
         c.textTa.toLowerCase().includes(q)
     );
   }, [clauseSearch]);
-
-  const allClausesCollapsed =
-    filteredClauses.length > 0 && filteredClauses.every((c) => Boolean(collapsedClauses[c.number]));
-
-  const toggleAllClauses = () => {
-    if (allClausesCollapsed) {
-      setCollapsedClauses({});
-    } else {
-      const next: Record<number, boolean> = {};
-      filteredClauses.forEach((c) => {
-        next[c.number] = true;
-      });
-      setCollapsedClauses(next);
-    }
-  };
 
   return (
     <div className="w-full max-w-[1200px] mx-auto space-y-4">
@@ -274,7 +257,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
             {[
               { id: 'all', label: language === 'ta' ? 'முழு ஆவணம்' : 'All Sections' },
               { id: 'schedule', label: language === 'ta' ? 'கட்டண அட்டவணை' : 'Schedule of Charges' },
-              { id: 'clauses', label: language === 'ta' ? '28 விதிகள்' : '28 Terms & Clauses' },
+              { id: 'clauses', label: language === 'ta' ? 'முக்கிய விதிகள்' : 'Terms & Conditions' },
               { id: 'signatures', label: language === 'ta' ? 'கையொப்பங்கள்' : 'Execution & Signatures' },
             ].map((sec) => (
               <button
@@ -554,15 +537,15 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
           </div>
         </header>
 
-        {/* ─── PREAMBLE NOTE (Insurance & Regulatory Note) ─── */}
-        <div className="relative z-10 p-4 bg-[#FAF8F3] border border-[#E6D5A7]/80 rounded-xl text-[12.5px] leading-[1.68] text-slate-700 mb-8">
-          <p>
-            <strong className="text-[#0B1F3A]">
+        {/* ─── PREAMBLE NOTE (Regulatory Notice — Letter Style) ─── */}
+        <div className="relative z-10 pb-5 mb-6 border-b border-slate-200 text-[12.5px] leading-[1.7] text-slate-700 font-serif">
+          <p className="text-justify">
+            <strong className="font-sans text-[#0B1F3A]">
               {language === 'ta' ? 'காப்பீட்டு வழிகாட்டுதல்:' : 'Regulatory Notice & Voluntary Insurance:'}
             </strong>{' '}
             {language === 'ta' ? (
               <>
-                காப்பீடு கட்டாயமில்லை என்பதையும், தானாக முன்வந்து அதைத் தேர்வுசெய்யும் வாடிக்கையாளருக்கு மட்டுமே வழங்கப்படும் என்பதையும் கடன் வாங்குபவர் அறிவார். கடன் ரத்து செய்யப்பட்டால், காப்பீட்டு பாலிசியும் காப்பீட்டு நிறுவனத்தால் தானாகவே ரத்து செய்யப்படும். நிறுவனத்தின் வலைத்தளத்தில் (investments-and-insurance) காப்பீட்டு விவரங்களை சரிபார்க்கலாம்.
+                காப்பீடு கட்டாயமில்லை என்பதையும், தானாக முன்வந்து அதைத் தேர்வுசெய்யும் வாடிக்கையாளருக்கு மட்டுமே வழங்கப்படும் என்பதையும் கடன் வாங்குபவர் அறிவார். கடன் ரத்து செய்யப்பட்டால், காப்பீட்டு பாலிசியும் காப்பீட்டு நிறுவனத்தால் தானாகவே ரத்து செய்யப்படும்.
               </>
             ) : (
               <>
@@ -856,46 +839,41 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               </div>
             </div>
 
-            {/* Overdue Handling Charges Slabs */}
-            <div className="p-4 sm:p-5 bg-[#FAF8F3]/60 border border-[#E6D5A7]/70 rounded-2xl text-[12.5px] space-y-2.5">
-              <span className="font-bold text-[#7A5A0B] uppercase tracking-[0.06em] block text-[11px]">
+            {/* Overdue Handling Charges — Clean Letter Schedule */}
+            <div className="pt-2 border-t border-slate-200 text-[12.5px] space-y-2">
+              <span className="font-bold text-[#0B1F3A] uppercase tracking-[0.05em] block text-[11px]">
                 {language === 'ta'
                   ? 'கடன் தவணை தவறிய கணக்குகளைக் கையாளுவதற்கான கட்டணங்கள் (Overdue Handling Charges):'
                   : 'Overdue Handling Charges (Delinquent Accounts)'}
               </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-700 leading-relaxed">
+              <ol className="space-y-1.5 text-slate-700 leading-relaxed pl-1">
                 {(language === 'ta' ? DELINQUENT_HANDLING_CHARGES.ta : DELINQUENT_HANDLING_CHARGES.en).map((item) => (
-                  <div key={item.rule} className="flex items-start gap-2">
-                    <span className="w-5 h-5 rounded-md bg-[#0B1F3A] text-[#F5D061] font-bold text-[10px] font-manrope tabular-nums shrink-0 flex items-center justify-center mt-0.5">
-                      0{item.rule}
-                    </span>
-                    <div className="font-manrope tabular-nums">
-                      <strong className="text-[#0B1F3A]">{item.fee}:</strong> {item.description}
-                    </div>
-                  </div>
+                  <li key={item.rule} className="font-manrope tabular-nums">
+                    <strong className="text-[#0B1F3A]">{item.rule}. {item.fee}</strong> — {item.description}
+                  </li>
                 ))}
-              </div>
+              </ol>
             </div>
 
-            {/* Cheque Instruction Note */}
-            <div className="p-4 bg-[#FAF8F3] border border-[#E6D5A7]/80 rounded-xl text-[12.5px] leading-relaxed text-[#0B1F3A] flex items-start gap-2.5">
-              <AlertTriangle size={16} className="shrink-0 text-[#B8860B] mt-0.5" />
+            {/* Cheque Instruction Note — Formal Letter Paragraph */}
+            <div className="pt-2 border-t border-slate-200 text-[12.5px] leading-relaxed text-slate-700 flex items-start gap-2">
+              <AlertTriangle size={15} className="shrink-0 text-[#B8860B] mt-0.5" />
               <p>
-                <strong>{language === 'ta' ? 'குறிப்பு:' : 'Statutory Note:'}</strong>{' '}
+                <strong className="text-[#0B1F3A]">{language === 'ta' ? 'குறிப்பு:' : 'Statutory Note:'}</strong>{' '}
                 {language === 'ta' ? (
                   <>
                     வெற்று காசோலைகளை (Blank Cheques) வழங்க வேண்டாம். காசோலைகள் கணக்கு செலுத்துபவருக்கு மட்டுமே (Account Payee Only) என்றவாறு இருக்க வேண்டும். காசோலைகள் <strong>"Golden Leaf Finance Limited"</strong> என்ற பெயரில் கடன் கணக்கு எண்: <strong className="font-manrope tabular-nums">{docData.loanAccountNo}</strong>-க்காக மட்டுமே வழங்கப்பட வேண்டும்.
                   </>
                 ) : (
                   <>
-                    Please do not issue blank cheque(s). The cheque(s) must be account payee only, in favour of <strong>"Golden Leaf Finance Limited"</strong> for Loan Account No: <strong className="font-manrope tabular-nums">{docData.loanAccountNo}</strong>.
+                    Please do not issue blank cheque(s). All cheque(s) must be Account Payee Only in favour of <strong>"Golden Leaf Finance Limited"</strong> for Loan Account No: <strong className="font-manrope tabular-nums">{docData.loanAccountNo}</strong>.
                   </>
                 )}
               </p>
             </div>
 
             {/* Sanction Authority Authentication Strip */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-[#FAF8F3]/80 border border-[#E6D5A7]">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-4 border-t border-slate-200">
               <div className="space-y-1">
                 <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#7A5A0B] block">
                   {language === 'ta'
@@ -927,31 +905,27 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
           </section>
         )}
 
-        {/* ─── SECTION 2: TERMS AND CONDITIONS (ALL 28 CLAUSES) ─── */}
+        {/* ─── SECTION 2: ESSENTIAL TERMS AND CONDITIONS (FORMAL LETTER FORMAT) ─── */}
         {(activeSection === 'all' || activeSection === 'clauses') && (
-          <section className="relative z-10 space-y-4 mb-9 pt-6 border-t-2 border-slate-200">
+          <section className="relative z-10 space-y-5 mb-9 pt-6 border-t-2 border-[#0B1F3A]">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
                 <h3 className="font-display text-sm sm:text-[15px] font-extrabold uppercase tracking-[0.05em] text-[#0B1F3A] flex items-center gap-2">
                   <Scale size={16} className="text-[#D4AF37]" />
                   <span>
                     {language === 'ta'
-                      ? 'பிரிவு 2: வியாபார் விருத்தி கடன் - பொருந்தக்கூடிய விதிகள் மற்றும் நிபந்தனைகள் (28 விதிகள்)'
-                      : 'Section 2: Terms & Conditions Applicable to Vyapaar Vriddhi Loan (28 Clauses)'}
+                      ? 'பிரிவு 2: கடன் அனுமதி மற்றும் முக்கிய விதிகள் & நிபந்தனைகள்'
+                      : 'Section 2: Sanction Terms & Essential Conditions'}
                   </span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
                   {language === 'ta'
-                    ? 'முழு சட்டப்பூர்வ ஆவணம் — இந்திய ஒப்பந்தச் சட்டம், 1872 மற்றும் ரிசர்வ் வங்கி விதிகளின்படி'
-                    : 'Governed under the Indian Contract Act, 1872, RBI Master Directions and Indian Statutes'}
+                    ? 'இந்திய ஒப்பந்தச் சட்டம், 1872 மற்றும் ரிசர்வ் வங்கி நியாயமான கடன் விதிகளின்படி'
+                    : 'Governed under the Indian Contract Act, 1872 and RBI Fair Practices Code'}
                 </p>
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#FAF8F3] text-[#7A5A0B] border border-[#E6D5A7] font-manrope tabular-nums">
-                  {LOAN_TERMS_28_CLAUSES.length} Enforceable Clauses
-                </span>
-
                 <div className="print:hidden relative w-52">
                   <Search
                     size={13}
@@ -975,107 +949,76 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                     </button>
                   )}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={toggleAllClauses}
-                  className="print:hidden h-8 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[#0B1F3A] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <ChevronsUpDown size={13} className="text-[#D4AF37]" />
-                  <span>{allClausesCollapsed ? 'Expand All' : 'Collapse All'}</span>
-                </button>
               </div>
             </div>
 
-            {/* Clauses List */}
+            {/* Formal Letter Salutation & Introductory Covenant */}
+            <div className="font-serif text-[13px] leading-[1.75] text-slate-800 space-y-2 border-b border-slate-200 pb-4">
+              <p className="font-sans font-bold text-[#0B1F3A] text-xs">
+                {language === 'ta' ? `அன்புள்ள ${docData.applicantName},` : `Dear ${docData.applicantName},`}
+              </p>
+              <p className="text-justify">
+                {language === 'ta'
+                  ? `கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் நிறுவனத்தின் மூலம் உங்களுக்கு அனுமதிக்கப்பட்ட கடன் வசதி (கணக்கு எண்: ${docData.loanAccountNo}) தொடர்பாக, கீழ்க்கண்ட முக்கிய விதிமுறைகள் மற்றும் நிபந்தனைகள் அதிகாரப்பூர்வ ஒப்பந்தமாக வழங்கப்படுகின்றன:`
+                  : `With reference to your Loan Application (Account No: ${docData.loanAccountNo}), Golden Leaf Finance Limited is pleased to sanction your loan facility subject to the following essential Terms & Conditions agreed herein:`}
+              </p>
+            </div>
+
+            {/* Continuous Formal Letter Clauses — Clean Document Format (No Card Boxes) */}
             {filteredClauses.length === 0 ? (
-              <div className="p-8 bg-[#FAF8F3]/60 border border-[#E6D5A7]/70 rounded-2xl text-center space-y-2">
+              <div className="py-6 border-b border-slate-200 text-center space-y-2">
                 <p className="text-xs font-semibold text-[#0B1F3A]">
                   No legal clauses match &quot;{clauseSearch}&quot;.
                 </p>
                 <button
                   type="button"
                   onClick={() => setClauseSearch('')}
-                  className="px-3 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                  className="px-3 py-1 rounded-lg bg-slate-100 text-xs font-bold text-[#0B1F3A] hover:bg-slate-200 cursor-pointer"
                 >
                   Reset Filter
                 </button>
               </div>
             ) : (
-              <div className="space-y-3">
-                {filteredClauses.map((clause) => {
-                  const isCollapsed = Boolean(collapsedClauses[clause.number]);
-                  return (
-                    <div
-                      key={clause.number}
-                      className="border border-slate-200/90 rounded-xl p-4 sm:px-5 sm:py-4 bg-white hover:border-[#D4AF37]/60 transition-colors print:border-b print:border-slate-300 print:rounded-none print:px-0 print:py-2.5"
-                    >
-                      <div
-                        onClick={() =>
-                          setCollapsedClauses((prev) => ({
-                            ...prev,
-                            [clause.number]: !prev[clause.number],
-                          }))
-                        }
-                        className="flex items-start justify-between gap-3 cursor-pointer select-none"
-                      >
-                        <div className="flex items-start gap-3">
-                          <span className="w-7 h-7 rounded-lg bg-[#0B1F3A] text-[#F5D061] flex items-center justify-center text-[11px] font-bold font-manrope tabular-nums shrink-0 mt-0.5">
-                            {String(clause.number).padStart(2, '0')}
-                          </span>
+              <div className="divide-y divide-slate-200/80 font-serif text-[13px] leading-[1.75] text-slate-800">
+                {filteredClauses.map((clause) => (
+                  <div key={clause.number} className="py-3.5 first:pt-1 last:pb-1 space-y-1.5">
+                    <h4 className="font-sans font-bold text-[#0B1F3A] text-[13px] tracking-tight">
+                      <span className="font-manrope tabular-nums mr-1.5">{clause.number}.</span>
+                      {language === 'ta' ? clause.titleTa : clause.titleEn}
+                      {language === 'bilingual' && (
+                        <span className="block text-xs font-semibold text-[#7A5A0B] mt-0.5 pl-4">
+                          {clause.titleTa}
+                        </span>
+                      )}
+                    </h4>
+
+                    <div className="pl-4 text-slate-700">
+                      {language === 'en' && <p className="text-justify">{clause.textEn}</p>}
+                      {language === 'ta' && <p className="text-justify leading-[1.82]">{clause.textTa}</p>}
+                      {language === 'bilingual' && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-0.5">
+                          <div className="md:border-r md:border-slate-200 md:pr-4">
+                            <span className="font-sans text-[10px] uppercase font-bold tracking-wider text-[#7A5A0B] block mb-0.5">
+                              English
+                            </span>
+                            <p className="text-slate-700 text-justify">{clause.textEn}</p>
+                          </div>
                           <div>
-                            <h4 className="font-display font-bold text-[#0B1F3A] text-[13.5px] sm:text-sm tracking-tight leading-snug">
-                              {language === 'ta' ? clause.titleTa : clause.titleEn}
-                            </h4>
-                            {language === 'bilingual' && (
-                              <p className="text-xs font-semibold text-[#7A5A0B] mt-0.5">
-                                {clause.titleTa}
-                              </p>
-                            )}
+                            <span className="font-sans text-[10px] uppercase font-bold tracking-wider text-[#7A5A0B] block mb-0.5">
+                              தமிழ்
+                            </span>
+                            <p className="text-slate-700 text-justify leading-[1.82]">{clause.textTa}</p>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          className="print:hidden p-1 rounded-md text-slate-400 hover:text-[#0B1F3A] shrink-0"
-                          aria-label={isCollapsed ? 'Expand clause' : 'Collapse clause'}
-                        >
-                          {isCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-                        </button>
-                      </div>
-
-                      {/* Clause Body: Always shown in print; toggleable on screen */}
-                      <div
-                        className={`${
-                          isCollapsed ? 'hidden print:block' : 'block'
-                        } mt-3 pt-3 border-t border-slate-100 text-[13px] leading-[1.72] text-slate-700`}
-                      >
-                        {language === 'en' && <p className="text-justify">{clause.textEn}</p>}
-                        {language === 'ta' && <p className="text-justify leading-[1.82]">{clause.textTa}</p>}
-                        {language === 'bilingual' && (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                            <div className="md:border-r md:border-slate-200 md:pr-4">
-                              <span className="text-[10px] uppercase font-bold tracking-wider text-[#7A5A0B] block mb-1">
-                                English
-                              </span>
-                              <p className="text-slate-700 text-justify">{clause.textEn}</p>
-                            </div>
-                            <div>
-                              <span className="text-[10px] uppercase font-bold tracking-wider text-[#7A5A0B] block mb-1">
-                                தமிழ்
-                              </span>
-                              <p className="text-slate-700 text-justify leading-[1.82]">{clause.textTa}</p>
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                      )}
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
 
-            {/* Terms & Conditions Official Seal Attestation Block */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 sm:px-5 rounded-2xl bg-[#FAF8F3]/75 border border-[#E6D5A7]">
+            {/* Terms & Conditions Official Seal Attestation Footer */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-5 border-t border-slate-200">
               <div className="space-y-1 text-center sm:text-left">
                 <h4 className="font-display text-xs sm:text-[13px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
                   {language === 'ta'
@@ -1086,8 +1029,8 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                 </h4>
                 <p className="text-[11.5px] text-slate-600 max-w-2xl leading-relaxed">
                   {language === 'ta'
-                    ? `மேற்கண்ட ${LOAN_TERMS_28_CLAUSES.length} சட்டப்பூர்வ கடன் விதிகளும் கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் நிறுவனத்தின் பொது அதிகாரப்பூர்வ முத்திரையுடன் கடன் கணக்கு எண் ${docData.loanAccountNo}-க்காக வெளியிடப்படுகின்றன.`
-                    : `All ${LOAN_TERMS_28_CLAUSES.length} standard covenants and master conditions above are issued under the Common Official Seal of Golden Leaf Finance Limited for Loan Account ${docData.loanAccountNo}.`}
+                    ? `மேற்கண்ட ${LOAN_TERMS_28_CLAUSES.length} முக்கிய கடன் விதிகளும் கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் நிறுவனத்தின் அதிகாரப்பூர்வ முத்திரையுடன் கடன் கணக்கு எண் ${docData.loanAccountNo}-க்காக வெளியிடப்படுகின்றன.`
+                    : `All ${LOAN_TERMS_28_CLAUSES.length} essential covenants and master conditions above are issued under the Official Seal of Golden Leaf Finance Limited for Loan Account ${docData.loanAccountNo}.`}
                 </p>
               </div>
               <div className="flex flex-col items-center shrink-0">
@@ -1097,14 +1040,14 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                   className="w-20 h-20 object-contain pointer-events-none select-none"
                 />
                 <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#7A5A0B] mt-0.5">
-                  Common Official Seal
+                  Official Seal
                 </span>
               </div>
             </div>
           </section>
         )}
 
-        {/* ─── SECTION 3: IT ACT 2000 ELECTRONIC DECLARATIONS ─── */}
+        {/* ─── SECTION 3: IT ACT 2000 ELECTRONIC DECLARATIONS (LETTER FORMAT) ─── */}
         {(activeSection === 'all' || activeSection === 'signatures') && (
           <section className="relative z-10 space-y-4 mb-9 pt-6 border-t-2 border-slate-200">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
@@ -1121,16 +1064,16 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               </span>
             </div>
 
-            <div className="p-5 bg-[#FAF8F3]/60 border border-[#E6D5A7]/70 rounded-2xl space-y-3.5 text-[13px] leading-[1.7] text-slate-700">
+            <ol className="font-serif text-[13px] leading-[1.72] text-slate-700 space-y-2.5 pl-1">
               {(language === 'ta' ? ELECTRONIC_RECORD_DECLARATIONS.ta : ELECTRONIC_RECORD_DECLARATIONS.en).map((dec) => (
-                <div key={dec.clauseNo} className="flex items-start gap-3">
-                  <span className="w-6 h-6 rounded-lg bg-[#0B1F3A] text-[#F5D061] flex items-center justify-center text-[10.5px] font-bold font-manrope tabular-nums shrink-0 mt-0.5">
-                    0{dec.clauseNo}
+                <li key={dec.clauseNo} className="flex items-start gap-2.5 text-justify">
+                  <span className="font-sans font-bold text-[#0B1F3A] tabular-nums shrink-0">
+                    ({dec.clauseNo})
                   </span>
-                  <p className="text-justify">{dec.text}</p>
-                </div>
+                  <span>{dec.text}</span>
+                </li>
               ))}
-            </div>
+            </ol>
           </section>
         )}
 
@@ -1150,67 +1093,32 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               </p>
             </div>
 
-            {/* Signature Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
-              {/* Applicant Signature */}
-              <div className="border border-slate-300/90 rounded-xl p-4 flex flex-col justify-between min-h-[176px] bg-[#FAF8F3]/40 text-center">
-                <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
-                  {language === 'ta' ? 'விண்ணப்பதாரர் கையொப்பம்' : 'Signature of Applicant'}
-                </span>
-                <div className="border-b border-dashed border-slate-300 my-auto py-2">
-                  {docData.isElectronicallySigned ? (
-                    <div className="text-[11px] font-bold text-emerald-800 space-y-0.5">
-                      <span>✓ Digitally E-Signed</span>
-                      <span className="block text-[9.5px] font-manrope tabular-nums text-slate-500">
-                        {docData.eSignTimestamp}
-                      </span>
-                    </div>
-                  ) : (
-                    <span className="text-[11px] text-slate-400 italic">Sign Above</span>
-                  )}
-                </div>
-                <div className="text-xs font-bold text-[#0B1F3A] truncate">{docData.applicantName}</div>
-              </div>
-
-              {/* Co-Applicant 1 Signature */}
-              <div className="border border-slate-300/90 rounded-xl p-4 flex flex-col justify-between min-h-[176px] bg-[#FAF8F3]/40 text-center">
-                <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
-                  {language === 'ta' ? 'இணை விண்ணப்பதாரர் 1' : 'Signature of Co-Applicant 1'}
-                </span>
-                <div className="border-b border-dashed border-slate-300 my-auto py-2">
-                  <span className="text-[11px] text-slate-400 italic">Sign Above</span>
-                </div>
-                <div className="text-xs font-semibold text-slate-700 truncate">{docData.coApplicant1Name || '—'}</div>
-              </div>
-
-              {/* Co-Applicant 2 Signature */}
-              <div className="border border-slate-300/90 rounded-xl p-4 flex flex-col justify-between min-h-[176px] bg-[#FAF8F3]/40 text-center">
-                <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
-                  {language === 'ta' ? 'இணை விண்ணப்பதாரர் 2' : 'Signature of Co-Applicant 2'}
-                </span>
-                <div className="border-b border-dashed border-slate-300 my-auto py-2">
-                  <span className="text-[11px] text-slate-400 italic">Sign Above</span>
-                </div>
-                <div className="text-xs font-semibold text-slate-700 truncate">{docData.coApplicant2Name || '—'}</div>
-              </div>
-
-              {/* Authorised Bank Officer & Seal */}
-              <div className="border-2 border-[#0B1F3A] rounded-xl p-4 flex flex-col justify-between min-h-[176px] bg-[#FAF8F3]/75 text-center relative overflow-hidden">
-                <span className="text-[10.5px] font-bold text-[#0B1F3A] uppercase tracking-wider">
-                  {language === 'ta' ? 'அங்கீகரிக்கப்பட்ட வங்கி அதிகாரி' : 'Authorised Officer'}
-                </span>
-                <div className="my-auto py-1 flex flex-col items-center">
+            {/* Authorized Admin Sign-off & Official Seal */}
+            <div className="flex justify-end pt-4">
+              {/* Authorized Admin & Seal */}
+              <div className="flex flex-col justify-end min-w-[210px] min-h-[132px] text-center space-y-2">
+                <div className="flex flex-col items-center pb-1 border-b border-slate-400">
                   <img
                     src={OFFICIAL_SEAL_URL}
                     alt="Golden Leaf Finance Official Seal"
                     className="w-20 h-20 object-contain mx-auto pointer-events-none select-none"
                   />
-                  <div className="text-[10px] font-manrope tabular-nums text-slate-500 mt-1">
+                  <div className="text-[10px] font-manrope tabular-nums text-slate-500 mt-0.5">
                     Emp ID: {docData.authorisedOfficerEmpId}
                   </div>
                 </div>
-                <div className="text-xs font-extrabold text-[#0B1F3A] truncate">
-                  {docData.authorisedOfficerName}
+                <div>
+                  {docData.authorisedOfficerName &&
+                    !['authorised branch officer', 'authorized admin', 'authorized officer', 'அங்கீகரிக்கப்பட்ட அதிகாரி'].includes(
+                      docData.authorisedOfficerName.trim().toLowerCase()
+                    ) && (
+                      <div className="text-xs font-extrabold text-[#0B1F3A] truncate">
+                        {docData.authorisedOfficerName}
+                      </div>
+                    )}
+                  <span className="text-xs font-extrabold text-[#0B1F3A] uppercase tracking-wider block mt-0.5">
+                    {language === 'ta' ? 'அங்கீகரிக்கப்பட்ட நிர்வாகி' : 'Authorized Admin'}
+                  </span>
                 </div>
               </div>
             </div>

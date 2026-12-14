@@ -1252,6 +1252,9 @@ Access Portal: http://localhost:3000/
                         }`}
                       >
                         {createForm.role === 'HR' && <option value="">Corporate HQ (All Branches)</option>}
+                        {createForm.role === 'CRO' && (
+                          <option value="ALL">All Branches (Assignable Anywhere)</option>
+                        )}
                         {branches.map((b) => (
                           <option key={b.id} value={b.id}>
                             {b.name} ({b.code})
@@ -1653,6 +1656,9 @@ Access Portal: http://localhost:3000/
                         className="w-full h-10 px-3.5 rounded-xl bg-slate-50/60 focus:bg-white border border-slate-200/90 text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 cursor-pointer transition-all"
                       >
                         {editForm.role === 'HR' && <option value="">Corporate HQ</option>}
+                        {editForm.role === 'CRO' && (
+                          <option value="ALL">All Branches (Assignable Anywhere)</option>
+                        )}
                         {branches.map((b) => (
                           <option key={b.id} value={b.id}>
                             {b.name}

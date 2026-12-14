@@ -8,7 +8,8 @@ import { Search, ShieldCheck, PlusCircle, X, Phone, Building, UserPlus } from 'l
 import type { FDCustomer } from '../../../types/fd.types';
 import { searchFDCustomersLocally } from '../../../services/fdService';
 import { formatINR } from '../../../utils/fdCalculations';
-import { useAuthStore } from '../../../store';
+import { useAuthStore, useUIStore } from '../../../store';
+import { canSwitchAllBranches } from '../../../types';
 
 interface InstantCustomerSearchProps {
   onSelectInvestor?: (investor: FDCustomer) => void;
@@ -27,8 +28,11 @@ export const InstantCustomerSearch: React.FC<InstantCustomerSearchProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const user = useAuthStore((s) => s.user);
+  const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const role = user?.customClaims?.role || 'admin';
-  const branchId = role === 'branch_manager' ? user?.customClaims?.branchId : undefined;
+  const branchId = canSwitchAllBranches(role)
+    ? selectedBranchId || user?.customClaims?.branchId || undefined
+    : user?.customClaims?.branchId;
   const isAdmin = role === 'admin' || role === 'area_manager';
 
   // Debounced search to prevent render thrashing & localStorage JSON parsing on every keystroke

@@ -326,7 +326,7 @@ export const BranchDailyEODCalendarPanel: React.FC<BranchDailyEODCalendarPanelPr
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 p-4 bg-slate-50/60 border-b border-slate-200">
           <div className="bg-white rounded-xl p-3.5 border border-emerald-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase">
-              <span>Collections</span>
+              <span>Collection Amount</span>
               <Wallet size={14} className="text-emerald-600" />
             </div>
             <div className="text-lg font-extrabold text-emerald-700 font-manrope mt-1 tabular-nums">
@@ -339,7 +339,7 @@ export const BranchDailyEODCalendarPanel: React.FC<BranchDailyEODCalendarPanelPr
 
           <div className="bg-white rounded-xl p-3.5 border border-rose-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase">
-              <span>Pending Collections</span>
+              <span>Arrear / Pending Amount</span>
               <AlertTriangle size={14} className="text-rose-600" />
             </div>
             <div className="text-lg font-extrabold text-rose-700 font-manrope mt-1 tabular-nums">
@@ -391,8 +391,8 @@ export const BranchDailyEODCalendarPanel: React.FC<BranchDailyEODCalendarPanelPr
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 font-bold text-[11px] uppercase tracking-wider">
                 <th className="py-3 px-4">Branch</th>
                 <th className="py-3 px-4">Manager</th>
-                <th className="py-3 px-4 text-right">Collections</th>
-                <th className="py-3 px-4 text-right">Pending</th>
+                <th className="py-3 px-4 text-right">Collection Amount</th>
+                <th className="py-3 px-4 text-right">Arrear Amount</th>
                 <th className="py-3 px-4 text-right">Group Loans</th>
                 <th className="py-3 px-4 text-right">Gold Loans</th>
                 <th className="py-3 px-4 text-right">Business Loans</th>

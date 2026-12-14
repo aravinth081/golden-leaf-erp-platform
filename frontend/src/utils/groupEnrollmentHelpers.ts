@@ -1,7 +1,7 @@
 // ──────────────────────────────────────────────────
 // GOLDEN LEAF FINANCE — GROUP ENROLLMENT & MEMBER ROSTER HELPERS
 // Pure utilities for resolving enrolled members inside any Collection Group,
-// assigning JLG slot IDs (1.1..1.5, 2.1..2.5), filtering by status, and
+// assigning sequential member numbers (1, 2, 3, ...), filtering by status, and
 // hydrating the Customer Enrollment form on "Modify".
 // ──────────────────────────────────────────────────
 
@@ -15,7 +15,7 @@ import type { CreditApplicant } from '../services/creditManagerService';
 export type GroupMemberStatusFilter = 'ALL' | 'APPROVED' | 'PENDING' | 'REJECTED';
 
 export interface EnrolledGroupMember {
-  slotId: string; // 1.1, 1.2, ..., 2.1
+  slotId: string; // 1, 2, 3, ...
   clientId: string;
   accountId: string;
   clientName: string;
@@ -213,10 +213,10 @@ export function getEnrolledMembersForGroup(
     a.clientName.localeCompare(b.clientName, 'en', { sensitivity: 'base' })
   );
 
-  // Assign JLG slot IDs (1.1..1.5, 2.1..2.5) before filtering by status so slot numbers stay stable
+  // Assign sequential member numbers (1, 2, 3...) before filtering by status so numbers stay stable
   const withSlots: EnrolledGroupMember[] = assembled.map((item, idx) => ({
     ...item,
-    slotId: `${Math.floor(idx / 5) + 1}.${(idx % 5) + 1}`,
+    slotId: String(idx + 1),
   }));
 
   if (statusFilter === 'ALL') return withSlots;

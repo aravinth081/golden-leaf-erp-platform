@@ -1,19 +1,32 @@
 // ──────────────────────────────────────────────────
 // Golden Leaf Finance — Employee Resignation & Exit Module Types
-// 3-Stage Approval • Mandatory Portfolio Reassignment • Working-Day Counter • Relieving Letters
+// Role-Based Multi-Stage Clearance:
+// • CRO: Stage 1 (BM) → Stage 2 (HR) → Stage 3 (Admin) → Stage 4 (HR Final)
+// • Branch Manager: Stage 1 (BM Role) → Stage 2 (HR) → Stage 3 (Admin) → Stage 4 (HR Final)
+// • Credit Manager: Stage 1 (CM Role) → Stage 2 (HR) → Stage 3 (Admin) → Stage 4 (HR Final)
+// • HR Official: 1-Step Approval (HR Apply → Admin Approval Only)
 // ──────────────────────────────────────────────────
 
 import { type UserRole } from './index';
 
 export type ResignationCategory = 'STANDARD_NOTICE' | 'IMMEDIATE_EMERGENCY';
 
+export type ResignationWorkflowType =
+  | 'CRO_FOUR_STAGE'
+  | 'BM_FOUR_STAGE'
+  | 'CM_FOUR_STAGE'
+  | 'HR_ONE_STEP';
+
 export type ResignationStatus =
-  | 'SUBMITTED_STAGE_1_PENDING'       // Initiated by Employee, awaiting BM Portfolio Reassignment & Clearance
-  | 'STAGE_1_APPROVED_STAGE_2_PENDING' // BM approved, serving notice / HR attendance gate
-  | 'STAGE_2_APPROVED_STAGE_3_PENDING' // HR approved working days / medical waiver, awaiting Admin final approval
-  | 'STAGE_3_APPROVED_RELIEVED'        // Admin approved, login deactivated, exit documents unlocked
+  | 'SUBMITTED_STAGE_1_PENDING'        // CRO: Awaiting Stage 1 Branch Manager approval
+  | 'STAGE_1_APPROVED_STAGE_2_PENDING' // Stage 2: Awaiting HR acceptance (CRO post-BM, BM/CM post-submit)
+  | 'STAGE_2_APPROVED_STAGE_3_PENDING' // Stage 3: Awaiting Admin acceptance
+  | 'STAGE_3_APPROVED_STAGE_4_PENDING' // Stage 4: Awaiting HR final check & relieving approval
+  | 'PENDING_ADMIN_SINGLE_STEP'        // HR 1-Step: Applied by HR, awaiting Admin only
+  | 'FINAL_APPROVED_RELIEVED'          // Resignation approved & relieved (Stage 4 HR OR HR 1-Step Admin)
+  | 'STAGE_3_APPROVED_RELIEVED'        // Legacy relieved status (preserved for backwards compatibility)
   | 'WITHDRAWN'                        // Withdrawn by employee before final relieving
-  | 'REJECTED';                        // Rejected by authority
+  | 'REJECTED';                        // Rejected by approving authority
 
 export interface ResignationPortfolioItem {
   id: string;
@@ -27,6 +40,8 @@ export interface ResignationPortfolioItem {
 
 export interface Stage1BranchManagerApproval {
   isApproved: boolean;
+  isSelfInitiatedStage1?: boolean;
+  stage1Label?: string;
   approvedBy?: string;
   approvedAt?: string;
   comments?: string;
@@ -61,12 +76,33 @@ export interface Stage3AdminApproval {
   officialRelievingLetterRefNo?: string;
 }
 
+export interface Stage4HRFinalApproval {
+  isApproved: boolean;
+  approvedBy?: string;
+  approvedAt?: string;
+  comments?: string;
+  fnfFinalized: boolean;
+  loginDeactivated: boolean;
+  relievedAt?: string;
+  officialRelievingLetterRefNo?: string;
+}
+
+export interface ResignationRejectionInfo {
+  rejectedBy: string;
+  rejectedRole: string;
+  rejectedAt: string;
+  reason: string;
+  stage: string;
+}
+
 export interface ResignationRecord {
   id: string; // e.g. GLF/EXIT/2026/001
   employeeId: string; // e.g. GLF-EMP-004
+  userUid?: string;
   employeeName: string;
   designation: 'Customer Relationship Officer (CRO)' | 'Credit Manager' | 'HR Official' | 'Branch Manager';
   role: UserRole;
+  workflowType: ResignationWorkflowType;
   branchId: string;
   branchName: string;
   dateOfJoining: string; // YYYY-MM-DD
@@ -77,17 +113,20 @@ export interface ResignationRecord {
   actualWorkingDaysServed: number;
   finalLastWorkingDay: string; // YYYY-MM-DD
   reason: string;
+  handoverNotes?: string;
 
   // Emergency / Medical Proof
   emergencyMedicalRefNo?: string; // e.g. MED-REF-4091
   emergencyHospitalDetails?: string;
   emergencyProofDocUrl?: string;
 
-  // Status & 3-Stage Approvals
+  // Status & Multi-Stage Approvals
   status: ResignationStatus;
   stage1: Stage1BranchManagerApproval;
   stage2: Stage2HRApproval;
   stage3: Stage3AdminApproval;
+  stage4?: Stage4HRFinalApproval;
+  rejectionInfo?: ResignationRejectionInfo;
 
   // Portfolio items assigned to this employee
   activePortfolioItems: ResignationPortfolioItem[];

@@ -9,6 +9,15 @@ import type { FixedDeposit, FDCustomer } from '../types/fd.types';
 import { numberToWords } from './fdCalculations';
 import { computeEffectiveLtvPercent, computeGoldLoanTotals } from './goldLoanCalculations';
 
+export interface PDFReportSection {
+  title: string;
+  badge?: string;
+  headers: string[];
+  rows: (string | number)[][];
+  foot?: (string | number)[][];
+  columnStyles?: Record<number | string, any>;
+}
+
 export interface PDFReportOptions {
   title: string;
   subtitle?: string;
@@ -16,9 +25,13 @@ export interface PDFReportOptions {
   endDate?: string;
   branch?: string;
   agent?: string;
+  highlightsBar?: string;
+  sectionTitle?: string;
   headers: string[];
   rows: (string | number)[][];
-  summaryItems?: { label: string; value: string }[];
+  foot?: (string | number)[][];
+  summaryItems?: { label: string; value: string; sub?: string }[];
+  extraSections?: PDFReportSection[];
   fileName?: string;
   orientation?: 'portrait' | 'landscape';
   columnStyles?: Record<number | string, any>;
@@ -401,6 +414,14 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
+  const usableWidth = pageWidth - 28;
+
+  const sanitizePdfText = (value: string | number | undefined | null): string =>
+    String(value ?? '')
+      .replace(/₹\s*/g, 'Rs. ')
+      .replace(/\u2022/g, '|')
+      .replace(/\u2192/g, '->')
+      .replace(/[\u2013\u2014]/g, '-');
 
   const now = new Date();
   const dateStr = now.toLocaleDateString('en-IN', {
@@ -412,130 +433,129 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
     hour: '2-digit',
     minute: '2-digit',
   });
-  const securityRef = `GLF-REF-${Math.floor(100000 + Math.random() * 900000)}`;
 
   // Header Box
   doc.setFillColor(11, 31, 58);
-  doc.rect(0, 0, pageWidth, 32, 'F');
-
+  doc.rect(0, 0, pageWidth, 30, 'F');
 
   // Render Official Logo Badge
   const reportLogo = logoBase64 || GOLDEN_LEAF_LOGO_DATA_URL;
   doc.setFillColor(255, 255, 255);
-  doc.roundedRect(12, 5, 22, 22, 2.5, 2.5, 'F');
+  doc.roundedRect(12, 4, 22, 22, 2.5, 2.5, 'F');
   doc.setDrawColor(212, 175, 55);
   doc.setLineWidth(0.4);
-  doc.roundedRect(12, 5, 22, 22, 2.5, 2.5, 'S');
+  doc.roundedRect(12, 4, 22, 22, 2.5, 2.5, 'S');
   try {
-    doc.addImage(reportLogo, 'PNG', 13, 6, 20, 20);
+    doc.addImage(reportLogo, 'PNG', 13, 5, 20, 20);
   } catch {
-    doc.addImage(GOLDEN_LEAF_LOGO_DATA_URL, 'PNG', 13, 6, 20, 20);
+    try {
+      doc.addImage(GOLDEN_LEAF_LOGO_DATA_URL, 'PNG', 13, 5, 20, 20);
+    } catch {
+      // Safe fallback if image decode fails
+    }
   }
 
   // Corporate Brand Title
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
+  doc.setFontSize(15);
   doc.setTextColor(255, 255, 255);
-  doc.text('GOLDEN LEAF FINANCE', 38, 18);
+  doc.text('GOLDEN LEAF FINANCE', 38, 15.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(212, 175, 55);
+  doc.text(`Generated ${dateStr} | ${timeStr}`, pageWidth - 14, 15.5, { align: 'right' });
 
-
-  let currentY = 40;
+  let currentY = 38;
 
   // Title
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
+  doc.setFontSize(14);
   doc.setTextColor(11, 31, 58);
-  doc.text(options.title.toUpperCase(), 14, currentY);
+  doc.text(sanitizePdfText(options.title).toUpperCase(), 14, currentY);
 
-  currentY += 5.5;
+  currentY += 5;
 
   if (options.subtitle) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
+    doc.setFontSize(8.2);
     doc.setTextColor(100, 116, 139);
-    doc.text(options.subtitle, 14, currentY);
-    currentY += 6;
+    doc.text(sanitizePdfText(options.subtitle), 14, currentY, { maxWidth: usableWidth });
+    currentY += 5.5;
   } else {
     currentY += 1.5;
   }
 
-  // Metadata Ribbon Container
-  const ribbonHeight = 15;
+  // Responsive Metadata Ribbon Container
+  const ribbonHeight = 14.5;
   doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14, currentY, pageWidth - 28, ribbonHeight, 2, 2, 'F');
+  doc.roundedRect(14, currentY, usableWidth, ribbonHeight, 2, 2, 'F');
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(0.3);
-  doc.roundedRect(14, currentY, pageWidth - 28, ribbonHeight, 2, 2, 'S');
+  doc.roundedRect(14, currentY, usableWidth, ribbonHeight, 2, 2, 'S');
 
   doc.setFillColor(212, 175, 55);
   doc.roundedRect(14, currentY, 2.5, ribbonHeight, 1, 1, 'F');
 
-  let metaX = 20;
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('TIMEFRAME / PERIOD', metaX, currentY + 5);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(11, 31, 58);
   const periodText =
     options.startDate && options.endDate
       ? options.startDate === options.endDate
         ? options.startDate
         : `${options.startDate} to ${options.endDate}`
       : 'All-Time Records';
-  doc.text(periodText, metaX, currentY + 10.5);
-  metaX += 58;
+  const branchText =
+    options.branch === 'all' || !options.branch ? 'All Branches (Headquarters)' : options.branch;
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('BRANCH LOCATION', metaX, currentY + 5);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(11, 31, 58);
-  const branchText = options.branch === 'all' || !options.branch ? 'All Branches (Headquarters)' : options.branch;
-  doc.text(branchText, metaX, currentY + 10.5);
-  metaX += 60;
-
+  const metaEntries: { label: string; value: string; isStatus?: boolean }[] = [
+    { label: 'TIMEFRAME / PERIOD', value: sanitizePdfText(periodText) },
+    { label: 'BRANCH LOCATION', value: sanitizePdfText(branchText) },
+  ];
   if (options.agent) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('COLLECTION OFFICER', metaX, currentY + 5);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(11, 31, 58);
-    doc.text(options.agent, metaX, currentY + 10.5);
-    metaX += 58;
+    metaEntries.push({ label: 'COLLECTION OFFICER', value: sanitizePdfText(options.agent) });
   }
+  metaEntries.push({ label: 'COMPLIANCE AUDIT', value: 'Audited & Verified', isStatus: true });
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('COMPLIANCE AUDIT', metaX, currentY + 5);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(16, 185, 129);
-  doc.text('Audited & Passed', metaX, currentY + 10.5);
+  const metaColWidth = (usableWidth - 10) / metaEntries.length;
+  metaEntries.forEach((m, idx) => {
+    const mx = 20 + idx * metaColWidth;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(m.label, mx, currentY + 4.8);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(m.isStatus ? 16 : 11, m.isStatus ? 185 : 31, m.isStatus ? 129 : 58);
+    doc.text(m.value, mx, currentY + 10.2, { maxWidth: metaColWidth - 4 });
+  });
 
-  currentY += ribbonHeight + 6;
+  currentY += ribbonHeight + 4.5;
 
-  const sanitizePdfText = (value: string | number): string =>
-    String(value ?? '').replace(/₹\s*/g, 'Rs. ');
+  // Optional Present-Day Operational Pulse Strip
+  if (options.highlightsBar) {
+    const pulseLines = doc.splitTextToSize(sanitizePdfText(options.highlightsBar), usableWidth - 10);
+    const pulseH = Math.max(9.5, pulseLines.length * 4 + 4.5);
+    doc.setFillColor(250, 248, 243);
+    doc.roundedRect(14, currentY, usableWidth, pulseH, 1.5, 1.5, 'F');
+    doc.setDrawColor(230, 213, 167);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(14, currentY, usableWidth, pulseH, 1.5, 1.5, 'S');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(11, 31, 58);
+    doc.text(pulseLines, 18, currentY + 5.5);
+    currentY += pulseH + 4.5;
+  }
 
   // Summary Stat Cards
   if (options.summaryItems && options.summaryItems.length > 0) {
     const cardCount = options.summaryItems.length;
     const gap = 3.5;
-    const totalWidth = pageWidth - 28;
-    const cardWidth = (totalWidth - (cardCount - 1) * gap) / cardCount;
-    const cardHeight = 15;
+    const cardWidth = (usableWidth - (cardCount - 1) * gap) / cardCount;
+    const hasSub = options.summaryItems.some((item) => Boolean(item.sub));
+    const cardHeight = hasSub ? 18.5 : 14.5;
 
     options.summaryItems.forEach((item, idx) => {
       const cardX = 14 + idx * (cardWidth + gap);
-      
+
       doc.setFillColor(255, 255, 255);
       doc.roundedRect(cardX, currentY, cardWidth, cardHeight, 1.5, 1.5, 'F');
       doc.setDrawColor(226, 232, 240);
@@ -546,117 +566,227 @@ export function buildReportPDFDoc(options: PDFReportOptions, logoBase64?: string
       doc.roundedRect(cardX, currentY, 1.5, cardHeight, 0.7, 0.7, 'F');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.5);
+      doc.setFontSize(6.2);
       doc.setTextColor(100, 116, 139);
-      doc.text(item.label.toUpperCase(), cardX + 4.5, currentY + 5);
+      doc.text(sanitizePdfText(item.label).toUpperCase(), cardX + 4, currentY + 4.8, {
+        maxWidth: cardWidth - 6,
+      });
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9.5);
+      doc.setFontSize(9.2);
       doc.setTextColor(11, 31, 58);
-      doc.text(sanitizePdfText(item.value), cardX + 4.5, currentY + 11);
+      doc.text(sanitizePdfText(item.value), cardX + 4, currentY + 10.2, {
+        maxWidth: cardWidth - 6,
+      });
+
+      if (item.sub) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.4);
+        doc.setTextColor(71, 85, 105);
+        doc.text(sanitizePdfText(item.sub), cardX + 4, currentY + 15.2, {
+          maxWidth: cardWidth - 6,
+        });
+      }
     });
 
-    currentY += cardHeight + 6;
+    currentY += cardHeight + 5.5;
   }
 
-  // Data Table
-  autoTable(doc, {
-    startY: currentY,
-    head: [options.headers],
-    body: options.rows.map((row) => row.map((cell) => sanitizePdfText(cell))),
-    theme: 'grid',
-    styles: {
-      font: 'helvetica',
-      fontSize: 8,
-      cellPadding: 2.8,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-      lineWidth: 0.15,
-      valign: 'middle',
-    },
-    columnStyles: options.columnStyles || undefined,
-    headStyles: {
-      fillColor: [11, 31, 58],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      halign: 'left',
-      fontSize: 8.5,
-      cellPadding: 3.2,
-    },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252],
-    },
-    didParseCell: (data) => {
-      if (data.section === 'body') {
-        const firstCellText = String(
-          data.row.raw && Array.isArray(data.row.raw) ? data.row.raw[0] : ''
-        ).toUpperCase();
-        if (firstCellText.startsWith('ALL BRANCHES') || firstCellText.startsWith('GRAND TOTAL')) {
-          data.cell.styles.fillColor = [11, 31, 58];
-          data.cell.styles.textColor = [245, 208, 97];
-          data.cell.styles.fontStyle = 'bold';
-          return;
-        }
-        const text = String(data.cell.raw || '');
-        if (text === 'Active' || text === 'Approved' || text === 'Collected' || text === 'Completed' || text === 'VERIFIED' || text === 'Passed' || text === 'Present' || text === 'Paid' || text === 'Advance') {
-          data.cell.styles.textColor = [16, 185, 129];
-          data.cell.styles.fontStyle = 'bold';
-        } else if (text === 'Pending' || text === 'Late' || text === 'Under Review' || text === 'Due' || text === 'Partial') {
-          data.cell.styles.textColor = [217, 119, 6];
-          data.cell.styles.fontStyle = 'bold';
-        } else if (
-          text === 'Rejected' ||
-          text === 'Failed' ||
-          text === 'Absent' ||
-          text.startsWith('Absent (')
-        ) {
-          data.cell.styles.textColor = [225, 29, 72];
-          data.cell.styles.fontStyle = 'bold';
-        }
-      }
-    },
-    didDrawPage: (data) => {
-      if (data.pageNumber > 1) {
-        doc.setFillColor(11, 31, 58);
-        doc.rect(0, 0, pageWidth, 16, 'F');
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(10);
-        doc.setTextColor(255, 255, 255);
-        doc.text('GOLDEN LEAF FINANCE', 14, 10.5);
-
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(212, 175, 55);
-        doc.text(`${options.title} (Contd.)`, pageWidth - 14, 10.5, { align: 'right' });
-      }
-
-      doc.setDrawColor(212, 175, 55);
-      doc.setLineWidth(0.4);
-      doc.line(14, pageHeight - 14, pageWidth - 14, pageHeight - 14);
+  const drawPageDecorations = (pageNumber: number) => {
+    if (pageNumber > 1) {
+      doc.setFillColor(11, 31, 58);
+      doc.rect(0, 0, pageWidth, 16, 'F');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(11, 31, 58);
-      doc.text('Golden Leaf Finance Pvt. Ltd.', 14, pageHeight - 8.5);
+      doc.setFontSize(10);
+      doc.setTextColor(255, 255, 255);
+      doc.text('GOLDEN LEAF FINANCE', 14, 10.5);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.setTextColor(100, 116, 139);
-      doc.text('|  Headquarters Chennai  |  Strictly Confidential  |  System Generated Audit Report', 53, pageHeight - 8.5);
+      doc.setFontSize(8);
+      doc.setTextColor(212, 175, 55);
+      doc.text(`${sanitizePdfText(options.title)} (Contd.)`, pageWidth - 14, 10.5, { align: 'right' });
+    }
+
+    doc.setDrawColor(212, 175, 55);
+    doc.setLineWidth(0.4);
+    doc.line(14, pageHeight - 14, pageWidth - 14, pageHeight - 14);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(11, 31, 58);
+    doc.text('Golden Leaf Finance Pvt. Ltd.', 14, pageHeight - 8.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text('|  Headquarters Chennai  |  Strictly Confidential  |  System Generated Audit Report', 53, pageHeight - 8.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(11, 31, 58);
+    doc.text(
+      `Page ${pageNumber} of ${doc.getNumberOfPages()}`,
+      pageWidth - 14,
+      pageHeight - 8.5,
+      { align: 'right' }
+    );
+  };
+
+  const renderSectionTable = (
+    sec: PDFReportSection & { isPrimary?: boolean },
+    startY: number
+  ): number => {
+    let tableStartY = startY;
+
+    if (sec.title) {
+      if (!sec.isPrimary && tableStartY > pageHeight - 48) {
+        doc.addPage();
+        tableStartY = 22;
+      }
+      doc.setFillColor(241, 245, 249);
+      doc.roundedRect(14, tableStartY, usableWidth, 7.5, 1.2, 1.2, 'F');
+      doc.setFillColor(11, 31, 58);
+      doc.roundedRect(14, tableStartY, 2, 7.5, 0.8, 0.8, 'F');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
+      doc.setFontSize(8.2);
       doc.setTextColor(11, 31, 58);
-      doc.text(
-        `Page ${data.pageNumber} of ${doc.getNumberOfPages()}`,
-        pageWidth - 14,
-        pageHeight - 8.5,
-        { align: 'right' }
-      );
+      doc.text(sanitizePdfText(sec.title).toUpperCase(), 18.5, tableStartY + 5);
+
+      if (sec.badge) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(122, 90, 11);
+        doc.text(sanitizePdfText(sec.badge), pageWidth - 17, tableStartY + 5, { align: 'right' });
+      }
+      tableStartY += 9.5;
+    }
+
+    const sanitizedRows =
+      sec.rows.length > 0
+        ? sec.rows.map((row) => row.map((cell) => sanitizePdfText(cell)))
+        : [
+            sec.headers.map((_, idx) =>
+              idx === 0 ? 'No matching records for the selected filters.' : '-'
+            ),
+          ];
+
+    autoTable(doc, {
+      startY: tableStartY,
+      head: [sec.headers.map((h) => sanitizePdfText(h))],
+      body: sanitizedRows,
+      foot: sec.foot ? sec.foot.map((r) => r.map((c) => sanitizePdfText(c))) : undefined,
+      showFoot: sec.foot ? 'lastPage' : 'never',
+      theme: 'grid',
+      tableWidth: sec.columnStyles ? 'auto' : usableWidth,
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.5,
+        cellPadding: 2.3,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.15,
+        valign: 'middle',
+        overflow: 'linebreak',
+      },
+      columnStyles: sec.columnStyles || undefined,
+      headStyles: {
+        fillColor: [11, 31, 58],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'left',
+        fontSize: 7.8,
+        cellPadding: 2.6,
+      },
+      footStyles: {
+        fillColor: [11, 31, 58],
+        textColor: [245, 208, 97],
+        fontStyle: 'bold',
+        fontSize: 7.8,
+        cellPadding: 2.5,
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252],
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body') {
+          const firstCellText = String(
+            data.row.raw && Array.isArray(data.row.raw) ? data.row.raw[0] : ''
+          ).toUpperCase();
+          if (firstCellText.startsWith('ALL BRANCHES') || firstCellText.startsWith('GRAND TOTAL')) {
+            data.cell.styles.fillColor = [11, 31, 58];
+            data.cell.styles.textColor = [245, 208, 97];
+            data.cell.styles.fontStyle = 'bold';
+            return;
+          }
+          const text = String(data.cell.raw || '');
+          if (
+            text === 'Active' ||
+            text === 'Approved' ||
+            text === 'Collected' ||
+            text === 'Settled' ||
+            text === 'Completed' ||
+            text === 'VERIFIED' ||
+            text === 'Passed' ||
+            text === 'Present' ||
+            text === 'Paid' ||
+            text === 'Advance'
+          ) {
+            data.cell.styles.textColor = [16, 185, 129];
+            data.cell.styles.fontStyle = 'bold';
+          } else if (
+            text === 'Pending' ||
+            text === 'Late' ||
+            text === 'Under Review' ||
+            text === 'Due' ||
+            text === 'Partial'
+          ) {
+            data.cell.styles.textColor = [217, 119, 6];
+            data.cell.styles.fontStyle = 'bold';
+          } else if (
+            text === 'Rejected' ||
+            text === 'Failed' ||
+            text === 'Absent' ||
+            text.startsWith('Absent (')
+          ) {
+            data.cell.styles.textColor = [225, 29, 72];
+            data.cell.styles.fontStyle = 'bold';
+          }
+        }
+      },
+      margin: { left: 14, right: 14, top: 22, bottom: 20 },
+    });
+
+    return ((doc as any).lastAutoTable?.finalY || tableStartY + 25) + 6;
+  };
+
+  // Render primary table section
+  let nextY = renderSectionTable(
+    {
+      title: options.sectionTitle || '',
+      headers: options.headers,
+      rows: options.rows,
+      foot: options.foot,
+      columnStyles: options.columnStyles,
+      isPrimary: true,
     },
-    margin: { left: 14, right: 14, top: 22, bottom: 20 },
-  });
+    currentY
+  );
+
+  // Render any additional sections (e.g. Daily Totals, Group Breakdown, Collector Attribution)
+  if (options.extraSections && options.extraSections.length > 0) {
+    for (const sec of options.extraSections) {
+      nextY = renderSectionTable(sec, nextY);
+    }
+  }
+
+  // Stamp headers/footers cleanly with final total page count on every page
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    drawPageDecorations(p);
+  }
 
   return doc;
 }

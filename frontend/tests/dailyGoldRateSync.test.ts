@@ -365,6 +365,85 @@ async function main() {
     'disabling autoUpdateDaily pauses automatic sync cleanly'
   );
 
+  // ── 7. Gobichettipalayam (Erode, TN) Regional Live Market & Auto-Upgrade ──
+  const gobiApiQuote = await fetchLiveIndiaGoldRate({
+    fetchImpl: (async (url: string) => {
+      if (String(url).startsWith('/api/gold-rate')) {
+        return makeJsonResponse({
+          ok: true,
+          rate22KPerGram: 11775,
+          rate24KPerGram: 12846,
+          rateDate: '2026-12-14',
+          sourceLabel: 'Gobichettipalayam (Erode, TN) Live Market',
+          sourceProvider: 'bankbazaar-erode-tn',
+          marketLocation: 'Gobichettipalayam, TN',
+        });
+      }
+      return makeJsonResponse({}, false, 404);
+    }) as any,
+  });
+  assert(
+    gobiApiQuote.rate22KPerGram === 11775 &&
+      gobiApiQuote.marketLocation === 'Gobichettipalayam, TN' &&
+      gobiApiQuote.sourceLabel === 'Gobichettipalayam (Erode, TN) Live Market',
+    '/api/gold-rate preserves Gobichettipalayam, TN market location and live label'
+  );
+
+  // Legacy non-regional cached rate for same day auto-upgrades once via live global sync
+  ls.clear();
+  ls.setItem(
+    'glf_gold_rate_master_v1',
+    JSON.stringify({
+      daily22KRatePerGram: 11700,
+      maxPermittedLtvPercent: 65,
+      mode: 'AUTO_LIVE',
+      autoUpdateDaily: true,
+      rateDate: '2026-12-14',
+      syncedAtIso: '2026-12-14T05:59:00.000Z',
+      sourceLabel: 'Live Online (India 22K Bullion)',
+      updatedAt: '14/12/2026 11:29 am',
+      updatedByAdminName: 'Live Market Auto-Sync',
+    })
+  );
+  const legacyService = new GoldLoanService();
+  const prevFetch = (globalThis as any).fetch;
+  (globalThis as any).fetch = async (url: string) => {
+    if (String(url).startsWith('/api/gold-rate')) {
+      return makeJsonResponse({
+        ok: true,
+        rate22KPerGram: 11775,
+        rate24KPerGram: 12846,
+        rateDate: '2026-12-14',
+        sourceLabel: 'Gobichettipalayam (Erode, TN) Live Market',
+        sourceProvider: 'bankbazaar-erode-tn',
+        marketLocation: 'Gobichettipalayam, TN',
+      });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+  try {
+    const upgradeRes = await legacyService.ensureDailyGoldRateSynced({
+      nowMs: Date.parse('2026-12-14T06:00:00Z'),
+    });
+    assert(
+      upgradeRes.updated === true &&
+        upgradeRes.rateMaster.daily22KRatePerGram === 11775 &&
+        upgradeRes.rateMaster.marketLocation === 'Gobichettipalayam, TN' &&
+        upgradeRes.rateMaster.sourceLabel === 'Gobichettipalayam (Erode, TN) Live Market',
+      'auto-upgrades non-regional cached rate to Gobichettipalayam, TN live market'
+    );
+
+    const repeatCheck = await legacyService.ensureDailyGoldRateSynced({
+      nowMs: Date.parse('2026-12-14T06:05:00Z'),
+    });
+    assert(
+      repeatCheck.updated === false && repeatCheck.skippedReason === 'fresh',
+      'subsequent sync on same day does not refetch once Gobichettipalayam, TN is cached'
+    );
+  } finally {
+    (globalThis as any).fetch = prevFetch;
+  }
+
   (globalThis as any).window?.removeEventListener?.(GOLD_RATE_UPDATED_EVENT, onEvent);
 
   console.log(`\n=== ${passed} passed, ${failed} failed ===`);

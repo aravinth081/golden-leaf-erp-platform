@@ -22,10 +22,12 @@ import {
 import {
   creditManagerService,
   createPdfCompliantDocuments,
+  matchBranchId,
   type CreditApplicant,
   type VerificationDocument
 } from '../../services/creditManagerService';
 import { useUIStore, useAuthStore } from '../../store';
+import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
 import { Avatar } from '../../components/ui/Avatar';
 
 type FilterStage =
@@ -38,16 +40,21 @@ type FilterStage =
 
 export const CreditDashboard: React.FC = () => {
   const navigate = useNavigate();
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
+  const activeBranchId = selectedBranchId || currentUser?.customClaims?.branchId || null;
 
-  const [applicants, setApplicants] = useState<CreditApplicant[]>(() => {
+  const [allApplicants, setAllApplicants] = useState<CreditApplicant[]>(() => {
     try {
       return creditManagerService.getApplicants();
     } catch {
       return [];
     }
   });
+  const applicants = useMemo(() => {
+    if (!activeBranchId || activeBranchId === 'all') return allApplicants;
+    return allApplicants.filter((app) => matchBranchId(activeBranchId, app.branchId));
+  }, [allApplicants, activeBranchId]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -73,7 +80,7 @@ export const CreditDashboard: React.FC = () => {
     setLoadError(null);
     try {
       const list = creditManagerService.getApplicants();
-      setApplicants([...list]);
+      setAllApplicants([...list]);
       if (selectedApplicantRef.current) {
         const updated = list.find((a) => a.id === selectedApplicantRef.current?.id);
         if (updated) setSelectedApplicant(updated);
@@ -276,9 +283,20 @@ export const CreditDashboard: React.FC = () => {
         btnBg: 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs'
       };
     }
-    if (app.branchManagerApprovalStatus === 'Approved') {
+    if (app.branchManagerApprovalStatus === 'Approved' && app.adminApprovalStatus !== 'Approved' && app.adminApprovalStatus !== 'Rejected') {
       return {
-        stage: 'Loan Disbursement',
+        stage: 'Admin Approval & TXN',
+        color: 'amber',
+        actionLabel: 'View Details',
+        actionType: 'view' as const,
+        route: null,
+        bgBadge: 'bg-amber-50/90 text-amber-800 border-amber-200/90',
+        btnBg: 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs'
+      };
+    }
+    if (app.adminApprovalStatus === 'Approved') {
+      return {
+        stage: 'Disbursed & Active',
         color: 'emerald',
         actionLabel: 'View Details',
         actionType: 'view' as const,
@@ -488,6 +506,7 @@ export const CreditDashboard: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          <BranchSwitchPill allowAllForAdmin />
           <div className="h-9 bg-white px-3.5 rounded-xl border border-slate-200/90 text-xs text-slate-600 hidden md:inline-flex items-center gap-2 shadow-2xs">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             <span>
@@ -806,43 +825,51 @@ export const CreditDashboard: React.FC = () => {
                 </p>
               </div>
             ) : (
-              <table className="w-full text-left text-xs font-body border-collapse min-w-[880px]">
-                <thead className="bg-slate-50/90 border-b border-slate-200/90 text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] whitespace-nowrap">
+              <table className="w-full text-left text-xs font-body border-collapse min-w-[980px]">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] whitespace-nowrap">
                   <tr>
-                    <th className="py-3 px-4 text-left">Applicant &amp; Center</th>
-                    <th className="py-3 px-3 text-left">Loan Summary</th>
-                    <th className="py-3 px-3 text-left">Customer &amp; KYC</th>
-                    <th className="py-3 px-3 text-left">Documents</th>
-                    <th className="py-3 px-3 text-left">Current Stage</th>
-                    <th className="py-3 px-4 text-right">Action</th>
+                    <th className="py-3.5 px-5 text-left">Applicant &amp; Center</th>
+                    <th className="py-3.5 px-4 text-left">Loan Summary</th>
+                    <th className="py-3.5 px-4 text-left">Customer &amp; KYC</th>
+                    <th className="py-3.5 px-4 text-left">Documents</th>
+                    <th className="py-3.5 px-4 text-left">Current Stage</th>
+                    <th className="py-3.5 px-5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredApplicants.map((app) => {
                     const activeInfo = getActiveStage(app);
                     const verifiedDocs = app.documents.filter((d) => d.status === 'verified').length;
+                    const initials = (app.customerName || 'AP')
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase() || '')
+                      .join('') || 'AP';
 
                     return (
-                      <tr key={app.id} className="bg-white hover:bg-[#FAF8F3]/75 transition-colors group">
+                      <tr
+                        key={app.id}
+                        onClick={() => setDetailsApplicant(app)}
+                        className="bg-white hover:bg-[#FAF8F3]/80 transition-colors group cursor-pointer"
+                      >
                         {/* 1. Applicant & Center */}
-                        <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                        <td className="py-4 px-5 align-middle whitespace-nowrap">
                           <div className="flex items-center gap-3 min-w-0">
-                            <Avatar
-                              name={app.customerName}
-                              size="sm"
-                              className="!rounded-full !w-9 !h-9 ring-1 ring-slate-200 shrink-0"
-                            />
+                            <div className="w-9 h-9 rounded-xl bg-[#0B1F3A]/8 border border-[#0B1F3A]/15 text-[#0B1F3A] font-display font-extrabold text-xs flex items-center justify-center shrink-0 tracking-wide">
+                              {initials}
+                            </div>
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-display font-semibold text-[13px] text-[#0B1F3A] group-hover:text-[#9A7209] transition-colors truncate max-w-[140px]">
+                              <div className="flex items-center gap-2">
+                                <span className="font-display font-bold text-[13px] text-[#0B1F3A] group-hover:text-[#9A7209] transition-colors capitalize truncate max-w-[165px]">
                                   {app.customerName}
                                 </span>
-                                <span className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-manrope tabular-nums font-bold text-[10px] border border-slate-200/80 shrink-0">
+                                <span className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-mono tabular-nums font-semibold text-[10px] border border-slate-200/80 shrink-0">
                                   {app.customerId}
                                 </span>
                               </div>
                               <div
-                                className="text-[11px] text-slate-500 font-manrope tabular-nums truncate max-w-[215px] mt-0.5"
+                                className="text-[11px] text-slate-500 font-manrope tabular-nums truncate max-w-[240px] mt-0.5"
                                 title={`${app.centerName}${app.groupName ? ` · ${app.groupName}` : ''}`}
                               >
                                 {app.centerName} · {app.appliedDate}
@@ -852,18 +879,18 @@ export const CreditDashboard: React.FC = () => {
                         </td>
 
                         {/* 2. Loan Summary */}
-                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-manrope font-bold text-[13.5px] text-[#0B1F3A] tabular-nums">
+                        <td className="py-4 px-4 align-middle whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <span className="font-manrope font-extrabold text-[13.5px] text-[#0B1F3A] tabular-nums">
                               ₹{app.loanAmount.toLocaleString('en-IN')}
                             </span>
-                            <span className="text-[10px] font-manrope tabular-nums text-slate-400">
+                            <span className="text-[10px] font-mono tabular-nums text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200/70">
                               {app.id}
                             </span>
                           </div>
                           <div
-                            className="text-[11px] text-slate-500 truncate max-w-[180px] mt-0.5 font-manrope tabular-nums"
-                            title={app.loanProduct}
+                            className="text-[11px] text-slate-500 mt-0.5 font-manrope tabular-nums max-w-[260px] truncate"
+                            title={`${app.loanProduct}${app.proposedEmi ? ` · ₹${app.proposedEmi.toLocaleString('en-IN')}/wk` : ''}`}
                           >
                             {app.loanProduct}
                             {app.proposedEmi ? ` · ₹${app.proposedEmi.toLocaleString('en-IN')}/wk` : ''}
@@ -871,15 +898,15 @@ export const CreditDashboard: React.FC = () => {
                         </td>
 
                         {/* 3. Customer & KYC */}
-                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
+                        <td className="py-4 px-4 align-middle whitespace-nowrap">
+                          <div className="flex items-center gap-2">
                             <span
-                              className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${
+                              className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
                                 app.customerVerificationStatus === 'Verified'
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/90'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                   : app.customerVerificationStatus === 'Rejected'
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200/90'
-                                  : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
                               }`}
                             >
                               {app.customerVerificationStatus === 'Verified' ? (
@@ -891,15 +918,11 @@ export const CreditDashboard: React.FC = () => {
                               )}
                               <span>{app.customerVerificationStatus}</span>
                             </span>
-                            <span className="text-[11px] text-slate-400 font-medium">
-                              {app.customerVerificationStatus === 'Verified'
-                                ? app.customerVerifiedBy
-                                  ? `by ${app.customerVerifiedBy.split(' ')[0]}`
-                                  : 'Verified'
-                                : app.customerVerificationStatus === 'Rejected'
-                                ? 'Rejected'
-                                : 'Pending'}
-                            </span>
+                            {app.customerVerificationStatus === 'Verified' && app.customerVerifiedBy && (
+                              <span className="text-[11px] text-slate-500 font-medium">
+                                by {app.customerVerifiedBy.split(' ')[0]}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] font-manrope tabular-nums text-slate-500 mt-1 flex items-center gap-1.5">
                             <span
@@ -912,20 +935,20 @@ export const CreditDashboard: React.FC = () => {
                               }`}
                             />
                             <span>
-                              KYC: {app.kycStatus} · {formatAadhaar(app.aadhaarNumber)}
+                              KYC: <strong className="font-semibold text-slate-700">{app.kycStatus}</strong> · {formatAadhaar(app.aadhaarNumber)}
                             </span>
                           </div>
                         </td>
 
                         {/* 4. Documents */}
-                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                        <td className="py-4 px-4 align-middle whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                            className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
                               app.documentStatus === 'Verified'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/90'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                 : app.documentStatus === 'Rejected'
-                                ? 'bg-rose-50 text-rose-700 border-rose-200/90'
-                                : 'bg-amber-50 text-amber-800 border-amber-200/90'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
                             }`}
                           >
                             <FileText size={10} className="stroke-[2.2]" />
@@ -937,9 +960,9 @@ export const CreditDashboard: React.FC = () => {
                         </td>
 
                         {/* 5. Current Workflow Stage */}
-                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                        <td className="py-4 px-4 align-middle whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border whitespace-nowrap ${activeInfo.bgBadge}`}
+                            className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border whitespace-nowrap ${activeInfo.bgBadge}`}
                           >
                             <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
                             <span>{activeInfo.stage}</span>
@@ -947,8 +970,8 @@ export const CreditDashboard: React.FC = () => {
                         </td>
 
                         {/* 6. Context-Specific Action */}
-                        <td className="py-3.5 px-4 text-right align-middle whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td className="py-4 px-5 text-right align-middle whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -959,10 +982,10 @@ export const CreditDashboard: React.FC = () => {
                                   openApplicantDrawer(app, 'view');
                                 }
                               }}
-                              className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                              className={`h-8 min-w-[164px] px-3.5 rounded-xl text-[11.5px] font-bold inline-flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-2xs ${
                                 activeInfo.route
                                   ? 'bg-[#0B1F3A] hover:bg-[#15345E] text-white'
-                                  : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200/90'
+                                  : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200'
                               }`}
                               title={
                                 activeInfo.route
@@ -971,7 +994,7 @@ export const CreditDashboard: React.FC = () => {
                               }
                             >
                               <span>{activeInfo.actionLabel}</span>
-                              <ArrowRight size={12} className="shrink-0" />
+                              <ArrowRight size={12} className="text-[#D4AF37] shrink-0" />
                             </button>
                             <button
                               type="button"
@@ -979,7 +1002,7 @@ export const CreditDashboard: React.FC = () => {
                                 e.stopPropagation();
                                 setDetailsApplicant(app);
                               }}
-                              className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200/90 transition-colors inline-flex items-center justify-center cursor-pointer shrink-0"
+                              className="h-8 w-8 rounded-xl bg-white hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200 transition-colors inline-flex items-center justify-center cursor-pointer shrink-0 shadow-2xs"
                               title={`View ${app.customerName}'s Full Details`}
                             >
                               <Eye size={14} />

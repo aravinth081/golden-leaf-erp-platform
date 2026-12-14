@@ -7,6 +7,7 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CreditCard,
@@ -26,42 +27,212 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Send,
+  Receipt,
+  Ban,
 } from 'lucide-react';
 import { MonitoringNav } from '../monitoring/MonitoringNav';
-import { useUIStore } from '../../store';
+import { useAuthStore, useUIStore } from '../../store';
 import { Avatar } from '../../components/ui';
 import {
   getMonitoredLoans,
+  getLoanDisbursementTransactions,
   type MonitoredLoan,
+  type LoanDisbursementTransaction,
 } from '../../services/monitoringDataService';
+import {
+  creditManagerService,
+  type CreditApplicant,
+  matchBranchId,
+} from '../../services/creditManagerService';
+import { businessLoanService } from '../../services/businessLoanService';
+import type { BusinessLoanRecord } from '../../types/businessLoan.types';
+import {
+  getCyclePerInstallmentSuffix,
+  getCycleUnitLabel,
+} from '../../utils/loanCycleRules';
+
+type AdminLoanWorkspaceTab = 'portfolio' | 'approvals' | 'transactions';
+
+type AdminApprovalTarget =
+  | { kind: 'group'; applicant: CreditApplicant }
+  | { kind: 'business'; loan: BusinessLoanRecord };
 
 export const LoanMonitoringPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const addToast = useUIStore((s) => s.addToast);
+  const currentUser = useAuthStore((s) => s.user);
+  const adminActorName = currentUser?.displayName || 'Admin';
+
+  const tabParam = searchParams.get('tab');
+  const [workspaceTab, setWorkspaceTab] = useState<AdminLoanWorkspaceTab>(() =>
+    tabParam === 'approvals' || tabParam === 'transactions' ? tabParam : 'portfolio'
+  );
+
+  useEffect(() => {
+    if (tabParam === 'approvals' || tabParam === 'transactions' || tabParam === 'portfolio') {
+      setWorkspaceTab(tabParam);
+    }
+  }, [tabParam]);
+
+  const handleWorkspaceTabChange = (nextTab: AdminLoanWorkspaceTab) => {
+    setWorkspaceTab(nextTab);
+    if (nextTab === 'portfolio') {
+      setSearchParams({}, { replace: true });
+    } else {
+      setSearchParams({ tab: nextTab }, { replace: true });
+    }
+  };
   const [loans, setLoans] = useState<MonitoredLoan[]>([]);
+  const [groupApprovals, setGroupApprovals] = useState<CreditApplicant[]>([]);
+  const [businessApprovals, setBusinessApprovals] = useState<BusinessLoanRecord[]>([]);
+  const [transactions, setTransactions] = useState<LoanDisbursementTransaction[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'Active' | 'Closed' | 'Pending Approval'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLoan, setSelectedLoan] = useState<MonitoredLoan | null>(null);
+  const [approvalTarget, setApprovalTarget] = useState<AdminApprovalTarget | null>(null);
+  const [utrInput, setUtrInput] = useState('');
+  const [disbursementMode, setDisbursementMode] = useState<'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter'>('NEFT');
+  const [adminRemarks, setAdminRemarks] = useState('');
   const [focusedRowIndex, setFocusedRowIndex] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Load branch-filtered loans
+  const reloadAdminWorkspace = () => {
+    setLoans(getMonitoredLoans(selectedBranchId));
+    setGroupApprovals(creditManagerService.getApplicationsForAdminFinalApproval(selectedBranchId || undefined));
+    const bizList = businessLoanService.getLoans().filter((l) => {
+      if (l.status !== 'BRANCH_VERIFIED') return false;
+      if (!selectedBranchId || selectedBranchId === 'all') return true;
+      return matchBranchId(selectedBranchId, l.branchId) || matchBranchId(selectedBranchId, l.branchName);
+    });
+    setBusinessApprovals(bizList);
+    setTransactions(getLoanDisbursementTransactions(selectedBranchId));
+  };
+
+  // Load branch-filtered loans, Admin approvals queue, & disbursement ledger
   useEffect(() => {
-    const list = getMonitoredLoans(selectedBranchId);
-    setLoans(list);
+    reloadAdminWorkspace();
+    const handleSync = () => reloadAdminWorkspace();
+    window.addEventListener('glf-loans-updated', handleSync);
+    window.addEventListener('glf_credit_manager_updated', handleSync);
+    window.addEventListener('glf-business-loan-updated', handleSync);
+    window.addEventListener('glf-loan-transactions-updated', handleSync);
+    window.addEventListener('storage', handleSync);
+    return () => {
+      window.removeEventListener('glf-loans-updated', handleSync);
+      window.removeEventListener('glf_credit_manager_updated', handleSync);
+      window.removeEventListener('glf-business-loan-updated', handleSync);
+      window.removeEventListener('glf-loan-transactions-updated', handleSync);
+      window.removeEventListener('storage', handleSync);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBranchId]);
 
   const handleRefreshLoans = () => {
     setIsRefreshing(true);
-    setLoans(getMonitoredLoans(selectedBranchId));
+    reloadAdminWorkspace();
     setTimeout(() => setIsRefreshing(false), 350);
     addToast({
       type: 'info',
-      title: 'Loan Portfolio Synced',
-      message: 'Monitored loan portfolio refreshed cleanly.',
+      title: 'Loan & TXN Workspace Synced',
+      message: 'Portfolio, pending Admin approvals, and transaction ledger refreshed.',
     });
+  };
+
+  const pendingAdminTotal = groupApprovals.length + businessApprovals.length;
+
+  const openApproveModal = (target: AdminApprovalTarget) => {
+    setApprovalTarget(target);
+    setUtrInput(`UTR${Date.now().toString().slice(-8)}`);
+    setDisbursementMode('NEFT');
+    setAdminRemarks('Final Admin approval & bank disbursement verified.');
+  };
+
+  const handleConfirmAdminDisbursement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approvalTarget) return;
+    const cleanUtr = utrInput.trim();
+    if (!cleanUtr) {
+      addToast({ type: 'warning', title: 'UTR Required', message: 'Enter UTR / Transaction Reference before releasing.' });
+      return;
+    }
+
+    if (approvalTarget.kind === 'group') {
+      const updated = creditManagerService.adminFinalApproveAndDisburse(approvalTarget.applicant.id, {
+        utrNumber: cleanUtr,
+        disbursementMode,
+        remarks: adminRemarks.trim(),
+        adminName: adminActorName,
+      });
+      addToast({
+        type: 'success',
+        title: 'Group Loan Approved & TXN Released',
+        message: `${updated.customerName} • TXN ${updated.disbursementTransactionId || ''} (${disbursementMode} • UTR ${cleanUtr}) activated.`,
+      });
+    } else {
+      const bizMode = disbursementMode === 'Bank Transfer' || disbursementMode === 'Cash Counter' ? 'NEFT' : disbursementMode;
+      const updated = businessLoanService.disburseByAdmin(
+        approvalTarget.loan.id,
+        cleanUtr,
+        bizMode,
+        adminActorName
+      );
+      addToast({
+        type: 'success',
+        title: 'Business Loan Approved & TXN Released',
+        message: `${updated.customerName} (${updated.id}) disbursed via ${bizMode} • UTR ${cleanUtr}.`,
+      });
+    }
+
+    setApprovalTarget(null);
+    reloadAdminWorkspace();
+  };
+
+  const handleRejectPendingGroupLoan = (app: CreditApplicant) => {
+    const reason = adminRemarks.trim() || 'Held / rejected at Admin final audit stage.';
+    creditManagerService.adminRejectApplication(app.id, reason, adminActorName);
+    addToast({
+      type: 'error',
+      title: 'Application Held by Admin',
+      message: `${app.customerName} (${app.id}) rejected at Admin final approval.`,
+    });
+    setApprovalTarget(null);
+    reloadAdminWorkspace();
+  };
+
+  const handleExportTransactionsCsv = () => {
+    const headers = ['TXN ID', 'Date', 'Category', 'App ID', 'Customer', 'Phone', 'Branch', 'Cycle', 'Principal', 'Net Disbursed', 'Installment', 'Tenor', 'Mode', 'UTR', 'Admin Approved By'];
+    const rows = transactions.map((t) => [
+      t.id,
+      t.disbursedAt.slice(0, 10),
+      t.loanCategory,
+      t.applicationNumber,
+      t.customerName,
+      t.customerPhone || '',
+      t.branchName,
+      t.repaymentFrequency,
+      String(t.principalAmount),
+      String(t.netDisbursedAmount),
+      String(t.installmentAmount),
+      String(t.tenorUnits),
+      t.disbursementMode,
+      t.utrNumber,
+      t.approvedByAdmin,
+    ]);
+    const csv = [headers, ...rows]
+      .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `glf_disbursement_transactions_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   // Keep focusedRowIndex within bounds
@@ -213,6 +384,100 @@ export const LoanMonitoringPage: React.FC = () => {
       {/* Shared Navigation Header */}
       <MonitoringNav currentTab="loans" />
 
+      {/* ── ADMIN WORKSPACE MODE SWITCHER (Portfolio / Stage-4 Approvals / TXN Ledger) ── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-[0_2px_8px_rgba(11,31,58,0.04)] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => handleWorkspaceTabChange('portfolio')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all cursor-pointer ${
+              workspaceTab === 'portfolio'
+                ? 'bg-[#0B1F3A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-100'
+            }`}
+          >
+            <Landmark size={14} className={workspaceTab === 'portfolio' ? 'text-[#D4AF37]' : ''} />
+            <span>Loan Portfolio Oversight</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-manrope tabular-nums ${
+              workspaceTab === 'portfolio' ? 'bg-white/15 text-[#F5D061]' : 'bg-slate-100 text-slate-700'
+            }`}>
+              {loans.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleWorkspaceTabChange('approvals')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all cursor-pointer ${
+              workspaceTab === 'approvals'
+                ? 'bg-[#0B1F3A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-100'
+            }`}
+          >
+            <ShieldCheck size={14} className={workspaceTab === 'approvals' ? 'text-[#D4AF37]' : ''} />
+            <span>Pending Admin Final Approval &amp; TXN</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-manrope tabular-nums ${
+              workspaceTab === 'approvals'
+                ? 'bg-white/15 text-[#F5D061]'
+                : pendingAdminTotal > 0
+                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                : 'bg-slate-100 text-slate-700'
+            }`}>
+              {pendingAdminTotal}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleWorkspaceTabChange('transactions')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all cursor-pointer ${
+              workspaceTab === 'transactions'
+                ? 'bg-[#0B1F3A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-100'
+            }`}
+          >
+            <Receipt size={14} className={workspaceTab === 'transactions' ? 'text-[#D4AF37]' : ''} />
+            <span>Disbursement Transactions Ledger</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-manrope tabular-nums ${
+              workspaceTab === 'transactions' ? 'bg-white/15 text-[#F5D061]' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+            }`}>
+              {transactions.length}
+            </span>
+          </button>
+        </div>
+
+        <span className="text-[11px] font-semibold text-slate-500 px-2 hidden md:inline">
+          Hierarchy: CRO &rarr; CM &rarr; BM &rarr; <strong className="text-[#0B1F3A]">Admin Final Approval &amp; TXN Release</strong>
+        </span>
+      </div>
+
+      {workspaceTab === 'portfolio' && (
+        <>
+      {pendingAdminTotal > 0 && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs">
+            <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0 font-bold">
+              {pendingAdminTotal}
+            </span>
+            <div>
+              <p className="font-bold text-[#0B1F3A]">
+                {pendingAdminTotal} Loan Application{pendingAdminTotal === 1 ? '' : 's'} Ready for Admin Final Approval &amp; Amount Release
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Verified by Credit Manager &amp; sanctioned by Branch Manager. Release UTR / Transaction to disburse funds.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleWorkspaceTabChange('approvals')}
+            className="px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#132C50] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <ShieldCheck size={13} className="text-[#D4AF37]" />
+            <span>Open Final Approval Queue</span>
+          </button>
+        </div>
+      )}
       {/* ── 1. EXECUTIVE KPI SUMMARY (LIVE PORTFOLIO METRICS) ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Total Portfolio Outlay */}
@@ -654,11 +919,465 @@ export const LoanMonitoringPage: React.FC = () => {
           )}
         </div>
       </div>
+        </>
+      )}
 
-      {/* ── 4. PORTALED LOAN DETAIL & APPROVAL WORKFLOW MODAL ── */}
+      {/* ── WORKSPACE TAB 2: PENDING ADMIN FINAL APPROVAL & TRANSACTION RELEASE ── */}
+      {workspaceTab === 'approvals' && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_8px_rgba(11,31,58,0.04)] overflow-hidden">
+          <div className="bg-gradient-to-r from-[#0B1F3A] via-[#102A4C] to-[#0B1F3A] border-b border-[#D4AF37]/30 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans">
+                STAGE 4 QUEUE • ADMIN FINAL APPROVAL &amp; TRANSACTION DISBURSEMENT
+              </h2>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Applications verified by Credit Manager (CM) and sanctioned by Branch Manager (BM) awaiting Admin Final Approval &amp; UTR release.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] text-[#F5D061] font-manrope font-bold tabular-nums">
+                {groupApprovals.length} Group • {businessApprovals.length} Business Pending
+              </span>
+              <button
+                type="button"
+                onClick={handleRefreshLoans}
+                className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw size={12} className={isRefreshing ? 'animate-spin' : ''} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          {pendingAdminTotal === 0 ? (
+            <div className="py-14 px-6 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center mx-auto mb-3">
+                <CheckCircle2 size={22} />
+              </div>
+              <h3 className="text-sm font-extrabold text-[#0B1F3A] font-display">
+                No Loans Pending Admin Final Approval
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
+                Once Credit Manager verifies KYC/Docs and Branch Manager approves a Group or Business Loan, it appears here for final sanction &amp; UTR disbursement.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto w-full custom-scrollbar">
+              <table className="w-full text-left border-collapse min-w-[900px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-4">Type &amp; App ID</th>
+                    <th className="py-3 px-4">Borrower &amp; Group / Shop</th>
+                    <th className="py-3 px-4">Branch &amp; Cycle</th>
+                    <th className="py-3 px-4 text-right">Amount &amp; EMI</th>
+                    <th className="py-3 px-4">CM &amp; BM Audit</th>
+                    <th className="py-3 px-4 text-right">Admin Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {groupApprovals.map((app) => {
+                    const freq = app.repaymentFrequency || 'Weekly';
+                    const amt = app.recommendedAmount || app.loanAmount;
+                    const tenor = app.recommendedTenor || app.tenorWeeks;
+                    return (
+                      <tr key={app.id} className="hover:bg-[#FAF8F3]/70 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold mb-1">
+                            Group Loan
+                          </span>
+                          <div className="font-mono font-bold text-[#0B1F3A]">{app.id}</div>
+                          <div className="text-[10.5px] text-slate-400 font-mono">{app.customerId}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-[#0B1F3A]">{app.customerName}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {app.groupName} • {app.phone}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-700">{app.branchId}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {freq} • {tenor} {getCycleUnitLabel(freq)}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-manrope tabular-nums">
+                          <div className="font-extrabold text-[#0B1F3A]">₹{amt.toLocaleString('en-IN')}</div>
+                          <div className="text-[11px] text-emerald-700 font-bold">
+                            ₹{(app.proposedEmi || 0).toLocaleString('en-IN')} {getCyclePerInstallmentSuffix(freq)}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="text-[11px] text-slate-700">
+                            CM: <strong className="text-emerald-700">{app.approvedBy || 'Verified'}</strong>
+                          </div>
+                          <div className="text-[11px] text-slate-700">
+                            BM: <strong className="text-[#0B1F3A]">{app.branchManagerApprovedBy || 'Approved'}</strong>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openApproveModal({ kind: 'group', applicant: app })}
+                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                          >
+                            <Send size={12} />
+                            <span>Final Approve &amp; Release TXN</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {businessApprovals.map((biz) => {
+                    const freq = biz.collectionFrequency;
+                    return (
+                      <tr key={biz.id} className="hover:bg-[#FAF8F3]/70 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold mb-1">
+                            Business Loan
+                          </span>
+                          <div className="font-mono font-bold text-[#0B1F3A]">{biz.id}</div>
+                          <div className="text-[10.5px] text-slate-400">{biz.businessCategory}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-[#0B1F3A]">{biz.customerName}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {biz.businessName} • {biz.primaryMobile}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-700">{biz.branchName}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {freq} • {biz.tenureUnits} {getCycleUnitLabel(freq)}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-manrope tabular-nums">
+                          <div className="font-extrabold text-[#0B1F3A]">₹{biz.sanctionedAmount.toLocaleString('en-IN')}</div>
+                          <div className="text-[11px] text-emerald-700 font-bold">
+                            Net ₹{biz.netDisbursementAmount.toLocaleString('en-IN')} • ₹{biz.exactEmiPerPeriod.toLocaleString('en-IN')} {getCyclePerInstallmentSuffix(freq)}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="text-[11px] text-slate-700">
+                            CM: <strong className="text-emerald-700">{biz.cmReviewedBy || 'Verified'}</strong>
+                          </div>
+                          <div className="text-[11px] text-slate-700">
+                            BM: <strong className="text-[#0B1F3A]">{biz.bmSanctionedBy || 'Sanctioned'}</strong>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openApproveModal({ kind: 'business', loan: biz })}
+                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                          >
+                            <Send size={12} />
+                            <span>Final Approve &amp; Release TXN</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── WORKSPACE TAB 3: UNIFIED DISBURSEMENT TRANSACTIONS LEDGER ── */}
+      {workspaceTab === 'transactions' && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_8px_rgba(11,31,58,0.04)] overflow-hidden">
+          <div className="bg-gradient-to-r from-[#0B1F3A] via-[#102A4C] to-[#0B1F3A] border-b border-[#D4AF37]/30 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans">
+                DISBURSEMENT TRANSACTIONS LEDGER (GROUP &amp; BUSINESS LOANS)
+              </h2>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Every bank transfer &amp; UTR released after Admin Final Approval (CRO &rarr; CM &rarr; BM &rarr; Admin verified).
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] text-[#F5D061] font-manrope font-bold tabular-nums">
+                {transactions.length} Transactions
+              </span>
+              {transactions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportTransactionsCsv}
+                  className="h-8 px-3 rounded-lg bg-[#D4AF37] hover:bg-[#c49f2f] text-[#0B1F3A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download size={12} />
+                  <span>Export CSV</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {transactions.length === 0 ? (
+            <div className="py-14 px-6 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 text-slate-500 flex items-center justify-center mx-auto mb-3">
+                <Receipt size={22} />
+              </div>
+              <h3 className="text-sm font-extrabold text-[#0B1F3A] font-display">
+                No Disbursement Transactions Yet
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
+                Approve pending Group or Business loans in the Admin Final Approval tab to generate verified TXN &amp; UTR settlement entries.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto w-full custom-scrollbar">
+              <table className="w-full text-left border-collapse min-w-[920px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-4">TXN ID &amp; Date</th>
+                    <th className="py-3 px-4">Category &amp; App</th>
+                    <th className="py-3 px-4">Borrower &amp; Branch</th>
+                    <th className="py-3 px-4">Cycle &amp; EMI</th>
+                    <th className="py-3 px-4 text-right">Net Disbursed</th>
+                    <th className="py-3 px-4">Mode &amp; UTR</th>
+                    <th className="py-3 px-4">Approval Audit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {transactions.map((txn) => (
+                    <tr key={txn.id} className="hover:bg-[#FAF8F3]/70 transition-colors">
+                      <td className="py-3.5 px-4 font-mono">
+                        <div className="font-bold text-[#0B1F3A]">{txn.id}</div>
+                        <div className="text-[10.5px] text-slate-500">{txn.disbursedAt.slice(0, 10)}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border mb-0.5 ${
+                          txn.loanCategory === 'Group Loan'
+                            ? 'bg-blue-50 text-blue-800 border-blue-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}>
+                          {txn.loanCategory}
+                        </span>
+                        <div className="font-mono text-[11px] text-slate-600">{txn.applicationNumber}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-bold text-[#0B1F3A]">{txn.customerName}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {txn.branchName} {txn.groupName ? `• ${txn.groupName}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-manrope tabular-nums">
+                        <div className="font-semibold text-slate-700">
+                          {txn.repaymentFrequency} • {txn.tenorUnits} {getCycleUnitLabel(txn.repaymentFrequency)}
+                        </div>
+                        <div className="text-[11px] text-emerald-700 font-bold">
+                          ₹{txn.installmentAmount.toLocaleString('en-IN')} {getCyclePerInstallmentSuffix(txn.repaymentFrequency)}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-manrope tabular-nums">
+                        <div className="font-extrabold text-emerald-700">
+                          ₹{txn.netDisbursedAmount.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[10.5px] text-slate-400">
+                          Sanction: ₹{txn.principalAmount.toLocaleString('en-IN')}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono">
+                        <span className="inline-block px-2 py-0.5 rounded bg-slate-100 text-[#0B1F3A] text-[10.5px] font-bold mb-0.5">
+                          {txn.disbursementMode}
+                        </span>
+                        <div className="text-[11px] text-slate-700 font-semibold">{txn.utrNumber}</div>
+                      </td>
+                      <td className="py-3.5 px-4 text-[10.5px] text-slate-600">
+                        <div>Admin: <strong className="text-[#0B1F3A]">{txn.approvedByAdmin}</strong></div>
+                        {txn.branchManagerApprovedBy && <div>BM: {txn.branchManagerApprovedBy}</div>}
+                        {txn.creditManagerVerifiedBy && <div>CM: {txn.creditManagerVerifiedBy}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── 4. PORTALED LOAN DETAIL, APPROVAL & ADMIN TXN RELEASE MODALS ── */}
       {typeof document !== 'undefined'
         ? createPortal(
             <AnimatePresence>
+              {approvalTarget && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Admin Final Approval and Transaction Disbursement"
+                  onClick={() => setApprovalTarget(null)}
+                  className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-sm cursor-pointer font-sans"
+                >
+                  <motion.div
+                    onClick={(e) => e.stopPropagation()}
+                    initial={{ scale: 0.96, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.96, opacity: 0 }}
+                    className="bg-white rounded-3xl border border-[#E2E8F0] w-[min(96vw,560px)] overflow-hidden shadow-2xl relative font-sans cursor-default"
+                  >
+                    <div className="bg-[#0B1F3A] px-6 py-4 flex items-center justify-between text-white border-b border-[#D4AF37]/30">
+                      <div>
+                        <h3 className="text-sm font-bold uppercase tracking-wider text-white">
+                          Admin Final Approval &amp; TXN Release
+                        </h3>
+                        <p className="text-[11px] text-slate-300 mt-0.5">
+                          {approvalTarget.kind === 'group'
+                            ? `Group Loan • ${approvalTarget.applicant.id} • ${approvalTarget.applicant.customerName}`
+                            : `Business Loan • ${approvalTarget.loan.id} • ${approvalTarget.loan.customerName}`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setApprovalTarget(null)}
+                        className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleConfirmAdminDisbursement} className="p-6 space-y-4 text-xs">
+                      <div className="rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] p-4 grid grid-cols-2 gap-3">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Sanctioned Amount</span>
+                          <span className="text-base font-black text-[#0B1F3A] font-manrope tabular-nums">
+                            ₹
+                            {(approvalTarget.kind === 'group'
+                              ? approvalTarget.applicant.recommendedAmount || approvalTarget.applicant.loanAmount
+                              : approvalTarget.loan.sanctionedAmount
+                            ).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Repayment Cycle</span>
+                          <span className="text-xs font-bold text-emerald-700 mt-0.5 block">
+                            {approvalTarget.kind === 'group'
+                              ? `${approvalTarget.applicant.repaymentFrequency || 'Weekly'} • ${approvalTarget.applicant.tenorWeeks} ${getCycleUnitLabel(approvalTarget.applicant.repaymentFrequency || 'Weekly')}`
+                              : `${approvalTarget.loan.collectionFrequency} • ${approvalTarget.loan.tenureUnits} ${getCycleUnitLabel(approvalTarget.loan.collectionFrequency)}`}
+                          </span>
+                        </div>
+                        {approvalTarget.kind === 'group' && (
+                          <>
+                            <div>
+                              <span className="text-[10px] font-bold uppercase text-slate-400 block">Net Release Amount</span>
+                              <span className="text-sm font-extrabold text-emerald-700 font-manrope tabular-nums">
+                                ₹{(approvalTarget.applicant.netDisbursement || approvalTarget.applicant.recommendedAmount || approvalTarget.applicant.loanAmount).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] font-bold uppercase text-slate-400 block">CM &amp; BM Verification</span>
+                              <span className="text-[11px] font-bold text-[#0B1F3A] block truncate">
+                                {approvalTarget.applicant.approvedBy || 'CM Verified'} &rarr; {approvalTarget.applicant.branchManagerApprovedBy || 'BM Sanctioned'}
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {approvalTarget.kind === 'group' && (approvalTarget.applicant.bankName || approvalTarget.applicant.accountNumber) && (
+                        <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 grid grid-cols-2 gap-2.5 text-xs">
+                          <div>
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">Bank Name</span>
+                            <strong className="text-[#0B1F3A]">{approvalTarget.applicant.bankName || '—'}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">Account Holder</span>
+                            <strong className="text-[#0B1F3A]">{approvalTarget.applicant.accountHolderName || approvalTarget.applicant.customerName}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">Account Number</span>
+                            <strong className="font-mono text-[#0B1F3A]">{approvalTarget.applicant.accountNumber || '—'}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">IFSC Code</span>
+                            <strong className="font-mono text-[#0B1F3A]">{approvalTarget.applicant.ifscCode || '—'}</strong>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
+                            Disbursement Mode
+                          </label>
+                          <select
+                            value={disbursementMode}
+                            onChange={(e) => setDisbursementMode(e.target.value as any)}
+                            className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white font-semibold text-[#0B1F3A]"
+                          >
+                            <option value="NEFT">NEFT Bank Transfer</option>
+                            <option value="IMPS">IMPS Instant Transfer</option>
+                            <option value="RTGS">RTGS High Value</option>
+                            <option value="Bank Transfer">Direct Account Credit</option>
+                            <option value="Cash Counter">Branch Cash Counter</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
+                            UTR / Transaction Ref *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={utrInput}
+                            onChange={(e) => setUtrInput(e.target.value)}
+                            placeholder="e.g. UTR20261213001"
+                            className="w-full h-10 px-3 rounded-xl border border-slate-200 font-mono font-bold text-[#0B1F3A]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
+                          Admin Approval Remarks
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={adminRemarks}
+                          onChange={(e) => setAdminRemarks(e.target.value)}
+                          className="w-full p-2.5 rounded-xl border border-slate-200 font-medium text-[#0B1F3A]"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        {approvalTarget.kind === 'group' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRejectPendingGroupLoan(approvalTarget.applicant)}
+                            className="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Ban size={13} />
+                            <span>Hold / Reject</span>
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setApprovalTarget(null)}
+                            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                          >
+                            <Send size={13} />
+                            <span>Approve &amp; Disburse TXN</span>
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  </motion.div>
+                </div>
+              )}
+
               {selectedLoan && (
                 <div
                   role="dialog"

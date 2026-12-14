@@ -6,9 +6,16 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { type AuthUser, type UserRole, normalizeUserRole } from '../types';
+import {
+  type AuthUser,
+  type UserRole,
+  canSwitchAllBranches,
+  normalizeUserRole,
+} from '../types';
 import { useUIStore } from './uiStore';
 import { markUserOffline, markUserOnline } from '../services/presenceService';
+import { getStoredBranches } from '../services/branchService';
+import { matchBranchId } from '../services/creditManagerService';
 
 interface AuthStore {
   user: AuthUser | null;
@@ -23,6 +30,10 @@ interface AuthStore {
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   updateLastActivity: () => void;
+  switchActiveBranch: (
+    branchId: string,
+    branchName?: string
+  ) => { branchId: string; branchName: string } | null;
   logout: () => void;
 
   // Derived
@@ -38,16 +49,26 @@ const sanitizeUser = (user: AuthUser | null): AuthUser | null => {
   // Normalize customClaims
   if (!clone.customClaims) {
     const rawRole = (clone as any).role || 'branch_manager';
+    const bId = (clone as any).branchId;
+    const bName = (clone as any).branchName;
     clone.customClaims = {
       role: normalizeUserRole(rawRole),
       companyId: 'default',
-      branchId: (clone as any).branchId,
-      branchName: (clone as any).branchName,
+      branchId: bId,
+      branchName: bName,
+      homeBranchId: bId,
+      homeBranchName: bName,
     };
   } else {
     clone.customClaims = { ...clone.customClaims };
     if (clone.customClaims.role) {
       clone.customClaims.role = normalizeUserRole(clone.customClaims.role);
+    }
+    if (clone.customClaims.branchId && !clone.customClaims.homeBranchId) {
+      clone.customClaims.homeBranchId = clone.customClaims.branchId;
+    }
+    if (clone.customClaims.branchName && !clone.customClaims.homeBranchName) {
+      clone.customClaims.homeBranchName = clone.customClaims.branchName;
     }
   }
 
@@ -148,6 +169,78 @@ export const useAuthStore = create<AuthStore>()(
         }
       },
 
+      // Switch active operating branch for roles with All-Branch Access (Admin, Area Mgr, HR, BM, CM, Multi-Branch CRO)
+      switchActiveBranch: (branchId, branchName) => {
+        const current = get().user;
+        if (!current) return null;
+        const currentRole = current.customClaims?.role || (current as any).role;
+        const checkBranchId =
+          current.customClaims?.homeBranchId || current.customClaims?.branchId;
+        const checkBranchName =
+          current.customClaims?.homeBranchName || current.customClaims?.branchName;
+        if (!canSwitchAllBranches(currentRole, checkBranchId, checkBranchName)) {
+          return null;
+        }
+
+        const storedBranches = (() => {
+          try {
+            return getStoredBranches();
+          } catch {
+            return [];
+          }
+        })();
+
+        const matched = storedBranches.find(
+          (b) =>
+            matchBranchId(branchId, b.id) ||
+            matchBranchId(branchId, b.code) ||
+            matchBranchId(branchId, b.name)
+        );
+
+        const resolvedId = matched?.id || branchId;
+        const resolvedName =
+          matched?.name || branchName || (resolvedId === 'all' ? 'All Branches' : resolvedId);
+
+        const nextUser: AuthUser = {
+          ...current,
+          customClaims: {
+            ...current.customClaims,
+            homeBranchId:
+              current.customClaims?.homeBranchId || current.customClaims?.branchId,
+            homeBranchName:
+              current.customClaims?.homeBranchName || current.customClaims?.branchName,
+            branchId: resolvedId,
+            branchName: resolvedName,
+          },
+        };
+
+        try {
+          if (typeof window !== 'undefined' && window.sessionStorage) {
+            sessionStorage.setItem('glf_user_session', JSON.stringify(nextUser));
+          }
+        } catch {
+          // Ignore in non-browser contexts
+        }
+
+        useUIStore.getState().setSelectedBranchId(resolvedId);
+        set({ user: nextUser, lastActivity: Date.now() });
+
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(
+            new CustomEvent('glf-branch-switched', {
+              detail: { branchId: resolvedId, branchName: resolvedName },
+            })
+          );
+          window.dispatchEvent(
+            new CustomEvent('glf-branch-changed', {
+              detail: { branchId: resolvedId, branchName: resolvedName },
+            })
+          );
+        }
+
+        return { branchId: resolvedId, branchName: resolvedName };
+      },
+
       // Terminate active session and purge storage
       logout: () => {
         const prevUser = get().user;
@@ -180,7 +273,10 @@ export const useAuthStore = create<AuthStore>()(
         return normalizeUserRole(currentRole) === normalizeUserRole(role);
       },
 
-      getBranchId: () => get().user?.customClaims?.branchId,
+      getBranchId: () =>
+        get().user?.customClaims?.branchId ||
+        useUIStore.getState().selectedBranchId ||
+        undefined,
     }),
     {
       name: 'glf-session-auth',

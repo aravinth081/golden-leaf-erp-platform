@@ -128,10 +128,16 @@ export async function createClientEnrollment(
         aadhaarNumber: formData.aadhaarNumber || '',
         aadhaarFrontAvailable: !!kycData?.aadhaarUrl,
         aadhaarBackAvailable: !!kycData?.aadhaarBackUrl,
+        aadhaarFrontUrl: kycData?.aadhaarUrl || '',
+        aadhaarBackUrl: kycData?.aadhaarBackUrl || '',
         panNumber: formData.panNumber || '',
+        panCardUrl: kycData?.panUrl || '',
         voterId: formData.voterId || '',
+        voterIdUrl: kycData?.voterUrl || '',
         customerPhotoAvailable: !!kycData?.photoUrl,
+        customerPhotoUrl: kycData?.photoUrl || '',
         nomineePhotoAvailable: !!kycData?.nomineePhotoUrl,
+        nomineePhotoUrl: kycData?.nomineePhotoUrl || '',
         nomineeName: formData.nomineeName || '',
         nomineeRelation: formData.nomineeRelation || '',
         nomineePhone: formData.nomineePhone || '',
@@ -146,10 +152,11 @@ export async function createClientEnrollment(
       window.dispatchEvent(new CustomEvent('glf-customers-updated'));
     }
 
-    // Also feed straight into Credit Verification Queue
+    // Also feed straight into Credit Verification Queue with all uploaded KYC documents & loan details
     creditManagerService.addApplicant({
       customerId: docId,
       customerName: resolvedName,
+      fatherOrSpouseName: formData.guardianName || 'Guardian',
       phone: formData.phone || formData.mobile || '+91 98400 00000',
       alternatePhone: formData.alternatePhone,
       address: formData.addressLine2 ? `${formData.address}, ${formData.addressLine2}` : (formData.address || ''),
@@ -162,9 +169,26 @@ export async function createClientEnrollment(
       monthlyExpenses: Number(formData.monthlyExpenses) || 12000,
       loanAmount: Number(formData.requestedAmount || formData.loanAmount) || 25000,
       loanProduct: formData.loanProduct || 'Weekly Micro-Loan (JLG)',
+      tenorWeeks: Number(formData.tenorWeeks) || 25,
+      repaymentFrequency: formData.repaymentFrequency || 'Weekly',
+      proposedEmi: Number(formData.calculatedEMI) || undefined,
+      loanPurpose: formData.loanPurpose || undefined,
       aadhaarNumber: formData.aadhaarNumber || '',
       panNumber: formData.panNumber || '',
       voterId: formData.voterId || '',
+      rationCard: formData.rationCard || '',
+      nomineeName: formData.nomineeName || '',
+      nomineeRelation: formData.nomineeRelation || '',
+      customerPhotoUrl: kycData?.photoUrl,
+      aadhaarFrontUrl: kycData?.aadhaarUrl,
+      aadhaarBackUrl: kycData?.aadhaarBackUrl,
+      panCardUrl: kycData?.panUrl,
+      voterIdUrl: kycData?.voterUrl,
+      smartCardUrl: kycData?.smartCardUrl,
+      passbookUrl: kycData?.passbookUrl,
+      otherDocUrl: kycData?.otherDocUrl,
+      otherDocTitle: kycData?.otherDocTitle,
+      nomineePhotoUrl: kycData?.nomineePhotoUrl,
     });
   } catch (err) {
     // Non-critical local cache

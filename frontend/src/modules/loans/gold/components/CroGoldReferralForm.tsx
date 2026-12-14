@@ -14,7 +14,7 @@ export const CroGoldReferralForm: React.FC = () => {
 
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
-  const [employeeId, setEmployeeId] = useState(currentUser?.employeeId || 'GLF-CRO-101');
+  const [employeeId, setEmployeeId] = useState('');
   const [notes, setNotes] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -25,6 +25,7 @@ export const CroGoldReferralForm: React.FC = () => {
   const handleClear = () => {
     setCustomerName('');
     setCustomerMobile('');
+    setEmployeeId('');
     setNotes('');
   };
 
@@ -178,7 +179,7 @@ export const CroGoldReferralForm: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="e.g. GLF-CRO-105"
+                    placeholder="Enter employee ID"
                     value={employeeId}
                     onChange={(e) => setEmployeeId(e.target.value)}
                     className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200/90 bg-slate-50/50 focus:bg-white focus:border-[#0B1F3A]/40 focus:ring-2 focus:ring-[#0B1F3A]/5 font-manrope tabular-nums text-xs font-semibold text-[#0B1F3A] placeholder:text-slate-400 outline-none transition-all uppercase"

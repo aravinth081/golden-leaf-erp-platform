@@ -22,6 +22,7 @@ export interface LiveGoldRateQuote {
   rateDate: string;
   sourceLabel: string;
   sourceProvider: string;
+  marketLocation?: string;
   syncedAtIso: string;
   spotXauInrPerOz?: number;
 }
@@ -104,8 +105,9 @@ async function tryServerGoldRateApi(
       rate20KPerGram: derived.rate20K,
       rate18KPerGram: derived.rate18K,
       rateDate: String(data.rateDate || getTodayISTDateKey()),
-      sourceLabel: String(data.sourceLabel || 'Live Online Gold Market'),
+      sourceLabel: String(data.sourceLabel || 'Gobichettipalayam (Erode, TN) Live Market'),
       sourceProvider: String(data.sourceProvider || 'server-api'),
+      marketLocation: typeof data.marketLocation === 'string' ? data.marketLocation : 'Gobichettipalayam, TN',
       syncedAtIso: String(data.syncedAtIso || new Date().toISOString()),
       spotXauInrPerOz:
         typeof data.spotXauInrPerOz === 'number' && Number.isFinite(data.spotXauInrPerOz)

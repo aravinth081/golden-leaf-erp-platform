@@ -343,7 +343,92 @@ async function runPincodeResolutionSuite() {
       `Nominatim fallback resolves Athani (Erode) -> 638502 (got ${nomRes?.pincode}, source=${nomRes?.source})`
     );
 
-    // 7e. District HQ fallback when both India Post and Nominatim fail
+    // 7e. Transliteration retry & Nominatim canonical-place India Post override (prevents stale OSM 607201 bugs)
+    globalThis.fetch = (async (url: string) => {
+      const s = String(url);
+      if (s.includes('api.postalpincode.in/postoffice/')) {
+        if (s.toLowerCase().endsWith('/kalvarayan')) {
+          return {
+            ok: true,
+            json: async () => [
+              {
+                Status: 'Success',
+                PostOffice: [
+                  {
+                    Name: 'Kalvarayan B.O',
+                    BranchType: 'Branch Post Office',
+                    DeliveryStatus: 'Delivery',
+                    District: 'Kallakurichi',
+                    State: 'Tamil Nadu',
+                    Pincode: '606402',
+                  },
+                ],
+              },
+            ],
+          } as any;
+        }
+        if (s.toLowerCase().endsWith('/tiyagadurgam')) {
+          return {
+            ok: true,
+            json: async () => [
+              {
+                Status: 'Success',
+                PostOffice: [
+                  {
+                    Name: 'Thiyagadurgam S.O',
+                    BranchType: 'Sub Post Office',
+                    DeliveryStatus: 'Delivery',
+                    District: 'Kallakurichi',
+                    State: 'Tamil Nadu',
+                    Pincode: '606206',
+                  },
+                ],
+              },
+            ],
+          } as any;
+        }
+        return { ok: true, json: async () => [{ Status: 'Error', PostOffice: null }] } as any;
+      }
+      if (s.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              address: {
+                village: 'Kalvarayan',
+                state_district: 'Kallakurichi District',
+                state: 'Tamil Nadu',
+                postcode: '607201',
+              },
+            },
+          ],
+        } as any;
+      }
+      throw new Error('Unexpected fetch URL');
+    }) as any;
+
+    const rishiSync = resolvePincodeByLocationSync({ city: 'rishivandhiyam', state: 'Tamil Nadu' });
+    assert(
+      rishiSync?.pincode === '606205' && rishiSync?.district === 'Kallakurichi',
+      `rishivandhiyam -> 606205 (Kallakurichi) (got ${rishiSync?.pincode}, ${rishiSync?.district})`
+    );
+    const revRishi = getPincodeDetailsSync('606205');
+    assert(
+      revRishi?.city === 'Rishivandiyam' && revRishi?.district === 'Kallakurichi',
+      `Reverse 606205 -> Rishivandiyam, Kallakurichi (got ${revRishi?.city}, ${revRishi?.district})`
+    );
+    const nomCrossVerified = await fetchPincodeByLocation({ city: 'kalwarayen', state: 'Tamil Nadu' });
+    assert(
+      nomCrossVerified?.pincode === '606402' && nomCrossVerified?.source === 'api',
+      `Nominatim canonical place verified via India Post overrides stale OSM postcode (got ${nomCrossVerified?.pincode}, source=${nomCrossVerified?.source})`
+    );
+    const phoneticRetryRes = await fetchPincodeByLocation({ city: 'thiyagadurgam', state: 'Tamil Nadu' });
+    assert(
+      phoneticRetryRes?.pincode === '606206' && phoneticRetryRes?.district === 'Kallakurichi',
+      `Transliteration variant retry resolves thiyagadurgam -> 606206 (got ${phoneticRetryRes?.pincode})`
+    );
+
+    // 7f. District HQ fallback when both India Post and Nominatim fail
     globalThis.fetch = (async () => {
       throw new Error('Network offline');
     }) as any;

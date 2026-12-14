@@ -20,12 +20,17 @@ import { getStoredStaffProfiles } from './staffService';
 import {
   mergeEmployeeDirectory,
   doesEmployeeMatchBranch,
+  isCorporateHQBranchName,
   PDF_ROLE_LABELS,
   type PDFEmployee,
 } from '../utils/employeeDirectoryMerge';
 import type { StaffProfile } from '../types/staff.types';
 import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  addCycleDateOffset,
+  type LoanCollectionCycle,
+} from '../utils/loanCycleRules';
 
 // ══════════════════════════════════════════════════════════
 // 1. CUSTOMER MONITORING DATA TYPES & METHODS
@@ -94,12 +99,21 @@ export type CollectionWeekday = (typeof COLLECTION_WEEKDAYS)[number];
 export interface BranchCollectionGroup {
   id: string;
   name: string;
+  groupPhone?: string;
   branchId: string;
   branchName?: string;
   assignedEmployeeId?: string;
   assignedEmployeeName?: string;
   assignedEmployeeRole?: string;
   collectionDay?: CollectionWeekday;
+  collectionFrequency?: LoanCollectionCycle;
+  loanAmount?: number;
+  tenorWeeks?: number;
+  interestRateAnnual?: number;
+  installmentAmount?: number;
+  totalInterest?: number;
+  totalPayable?: number;
+  netDisbursement?: number;
   updatedAt?: string;
 }
 
@@ -136,7 +150,12 @@ export function getBranchCollectionGroups(branchId?: string | null): BranchColle
       try {
         // One bounded query per collection, run one after another. A single combined query was
         // silently truncated at 1000 rows total and held every collection in memory at once.
-        const syncOne = async (collectionName: string, storageKey: string, maxRows: number) => {
+        const syncOne = async (
+          collectionName: string,
+          storageKey: string,
+          maxRows: number,
+          eventName?: string
+        ) => {
           const { data: rows, error } = await supabase!
             .from('documents')
             .select('data')
@@ -148,15 +167,20 @@ export function getBranchCollectionGroups(branchId?: string | null): BranchColle
           const items = rows.map((r: any) => r.data).filter(Boolean);
           if (items.length === 0) return;
           try {
-            localStorage.setItem(storageKey, JSON.stringify(items));
+            const serialized = JSON.stringify(items);
+            const prev = localStorage.getItem(storageKey);
+            localStorage.setItem(storageKey, serialized);
+            if (eventName && prev !== serialized && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent(eventName));
+            }
           } catch (quotaErr) {
             console.warn(`[Monitoring] Skipped local cache for ${collectionName} (storage full):`, quotaErr);
           }
         };
-        await syncOne('collection_groups', GROUPS_STORAGE_KEY, 500);
-        await syncOne('customers', CUSTOMER_STORAGE_KEY, 1000);
-        await syncOne('loans', LOAN_STORAGE_KEY, 1000);
-        await syncOne('collections', COLLECTION_STORAGE_KEY, 1000);
+        await syncOne('collection_groups', GROUPS_STORAGE_KEY, 500, 'glf-collection-groups-updated');
+        await syncOne('customers', CUSTOMER_STORAGE_KEY, 1000, 'glf-customers-updated');
+        await syncOne('loans', LOAN_STORAGE_KEY, 1000, 'glf-loans-updated');
+        await syncOne('collections', COLLECTION_STORAGE_KEY, 1000, 'glf-collections-updated');
       } catch (e: unknown) {
         console.warn('[Supabase] Monitoring cloud sync error:', e);
       }
@@ -295,10 +319,12 @@ export function getBranchAssignableEmployees(
     staffProfiles?: StaffProfile[];
     employeeDocs?: Partial<PDFEmployee>[];
     branches?: DetailedBranch[];
+    includeAllBranchCROs?: boolean;
   }
 ): PDFEmployee[] {
   const branches = overrides?.branches ?? getStoredBranches();
   const staffProfiles = overrides?.staffProfiles ?? getStoredStaffProfiles();
+  const includeAllBranchCROs = overrides?.includeAllBranchCROs !== false;
 
   let employeeDocs: Partial<PDFEmployee>[] = overrides?.employeeDocs ?? [];
   if (!overrides?.employeeDocs) {
@@ -331,27 +357,48 @@ export function getBranchAssignableEmployees(
   }
 
   const merged = mergeEmployeeDirectory(staffProfiles, employeeDocs, branches).filter(
-    (emp) => emp.status === 'active' && emp.role !== 'admin'
+    (emp) =>
+      emp.status === 'active' &&
+      emp.role !== 'admin' &&
+      emp.role !== 'hr_payroll_manager'
   );
 
   let scoped = merged;
   const targetClean = (branchIdOrName || '').trim();
-  if (targetClean && targetClean.toLowerCase() !== 'all') {
-    const norm = targetClean.toLowerCase();
-    const targetBranch = branches.find(
-      (b) =>
-        b.id.trim().toLowerCase() === norm ||
-        (b.code || '').trim().toLowerCase() === norm ||
-        b.name.trim().toLowerCase() === norm
-    );
+  const norm = targetClean.toLowerCase();
+  const targetBranch =
+    targetClean && norm !== 'all'
+      ? branches.find(
+          (b) =>
+            b.id.trim().toLowerCase() === norm ||
+            (b.code || '').trim().toLowerCase() === norm ||
+            b.name.trim().toLowerCase() === norm
+        )
+      : undefined;
 
+  const isInTargetBranch = (emp: PDFEmployee): boolean => {
+    if (!targetClean || norm === 'all') return true;
+    if (targetBranch) {
+      return doesEmployeeMatchBranch(emp, targetBranch);
+    }
+    const empBranchId = (emp.branchId || '').trim().toLowerCase();
+    const empBranchName = (emp.branchName || '').trim().toLowerCase();
+    return empBranchId === norm || empBranchName === norm;
+  };
+
+  if (targetClean && norm !== 'all') {
     scoped = merged.filter((emp) => {
-      if (targetBranch) {
-        return doesEmployeeMatchBranch(emp, targetBranch);
+      if (isInTargetBranch(emp)) return true;
+      // Active CROs (collection_agent) can be assigned across ANY branch
+      if (includeAllBranchCROs && emp.role === 'collection_agent') return true;
+      // Employees explicitly marked All Branches / Corporate HQ
+      if (
+        (emp.branchId || '').trim().toUpperCase() === 'ALL' ||
+        isCorporateHQBranchName(emp.branchName)
+      ) {
+        return true;
       }
-      const empBranchId = (emp.branchId || '').trim().toLowerCase();
-      const empBranchName = (emp.branchName || '').trim().toLowerCase();
-      return empBranchId === norm || empBranchName === norm;
+      return false;
     });
   }
 
@@ -363,6 +410,9 @@ export function getBranchAssignableEmployees(
   };
 
   return [...scoped].sort((a, b) => {
+    const aInBranch = isInTargetBranch(a) ? 0 : 1;
+    const bInBranch = isInTargetBranch(b) ? 0 : 1;
+    if (aInBranch !== bInBranch) return aInBranch - bInBranch;
     const rDiff = roleRank(a.role) - roleRank(b.role);
     if (rDiff !== 0) return rDiff;
     return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
@@ -404,29 +454,41 @@ export function getBranchAgents(branchId?: string | null): string[] {
     if (Array.isArray(empList)) {
       empList.forEach((emp: any) => {
         if (!emp || !emp.name) return;
-        if (emp.status === 'suspended' || emp.status === 'resigned') return;
+        if (emp.status === 'suspended' || emp.status === 'resigned' || emp.status === 'RELIEVED (INACTIVE)') return;
+
+        const isCroRole =
+          emp.role === 'collection_agent' ||
+          emp.role === 'agent' ||
+          emp.role === 'field_officer' ||
+          emp.role === 'CRO' ||
+          (emp.role && typeof emp.role === 'string' && emp.role.toLowerCase().includes('agent'));
 
         const matchesBranch =
           !branchId ||
           branchId === 'all' ||
+          isCroRole ||
           emp.branchId?.toLowerCase() === branchId.toLowerCase() ||
           (branchId.toUpperCase() === 'BR-01' &&
             (emp.branchId?.toLowerCase() === 'b1' || emp.branchName?.toLowerCase()?.includes('anna nagar')));
 
-        if (matchesBranch) {
-          if (
-            emp.role === 'collection_agent' ||
-            emp.role === 'agent' ||
-            emp.role === 'field_officer' ||
-            (emp.role && typeof emp.role === 'string' && emp.role.toLowerCase().includes('agent'))
-          ) {
-            agentsSet.add(emp.name.trim());
-          }
+        if (matchesBranch && isCroRole) {
+          agentsSet.add(emp.name.trim());
         }
       });
     }
   } catch (e) {
     console.warn('Error fetching branch agents from employee master:', e);
+  }
+
+  // 3. Active CROs from Staff Profiles (assignable across ANY branch)
+  try {
+    getStoredStaffProfiles().forEach((sp) => {
+      if (sp && sp.status === 'active' && sp.role === 'CRO' && sp.fullName) {
+        agentsSet.add(sp.fullName.trim());
+      }
+    });
+  } catch (e) {
+    // Ignore
   }
 
   // 4. Agents from Branch Service (agentPerformance & attendanceRecords)
@@ -630,6 +692,7 @@ export interface MonitoredLoan {
   branchId: string;
   branchName: string;
   planName: string;
+  repaymentFrequency?: LoanCollectionCycle;
   principalAmount: number;
   paidAmount: number;
   outstandingAmount: number;
@@ -638,6 +701,9 @@ export interface MonitoredLoan {
   weeksCompleted: number;
   startDate: string;
   status: 'Active' | 'Closed' | 'Pending Approval' | 'Disbursed';
+  disbursementTransactionId?: string;
+  disbursementUtr?: string;
+  disbursementMode?: string;
   approvalStage: ApprovalStage;
   approvalStageProgress: {
     agentOriginated: boolean;
@@ -1872,4 +1938,206 @@ export function getMonitoredAttendance(
   });
 
   return results;
+}
+
+// ══════════════════════════════════════════════════════════
+// 5. ADMIN FINAL APPROVAL & DISBURSEMENT TRANSACTIONS LEDGER
+// ══════════════════════════════════════════════════════════
+
+export interface LoanDisbursementTransaction {
+  id: string;
+  loanCategory: 'Group Loan' | 'Business Loan';
+  applicationId: string;
+  applicationNumber: string;
+  customerId: string;
+  customerName: string;
+  customerPhone?: string;
+  branchId: string;
+  branchName: string;
+  groupName?: string;
+  repaymentFrequency: LoanCollectionCycle;
+  principalAmount: number;
+  netDisbursedAmount: number;
+  installmentAmount: number;
+  tenorUnits: number;
+  utrNumber: string;
+  disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
+  bankName?: string;
+  accountNumber?: string;
+  ifscCode?: string;
+  approvedByAdmin: string;
+  branchManagerApprovedBy?: string;
+  creditManagerVerifiedBy?: string;
+  originatedByCro?: string;
+  status: 'Disbursed' | 'Settled';
+  disbursedAt: string;
+}
+
+const TXN_STORAGE_KEY = 'glf_loan_disbursement_transactions';
+
+export function getLoanDisbursementTransactions(branchId?: string | null): LoanDisbursementTransaction[] {
+  let list: LoanDisbursementTransaction[] = [];
+  try {
+    const raw = localStorage.getItem(TXN_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed.filter(Boolean);
+    }
+  } catch (e) {
+    console.warn('Error reading disbursement transactions:', e);
+  }
+
+  // Trigger lightweight cloud hydration from Supabase documents table
+  if (isSupabaseConfigured() && supabase) {
+    supabase
+      .from('documents')
+      .select('data')
+      .eq('collection', 'loan_transactions')
+      .eq('is_deleted', false)
+      .order('updated_at', { ascending: false })
+      .limit(500)
+      .then(({ data: rows, error }) => {
+        if (error || !Array.isArray(rows) || rows.length === 0) return;
+        const cloudItems = rows.map((r: any) => r.data).filter(Boolean) as LoanDisbursementTransaction[];
+        if (cloudItems.length === 0) return;
+        const byId = new Map<string, LoanDisbursementTransaction>();
+        for (const item of list) if (item?.id) byId.set(item.id, item);
+        for (const item of cloudItems) if (item?.id) byId.set(item.id, item);
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          (b.disbursedAt || '').localeCompare(a.disbursedAt || '')
+        );
+        try {
+          const nextSerialized = JSON.stringify(merged);
+          const prevSerialized = localStorage.getItem(TXN_STORAGE_KEY);
+          localStorage.setItem(TXN_STORAGE_KEY, nextSerialized);
+          if (prevSerialized !== nextSerialized && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('glf-loan-transactions-updated'));
+          }
+        } catch {
+          // ignore storage quota
+        }
+      });
+  }
+
+  const sorted = [...list].sort((a, b) => (b.disbursedAt || '').localeCompare(a.disbursedAt || ''));
+  if (!branchId || branchId === 'all') return sorted;
+  const target = branchId.trim().toLowerCase();
+  return sorted.filter(
+    (t) =>
+      (t.branchId || '').trim().toLowerCase() === target ||
+      (t.branchName || '').trim().toLowerCase() === target
+  );
+}
+
+export function recordLoanDisbursementTransaction(
+  txn: Omit<LoanDisbursementTransaction, 'id' | 'disbursedAt'> & {
+    id?: string;
+    disbursedAt?: string;
+  }
+): LoanDisbursementTransaction {
+  const existing = getLoanDisbursementTransactions('all');
+  const nextId =
+    txn.id ||
+    `TXN-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(existing.length + 1).padStart(4, '0')}`;
+  const entry: LoanDisbursementTransaction = {
+    ...txn,
+    id: nextId,
+    disbursedAt: txn.disbursedAt || new Date().toISOString(),
+  };
+
+  const deduped = [entry, ...existing.filter((t) => t.id !== entry.id && t.applicationId !== entry.applicationId)];
+  try {
+    localStorage.setItem(TXN_STORAGE_KEY, JSON.stringify(deduped));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('glf-loan-transactions-updated'));
+    }
+  } catch (e) {
+    console.warn('Error saving disbursement transaction:', e);
+  }
+
+  if (isSupabaseConfigured() && supabase) {
+    supabase
+      .from('documents')
+      .upsert({
+        collection: 'loan_transactions',
+        id: entry.id,
+        data: entry,
+        is_deleted: false,
+        created_at: entry.disbursedAt,
+        updated_at: entry.disbursedAt,
+      })
+      .then(({ error }) => {
+        if (error) console.warn('[Supabase] loan_transactions sync warning:', error);
+      });
+  }
+
+  return entry;
+}
+
+/**
+ * Activates or updates a MonitoredLoan record with a clean cycle-aware installment schedule
+ * once Admin executes final approval & disbursement transaction release.
+ */
+export function upsertDisbursedMonitoredLoan(params: {
+  loanId: string;
+  customerId: string;
+  customerName: string;
+  branchId: string;
+  branchName: string;
+  planName: string;
+  principalAmount: number;
+  totalPayable: number;
+  installmentAmount: number;
+  tenorUnits: number;
+  repaymentFrequency: LoanCollectionCycle;
+  startDate?: string;
+  disbursementTransactionId: string;
+  disbursementUtr: string;
+  disbursementMode: string;
+}): MonitoredLoan {
+  const startDate = params.startDate || new Date().toISOString().slice(0, 10);
+  const count = Math.max(1, Math.round(params.tenorUnits || 1));
+  const schedule: MonitoredLoan['schedule'] = Array.from({ length: count }, (_, idx) => {
+    const dueDate = addCycleDateOffset(startDate, params.repaymentFrequency, idx + 1);
+    return {
+      week: idx + 1,
+      dueDate,
+      expectedAmount: Math.round(params.installmentAmount),
+      status: idx === 0 ? 'Pending' : 'Upcoming',
+    };
+  });
+
+  const loan: MonitoredLoan = {
+    id: params.loanId,
+    customerId: params.customerId,
+    customerName: params.customerName,
+    branchId: params.branchId,
+    branchName: params.branchName,
+    planName: params.planName,
+    repaymentFrequency: params.repaymentFrequency,
+    principalAmount: Math.round(params.principalAmount),
+    paidAmount: 0,
+    outstandingAmount: Math.round(params.totalPayable || params.principalAmount),
+    weeklyAmount: Math.round(params.installmentAmount),
+    tenorWeeks: count,
+    weeksCompleted: 0,
+    startDate,
+    status: 'Active',
+    disbursementTransactionId: params.disbursementTransactionId,
+    disbursementUtr: params.disbursementUtr,
+    disbursementMode: params.disbursementMode,
+    approvalStage: 'Loan Disbursement',
+    approvalStageProgress: {
+      agentOriginated: true,
+      creditManagerVerified: true,
+      branchManagerApproved: true,
+      disbursed: true,
+    },
+    schedule,
+  };
+
+  const allLoans = getMonitoredLoans('all');
+  const nextLoans = [loan, ...allLoans.filter((l) => l.id !== loan.id && l.customerId !== loan.customerId)];
+  saveMonitoredLoans(nextLoans);
+  return loan;
 }

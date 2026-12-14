@@ -5,6 +5,11 @@
 // ──────────────────────────────────────────────────
 
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  calculateCycleInstallment,
+  normalizeLoanCycle,
+  type LoanCollectionCycle,
+} from '../utils/loanCycleRules';
 
 export interface GroupLoanSlab {
   id: string;
@@ -136,6 +141,7 @@ export function getGroupLoanSlabForWeeks(weeks: number): GroupLoanSlab {
 export interface LoanFeeCalculationResult {
   principal: number;
   weeks: number;
+  collectionFrequency: LoanCollectionCycle;
   interestRate: number;
   totalInterest: number;
   totalPayable: number;
@@ -151,27 +157,36 @@ export interface LoanFeeCalculationResult {
 
 /**
  * Computes live EMI, interest, insurance fee, and document charges
- * automatically derived from the configured slab.
+ * automatically derived from the configured slab and collection frequency
+ * (Daily / Weekly / 15 Days / Monthly — unified with Business Loan cycle rules).
  */
 export function calculateGroupLoanFees(
   principal: number,
   weeks: number,
-  customInterestRate?: number | string
+  customInterestRate?: number | string,
+  collectionFrequency: LoanCollectionCycle = 'Weekly'
 ): LoanFeeCalculationResult {
   const P = Math.max(0, Number(principal) || 0);
   const w = Math.max(0, Number(weeks) || 0);
+  const freq = normalizeLoanCycle(collectionFrequency);
   const slab = getGroupLoanSlabForWeeks(w);
 
   // Use custom rate if provided (e.g. overridden by Admin/BM/CM), otherwise auto-derive from slab
   const parsedCustom = customInterestRate !== undefined && customInterestRate !== '' ? Number(customInterestRate) : NaN;
   const annualRate = !isNaN(parsedCustom) && parsedCustom > 0 ? parsedCustom : slab.interestRate;
 
-  // Flat weekly interest computation: P * (rate / 100) * (weeks / 52)
-  const totalInterest = w > 0 && annualRate > 0 ? Math.round(P * (annualRate / 100) * (w / 52)) : 0;
-  const totalPayable = P + totalInterest;
-  const weeklyEMI = w > 0 ? Math.round(totalPayable / w) : 0;
-  const weeklyPrincipal = w > 0 ? Math.round(P / w) : 0;
-  const weeklyInterest = w > 0 ? Math.round(totalInterest / w) : 0;
+  // Shared flat cycle computation across Daily / Weekly / 15 Days / Monthly
+  const cycleCalc = calculateCycleInstallment({
+    principal: P,
+    tenureUnits: w,
+    annualInterestRate: annualRate,
+    frequency: freq,
+    interestType: 'FLAT',
+  });
+  const { totalInterest, totalPayable } = cycleCalc;
+  const weeklyEMI = cycleCalc.installmentAmount;
+  const weeklyPrincipal = cycleCalc.principalPerInstallment;
+  const weeklyInterest = cycleCalc.interestPerInstallment;
 
   // Calculate Insurance Fee
   let insuranceFee = 0;
@@ -199,6 +214,7 @@ export function calculateGroupLoanFees(
   return {
     principal: P,
     weeks: w,
+    collectionFrequency: freq,
     interestRate: annualRate,
     totalInterest,
     totalPayable,

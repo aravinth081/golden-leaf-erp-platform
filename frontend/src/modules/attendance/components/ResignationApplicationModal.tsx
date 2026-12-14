@@ -1,15 +1,18 @@
 // ──────────────────────────────────────────────────
 // Golden Leaf Finance — Employee Resignation Self-Service Application Modal
-// Section 10 Specification • Auto-fetch Profile • Role Notice Calculation • Medical Waiver
+// Role-Aware Approval Route • Notice Calculation • Handover Declaration
 // ──────────────────────────────────────────────────
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X, Calendar, Clock, AlertTriangle, ShieldCheck,
-  Send, FileText, Upload, HeartPulse
+  X, Clock, Send, FileText, ShieldCheck, ArrowRight, CheckCircle2,
 } from 'lucide-react';
-import { resignationService } from '../../../services/resignationService';
+import {
+  resignationService,
+  resolveWorkflowType,
+  isHRRole,
+} from '../../../services/resignationService';
 import { type ResignationCategory } from '../../../types/resignation.types';
 import { useAuthStore, useUIStore } from '../../../store';
 import { type UserRole } from '../../../types';
@@ -26,26 +29,42 @@ export const ResignationApplicationModal: React.FC<ResignationApplicationModalPr
   onSuccess,
 }) => {
   const currentUser = useAuthStore((s) => s.user);
-  const userRole = (currentUser?.customClaims?.role || 'collection_agent') as UserRole;
+  const userRole = ((currentUser?.customClaims?.role || (currentUser as any)?.role || 'collection_agent') as string).toLowerCase() as UserRole;
   const { addToast } = useUIStore();
 
   // Employee Profile Identity
-  const employeeId = currentUser?.employeeId || (userRole === 'collection_agent' ? 'GLF-EMP-004' : userRole === 'branch_manager' ? 'GLF-EMP-002' : 'GLF-EMP-010');
-  const employeeName = currentUser?.displayName || 'Authorized Employee';
-  const branchId = currentUser?.customClaims?.branchId || 'BR-01';
-  const branchName = 'Main Branch - Anna Nagar';
+  const employeeId =
+    currentUser?.employeeId ||
+    currentUser?.uid ||
+    (userRole === 'collection_agent'
+      ? 'GLF-EMP-004'
+      : userRole === 'branch_manager'
+      ? 'GLF-EMP-002'
+      : isHRRole(userRole)
+      ? 'GLF-EMP-003'
+      : 'GLF-EMP-010');
+
+  const employeeName =
+    currentUser?.displayName ||
+    currentUser?.email?.split('@')[0] ||
+    'Authorized Employee';
+
+  const branchId = currentUser?.customClaims?.branchId || currentUser?.customClaims?.homeBranchId || (isHRRole(userRole) ? 'HO-01' : 'BR-01');
+  const branchName =
+    currentUser?.customClaims?.branchName ||
+    currentUser?.customClaims?.homeBranchName ||
+    (isHRRole(userRole) ? 'Corporate Head Office' : branchId);
   const dateOfJoining = '2024-06-15';
 
   const designationMap: Record<string, 'Customer Relationship Officer (CRO)' | 'Credit Manager' | 'HR Official' | 'Branch Manager'> = {
     collection_agent: 'Customer Relationship Officer (CRO)',
     credit_manager: 'Credit Manager',
     branch_manager: 'Branch Manager',
+    hr_payroll_manager: 'HR Official',
+    hr: 'HR Official',
   };
   const designation = designationMap[userRole] || 'Customer Relationship Officer (CRO)';
-
-  // Form State
-  const [reason, setReason] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const workflowType = resolveWorkflowType(userRole);
 
   // Role Notice Requirement
   const noticeDaysRequired = resignationService.getNoticeDaysForRole(userRole);
@@ -54,7 +73,36 @@ export const ResignationApplicationModal: React.FC<ResignationApplicationModalPr
     return resignationService.calculateEstimatedLastWorkingDay(todayStr, noticeDaysRequired);
   }, [todayStr, noticeDaysRequired]);
 
+  // Form State
+  const [category, setCategory] = useState<ResignationCategory>('STANDARD_NOTICE');
+  const [proposedLWD, setProposedLWD] = useState(calculatedLWD);
+  const [handoverNotes, setHandoverNotes] = useState('');
+  const [reason, setReason] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCategory('STANDARD_NOTICE');
+      setProposedLWD(calculatedLWD);
+      setHandoverNotes('');
+      setReason('');
+    }
+  }, [isOpen, calculatedLWD]);
+
+  useEffect(() => {
+    setProposedLWD(category === 'IMMEDIATE_EMERGENCY' ? todayStr : calculatedLWD);
+  }, [category, todayStr, calculatedLWD]);
+
   if (!isOpen) return null;
+
+  const pipelineSteps =
+    workflowType === 'HR_ONE_STEP'
+      ? ['HR Application (Submit)', 'Admin Final Approval (1-Step)']
+      : workflowType === 'BM_FOUR_STAGE'
+      ? ['Stage 1: BM Role (This Submission)', 'Stage 2: HR Accept', 'Stage 3: Admin Accept', 'Stage 4: HR Final']
+      : workflowType === 'CM_FOUR_STAGE'
+      ? ['Stage 1: CM Role (This Submission)', 'Stage 2: HR Accept', 'Stage 3: Admin Accept', 'Stage 4: HR Final']
+      : ['Stage 1: BM Role Accept', 'Stage 2: HR Accept', 'Stage 3: Admin Accept', 'Stage 4: HR Final'];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,7 +111,7 @@ export const ResignationApplicationModal: React.FC<ResignationApplicationModalPr
       addToast({
         type: 'warning',
         title: 'Reason Required',
-        message: 'Please provide a comprehensive explanation for your resignation.',
+        message: 'Please provide an explanation for your resignation.',
       });
       return;
     }
@@ -72,20 +120,30 @@ export const ResignationApplicationModal: React.FC<ResignationApplicationModalPr
     try {
       resignationService.submitResignation({
         employeeId,
+        userUid: currentUser?.uid,
         employeeName,
         designation,
         role: userRole,
         branchId,
         branchName,
         dateOfJoining,
-        category: 'STANDARD_NOTICE',
+        category,
         reason: reason.trim(),
+        handoverNotes: handoverNotes.trim() || undefined,
+        proposedLastWorkingDay: proposedLWD || calculatedLWD,
       });
+
+      const nextStageToast =
+        workflowType === 'HR_ONE_STEP'
+          ? 'HR Resignation submitted directly to Admin (1-Step Approval).'
+          : workflowType === 'BM_FOUR_STAGE' || workflowType === 'CM_FOUR_STAGE'
+          ? `Stage 1 (${workflowType === 'BM_FOUR_STAGE' ? 'BM' : 'CM'} Role) completed. Forwarded to HR for Stage 2 Acceptance.`
+          : 'Resignation submitted. Forwarded to Branch Manager for Stage 1 Approval & Handover.';
 
       addToast({
         type: 'success',
-        title: 'Resignation Initiated',
-        message: 'Standard resignation submitted successfully. Forwarded to Branch Manager for Stage 1 Portfolio Reassignment.',
+        title: 'Resignation Submitted',
+        message: nextStageToast,
       });
 
       onSuccess();
@@ -118,7 +176,7 @@ export const ResignationApplicationModal: React.FC<ResignationApplicationModalPr
               </span>
               <div>
                 <h3 className="text-sm font-extrabold text-white">
-                  Employee Resignation & Handover Initiation
+                  Employee Resignation &amp; Handover Initiation
                 </h3>
                 <p className="text-[11px] text-slate-300">
                   Goldenleaf Finance Limited • Official Exit Self-Service Portal
@@ -126,6 +184,7 @@ export const ResignationApplicationModal: React.FC<ResignationApplicationModalPr
               </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
             >
@@ -137,63 +196,132 @@ export const ResignationApplicationModal: React.FC<ResignationApplicationModalPr
             {/* Auto-Fetched Profile Summary */}
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-3 text-xs">
               <div>
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Employee Name & ID</span>
+                <span className="text-[10px] text-slate-400 font-bold uppercase block">Employee Name &amp; ID</span>
                 <span className="font-extrabold text-[#0B1F3A]">{employeeName}</span>
                 <span className="text-slate-500 font-mono text-[11px] block">{employeeId}</span>
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Designation & Branch</span>
+                <span className="text-[10px] text-slate-400 font-bold uppercase block">Designation &amp; Branch</span>
                 <span className="font-bold text-slate-800">{designation}</span>
                 <span className="text-slate-500 text-[11px] block">{branchName}</span>
               </div>
             </div>
 
-            {/* Relieving Category: Standard Relieving Only */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
-                Relieving Category
-              </label>
-              <div className="p-3.5 rounded-2xl border border-[#0B1F3A] bg-blue-50/40 shadow-2xs">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-[#0B1F3A] text-xs">Standard Relieving</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                      Company Norm
+            {/* Approval Route Preview */}
+            <div className="p-3.5 rounded-2xl bg-blue-50/60 border border-blue-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5">
+                  <ShieldCheck size={14} className="text-blue-700" />
+                  <span>Approval Flow ({workflowType === 'HR_ONE_STEP' ? '1-Step HR Flow' : '4-Stage Sequential Clearance'})</span>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {pipelineSteps.map((step, idx) => (
+                  <React.Fragment key={step}>
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-blue-200 text-[10.5px] font-bold text-[#0B1F3A] inline-flex items-center gap-1">
+                      <CheckCircle2 size={11} className="text-blue-600 shrink-0" />
+                      <span>{step}</span>
                     </span>
-                  </div>
-                  <Clock size={16} className="text-blue-600" />
-                </div>
-                <div className="text-[11px] text-slate-600 leading-relaxed">
-                  Serve required <strong>{noticeDaysRequired} Working Days</strong> per Golden Leaf employment guidelines. Handover schedule and final relieving terms will be verified and coordinated with HR Management.
-                </div>
+                    {idx < pipelineSteps.length - 1 && <ArrowRight size={12} className="text-blue-500 shrink-0" />}
+                  </React.Fragment>
+                ))}
               </div>
             </div>
 
-            {/* Notice Period & Estimated LWD Banner */}
-            <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 flex items-center justify-between text-xs">
+            {/* Relieving Category */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCategory('STANDARD_NOTICE')}
+                className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                  category === 'STANDARD_NOTICE'
+                    ? 'border-[#0B1F3A] bg-blue-50/50 shadow-2xs'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <div className="font-bold text-[#0B1F3A] text-xs flex items-center justify-between">
+                  <span>Standard Notice</span>
+                  <Clock size={14} className="text-blue-600" />
+                </div>
+                <div className="text-[10.5px] text-slate-600 mt-0.5">
+                  {noticeDaysRequired} Working Days Notice Norm
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCategory('IMMEDIATE_EMERGENCY')}
+                className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                  category === 'IMMEDIATE_EMERGENCY'
+                    ? 'border-rose-500 bg-rose-50/50 shadow-2xs'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <div className="font-bold text-[#0B1F3A] text-xs flex items-center justify-between">
+                  <span>Urgent / Early Relief</span>
+                  <Clock size={14} className="text-rose-600" />
+                </div>
+                <div className="text-[10.5px] text-slate-600 mt-0.5">
+                  Immediate or shortened notice
+                </div>
+              </button>
+            </div>
+
+            {/* Notice Period & Requested Last Working Day */}
+            <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <div>
-                <div className="text-[10px] font-bold uppercase text-amber-900">Standard Notice Requirement</div>
+                <div className="text-[10px] font-bold uppercase text-amber-900">Notice Period Standard</div>
                 <div className="font-extrabold text-[#0B1F3A]">
-                  {noticeDaysRequired} Working Days ({userRole === 'branch_manager' ? 'BM 90 Days' : userRole === 'credit_manager' ? 'CM 60 Days' : 'CRO 30 Days'})
+                  {noticeDaysRequired} Working Days (
+                  {userRole === 'branch_manager'
+                    ? 'BM 90 Days'
+                    : userRole === 'credit_manager'
+                    ? 'CM 60 Days'
+                    : isHRRole(userRole)
+                    ? 'HR 60 Days'
+                    : 'CRO 30 Days'}
+                  )
                 </div>
               </div>
-              <div className="text-right">
-                <div className="text-[10px] font-bold uppercase text-amber-900">Estimated Last Working Day</div>
-                <div className="font-extrabold text-emerald-800 font-mono text-sm">{calculatedLWD}</div>
+              <div className="sm:text-right">
+                <label className="text-[10px] font-bold uppercase text-amber-900 block mb-1">
+                  Proposed Last Working Day
+                </label>
+                <input
+                  type="date"
+                  value={proposedLWD}
+                  min={todayStr}
+                  onChange={(e) => setProposedLWD(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white font-mono text-xs font-bold text-[#0B1F3A] focus:outline-none focus:border-[#0B1F3A]"
+                />
               </div>
+            </div>
+
+            {/* Handover Declaration & Assets */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Handover Scope &amp; Pending Responsibilities
+              </label>
+              <input
+                type="text"
+                value={handoverNotes}
+                onChange={(e) => setHandoverNotes(e.target.value)}
+                placeholder="e.g. Pending collection sheets, borrower files, receipt books, vault keys, or HR records to hand over..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs text-[#0B1F3A] focus:outline-none focus:border-[#0B1F3A]"
+              />
             </div>
 
             {/* Reason for Resignation */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Reason for Resignation & Handover Scope <span className="text-red-500">*</span>
+                Reason for Resignation <span className="text-red-500">*</span>
               </label>
               <textarea
                 required
                 rows={3}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Explain the operational reasons for resignation and detail pending responsibilities to be transferred..."
+                placeholder="Explain your reason for resignation and confirm commitment to complete handover clearance..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs text-[#0B1F3A] focus:outline-none focus:border-[#0B1F3A]"
               />
             </div>

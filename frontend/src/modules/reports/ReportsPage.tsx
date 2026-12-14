@@ -6,9 +6,10 @@ import {
   Home, ChevronRight,
   Users, Wallet, Calendar, AlertTriangle, CreditCard,
   FileText, UserCheck, Clock, Building2, ArrowRight,
-  Filter, ChevronDown, X, Download, Eye, Search, ShieldCheck, CheckCircle2, RotateCcw, RefreshCw
+  Filter, ChevronDown, X, Download, Eye, Search, ShieldCheck, CheckCircle2, RotateCcw, RefreshCw, TrendingUp
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import {
   fetchGPSAttendanceFromSupabase,
@@ -24,7 +25,7 @@ import {
   subscribeToLiveCollectionUpdates,
 } from '../../services/monitoringDataService';
 import { getFixedDeposits } from '../../services/fdService';
-import { fetchDailyBranchEODSnapshotsFromSupabase } from '../../services/dailyBranchEodService';
+import { fetchDailyBranchEODSnapshotsFromSupabase, getDailyBranchEODReport, getMonthlyBranchEODCalendar } from '../../services/dailyBranchEodService';
 import { businessLoanService } from '../../services/businessLoanService';
 import { goldLoanService } from '../../services/goldLoanService';
 import {
@@ -32,10 +33,15 @@ import {
   generateReportPDFBlobUrl,
   type PDFReportOptions,
 } from '../../utils/pdfLazy';
+import { buildCollectionReportPDFOptions } from '../../utils/collectionReportPdf';
+import { buildAdvanceReportPDFOptions } from '../../utils/advanceReportPdf';
+import { buildBranchReportPDFOptions } from '../../utils/branchReportPdf';
+import { matchBranchId } from '../../services/creditManagerService';
 import {
   getCustomerReport,
   getCollectionReport,
   getDailyCollectionReport,
+  getAdvanceCollectionReport,
   getDailyOverallReport,
   getTodayLivePulse,
   formatAttendanceDateDisplay,
@@ -46,6 +52,7 @@ import {
   getLoanReport,
   getEmployeeReport,
   getBranchReport,
+  getBranchLoanPortfolioSummary,
 } from '../../services/reportsDataService';
 
 interface ReportCardItem {
@@ -70,6 +77,13 @@ const PDF_REPORT_CARDS: ReportCardItem[] = [
     description: 'Date-wise daily collection totals, group breakdown, amounts and collector history.',
     icon: Wallet,
     path: '/reports/collection',
+  },
+  {
+    id: 'advance',
+    name: 'Advance Collection Report',
+    description: 'Member advance payments with collector attribution, exact date, time and amount.',
+    icon: TrendingUp,
+    path: '/reports/advance',
   },
   {
     id: 'daily',
@@ -133,14 +147,22 @@ export const ReportsPage: React.FC = () => {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const rawRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || '').toString().toLowerCase();
-  const isBranchScopedUser = rawRole !== 'admin' && rawRole !== 'super_admin';
+  const isCreditManager = rawRole === 'credit_manager';
+  const isBranchManagerRole = rawRole === 'branch_manager';
+  const isBranchScopedUser = !canSwitchAllBranches(rawRole);
   const userBranchId = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
+
+  const visibleReportCards = React.useMemo(
+    () => (isCreditManager ? PDF_REPORT_CARDS.filter((c) => c.id !== 'employee') : PDF_REPORT_CARDS),
+    [isCreditManager]
+  );
 
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const setSelectedBranchId = useUIStore((s) => s.setSelectedBranchId);
 
-  // If user is branch-scoped (e.g. Branch Manager), strictly lock to their branch
-  const effectiveBranchId = isBranchScopedUser ? (userBranchId || selectedBranchId || 'BR-01') : selectedBranchId;
+  const effectiveBranchId = isBranchScopedUser
+    ? userBranchId || selectedBranchId || 'BR-01'
+    : selectedBranchId ?? userBranchId ?? null;
 
   const [branches, setBranches] = useState<DetailedBranch[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -239,7 +261,16 @@ export const ReportsPage: React.FC = () => {
     }
   };
 
-  const activeBranch = branches.find((b) => b.id === effectiveBranchId) || (isBranchScopedUser ? branches[0] : undefined);
+  const activeBranch =
+    (effectiveBranchId && effectiveBranchId !== 'all'
+      ? branches.find(
+          (b) =>
+            b.id === effectiveBranchId ||
+            matchBranchId(effectiveBranchId, b.id) ||
+            matchBranchId(effectiveBranchId, b.code) ||
+            matchBranchId(effectiveBranchId, b.name)
+        )
+      : undefined) || (isBranchScopedUser ? branches[0] : undefined);
   const isBranchFiltered = Boolean(effectiveBranchId && activeBranch);
   const fmt = (num: number) => `₹${num.toLocaleString('en-IN')}`;
 
@@ -252,6 +283,10 @@ export const ReportsPage: React.FC = () => {
   const reportCounts = React.useMemo(() => {
     const custCount = getCustomerReport(effectiveBranchId).length;
     const colCount = getCollectionReport(effectiveBranchId).length;
+    const advCount = getAdvanceCollectionReport({
+      mode: 'all',
+      branchId: effectiveBranchId,
+    }).rows.length;
     const dailyOverall = getDailyOverallReport({
       mode: 'today',
       branchId: effectiveBranchId,
@@ -264,7 +299,7 @@ export const ReportsPage: React.FC = () => {
     const pendingCount = getPendingReport(effectiveBranchId).length;
     const outCount = getOutstandingReport(effectiveBranchId).length;
     const loanCount = getLoanReport(effectiveBranchId).length;
-    const empCount = getEmployeeReport(effectiveBranchId).length;
+    const empCount = isCreditManager ? 0 : getEmployeeReport(effectiveBranchId).length;
     const attCount = getDailyAttendanceReport({
       mode: 'month',
       branchId: effectiveBranchId,
@@ -272,11 +307,12 @@ export const ReportsPage: React.FC = () => {
     const branchCount = getBranchReport(effectiveBranchId).length;
 
     const totalRecords =
-      custCount + colCount + dailyCount + pendingCount + outCount + loanCount + empCount + attCount;
+      custCount + colCount + advCount + dailyCount + pendingCount + outCount + loanCount + empCount + attCount;
 
     return {
       customer: custCount,
       collection: colCount,
+      advance: advCount,
       daily: dailyCount,
       monthly: monthlyCount,
       pending: pendingCount,
@@ -289,17 +325,18 @@ export const ReportsPage: React.FC = () => {
       activeModulesCount: [
         custCount,
         colCount,
+        advCount,
         dailyCount,
         monthlyCount,
         pendingCount,
         outCount,
         loanCount,
-        empCount,
+        ...(isCreditManager ? [] : [empCount]),
         attCount,
         branchCount,
       ].filter((c) => c > 0).length,
     };
-  }, [effectiveBranchId, refreshTick]);
+  }, [effectiveBranchId, refreshTick, isCreditManager]);
 
   const buildPDFOptionsForReport = (reportId: string, reportName: string, description: string): PDFReportOptions => {
     const branchText = activeBranch ? activeBranch.name : 'All Branches';
@@ -329,57 +366,29 @@ export const ReportsPage: React.FC = () => {
           });
           if (allReport.rows.length > 0) report = allReport;
         }
-        headers = [
-          'Date',
-          'Group / Vertical',
-          'Customer & Loan',
-          'Receipt No',
-          'Amount',
-          'Mode',
-          'Collected By',
-          'Branch',
-          'Status',
-        ];
-        rows = report.rows.map((c) => [
-          `${c.dateDisplay} (${c.dayOfWeek})`,
-          `${c.groupName} (${c.loanVertical})`,
-          `${c.customerName} • ${c.loanId}`,
-          c.receiptNumber || '-',
-          fmt(c.amount),
-          c.paymentMode,
-          c.collectedBy,
-          c.branchName,
-          c.status,
-        ]);
-        summaryItems = [
-          { label: 'Recorded Days', value: report.totals.recordedDays.toString() },
-          { label: 'Total Receipts', value: report.totals.totalReceipts.toString() },
-          { label: "Today's Collection", value: fmt(report.totals.todayCollected) },
-          { label: 'Total Collected', value: fmt(report.totals.totalCollected) },
-        ];
-        return {
+        return buildCollectionReportPDFOptions({
           title: reportName,
-          subtitle: `Date-wise collection register (${report.periodLabel})`,
-          startDate: report.startDateLabel,
-          endDate: report.endDateLabel,
-          branch: branchText,
-          headers,
-          rows,
-          summaryItems,
-          orientation: 'landscape',
-          columnStyles: {
-            0: { cellWidth: 28 },
-            1: { cellWidth: 40 },
-            2: { cellWidth: 44 },
-            3: { cellWidth: 28 },
-            4: { cellWidth: 24 },
-            5: { cellWidth: 26 },
-            6: { cellWidth: 32 },
-            7: { cellWidth: 28 },
-            8: { cellWidth: 18 },
-          },
-          fileName: `GLF_Collection_Report_${getTodayStr().slice(0, 7)}.pdf`,
-        };
+          branchText,
+          periodTag: getTodayStr().slice(0, 7),
+          viewMode: 'ledger',
+          todayPulse,
+          report,
+        });
+      }
+      case 'advance': {
+        const report = getAdvanceCollectionReport({
+          mode: 'all',
+          branchId: effectiveBranchId,
+          sortOrder: 'desc',
+        });
+        return buildAdvanceReportPDFOptions({
+          title: reportName,
+          branchText,
+          periodTag: getTodayStr().slice(0, 7),
+          viewMode: 'ledger',
+          todayPulse,
+          report,
+        });
       }
       case 'daily': {
         const overall = getDailyOverallReport({
@@ -564,68 +573,31 @@ export const ReportsPage: React.FC = () => {
         };
       }
       case 'branch': {
-        const todayDisplay = formatAttendanceDateDisplay(getTodayStr()).dateDisplay;
+        const todayStr = getTodayStr();
+        const monthStr = todayStr.slice(0, 7);
         const list = getBranchReport(effectiveBranchId);
-        const totalStaff = list.reduce((a, b) => a + b.totalEmployees, 0);
-        const totalCollections = list.reduce((a, b) => a + b.totalCollections, 0);
-        const totalCorpus = list.reduce((a, b) => a + b.totalDisbursedAmount, 0);
-        return {
+        const portfolio = getBranchLoanPortfolioSummary(effectiveBranchId);
+        const calendar = getMonthlyBranchEODCalendar(monthStr, effectiveBranchId);
+        const dayReport = getDailyBranchEODReport(todayStr, effectiveBranchId);
+        const branchCollections = getCollectionReport(effectiveBranchId);
+        const branchArrears = getPendingReport(effectiveBranchId);
+        return buildBranchReportPDFOptions({
           title: reportName,
-          subtitle: description,
-          startDate: `As of Today (${todayDisplay})`,
-          endDate: `As of Today (${todayDisplay})`,
-          branch: branchText,
-          headers: [
-            'Code',
-            'Branch Name',
-            'Manager',
-            'Staff',
-            'Customers',
-            'Collections',
-            'Pending',
-            'Group Loans',
-            'Gold Loans',
-            'Business Loans',
-            'FD Value',
-            'Status',
-          ],
-          rows: list.map((b) => [
-            b.code,
-            b.name,
-            b.manager,
-            b.totalEmployees.toString(),
-            (b.totalCustomers || 0).toString(),
-            fmt(b.totalCollections),
-            fmt(b.pendingCollections),
-            `${b.groupLoansCount} (${fmt(b.groupLoansAmount)})`,
-            `${b.goldLoansCount} (${fmt(b.goldLoansAmount)})`,
-            `${b.businessLoansCount} (${fmt(b.businessLoansAmount)})`,
-            fmt(b.totalFDValue || 0),
-            b.status,
-          ]),
-          summaryItems: [
-            { label: 'Total Branches', value: list.length.toString() },
-            { label: 'Total Staff', value: totalStaff.toString() },
-            { label: 'Total Collections', value: fmt(totalCollections) },
-            { label: 'Total Loan Corpus', value: fmt(totalCorpus) },
-          ],
-          orientation: 'landscape',
-          columnStyles: {
-            0: { cellWidth: 16 },
-            1: { cellWidth: 28 },
-            2: { cellWidth: 22 },
-            3: { cellWidth: 12 },
-            4: { cellWidth: 16 },
-            5: { cellWidth: 24 },
-            6: { cellWidth: 22 },
-            7: { cellWidth: 26 },
-            8: { cellWidth: 26 },
-            9: { cellWidth: 28 },
-            10: { cellWidth: 24 },
-            11: { cellWidth: 16 },
-          },
-          fileName: `GLF_Branch_Report_${getTodayStr()}.pdf`,
-        };
+          subtitle: isBranchManagerRole
+            ? `${branchText} • Collection Amount & Arrear Amount Statement`
+            : description,
+          branchText,
+          viewMode: 'overview',
+          selectedDate: todayStr,
+          branchRows: list,
+          loanPortfolio: isBranchManagerRole ? null : portfolio,
+          calendar,
+          dayReport,
+          branchCollections,
+          branchArrears,
+          excludeBranchPortfolio: isBranchManagerRole,
+          fileName: `GLF_Branch_Report_${todayStr}.pdf`,
+        });
       }
     }
 
@@ -673,13 +645,13 @@ export const ReportsPage: React.FC = () => {
 
   const filteredCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return PDF_REPORT_CARDS;
-    return PDF_REPORT_CARDS.filter(
+    if (!q) return visibleReportCards;
+    return visibleReportCards.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q)
     );
-  }, [searchQuery]);
+  }, [searchQuery, visibleReportCards]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -729,7 +701,7 @@ export const ReportsPage: React.FC = () => {
                   All Reports
                 </h1>
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#FAF8F3] border border-[#E6D5A7] text-[#7A5A0B] text-[10.5px] font-semibold whitespace-nowrap">
-                  {PDF_REPORT_CARDS.length} Statements • PDF Ready
+                  {visibleReportCards.length} Statements • PDF Ready
                 </span>
               </div>
               <p className="text-slate-500 text-xs sm:text-[13px] mt-0.5 leading-relaxed">
@@ -754,7 +726,7 @@ export const ReportsPage: React.FC = () => {
           </div>
           <div className="min-h-[30px] flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-extrabold text-[#0B1F3A] font-manrope tracking-tight tabular-nums">
-              {PDF_REPORT_CARDS.length}
+              {visibleReportCards.length}
               <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">Reports</span>
             </span>
             <span className="text-[10.5px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
@@ -961,7 +933,15 @@ export const ReportsPage: React.FC = () => {
               <div className="relative min-w-[240px] sm:min-w-[270px]">
                 <select
                   value={selectedBranchId || ''}
-                  onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) {
+                      setSelectedBranchId(null);
+                    } else {
+                      const chosen = branches.find((b) => b.id === val);
+                      useAuthStore.getState().switchActiveBranch(val, chosen?.name);
+                    }
+                  }}
                   className="w-full h-10 appearance-none pl-3.5 pr-9 rounded-xl bg-slate-50/70 hover:border-slate-300 border border-slate-200/90 focus:border-[#D4AF37] focus:bg-white focus:ring-2 focus:ring-[#D4AF37]/15 text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
                 >
                   <option value="">All Branches (Complete Organization View)</option>
@@ -1022,7 +1002,7 @@ export const ReportsPage: React.FC = () => {
           <div className="h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 font-medium inline-flex items-center gap-1 whitespace-nowrap font-manrope tabular-nums shrink-0">
             <span>Showing</span>
             <strong className="text-[#0B1F3A] font-bold">{filteredCards.length}</strong>
-            <span>of {PDF_REPORT_CARDS.length}</span>
+            <span>of {visibleReportCards.length}</span>
           </div>
         </div>
       </div>
@@ -1169,6 +1149,15 @@ export const ReportsPage: React.FC = () => {
                     <div className="flex items-center gap-2 shrink-0">
                       <a
                         href={previewBlobUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all"
+                      >
+                        <Eye size={13} />
+                        <span>Open Tab</span>
+                      </a>
+                      <a
+                        href={previewBlobUrl}
                         download={previewFileName || 'GLF_Report.pdf'}
                         className="h-9 px-3.5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition-all"
                       >
@@ -1184,6 +1173,25 @@ export const ReportsPage: React.FC = () => {
                         <X size={18} />
                       </button>
                     </div>
+                  </div>
+
+                  {/* Branch & Financial Statement Context Bar */}
+                  <div className="bg-[#FAF8F3] border-b border-[#E6D5A7]/80 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-bold text-[#0B1F3A]">
+                        <Building2 size={12} className="text-[#D4AF37]" />
+                        {activeBranch ? activeBranch.name : 'All Branches'}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-emerald-800 tabular-nums">
+                        Collection: {fmt(todayPulse.collectionsAmount || getBranchReport(effectiveBranchId).reduce((s, b) => s + b.totalCollections, 0))}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 font-bold text-rose-800 tabular-nums">
+                        Arrear Amount: {fmt(getBranchReport(effectiveBranchId).reduce((s, b) => s + b.pendingCollections, 0))}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Complete PDF ready for export
+                    </span>
                   </div>
 
                   {/* Modal Body: PDF Viewer iFrame */}

@@ -38,7 +38,9 @@ import {
   Shield,
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
-import type { UserRole } from '../../types';
+import { canSwitchAllBranches, type UserRole } from '../../types';
+import { getStoredBranches } from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
 import {
   getStoredLeaveRequests,
   submitLeaveODRequest,
@@ -46,6 +48,8 @@ import {
   rejectLeaveODRequest,
   cancelLeaveODRequest,
   getLeaveBalance,
+  requiresAdminLeaveApproval,
+  resolveUserLeaveIdentity,
   type LeaveODRequest,
   type LeaveCategory,
   type LeaveType,
@@ -123,17 +127,18 @@ export const LeaveODPanel: React.FC = () => {
     loadData();
     const handleUpdate = () => loadData();
     window.addEventListener('glf_leave_updated', handleUpdate);
-    return () => window.removeEventListener('glf_leave_updated', handleUpdate);
+    window.addEventListener('storage', handleUpdate);
+    return () => {
+      window.removeEventListener('glf_leave_updated', handleUpdate);
+      window.removeEventListener('storage', handleUpdate);
+    };
   }, []);
 
-  // Current employee identity
-  const employeeId = useMemo(() => {
-    if (user?.employeeId) return user.employeeId;
-    if (userRole === 'collection_agent') return 'EMP-004';
-    if (userRole === 'branch_manager') return 'EMP-002';
-    if (userRole === 'credit_manager') return 'EMP-010';
-    return user?.uid || 'EMP-001';
-  }, [userRole, user?.uid, user?.employeeId]);
+  // Current employee identity (shared resolver with AttendancePage)
+  const employeeId = useMemo(
+    () => resolveUserLeaveIdentity(user).employeeId || 'EMP-001',
+    [user]
+  );
 
   const employeeName = useMemo(() => {
     if (user?.displayName && user.displayName.trim().toLowerCase() !== 'agent') {
@@ -151,75 +156,101 @@ export const LeaveODPanel: React.FC = () => {
     return 'Staff Official';
   }, [userRole, isHR, isAdmin]);
 
-  const branchId = user?.customClaims?.branchId || 'BR-01';
-  const branchName = 'Main Branch - Anna Nagar';
+  const selectedBranchId = useUIStore((s) => s.selectedBranchId);
+  const canSwitch = canSwitchAllBranches(userRole);
+
+  const branchId = useMemo(() => {
+    if (isHR) return user?.customClaims?.branchId || 'HO-01';
+    if (canSwitch && selectedBranchId && selectedBranchId !== 'all') return selectedBranchId;
+    return user?.customClaims?.branchId || user?.customClaims?.homeBranchId || 'BR-01';
+  }, [isHR, canSwitch, selectedBranchId, user?.customClaims?.branchId, user?.customClaims?.homeBranchId]);
+
+  const branchName = useMemo(() => {
+    if (isHR && !user?.customClaims?.branchName) return 'Corporate Head Office';
+    const branches = getStoredBranches();
+    const matched = branches.find((b) => matchBranchId(branchId, b.id) || matchBranchId(branchId, b.code));
+    if (matched) return matched.name;
+    return user?.customClaims?.branchName || user?.customClaims?.homeBranchName || branchId;
+  }, [isHR, branchId, user?.customClaims?.branchName, user?.customClaims?.homeBranchName]);
 
   // Balances
-  const balances = useMemo(() => getLeaveBalance(employeeId), [employeeId, records]);
+  const balances = useMemo(
+    () => getLeaveBalance(employeeId, employeeName, user?.uid),
+    [employeeId, employeeName, user?.uid, records]
+  );
+
+  const isOwnedByCurrentUser = (r: LeaveODRequest): boolean => {
+    if (user?.uid && r.userUid && r.userUid === user.uid) return true;
+    if (employeeId && r.employeeId && r.employeeId.toLowerCase() === employeeId.toLowerCase()) return true;
+    if (employeeName && r.employeeName && r.employeeName.toLowerCase().trim() === employeeName.toLowerCase().trim()) return true;
+    return false;
+  };
 
   // Filtered "My Requests"
   const myRequests = useMemo(() => {
     return records.filter((r) => {
-      // Show user's own requests
-      const isOwner =
-        (employeeId && r.employeeId && r.employeeId.toLowerCase() === employeeId.toLowerCase()) ||
-        (employeeName && r.employeeName && r.employeeName.toLowerCase().trim() === employeeName.toLowerCase().trim()) ||
-        (user?.displayName && r.employeeName && r.employeeName.toLowerCase().includes(user.displayName.toLowerCase().trim()));
-      if (!isOwner) return false;
+      if (!isOwnedByCurrentUser(r)) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (categoryFilter !== 'all' && r.category !== categoryFilter) return false;
       return true;
     });
-  }, [records, employeeId, employeeName, user?.displayName, statusFilter, categoryFilter]);
+  }, [records, employeeId, employeeName, user?.uid, statusFilter, categoryFilter]);
 
-  // Filtered "Pending Approvals" for Managers & Admin & HR
+  // Helper checking whether an approval request belongs in this reviewer's scope
+  const isInReviewerScope = (r: LeaveODRequest): boolean => {
+    if (isOwnedByCurrentUser(r)) return false;
+
+    if (isAdmin) {
+      return true;
+    }
+
+    if (isHR) {
+      if (r.role === 'branch_manager' || r.role === 'hr_payroll_manager' || r.role === 'admin' || r.role === 'area_manager') {
+        return false;
+      }
+      return true;
+    }
+
+    if (isBranchManager) {
+      const isEligibleRole = r.role === 'collection_agent' || r.role === 'credit_manager';
+      if (!isEligibleRole) return false;
+      if (!selectedBranchId || selectedBranchId === 'all') return true;
+      return (
+        matchBranchId(r.branchId, branchId) ||
+        r.branchName.toLowerCase().includes(branchName.toLowerCase()) ||
+        branchName.toLowerCase().includes(r.branchName.toLowerCase())
+      );
+    }
+
+    return false;
+  };
+
+  // Filtered "Approvals" list (supports Pending, Approved, Rejected history filters cleanly)
   const pendingApprovals = useMemo(() => {
     return records.filter((r) => {
-      // 1. STRICT ANTI SELF-APPROVAL: An applicant can NEVER approve their own application!
-      const isSelf =
-        (employeeId && r.employeeId && r.employeeId.toLowerCase() === employeeId.toLowerCase()) ||
-        (employeeName && r.employeeName && r.employeeName.toLowerCase().trim() === employeeName.toLowerCase().trim()) ||
-        (user?.displayName && r.employeeName && r.employeeName.toLowerCase().includes(user.displayName.toLowerCase().trim()));
-      if (isSelf) return false;
+      if (!isInReviewerScope(r)) return false;
+      if (categoryFilter !== 'all' && r.category !== categoryFilter) return false;
 
-      // 2. Admin can review & approve ALL requests company-wide (Branch Manager, HR, and Staff)
-      if (isAdmin) {
-        if (statusFilter === 'all') return r.status === 'PENDING_ADMIN' || r.status === 'PENDING_BRANCH_MANAGER';
-        return r.status === statusFilter;
+      if (statusFilter === 'all') {
+        if (isAdmin) {
+          return r.status === 'PENDING_ADMIN' || r.status === 'PENDING_BRANCH_MANAGER';
+        }
+        return r.status === 'PENDING_BRANCH_MANAGER';
       }
 
-      // 3. HR can only approve subordinate branch staff (CRO, Credit Manager, etc.)
-      // HR CANNOT approve their own requests, other HR, or Branch Manager (which require Admin!)
-      if (isHR) {
-        if (r.status !== 'PENDING_BRANCH_MANAGER') return false;
-        if (r.role === 'branch_manager' || r.role === 'hr_payroll_manager' || r.role === 'admin') return false;
-        if (statusFilter !== 'all' && r.status !== statusFilter) return false;
-        if (categoryFilter !== 'all' && r.category !== categoryFilter) return false;
-        return true;
-      }
-
-      // 4. Branch Manager can only approve CRO & Credit Manager in their branch
-      if (isBranchManager) {
-        if (r.status !== 'PENDING_BRANCH_MANAGER') return false;
-        const isEligibleRole = r.role === 'collection_agent' || r.role === 'credit_manager';
-        if (!isEligibleRole) return false;
-        // Check branch match
-        const isSameBranch =
-          r.branchId === branchId ||
-          r.branchName.toLowerCase().includes(branchName.toLowerCase()) ||
-          branchName.toLowerCase().includes(r.branchName.toLowerCase());
-        if (!isSameBranch) return false;
-        if (statusFilter !== 'all' && r.status !== statusFilter) return false;
-        if (categoryFilter !== 'all' && r.category !== categoryFilter) return false;
-        return true;
-      }
-
-      return false;
+      return r.status === statusFilter;
     });
-  }, [records, isAdmin, isHR, isBranchManager, branchId, branchName, employeeId, employeeName, user?.displayName, statusFilter, categoryFilter]);
+  }, [records, isAdmin, isHR, isBranchManager, branchId, branchName, selectedBranchId, employeeId, employeeName, user?.uid, statusFilter, categoryFilter]);
 
-  // Pending count badge (strictly reflects eligible requests minus self)
-  const pendingCount = useMemo(() => pendingApprovals.length, [pendingApprovals]);
+  // Strictly actionable pending count badge (unaffected by status dropdown filter)
+  const pendingCount = useMemo(() => {
+    return records.filter((r) => {
+      if (!isInReviewerScope(r)) return false;
+      return isAdmin
+        ? r.status === 'PENDING_ADMIN' || r.status === 'PENDING_BRANCH_MANAGER'
+        : r.status === 'PENDING_BRANCH_MANAGER';
+    }).length;
+  }, [records, isAdmin, isHR, isBranchManager, branchId, branchName, selectedBranchId, employeeId, employeeName, user?.uid]);
 
   // Duration calculation
   const calculatedDuration = useMemo(() => {
@@ -262,7 +293,7 @@ export const LeaveODPanel: React.FC = () => {
       return;
     }
 
-    // Policy check: Max 12 days annual leave
+    // Policy check: Annual 12d + CL 6d + SL 6d quotas
     if (category === 'LEAVE') {
       const remainingQuota = balances.totalAnnualLeave.remaining;
       if (calculatedDuration > remainingQuota) {
@@ -273,12 +304,38 @@ export const LeaveODPanel: React.FC = () => {
         });
         return;
       }
+      if (leaveType.includes('Casual') && calculatedDuration > balances.casualLeave.remaining) {
+        addToast({
+          type: 'warning',
+          title: 'Exceeds Casual Leave (CL) Quota',
+          message: `You have ${balances.casualLeave.remaining} day(s) of Casual Leave left out of 6 annual CL days.`,
+        });
+        return;
+      }
+      if ((leaveType.includes('Sick') || leaveType.includes('Medical')) && calculatedDuration > balances.sickLeave.remaining) {
+        addToast({
+          type: 'warning',
+          title: 'Exceeds Sick Leave (SL) Quota',
+          message: `You have ${balances.sickLeave.remaining} day(s) of Sick Leave left out of 6 annual SL days.`,
+        });
+        return;
+      }
+    }
+
+    if (category === 'OD' && !destinationLocation.trim()) {
+      addToast({
+        type: 'warning',
+        title: 'Destination Required',
+        message: 'Please enter your field location, center, or bank destination for On-Duty (OD).',
+      });
+      return;
     }
 
     setIsSubmitting(true);
     try {
       submitLeaveODRequest({
         employeeId,
+        userUid: user?.uid,
         employeeName,
         role: userRole,
         roleTitle,
@@ -296,21 +353,11 @@ export const LeaveODPanel: React.FC = () => {
         emergencyContact: emergencyContact.trim() || undefined,
       });
 
-      const isRequiresAdminApproval =
-        userRole === 'branch_manager' ||
-        userRole === 'hr_payroll_manager' ||
-        isHR ||
-        isBranchManager ||
-        (roleTitle && (
-          roleTitle.toLowerCase().includes('manager') ||
-          roleTitle.toLowerCase().includes('hr') ||
-          roleTitle.toLowerCase().includes('head')
-        )) ||
-        (employeeName && employeeName.toLowerCase().includes('vinayagam'));
+      const isRequiresAdminApproval = requiresAdminLeaveApproval(userRole, roleTitle, employeeName);
 
       addToast({
         type: 'success',
-        title: `${category === 'LEAVE' ? 'Leave' : 'On-Duty'} Application Submitted`,
+        title: `${category === 'LEAVE' ? 'Leave' : 'On-Duty (OD)'} Application Submitted`,
         message: isRequiresAdminApproval
           ? 'Application forwarded to Head Office Admin for authorization.'
           : 'Application forwarded to Branch Manager for confirmation.',
@@ -321,12 +368,13 @@ export const LeaveODPanel: React.FC = () => {
       setReason('');
       setDestinationLocation('');
       setIsHalfDay(false);
-    } catch (err) {
+      loadData();
+    } catch (err: any) {
       console.error('Failed to submit leave request:', err);
       addToast({
         type: 'error',
         title: 'Submission Failed',
-        message: 'Could not register application. Please try again.',
+        message: err?.message || 'Could not register application. Please try again.',
       });
     } finally {
       setIsSubmitting(false);
@@ -355,7 +403,8 @@ export const LeaveODPanel: React.FC = () => {
           actionModal.request.id,
           approverName,
           approverRoleTitle,
-          actionModal.remarks.trim() || 'Approved and authorized for duty schedule.'
+          actionModal.remarks.trim() || 'Approved and authorized for duty schedule.',
+          employeeId
         );
         addToast({
           type: 'success',
@@ -375,7 +424,8 @@ export const LeaveODPanel: React.FC = () => {
           actionModal.request.id,
           approverName,
           approverRoleTitle,
-          actionModal.remarks.trim()
+          actionModal.remarks.trim(),
+          employeeId
         );
         addToast({
           type: 'info',
@@ -403,6 +453,7 @@ export const LeaveODPanel: React.FC = () => {
         title: 'Application Withdrawn',
         message: 'Your request has been cancelled.',
       });
+      loadData();
     }
   };
 
@@ -470,7 +521,7 @@ export const LeaveODPanel: React.FC = () => {
               <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2 overflow-hidden">
                 <div
                   className="bg-emerald-600 h-full rounded-full transition-all duration-500"
-                  style={{ width: `${(balances.totalAnnualLeave.used / balances.totalAnnualLeave.total) * 100}%` }}
+                  style={{ width: `${Math.min(100, (balances.totalAnnualLeave.used / balances.totalAnnualLeave.total) * 100)}%` }}
                 />
               </div>
               <span className="text-[10px] text-slate-400 font-medium block mt-1.5">
@@ -800,9 +851,21 @@ export const LeaveODPanel: React.FC = () => {
                   </h4>
                   <p className="text-xs text-slate-400 max-w-sm">
                     {isAdmin
-                      ? 'All Branch Manager leave and OD applications have been reviewed.'
-                      : 'All CRO and Credit Manager requests in this branch have been actioned.'}
+                      ? 'All Branch Manager, HR, and escalated leave/OD applications matching your filter have been reviewed.'
+                      : 'All CRO and Credit Manager leave/OD requests matching your filter have been actioned.'}
                   </p>
+                  {(statusFilter !== 'all' || categoryFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter('all');
+                        setCategoryFilter('all');
+                      }}
+                      className="mt-1 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Reset Filters
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -905,9 +968,7 @@ export const LeaveODPanel: React.FC = () => {
                           {(req.status === 'PENDING_BRANCH_MANAGER' || req.status === 'PENDING_ADMIN') && (
                             <div className="pt-4 mt-3 border-t border-amber-200/60 flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5">
                               {/* Strict safety guard: never render approval buttons on own application */}
-                              {((employeeId && req.employeeId && req.employeeId.toLowerCase() === employeeId.toLowerCase()) ||
-                                (employeeName && req.employeeName && req.employeeName.toLowerCase().trim() === employeeName.toLowerCase().trim()) ||
-                                (user?.displayName && req.employeeName && req.employeeName.toLowerCase().includes(user.displayName.toLowerCase().trim()))) ? (
+                              {isOwnedByCurrentUser(req) ? (
                                 <span className="text-[11px] font-bold text-amber-800 bg-amber-100/90 px-3 py-1.5 rounded-xl border border-amber-300 flex items-center gap-1.5 shadow-2xs">
                                   <Clock size={13} className="text-amber-700 animate-pulse" />
                                   <span>Pending Admin Authorization (Self-Approval Restricted)</span>
@@ -1069,7 +1130,11 @@ export const LeaveODPanel: React.FC = () => {
                     <input
                       type="checkbox"
                       checked={isHalfDay}
-                      onChange={(e) => setIsHalfDay(e.target.checked)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsHalfDay(checked);
+                        if (checked) setEndDate(startDate);
+                      }}
                       className="rounded text-[#D4AF37] focus:ring-0 cursor-pointer"
                     />
                     <span>Half-Day Session Only</span>

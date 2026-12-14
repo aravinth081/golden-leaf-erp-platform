@@ -58,7 +58,7 @@ export const SanctionLetterModal: React.FC<SanctionLetterModalProps> = ({
                   Official Sanction Letter &amp; Terms Agreement
                 </h2>
                 <p className="text-[11px] text-slate-300 font-sans truncate">
-                  Schedule of Charges (MID) • 28 Legal Clauses • Information Technology Act, 2000
+                  Schedule of Charges (MID) • Essential Legal Covenants • Information Technology Act, 2000
                 </p>
               </div>
             </div>

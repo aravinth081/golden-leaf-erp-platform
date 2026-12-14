@@ -15,6 +15,7 @@ import {
   Layers, MapPin, Users, Plus
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import { creditManagerService, normalizeBranchId, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import { getBranchCollectionGroups } from '../../services/monitoringDataService';
@@ -114,13 +115,12 @@ export const ApprovalQueuePage: React.FC = () => {
   const userBranchClaim = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
   const userBranchNameClaim = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
   const userRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager').toString().toLowerCase();
-  const isAdmin = userRole === 'admin' || userRole === 'super_admin';
-  const isBranchScoped = !isAdmin;
+  const isBranchScoped = !canSwitchAllBranches(userRole);
 
   // Load all system branches from branchService
   const branches = useMemo(() => getStoredBranches(), []);
 
-  // Determine initial branch selection (strictly match login branch when branch-scoped)
+  // Determine initial branch selection
   const defaultBranchId = useMemo(() => {
     if (isBranchScoped) {
       const claim = userBranchClaim || userBranchNameClaim;
@@ -133,18 +133,25 @@ export const ApprovalQueuePage: React.FC = () => {
       if (gobi) return gobi.id;
     }
     if (selectedBranchId) return selectedBranchId;
-    return 'BR-01';
+    if (userBranchClaim) {
+      const matched = branches.find((b) => matchBranchId(userBranchClaim, b.id) || matchBranchId(userBranchClaim, b.name) || matchBranchId(userBranchClaim, b.code));
+      if (matched) return matched.id;
+      return userBranchClaim;
+    }
+    return branches[0]?.id || 'BR-01';
   }, [selectedBranchId, userBranchClaim, userBranchNameClaim, isBranchScoped, branches]);
 
   // Active selected branch state
   const [activeBranchId, setActiveBranchId] = useState<string>(defaultBranchId);
 
-  // Keep in sync if global selectedBranchId changes (only for non-branch-scoped)
+  // Keep in sync if global selectedBranchId / switched branch changes
   useEffect(() => {
     if (!isBranchScoped && selectedBranchId && selectedBranchId !== activeBranchId) {
       setActiveBranchId(selectedBranchId);
+    } else if (!isBranchScoped && !selectedBranchId && userBranchClaim && userBranchClaim !== activeBranchId) {
+      setActiveBranchId(userBranchClaim);
     }
-  }, [selectedBranchId, isBranchScoped, activeBranchId]);
+  }, [selectedBranchId, userBranchClaim, isBranchScoped, activeBranchId]);
   const [isBranchDropdownOpen, setIsBranchDropdownOpen] = useState(false);
   const [focusedBranchIndex, setFocusedBranchIndex] = useState<number>(-1);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -172,7 +179,12 @@ export const ApprovalQueuePage: React.FC = () => {
   // Handle switching branch
   const handleBranchSelect = (branchId: string) => {
     setActiveBranchId(branchId);
-    setSelectedBranchId(branchId);
+    if (branchId === 'all') {
+      setSelectedBranchId('all');
+    } else {
+      const matched = branches.find((item) => normalizeBranchId(item.id) === normalizeBranchId(branchId));
+      useAuthStore.getState().switchActiveBranch(matched?.id || branchId, matched?.name);
+    }
     setIsBranchDropdownOpen(false);
 
     if (branchId === 'all') {
@@ -191,8 +203,22 @@ export const ApprovalQueuePage: React.FC = () => {
     }
   };
 
-  // Force re-render after mutations
+  // Force re-render after mutations & cross-role live sync (CM -> BM -> Admin)
   const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const syncQueue = () => setRefreshKey((k) => k + 1);
+    window.addEventListener('glf_credit_manager_updated', syncQueue);
+    window.addEventListener('glf-clients-updated', syncQueue);
+    window.addEventListener('glf-customers-updated', syncQueue);
+    window.addEventListener('storage', syncQueue);
+    return () => {
+      window.removeEventListener('glf_credit_manager_updated', syncQueue);
+      window.removeEventListener('glf-clients-updated', syncQueue);
+      window.removeEventListener('glf-customers-updated', syncQueue);
+      window.removeEventListener('storage', syncQueue);
+    };
+  }, []);
 
   // Tab state (supports ?tab=groups URL parameter)
   const [activeTab, setActiveTab] = useState<ApprovalTabKey>(() =>
@@ -301,7 +327,7 @@ export const ApprovalQueuePage: React.FC = () => {
       foreclosureChargesText: '4% of the principal outstanding amount + GST. For Micro & small tagged applications – Nil charge',
       foreclosureLockInDays: 180,
       partPaymentChargesText: '4% of Principal Loan Outstanding + GST as applicable',
-      authorisedOfficerName: app.approvedBy?.split(' (')[0] || 'Authorised Branch Officer',
+      authorisedOfficerName: app.approvedBy?.split(' (')[0] || 'Authorized Admin',
       authorisedOfficerEmpId: 'GLF-OFFICER',
       isElectronicallySigned: true,
       eSignTimestamp: `${app.appliedDate || new Date().toLocaleDateString('en-GB')} 04:30 PM`,
@@ -518,7 +544,7 @@ export const ApprovalQueuePage: React.FC = () => {
       type: action === 'Approved' ? 'success' : 'error',
       title: `Loan Application ${action}`,
       message: action === 'Approved'
-        ? `${app.customerName}'s loan of ₹${app.loanAmount.toLocaleString('en-IN')} has been approved. Application is now ready for Loan Disbursement.`
+        ? `${app.customerName}'s loan of ₹${app.loanAmount.toLocaleString('en-IN')} has been BM-approved. Application is now forwarded for Admin Final Approval & Transaction Disbursement.`
         : `${app.customerName}'s loan application has been rejected. Reason: ${finalRemarks}`,
     });
 
@@ -1086,9 +1112,39 @@ export const ApprovalQueuePage: React.FC = () => {
                     <div><span className="text-gray-400 block text-[10px] uppercase">Phone</span><strong>{viewDetailsApp.phone}</strong></div>
                     <div><span className="text-gray-400 block text-[10px] uppercase">Occupation</span><strong>{viewDetailsApp.occupation}</strong></div>
                     <div><span className="text-gray-400 block text-[10px] uppercase">Group</span><strong>{viewDetailsApp.groupName}</strong></div>
-                    <div className="col-span-2"><span className="text-gray-400 block text-[10px] uppercase">Address</span><strong>{viewDetailsApp.address}, {viewDetailsApp.city}</strong></div>
+                    {viewDetailsApp.aadhaarNumber && (
+                      <div><span className="text-gray-400 block text-[10px] uppercase">Aadhaar UID</span><strong className="font-mono">{viewDetailsApp.aadhaarNumber}</strong></div>
+                    )}
+                    {viewDetailsApp.panNumber && (
+                      <div><span className="text-gray-400 block text-[10px] uppercase">PAN Card</span><strong className="font-mono">{viewDetailsApp.panNumber}</strong></div>
+                    )}
+                    {viewDetailsApp.voterId && (
+                      <div><span className="text-gray-400 block text-[10px] uppercase">Voter ID</span><strong className="font-mono">{viewDetailsApp.voterId}</strong></div>
+                    )}
+                    {viewDetailsApp.rationCard && (
+                      <div><span className="text-gray-400 block text-[10px] uppercase">Smart / Ration Card</span><strong className="font-mono">{viewDetailsApp.rationCard}</strong></div>
+                    )}
+                    {viewDetailsApp.nomineeName && (
+                      <div className="col-span-2"><span className="text-gray-400 block text-[10px] uppercase">Nominee</span><strong>{viewDetailsApp.nomineeName}{viewDetailsApp.nomineeRelation ? ` (${viewDetailsApp.nomineeRelation})` : ''}{viewDetailsApp.nomineePhone ? ` • ${viewDetailsApp.nomineePhone}` : ''}</strong></div>
+                    )}
+                    <div className="col-span-2"><span className="text-gray-400 block text-[10px] uppercase">Address</span><strong>{viewDetailsApp.address}, {viewDetailsApp.city}{viewDetailsApp.pincode ? ` - ${viewDetailsApp.pincode}` : ''}</strong></div>
                   </div>
                 </div>
+
+                {/* Bank Account & Disbursal Particulars */}
+                {(viewDetailsApp.bankName || viewDetailsApp.accountNumber) && (
+                  <div>
+                    <h4 className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <Building size={12} /> Bank Disbursal Account
+                    </h4>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 bg-[#FAFBFD] p-3.5 rounded-xl border border-gray-200">
+                      <div><span className="text-gray-400 block text-[10px] uppercase">Bank Name</span><strong>{viewDetailsApp.bankName || '—'}</strong></div>
+                      <div><span className="text-gray-400 block text-[10px] uppercase">Account Holder</span><strong>{viewDetailsApp.accountHolderName || viewDetailsApp.customerName}</strong></div>
+                      <div><span className="text-gray-400 block text-[10px] uppercase">Account Number</span><strong className="font-mono">{viewDetailsApp.accountNumber || '—'}</strong></div>
+                      <div><span className="text-gray-400 block text-[10px] uppercase">IFSC Code</span><strong className="font-mono">{viewDetailsApp.ifscCode || '—'}</strong></div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Loan Details */}
                 <div>
@@ -1099,9 +1155,9 @@ export const ApprovalQueuePage: React.FC = () => {
                     <div><span className="text-gray-400 block text-[10px] uppercase">Loan Product</span><strong>{viewDetailsApp.loanProduct}</strong></div>
                     <div><span className="text-gray-400 block text-[10px] uppercase">Applied Amount</span><strong className="text-emerald-700">₹{viewDetailsApp.loanAmount.toLocaleString('en-IN')}</strong></div>
                     <div><span className="text-gray-400 block text-[10px] uppercase">Recommended Amount</span><strong className="text-emerald-700">₹{(viewDetailsApp.recommendedAmount || viewDetailsApp.loanAmount).toLocaleString('en-IN')}</strong></div>
-                    <div><span className="text-gray-400 block text-[10px] uppercase">Tenor</span><strong>{viewDetailsApp.recommendedTenor || viewDetailsApp.tenorWeeks} weeks</strong></div>
-                    <div><span className="text-gray-400 block text-[10px] uppercase">Weekly EMI</span><strong>₹{viewDetailsApp.proposedEmi.toLocaleString('en-IN')}</strong></div>
-                    <div><span className="text-gray-400 block text-[10px] uppercase">Applied Date</span><strong>{viewDetailsApp.appliedDate}</strong></div>
+                    <div><span className="text-gray-400 block text-[10px] uppercase">Tenor</span><strong>{viewDetailsApp.recommendedTenor || viewDetailsApp.tenorWeeks} {viewDetailsApp.repaymentFrequency === 'Daily' ? 'days' : viewDetailsApp.repaymentFrequency === 'Monthly' ? 'months' : 'weeks'}</strong></div>
+                    <div><span className="text-gray-400 block text-[10px] uppercase">Installment EMI</span><strong>₹{viewDetailsApp.proposedEmi.toLocaleString('en-IN')} ({viewDetailsApp.repaymentFrequency || 'Weekly'})</strong></div>
+                    <div><span className="text-gray-400 block text-[10px] uppercase">Net Disbursal</span><strong className="text-emerald-700">₹{(viewDetailsApp.netDisbursement || viewDetailsApp.recommendedAmount || viewDetailsApp.loanAmount).toLocaleString('en-IN')}</strong></div>
                   </div>
                 </div>
 

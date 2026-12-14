@@ -7,6 +7,7 @@ import type {
   BusinessLoanRecord,
   BusinessRepaymentFrequency,
 } from '../types/businessLoan.types';
+import { addCycleDateOffset, getCyclePeriodsPerYear } from './loanCycleRules';
 
 export type BusinessLoanDocumentSection = 'all' | 'sanction' | 'schedule' | 'terms';
 export type BusinessLoanDocLanguage = 'en' | 'ta' | 'bilingual';
@@ -66,21 +67,8 @@ export function addInstallmentOffset(
   frequency: BusinessRepaymentFrequency
 ): string {
   const { year, month, day } = parseIsoDateParts(startDateStr);
-
-  if (frequency === 'Daily') {
-    return new Date(Date.UTC(year, month - 1, day + offset)).toISOString().slice(0, 10);
-  }
-  if (frequency === 'Weekly') {
-    return new Date(Date.UTC(year, month - 1, day + offset * 7)).toISOString().slice(0, 10);
-  }
-
-  // Monthly: clamp day to the target month's last day
-  const totalMonths = year * 12 + (month - 1) + offset;
-  const targetYear = Math.floor(totalMonths / 12);
-  const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
-  const maxDayInMonth = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
-  const clampedDay = Math.min(day, maxDayInMonth);
-  return new Date(Date.UTC(targetYear, targetMonthIndex, clampedDay)).toISOString().slice(0, 10);
+  const safeStart = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return addCycleDateOffset(safeStart, frequency, offset);
 }
 
 /**
@@ -107,7 +95,7 @@ export function generateBusinessLoanSchedule(
   let computedTotalPayable = 0;
 
   if (loan.interestType === 'REDUCING') {
-    const periodsPerYear = frequency === 'Daily' ? 365 : frequency === 'Weekly' ? 52 : 12;
+    const periodsPerYear = getCyclePeriodsPerYear(frequency);
     const periodicRate = Math.max(0, loan.interestRateAnnual || 0) / periodsPerYear / 100;
     const standardEmi =
       loan.exactEmiPerPeriod > 0

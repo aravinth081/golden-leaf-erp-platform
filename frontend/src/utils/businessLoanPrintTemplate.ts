@@ -33,6 +33,7 @@ function formatINR(amount: number): string {
 
 function getFrequencyUnit(freq: BusinessLoanRecord['collectionFrequency'], plural = false): string {
   if (freq === 'Daily') return plural ? 'Days' : 'Day';
+  if (freq === '15 Days') return plural ? '15-Day Cycles' : '15 Days';
   if (freq === 'Weekly') return plural ? 'Weeks' : 'Week';
   return plural ? 'Months' : 'Month';
 }
@@ -421,10 +422,10 @@ export function buildBusinessLoanPrintHtml(
       <section class="print-section">
         ${renderDocumentHeader(
           loan,
-          'MASTER T&C (28 CLAUSES)',
+          `ESSENTIAL T&C (${LOAN_TERMS_28_CLAUSES.length} CLAUSES)`,
           language === 'ta'
-            ? 'வணிக கடன் விதிகள் மற்றும் நிபந்தனைகள் (28 சட்டப்பூர்வ பிரிவுகள்)'
-            : 'Master Terms & Conditions Applicable to Business Loan Facility (28 Clauses)'
+            ? `வணிக கடன் முக்கிய விதிகள் மற்றும் நிபந்தனைகள் (${LOAN_TERMS_28_CLAUSES.length} சட்டப்பூர்வ பிரிவுகள்)`
+            : `Essential Terms & Conditions Applicable to Business Loan Facility (${LOAN_TERMS_28_CLAUSES.length} Clauses)`
         )}
 
         <div class="regulatory-box">

@@ -25,6 +25,7 @@ const ResetPasswordPage: React.FC = () => {
   // Table State
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const { addToast } = useUIStore();
   const user = useAuthStore(s => s.user);
@@ -153,18 +154,32 @@ const ResetPasswordPage: React.FC = () => {
     }
   };
 
+  const getDisplayName = (emp: any): string =>
+    String(emp?.name || emp?.fullName || emp?.displayName || 'Staff Member').trim();
+
+  const getDisplayUsername = (emp: any): string => {
+    if (typeof emp?.email === 'string' && emp.email.trim()) {
+      return emp.email.trim().split('@')[0] || emp.email.trim();
+    }
+    return String(emp?.username || emp?.employeeId || emp?.id || '—');
+  };
+
   const columns: Column<Employee>[] = [
     {
       key: 'name', header: 'Employee', sortable: true,
-      render: (item) => (
-        <div className="flex items-center gap-3">
-          <Avatar name={item.name} size="sm" />
-          <div>
-            <p className="font-medium text-rich-black text-sm">{item.name}</p>
-            <p className="text-xs text-rich-silver">{item.email.split('@')[0]}</p>
+      render: (item) => {
+        const safeName = getDisplayName(item);
+        const safeUsername = getDisplayUsername(item);
+        return (
+          <div className="flex items-center gap-3">
+            <Avatar name={safeName} size="sm" />
+            <div>
+              <p className="font-medium text-rich-black text-sm">{safeName}</p>
+              <p className="text-xs text-rich-silver">{safeUsername}</p>
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       key: 'status', header: 'Account Status',
@@ -216,10 +231,14 @@ const ResetPasswordPage: React.FC = () => {
     }
   ];
 
-  const filtered = employees.filter(e =>
-    e.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    e.email.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = employees.filter((e) => {
+    if (!q) return true;
+    const safeName = getDisplayName(e).toLowerCase();
+    const safeEmail = String((e as any)?.email || '').toLowerCase();
+    const safeUsername = getDisplayUsername(e).toLowerCase();
+    return safeName.includes(q) || safeEmail.includes(q) || safeUsername.includes(q);
+  });
 
   return (
     <motion.div
@@ -305,11 +324,17 @@ const ResetPasswordPage: React.FC = () => {
           <DataTable
             data={filtered}
             columns={columns}
-            keyExtractor={(item) => item.id}
-            onRowClick={() => {}}
+            keyExtractor={(item) => item?.id || getDisplayUsername(item)}
+            onRowClick={(item) => {
+              setFormData((prev) => ({
+                ...prev,
+                employeeName: getDisplayName(item),
+                username: getDisplayUsername(item),
+              }));
+            }}
             emptyMessage={isLoading ? "Loading accounts..." : "No accounts found"}
             emptyIcon={<UserCog size={32} className="text-[#D4AF37]" />}
-            pagination={{ page: 1, pageSize: 10, totalItems: filtered.length, onPageChange: () => {} }}
+            pagination={{ page: currentPage, pageSize: 10, totalItems: filtered.length, onPageChange: setCurrentPage }}
           />
         </div>
       </motion.div>

@@ -12,9 +12,11 @@ export type BusinessLoanCategory =
   | 'Small Manufacturing'
   | 'Other';
 
+import type { LoanCollectionCycle } from '../utils/loanCycleRules';
+
 export type BusinessPremisesType = 'Owned Shop' | 'Rented Shop';
 
-export type BusinessRepaymentFrequency = 'Daily' | 'Weekly' | 'Monthly';
+export type BusinessRepaymentFrequency = LoanCollectionCycle;
 
 export type BusinessLoanStatus =
   | 'SUBMITTED_BY_CRO'        // Blue Badge: Created by CRO, waiting in CM queue

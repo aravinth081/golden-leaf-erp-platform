@@ -28,6 +28,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import {
   getStoredBranches,
   fetchBranchesFromSupabase,
@@ -98,9 +99,8 @@ export const PrintingPage: React.FC = () => {
   )
     .toString()
     .toLowerCase();
-  const isAdmin = userRole === 'admin' || userRole === 'super_admin';
   const isCroUser = userRole === 'collection_agent';
-  const isBranchScoped = !isAdmin;
+  const isBranchScoped = !canSwitchAllBranches(userRole);
 
   // Top Module Tab: Demand & Collection Sheet vs Sanction Letter & Terms (hidden for CRO)
   const [activePrintTab, setActivePrintTab] = useState<'sheet' | 'sanction'>('sheet');
@@ -112,7 +112,7 @@ export const PrintingPage: React.FC = () => {
   );
   const [dataRevision, setDataRevision] = useState(0);
 
-  // Active branch selection (strictly locked to authenticated branch for BM/CRO)
+  // Active branch selection (strictly locked to authenticated branch for CRO)
   const [activeBranchId, setActiveBranchId] = useState<string>(() => {
     const initialList = getStoredBranches();
     if (isBranchScoped) {
@@ -135,6 +135,16 @@ export const PrintingPage: React.FC = () => {
       if (gobi) return gobi.id;
     }
     if (selectedBranchId && selectedBranchId !== 'all') return selectedBranchId;
+    if (userBranchClaim) {
+      const matched = initialList.find(
+        (b) =>
+          matchBranchId(userBranchClaim, b.id) ||
+          matchBranchId(userBranchClaim, b.name) ||
+          (b.code ? matchBranchId(userBranchClaim, b.code) : false)
+      );
+      if (matched) return matched.id;
+      return userBranchClaim;
+    }
     return initialList[0]?.id || 'BR-01';
   });
 
@@ -401,7 +411,7 @@ export const PrintingPage: React.FC = () => {
   const handleSelectBranch = useCallback(
     (branch: DetailedBranch) => {
       setActiveBranchId(branch.id);
-      setSelectedBranchId(branch.id);
+      useAuthStore.getState().switchActiveBranch(branch.id, branch.name);
       setBranchDropdownOpen(false);
       setFocusedBranchIndex(-1);
       setRoInput('all');
@@ -409,7 +419,7 @@ export const PrintingPage: React.FC = () => {
       setAppliedFilter((prev) => ({ ...prev, selectedRo: 'all' }));
       triggerButtonRef.current?.focus();
     },
-    [setSelectedBranchId]
+    []
   );
 
   useEffect(() => {

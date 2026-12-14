@@ -19,6 +19,7 @@ import {
 } from 'recharts';
 import { motion } from 'framer-motion';
 import { useAuthStore, useUIStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import {
   getStoredBranches,
   type DetailedBranch,
@@ -106,10 +107,9 @@ export const BranchDashboard: React.FC = () => {
   const addToast = useUIStore((s) => s.addToast);
 
   const rawRole = (user?.customClaims?.role || (user as any)?.role || '').toString().toLowerCase();
-  const isAdmin = rawRole === 'admin' || rawRole === 'super_admin';
   const userBranchClaim = user?.customClaims?.branchId || (user as any)?.branchId;
   const userBranchNameClaim = user?.customClaims?.branchName || (user as any)?.branchName;
-  const isBranchScoped = !isAdmin;
+  const isBranchScoped = !canSwitchAllBranches(rawRole);
 
   const [branches, setBranches] = useState<DetailedBranch[]>(() => {
     try {
@@ -137,8 +137,15 @@ export const BranchDashboard: React.FC = () => {
           target = list.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805'))) || list[0];
         }
       } else {
-        if (selectedBranchId) {
-          target = list.find((b) => b.id === selectedBranchId || b.code === selectedBranchId);
+        const preferred = selectedBranchId || userBranchClaim || userBranchNameClaim;
+        if (preferred) {
+          target = list.find(
+            (b) =>
+              b.id === preferred ||
+              b.code === preferred ||
+              matchBranchId(preferred, b.id) ||
+              matchBranchId(preferred, b.name)
+          );
         }
         if (!target && list.length > 0) {
           target = list[0];
@@ -216,14 +223,13 @@ export const BranchDashboard: React.FC = () => {
       const list = getStoredBranches();
 
       const rawRole = (user?.customClaims?.role || (user as any)?.role || '').toString().toLowerCase();
-      const isAdmin = rawRole === 'admin' || rawRole === 'super_admin';
       const userBranchClaim = user?.customClaims?.branchId || (user as any)?.branchId;
       const userBranchNameClaim = user?.customClaims?.branchName || (user as any)?.branchName;
-      const isBranchScoped = !isAdmin;
+      const isBranchScoped = !canSwitchAllBranches(rawRole);
 
       let target: DetailedBranch | undefined;
 
-      // 1. If user is branch-scoped or has assigned branchClaim, STRICTLY match login branch!
+      // 1. If user is strictly single-branch scoped (e.g. CRO), lock to login branch
       if (isBranchScoped) {
         const claim = userBranchClaim || userBranchNameClaim;
         if (claim) {
@@ -237,9 +243,16 @@ export const BranchDashboard: React.FC = () => {
           target = list.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805'))) || list[0];
         }
       } else {
-        // 2. Fallback for company-wide roles (e.g. Admin): previously selected branch in UI store
-        if (selectedBranchId) {
-          target = list.find((b) => b.id === selectedBranchId || b.code === selectedBranchId);
+        // 2. All-Branch Switch roles (Admin, Area Mgr, HR, BM, CM): follow active selectedBranchId or active claim
+        const preferred = selectedBranchId || userBranchClaim || userBranchNameClaim;
+        if (preferred) {
+          target = list.find(
+            (b) =>
+              b.id === preferred ||
+              b.code === preferred ||
+              matchBranchId(preferred, b.id) ||
+              matchBranchId(preferred, b.name)
+          );
         }
         // 3. Fallback to first branch in list
         if (!target && list.length > 0) {
@@ -270,14 +283,14 @@ export const BranchDashboard: React.FC = () => {
 
   useEffect(() => {
     loadData(true);
-  }, [user, user?.customClaims?.branchId, user?.customClaims?.role]);
+  }, [user, user?.customClaims?.branchId, user?.customClaims?.role, selectedBranchId]);
 
-  // Immediate branch switching without browser reload
+  // Immediate branch switching across entire platform
   const handleBranchChange = (newId: string) => {
     const found = branches.find((b) => b.id === newId);
     if (found) {
       setCurrentBranch(found);
-      setSelectedBranchId(found.id);
+      useAuthStore.getState().switchActiveBranch(found.id, found.name);
       addToast({
         type: 'info',
         title: 'Branch Switched',

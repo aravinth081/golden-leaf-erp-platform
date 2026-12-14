@@ -382,7 +382,7 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
                 id: 'terms' as const,
                 label: 'Terms & Conditions',
                 icon: Scale,
-                badge: '28 Clauses',
+                badge: `${LOAN_TERMS_28_CLAUSES.length} Clauses`,
               },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -827,7 +827,7 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
                         type="text"
                         value={termsQuery}
                         onChange={(e) => setTermsQuery(e.target.value)}
-                        placeholder="Search 28 clauses..."
+                        placeholder="Search terms & clauses..."
                         className="pl-8 pr-3 py-1.5 rounded-xl border border-gray-200 text-xs bg-white focus:outline-none focus:border-[#D4AF37] w-48 sm:w-56"
                       />
                     </div>
@@ -1007,8 +1007,8 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
 
             {/* Right: Operational Actions */}
             <div className="flex flex-wrap items-center gap-2">
-              {/* Credit Manager Verification (Restricted to Credit Manager and Admin) */}
-              {loan.status === 'SUBMITTED_BY_CRO' && isCM && (
+              {/* Credit Manager Verification (Restricted to Credit Manager before CM verify; Admin can also step in) */}
+              {loan.status === 'SUBMITTED_BY_CRO' && !loan.cmReviewedBy && isCM && (
                 <>
                   <button
                     type="button"
@@ -1030,7 +1030,7 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
               )}
 
               {/* Status info for CRO when submitted */}
-              {loan.status === 'SUBMITTED_BY_CRO' && isCRO && (
+              {loan.status === 'SUBMITTED_BY_CRO' && (isCRO || isAdmin) && (
                 <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 font-bold text-xs flex items-center gap-1.5">
                   <Clock size={14} className="text-blue-600" />
                   <span>Submitted • Under Credit Manager Review</span>

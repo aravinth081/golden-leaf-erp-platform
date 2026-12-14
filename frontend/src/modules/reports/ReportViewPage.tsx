@@ -45,9 +45,11 @@ import {
   RefreshCw,
   ArrowUpDown,
   MapPin,
+  TrendingUp,
 } from 'lucide-react';
 import { Avatar } from '../../components/ui';
 import { useUIStore, useAuthStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import {
   fetchGPSAttendanceFromSupabase,
@@ -79,9 +81,15 @@ import {
   generateReportPDFBlobUrl,
   type PDFReportOptions,
 } from '../../utils/pdfLazy';
+import { buildCollectionReportPDFOptions } from '../../utils/collectionReportPdf';
+import { buildAdvanceReportPDFOptions } from '../../utils/advanceReportPdf';
+import { buildBranchReportPDFOptions } from '../../utils/branchReportPdf';
+import { matchBranchId } from '../../services/creditManagerService';
 import {
   getCustomerReport,
+  getCollectionReport,
   getDailyCollectionReport,
+  getAdvanceCollectionReport,
   getDailyOperationalReport,
   getDailyOverallReport,
   getTodayLivePulse,
@@ -97,6 +105,7 @@ import {
   type CustomerReportRow,
   type CollectionReportPeriodMode,
   type DailyCollectionReportResult,
+  type AdvanceCollectionReportResult,
   type DailyOperationalCategory,
   type DailyOperationalPeriodMode,
   type DailyOperationalReportResult,
@@ -114,6 +123,7 @@ import {
 export type SupportedReportType =
   | 'customer'
   | 'collection'
+  | 'advance'
   | 'daily'
   | 'monthly'
   | 'pending'
@@ -139,6 +149,11 @@ const REPORT_METAS: Record<SupportedReportType, ReportMeta> = {
     title: 'Collection Report',
     description: 'Date-wise daily collections, group breakdown, collected amounts and collector tracking.',
     icon: Wallet,
+  },
+  advance: {
+    title: 'Advance Collection Report',
+    description: 'Member advance collections showing who collected how much, exact date, time, mode and receipt.',
+    icon: TrendingUp,
   },
   daily: {
     title: 'Daily Overall Report',
@@ -185,6 +200,7 @@ const REPORT_METAS: Record<SupportedReportType, ReportMeta> = {
 const REPORT_TABS: { key: SupportedReportType; label: string; fullLabel: string; icon: React.ElementType }[] = [
   { key: 'customer', label: 'Customer', fullLabel: 'Customer Report', icon: Users },
   { key: 'collection', label: 'Collection', fullLabel: 'Collection Report', icon: Wallet },
+  { key: 'advance', label: 'Advance', fullLabel: 'Advance Collection Report', icon: TrendingUp },
   { key: 'daily', label: 'Daily Overall', fullLabel: 'Daily Overall Report', icon: Calendar },
   { key: 'monthly', label: 'Monthly', fullLabel: 'Monthly Report', icon: FileText },
   { key: 'pending', label: 'Pending', fullLabel: 'Pending Report', icon: AlertTriangle },
@@ -217,14 +233,28 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
 
   const currentUser = useAuthStore((s) => s.user);
   const rawRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || '').toString().toLowerCase();
-  const isBranchScopedUser = rawRole !== 'admin' && rawRole !== 'super_admin';
+  const isCreditManager = rawRole === 'credit_manager';
+  const isBranchManagerRole = rawRole === 'branch_manager';
+  const isBranchScopedUser = !canSwitchAllBranches(rawRole);
   const userBranchId = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
+
+  const visibleReportTabs = useMemo(
+    () => (isCreditManager ? REPORT_TABS.filter((t) => t.key !== 'employee') : REPORT_TABS),
+    [isCreditManager]
+  );
+
+  useEffect(() => {
+    if (isCreditManager && reportKey === 'employee') {
+      navigate('/reports/all', { replace: true });
+    }
+  }, [isCreditManager, reportKey, navigate]);
 
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const setSelectedBranchId = useUIStore((s) => s.setSelectedBranchId);
 
-  // If user is branch-scoped (e.g. Branch Manager), strictly lock to their branch
-  const effectiveBranchId = isBranchScopedUser ? (userBranchId || selectedBranchId || 'BR-01') : selectedBranchId;
+  const effectiveBranchId = isBranchScopedUser
+    ? userBranchId || selectedBranchId || 'BR-01'
+    : selectedBranchId ?? userBranchId ?? null;
 
   const [branches, setBranches] = useState<DetailedBranch[]>([]);
   const [dailyOpMode, setDailyOpMode] = useState<DailyOperationalPeriodMode>('today');
@@ -248,6 +278,13 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
   const [colGroupFilter, setColGroupFilter] = useState<string>('all');
   const [colCollectorFilter, setColCollectorFilter] = useState<string>('all');
   const [colViewMode, setColViewMode] = useState<'ledger' | 'daily_totals' | 'group_collector'>('ledger');
+  const [advMode, setAdvMode] = useState<CollectionReportPeriodMode>('all');
+  const [advMonth, setAdvMonth] = useState<string>(() => getTodayStr().slice(0, 7));
+  const [advDate, setAdvDate] = useState<string>(() => getTodayStr());
+  const [advSortOrder, setAdvSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [advGroupFilter, setAdvGroupFilter] = useState<string>('all');
+  const [advCollectorFilter, setAdvCollectorFilter] = useState<string>('all');
+  const [advViewMode, setAdvViewMode] = useState<'ledger' | 'collector_member'>('ledger');
   const [branchViewMode, setBranchViewMode] = useState<'calendar' | 'register' | 'overview'>('calendar');
   const [branchMonth, setBranchMonth] = useState<string>(() => getTodayStr().slice(0, 7));
   const [selectedBranchDate, setSelectedBranchDate] = useState<string>(() => getTodayStr());
@@ -438,9 +475,9 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
     }
   };
 
-  // Cloud + Realtime collection sync for Collection Report
+  // Cloud + Realtime collection sync for Collection Report & Advance Collection Report
   useEffect(() => {
-    if (reportKey !== 'collection') return;
+    if (reportKey !== 'collection' && reportKey !== 'advance') return;
     let cancelled = false;
     const bump = () => {
       if (!cancelled) setRefreshTick((t) => t + 1);
@@ -456,11 +493,15 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
 
     const unsubRealtime = subscribeToLiveCollectionUpdates(bump);
     window.addEventListener('glf-collections-updated', bump);
+    window.addEventListener('glf-business-loan-updated', bump);
+    window.addEventListener('storage', bump);
 
     return () => {
       cancelled = true;
       unsubRealtime();
       window.removeEventListener('glf-collections-updated', bump);
+      window.removeEventListener('glf-business-loan-updated', bump);
+      window.removeEventListener('storage', bump);
     };
   }, [reportKey]);
 
@@ -581,7 +622,16 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isPreviewOpen, previewBlobUrl]);
 
-  const activeBranch = branches.find((b) => b.id === effectiveBranchId) || (isBranchScopedUser ? branches[0] : undefined);
+  const activeBranch =
+    (effectiveBranchId && effectiveBranchId !== 'all'
+      ? branches.find(
+          (b) =>
+            b.id === effectiveBranchId ||
+            matchBranchId(effectiveBranchId, b.id) ||
+            matchBranchId(effectiveBranchId, b.code) ||
+            matchBranchId(effectiveBranchId, b.name)
+        )
+      : undefined) || (isBranchScopedUser ? branches[0] : undefined);
   const isBranchFiltered = Boolean(effectiveBranchId && activeBranch);
 
   const fmt = (num: number) => `₹${num.toLocaleString('en-IN')}`;
@@ -639,6 +689,51 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
     colGroupFilter,
     colCollectorFilter,
     colSortOrder,
+    refreshTick,
+  ]);
+  const advanceReport: AdvanceCollectionReportResult = useMemo(() => {
+    if (reportKey !== 'advance') {
+      return {
+        rows: [],
+        collectorSummaries: [],
+        memberSummaries: [],
+        availableGroups: [],
+        availableCollectors: [],
+        recordedDates: [],
+        periodLabel: '',
+        startDateLabel: '',
+        endDateLabel: '',
+        totals: {
+          totalReceipts: 0,
+          totalAdvanceAmount: 0,
+          todayAdvanceAmount: 0,
+          uniqueMembersCount: 0,
+          recordedDays: 0,
+          cashAdvance: 0,
+          digitalAdvance: 0,
+          activeCollectorsCount: 0,
+          activeGroupsCount: 0,
+        },
+      };
+    }
+    return getAdvanceCollectionReport({
+      mode: advMode,
+      month: advMonth,
+      date: advDate,
+      branchId: effectiveBranchId,
+      groupFilter: advGroupFilter,
+      collectorFilter: advCollectorFilter,
+      sortOrder: advSortOrder,
+    });
+  }, [
+    reportKey,
+    advMode,
+    advMonth,
+    advDate,
+    effectiveBranchId,
+    advGroupFilter,
+    advCollectorFilter,
+    advSortOrder,
     refreshTick,
   ]);
   const dailyOverallReport: DailyOverallReportResult = useMemo(() => {
@@ -794,6 +889,14 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
   );
   const branchLoanPortfolio = useMemo(
     () => (reportKey === 'branch' ? getBranchLoanPortfolioSummary(effectiveBranchId) : null),
+    [reportKey, effectiveBranchId, refreshTick]
+  );
+  const branchCollectionsList = useMemo(
+    () => (reportKey === 'branch' ? getCollectionReport(effectiveBranchId) : []),
+    [reportKey, effectiveBranchId, refreshTick]
+  );
+  const branchArrearsList = useMemo(
+    () => (reportKey === 'branch' ? getPendingReport(effectiveBranchId) : []),
     [reportKey, effectiveBranchId, refreshTick]
   );
   const branchCalendar: MonthlyBranchEODCalendar = useMemo(() => {
@@ -960,6 +1063,47 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
         c.groupsHandled.some((g) => g.toLowerCase().includes(q))
     );
   }, [collectionReport.collectorSummaries, q]);
+
+  const filteredAdvanceRows = useMemo(() => {
+    if (!q) return advanceReport.rows;
+    return advanceReport.rows.filter(
+      (r) =>
+        r.customerName.toLowerCase().includes(q) ||
+        r.customerId.toLowerCase().includes(q) ||
+        r.customerPhone.toLowerCase().includes(q) ||
+        r.loanId.toLowerCase().includes(q) ||
+        r.groupName.toLowerCase().includes(q) ||
+        r.collectedBy.toLowerCase().includes(q) ||
+        (r.collectorId && r.collectorId.toLowerCase().includes(q)) ||
+        r.receiptNumber.toLowerCase().includes(q) ||
+        r.paymentMode.toLowerCase().includes(q) ||
+        r.dateDisplay.toLowerCase().includes(q) ||
+        r.branchName.toLowerCase().includes(q)
+    );
+  }, [advanceReport.rows, q]);
+
+  const filteredAdvanceCollectorSummaries = useMemo(() => {
+    if (!q) return advanceReport.collectorSummaries;
+    return advanceReport.collectorSummaries.filter(
+      (c) =>
+        c.collectorName.toLowerCase().includes(q) ||
+        (c.collectorId && c.collectorId.toLowerCase().includes(q)) ||
+        c.branchName.toLowerCase().includes(q)
+    );
+  }, [advanceReport.collectorSummaries, q]);
+
+  const filteredAdvanceMemberSummaries = useMemo(() => {
+    if (!q) return advanceReport.memberSummaries;
+    return advanceReport.memberSummaries.filter(
+      (m) =>
+        m.customerName.toLowerCase().includes(q) ||
+        m.customerId.toLowerCase().includes(q) ||
+        m.customerPhone.toLowerCase().includes(q) ||
+        m.groupName.toLowerCase().includes(q) ||
+        m.loanId.toLowerCase().includes(q) ||
+        m.collectors.some((col) => col.toLowerCase().includes(q))
+    );
+  }, [advanceReport.memberSummaries, q]);
 
   const filteredDailyOverallBranches = useMemo(() => {
     if (!q) return dailyOverallReport.branchRows;
@@ -1306,6 +1450,48 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
           },
         ];
       }
+      case 'advance': {
+        const {
+          todayAdvanceAmount,
+          totalAdvanceAmount,
+          cashAdvance,
+          digitalAdvance,
+          totalReceipts,
+          uniqueMembersCount,
+          activeCollectorsCount,
+          activeGroupsCount,
+        } = advanceReport.totals;
+        return [
+          {
+            label: "Today's Advance",
+            val: fmt(todayAdvanceAmount),
+            sub: 'Live advance released today',
+            icon: TrendingUp,
+            color: 'emerald',
+          },
+          {
+            label: 'Total Advance Amount',
+            val: fmt(totalAdvanceAmount),
+            sub: `Cash ${fmt(cashAdvance)} • UPI/Bank ${fmt(digitalAdvance)}`,
+            icon: Wallet,
+            color: 'blue',
+          },
+          {
+            label: 'Advance Members & Receipts',
+            val: `${uniqueMembersCount} Members`,
+            sub: `${totalReceipts} Verified Receipts (${advanceReport.periodLabel})`,
+            icon: Users,
+            color: 'amber',
+          },
+          {
+            label: 'Collectors Handling',
+            val: `${activeCollectorsCount} Collectors`,
+            sub: `${activeGroupsCount} Groups Covered`,
+            icon: UserCheck,
+            color: 'gold',
+          },
+        ];
+      }
       case 'daily': {
         const gt = dailyOverallReport.grandTotal;
         return [
@@ -1597,12 +1783,47 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
         const totalStaff = branchRows.reduce((a, b) => a + b.totalEmployees, 0);
         const totalCustomers = branchRows.reduce((a, b) => a + (b.totalCustomers || 0), 0);
         const totalFDPortfolio = branchRows.reduce((a, b) => a + (b.totalFDValue || 0), 0);
+        const totalBranchCollections = branchRows.reduce((a, b) => a + (b.totalCollections || 0), 0);
+        const totalBranchArrears = branchRows.reduce((a, b) => a + (b.pendingCollections || 0), 0);
         const currentBranch = activeBranch || (branchRows[0] ? {
           name: branchRows[0].name,
           code: branchRows[0].code,
           city: branchRows[0].city,
           status: branchRows[0].status,
         } : null);
+
+        if (isBranchManagerRole) {
+          return [
+            {
+              label: totalCount <= 1 ? 'Branch Office' : 'Branch Offices',
+              val: currentBranch ? currentBranch.name : `${totalCount} Branches`,
+              sub: currentBranch ? `Branch Code: ${currentBranch.code} • ${currentBranch.city}` : 'Operational center',
+              icon: Building2,
+              color: 'blue',
+            },
+            {
+              label: 'Collection Amount',
+              val: fmt(totalBranchCollections),
+              sub: `${branchCollectionsList.length} collection receipts`,
+              icon: Wallet,
+              color: 'emerald',
+            },
+            {
+              label: 'Arrear / Pending Amount',
+              val: fmt(totalBranchArrears),
+              sub: `${branchArrearsList.length} pending accounts`,
+              icon: AlertTriangle,
+              color: 'rose',
+            },
+            {
+              label: 'Branch Staff & Customers',
+              val: `${totalStaff} Staff • ${totalCustomers} Cust`,
+              sub: totalStaff > 0 ? 'Stationed workforce & borrowers' : 'Active branch summary',
+              icon: Users,
+              color: 'gold',
+            },
+          ];
+        }
 
         if (isBranchScopedUser || isBranchFiltered) {
           return [
@@ -1675,6 +1896,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
     reportKey,
     customerRows,
     collectionReport,
+    advanceReport,
     dailyOverallReport,
     dailyOpReport,
     monthlyRows,
@@ -1684,75 +1906,37 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
     employeeRows,
     attReport,
     branchRows,
+    branchCollectionsList.length,
+    branchArrearsList.length,
     branchViewMode,
     branchCalendar,
     selectedDayBranchReport,
     activeBranch,
     isBranchFiltered,
+    isBranchManagerRole,
     isBranchScopedUser,
     effectiveBranchId,
   ]);
 
   const buildBranchDayPDFOptions = (dayReport: DailyBranchEODReport): PDFReportOptions => {
     const branchText = activeBranch ? activeBranch.name : 'All Branches';
-    const dt = dayReport.totals;
-    return {
+    return buildBranchReportPDFOptions({
       title: `Daily Branch EOD Report - ${dayReport.dateDisplay}`,
-      subtitle: `End-of-Day Branch Summary (${dayReport.dateDisplay}, ${dayReport.dayOfWeek}) — Collections, Pending & Multi-Vertical Loans`,
-      startDate: dayReport.dateDisplay,
-      endDate: dayReport.dateDisplay,
-      branch: branchText,
-      headers: [
-        'Branch Code',
-        'Branch Name',
-        'Manager',
-        'Collections',
-        'Pending',
-        'Group Loans',
-        'Gold Loans',
-        'Business Loans',
-        'Total New Loans',
-        'EOD Status',
-      ],
-      rows: dayReport.branchRows.map((b) => [
-        b.branchCode,
-        b.branchName,
-        b.manager,
-        `${fmt(b.collectionsAmount)} (${b.collectionsCount})`,
-        `${fmt(b.pendingAmount)} (${b.pendingCount})`,
-        `${b.newGroupLoansCount} (${fmt(b.newGroupLoansAmount)})`,
-        `${b.goldLoansCount} (${fmt(b.goldLoansAmount)})`,
-        `${b.businessLoansCount} (${fmt(b.businessLoansAmount)})`,
-        `${b.totalNewLoansCount} (${fmt(b.totalNewLoansAmount)})`,
-        b.eodStatus,
-      ]),
-      summaryItems: [
-        { label: 'Collections', value: fmt(dt.collectionsAmount) },
-        { label: 'Pending', value: fmt(dt.pendingAmount) },
-        {
-          label: 'New Loans (G/GL/BL)',
-          value: `${dt.totalNewLoansCount} (${fmt(dt.totalNewLoansAmount)})`,
-        },
-        {
-          label: 'Day Events',
-          value: (dt.collectionsCount + dt.pendingCount + dt.totalNewLoansCount).toString(),
-        },
-      ],
-      orientation: 'landscape',
-      columnStyles: {
-        0: { cellWidth: 20 },
-        1: { cellWidth: 32 },
-        2: { cellWidth: 26 },
-        3: { cellWidth: 28 },
-        4: { cellWidth: 26 },
-        5: { cellWidth: 28 },
-        6: { cellWidth: 28 },
-        7: { cellWidth: 30 },
-        8: { cellWidth: 30 },
-        9: { cellWidth: 20 },
-      },
+      subtitle: isBranchManagerRole
+        ? `${branchText} (${dayReport.dateDisplay}, ${dayReport.dayOfWeek}) • Collection Amount & Arrear Amount`
+        : `${branchText} (${dayReport.dateDisplay}, ${dayReport.dayOfWeek}) • Collection Amount, Arrear Amount & Multi-Vertical Loans`,
+      branchText,
+      viewMode: 'calendar',
+      selectedDate: dayReport.rawDate,
+      branchRows,
+      loanPortfolio: isBranchManagerRole ? null : branchLoanPortfolio,
+      calendar: branchCalendar,
+      dayReport,
+      branchCollections: branchCollectionsList,
+      branchArrears: branchArrearsList,
+      excludeBranchPortfolio: isBranchManagerRole,
       fileName: `GLF_Daily_Branch_EOD_${dayReport.rawDate}.pdf`,
-    };
+    });
   };
 
   const handlePreviewDayBranchPDF = async () => {
@@ -1788,141 +1972,44 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
             : colMode === 'all'
             ? 'all'
             : getTodayStr();
-        const fileName = `GLF_Collection_Report_${periodTag}.pdf`;
-
-        const pdfSummaryItems = [
-          { label: "Today's Collection", value: fmt(collectionReport.totals.todayCollected) },
-          { label: 'Period Collected', value: fmt(collectionReport.totals.totalCollected) },
-          { label: 'Recorded Days', value: collectionReport.totals.recordedDays.toString() },
-          { label: 'Total Receipts', value: collectionReport.totals.totalReceipts.toString() },
-        ];
-
-        if (colViewMode === 'daily_totals') {
-          headers = [
-            'Date',
-            'Groups Covered',
-            'Collectors',
-            'Receipts',
-            'Cash',
-            'UPI / Bank',
-            'Daily Total',
-          ];
-          rows = filteredDailyCollectionSummaries.map((d) => [
-            `${d.dateDisplay} (${d.dayOfWeek})`,
-            d.groupsCovered.join(', ') || '-',
-            d.collectorsActive.join(', ') || '-',
-            d.receiptCount.toString(),
-            fmt(d.cashAmount),
-            fmt(d.digitalAmount),
-            fmt(d.totalCollected),
-          ]);
-          return {
-            title: meta.title,
-            subtitle: `Date-wise daily collection totals (${collectionReport.periodLabel})`,
-            startDate: collectionReport.startDateLabel,
-            endDate: collectionReport.endDateLabel,
-            branch: branchText,
-            headers,
-            rows,
-            summaryItems: pdfSummaryItems,
-            orientation: 'landscape',
-            columnStyles: {
-              0: { cellWidth: 32 },
-              1: { cellWidth: 68 },
-              2: { cellWidth: 52 },
-              3: { cellWidth: 20 },
-              4: { cellWidth: 30 },
-              5: { cellWidth: 30 },
-              6: { cellWidth: 36 },
-            },
-            fileName,
-          };
-        }
-
-        if (colViewMode === 'group_collector') {
-          headers = [
-            'Group / Vertical',
-            'Branch',
-            'Collected By',
-            'Collection Days',
-            'Receipts',
-            'Total Collected',
-          ];
-          rows = filteredGroupSummaries.map((g) => [
-            `${g.groupName} (${g.loanVertical})`,
-            g.branchName,
-            g.collectors.join(', ') || '-',
-            g.activeDays.toString(),
-            g.receiptCount.toString(),
-            fmt(g.totalCollected),
-          ]);
-          return {
-            title: meta.title,
-            subtitle: `Group & Collector breakdown (${collectionReport.periodLabel})`,
-            startDate: collectionReport.startDateLabel,
-            endDate: collectionReport.endDateLabel,
-            branch: branchText,
-            headers,
-            rows,
-            summaryItems: pdfSummaryItems,
-            orientation: 'landscape',
-            columnStyles: {
-              0: { cellWidth: 64 },
-              1: { cellWidth: 42 },
-              2: { cellWidth: 68 },
-              3: { cellWidth: 26 },
-              4: { cellWidth: 24 },
-              5: { cellWidth: 44 },
-            },
-            fileName,
-          };
-        }
-
-        headers = [
-          'Date',
-          'Group / Vertical',
-          'Customer & Loan',
-          'Receipt No',
-          'Amount',
-          'Mode',
-          'Collected By',
-          'Branch',
-          'Status',
-        ];
-        rows = filteredCollectionRows.map((c) => [
-          `${c.dateDisplay} (${c.dayOfWeek})`,
-          `${c.groupName} (${c.loanVertical})`,
-          `${c.customerName} • ${c.loanId}`,
-          c.receiptNumber || '-',
-          fmt(c.amount),
-          c.paymentMode,
-          c.collectedBy,
-          c.branchName,
-          c.status,
-        ]);
-        return {
+        return buildCollectionReportPDFOptions({
           title: meta.title,
-          subtitle: `Date-wise chronological collection ledger (${collectionReport.periodLabel})`,
-          startDate: collectionReport.startDateLabel,
-          endDate: collectionReport.endDateLabel,
-          branch: branchText,
-          headers,
-          rows,
-          summaryItems: pdfSummaryItems,
-          orientation: 'landscape',
-          columnStyles: {
-            0: { cellWidth: 28 },
-            1: { cellWidth: 40 },
-            2: { cellWidth: 44 },
-            3: { cellWidth: 28 },
-            4: { cellWidth: 24 },
-            5: { cellWidth: 26 },
-            6: { cellWidth: 32 },
-            7: { cellWidth: 28 },
-            8: { cellWidth: 18 },
-          },
-          fileName,
-        };
+          branchText,
+          periodTag,
+          viewMode: colViewMode,
+          collectorFilter: colCollectorFilter,
+          groupFilter: colGroupFilter,
+          todayPulse,
+          report: collectionReport,
+          ledgerRows: filteredCollectionRows,
+          dailySummaries: filteredDailyCollectionSummaries,
+          groupSummaries: filteredGroupSummaries,
+          collectorSummaries: filteredCollectorSummaries,
+        });
+      }
+
+      case 'advance': {
+        const periodTag =
+          advMode === 'month'
+            ? advMonth
+            : advMode === 'date'
+            ? advDate
+            : advMode === 'today'
+            ? getTodayStr()
+            : 'all';
+        return buildAdvanceReportPDFOptions({
+          title: meta.title,
+          branchText,
+          periodTag,
+          viewMode: advViewMode,
+          collectorFilter: advCollectorFilter,
+          groupFilter: advGroupFilter,
+          todayPulse,
+          report: advanceReport,
+          ledgerRows: filteredAdvanceRows,
+          collectorSummaries: filteredAdvanceCollectorSummaries,
+          memberSummaries: filteredAdvanceMemberSummaries,
+        });
       }
 
       case 'daily': {
@@ -2363,128 +2450,33 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
       }
 
       case 'branch': {
-        if (branchViewMode === 'calendar') {
-          return buildBranchDayPDFOptions(selectedDayBranchReport);
-        }
-
-        if (branchViewMode === 'register') {
-          const activeRegisterDays = branchCalendar.days.filter(
-            (d) => d.hasActivity || d.isToday || d.rawDate === selectedBranchDate
-          );
-          const registerRows =
-            activeRegisterDays.length > 0 ? activeRegisterDays : branchCalendar.days;
-          return {
-            title: `Monthly Branch EOD Register - ${branchCalendar.monthLabel}`,
-            subtitle: `Chronological daily branch collections, pending, and new Group/Gold/Business loans (${branchCalendar.monthLabel})`,
-            startDate: branchCalendar.startDateLabel,
-            endDate: branchCalendar.endDateLabel,
-            branch: branchText,
-            headers: [
-              'Date',
-              'Collections',
-              'Pending',
-              'Group Loans',
-              'Gold Loans',
-              'Business Loans',
-              'Total New Loans',
-              'EOD Status',
-            ],
-            rows: registerRows.map((d) => [
-              `${d.dateDisplay} (${d.dayOfWeek})`,
-              `${fmt(d.collectionsAmount)} (${d.collectionsCount})`,
-              `${fmt(d.pendingAmount)} (${d.pendingCount})`,
-              `${d.newGroupLoansCount} (${fmt(d.newGroupLoansAmount)})`,
-              `${d.goldLoansCount} (${fmt(d.goldLoansAmount)})`,
-              `${d.businessLoansCount} (${fmt(d.businessLoansAmount)})`,
-              `${d.totalNewLoansCount} (${fmt(d.totalNewLoansAmount)})`,
-              d.eodStatus,
-            ]),
-            summaryItems: [
-              { label: 'Active EOD Days', value: branchCalendar.activeDays.toString() },
-              { label: 'Month Collections', value: fmt(branchCalendar.totals.collectionsAmount) },
-              { label: 'Month Pending', value: fmt(branchCalendar.totals.pendingAmount) },
-              {
-                label: 'New Loans (All)',
-                value: `${branchCalendar.totals.totalNewLoansCount} (${fmt(branchCalendar.totals.totalNewLoansAmount)})`,
-              },
-            ],
-            orientation: 'landscape',
-            columnStyles: {
-              0: { cellWidth: 34 },
-              1: { cellWidth: 34 },
-              2: { cellWidth: 32 },
-              3: { cellWidth: 32 },
-              4: { cellWidth: 32 },
-              5: { cellWidth: 34 },
-              6: { cellWidth: 38 },
-              7: { cellWidth: 32 },
-            },
-            fileName: `GLF_Monthly_Branch_EOD_${branchCalendar.monthStr}.pdf`,
-          };
-        }
-
-        const todayDisplay = formatAttendanceDateDisplay(getTodayStr()).dateDisplay;
-        const totalBranches = branchRows.length;
-        const totalStaff = branchRows.reduce((a, b) => a + b.totalEmployees, 0);
-        const totalCollections = branchRows.reduce((a, b) => a + b.totalCollections, 0);
-        const totalCorpus = branchRows.reduce((a, b) => a + b.totalDisbursedAmount, 0);
-        return {
-          title: meta.title,
-          subtitle: meta.description,
-          startDate: `As of Today (${todayDisplay})`,
-          endDate: `As of Today (${todayDisplay})`,
-          branch: branchText,
-          headers: [
-            'Code',
-            'Branch Name',
-            'Manager',
-            'Staff',
-            'Customers',
-            'Collections',
-            'Pending',
-            'Group Loans',
-            'Gold Loans',
-            'Business Loans',
-            'FD Value',
-            'Status',
-          ],
-          rows: branchRows.map((b) => [
-            b.code,
-            b.name,
-            b.manager,
-            b.totalEmployees.toString(),
-            (b.totalCustomers || 0).toString(),
-            fmt(b.totalCollections),
-            fmt(b.pendingCollections),
-            `${b.groupLoansCount} (${fmt(b.groupLoansAmount)})`,
-            `${b.goldLoansCount} (${fmt(b.goldLoansAmount)})`,
-            `${b.businessLoansCount} (${fmt(b.businessLoansAmount)})`,
-            fmt(b.totalFDValue || 0),
-            b.status,
-          ]),
-          summaryItems: [
-            { label: 'Total Branches', value: totalBranches.toString() },
-            { label: 'Total Staff', value: totalStaff.toString() },
-            { label: 'Total Collections', value: fmt(totalCollections) },
-            { label: 'Total Loan Corpus', value: fmt(totalCorpus) },
-          ],
-          orientation: 'landscape',
-          columnStyles: {
-            0: { cellWidth: 16 },
-            1: { cellWidth: 28 },
-            2: { cellWidth: 22 },
-            3: { cellWidth: 12 },
-            4: { cellWidth: 16 },
-            5: { cellWidth: 24 },
-            6: { cellWidth: 22 },
-            7: { cellWidth: 26 },
-            8: { cellWidth: 26 },
-            9: { cellWidth: 28 },
-            10: { cellWidth: 24 },
-            11: { cellWidth: 16 },
-          },
-          fileName: `GLF_Branch_Report_${getTodayStr()}.pdf`,
-        };
+        return buildBranchReportPDFOptions({
+          title:
+            branchViewMode === 'calendar'
+              ? `Daily Branch EOD Report - ${selectedDayBranchReport.dateDisplay}`
+              : branchViewMode === 'register'
+              ? `Monthly Branch EOD Register - ${branchCalendar.monthLabel}`
+              : meta.title,
+          subtitle: isBranchManagerRole
+            ? `${branchText} • Collection Amount & Arrear Amount Statement`
+            : `${branchText} • Collection Amount, Arrear Amount & Multi-Vertical Portfolio Statement`,
+          branchText,
+          viewMode: branchViewMode,
+          selectedDate: selectedBranchDate,
+          branchRows: filteredBranchRows.length > 0 ? filteredBranchRows : branchRows,
+          loanPortfolio: isBranchManagerRole ? null : branchLoanPortfolio,
+          calendar: branchCalendar,
+          dayReport: selectedDayBranchReport,
+          branchCollections: branchCollectionsList,
+          branchArrears: branchArrearsList,
+          excludeBranchPortfolio: isBranchManagerRole,
+          fileName:
+            branchViewMode === 'calendar'
+              ? `GLF_Daily_Branch_EOD_${selectedDayBranchReport.rawDate}.pdf`
+              : branchViewMode === 'register'
+              ? `GLF_Monthly_Branch_EOD_${branchCalendar.monthStr}.pdf`
+              : `GLF_Branch_Report_${getTodayStr()}.pdf`,
+        });
       }
     }
 
@@ -2510,6 +2502,9 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
   const handlePreviewPDF = async () => {
     const opts = buildPDFOptions();
     const url = await generateReportPDFBlobUrl(opts);
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl);
+    }
     setPreviewBlobUrl(url);
     setIsPreviewOpen(true);
   };
@@ -2532,6 +2527,10 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
           : colViewMode === 'group_collector'
             ? filteredGroupSummaries.length
             : filteredCollectionRows.length;
+      case 'advance':
+        return advViewMode === 'collector_member'
+          ? filteredAdvanceCollectorSummaries.length
+          : filteredAdvanceRows.length;
       case 'daily':
         return dailyOpViewMode === 'branch_overall'
           ? filteredDailyOverallBranches.length
@@ -2564,7 +2563,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
   })();
 
   const handleActiveSync = () => {
-    if (reportKey === 'collection') return handleSyncCollections();
+    if (reportKey === 'collection' || reportKey === 'advance') return handleSyncCollections();
     if (reportKey === 'daily') return handleSyncDailyOps();
     if (reportKey === 'attendance') return handleSyncAttendance();
     if (reportKey === 'branch') return handleSyncBranches();
@@ -2644,9 +2643,9 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
 
       {/* ── 1. REPORT CATEGORIES & STRUCTURED CONTROL BAR ── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-[0_1px_4px_rgba(11,31,58,0.04)] space-y-3.5">
-        {/* Row 0: Zero-Scrollbar 10-Report Switcher */}
+        {/* Row 0: Zero-Scrollbar Report Switcher */}
         <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {REPORT_TABS.map((tab) => {
+          {visibleReportTabs.map((tab) => {
             const TabIcon = tab.icon;
             const isActive = reportKey === tab.key;
             return (
@@ -2697,7 +2696,15 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                 <div className="relative min-w-[230px] sm:min-w-[260px]">
                   <select
                     value={selectedBranchId || ''}
-                    onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setSelectedBranchId(null);
+                      } else {
+                        const chosen = branches.find((b) => b.id === val);
+                        useAuthStore.getState().switchActiveBranch(val, chosen?.name);
+                      }
+                    }}
                     className="w-full h-9 appearance-none pl-3.5 pr-9 rounded-xl bg-slate-50/70 hover:bg-slate-100 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
                   >
                     <option value="">All Branches (Complete Organization View)</option>
@@ -2766,10 +2773,129 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
 
         {/* Row 2: Report-Specific Period & View Controls */}
         {(reportKey === 'collection' ||
+          reportKey === 'advance' ||
           reportKey === 'daily' ||
           reportKey === 'attendance' ||
           reportKey === 'branch') && (
           <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+            {reportKey === 'advance' && (
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
+                    {(
+                      [
+                        { id: 'all', label: 'All-Time' },
+                        { id: 'month', label: 'Month Register' },
+                        { id: 'today', label: 'Today' },
+                        { id: 'yesterday', label: 'Yesterday' },
+                        { id: 'date', label: 'Specific Date' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAdvMode(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                          advMode === opt.id
+                            ? 'bg-[#0B1F3A] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1F3A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {advMode === 'month' && (
+                    <input
+                      type="month"
+                      value={advMonth}
+                      onChange={(e) => {
+                        if (e.target.value) setAdvMonth(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select advance collection month"
+                    />
+                  )}
+
+                  {advMode === 'date' && (
+                    <input
+                      type="date"
+                      value={advDate}
+                      onChange={(e) => {
+                        if (e.target.value) setAdvDate(e.target.value);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-manrope font-semibold text-[#0B1F3A] focus:outline-none tabular-nums"
+                      aria-label="Select advance collection date"
+                    />
+                  )}
+
+                  <select
+                    value={advGroupFilter}
+                    onChange={(e) => setAdvGroupFilter(e.target.value)}
+                    className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer max-w-[190px]"
+                    aria-label="Filter advance group"
+                  >
+                    <option value="all">All Groups</option>
+                    {advanceReport.availableGroups.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={advCollectorFilter}
+                    onChange={(e) => setAdvCollectorFilter(e.target.value)}
+                    className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] focus:outline-none cursor-pointer max-w-[190px]"
+                    aria-label="Filter advance collector"
+                  >
+                    <option value="all">All Collectors</option>
+                    {advanceReport.availableCollectors.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setAdvSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                    className="h-8 inline-flex items-center gap-1.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer"
+                    title="Toggle chronological date sort order"
+                  >
+                    <ArrowUpDown size={12.5} className="text-[#9A7209]" />
+                    <span>{advSortOrder === 'asc' ? 'Date: 1st → End' : 'Date: Latest First'}</span>
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80">
+                  <button
+                    type="button"
+                    onClick={() => setAdvViewMode('ledger')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                      advViewMode === 'ledger'
+                        ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
+                        : 'text-slate-600 hover:text-[#0B1F3A]'
+                    }`}
+                  >
+                    Advance Ledger (Date &amp; Time)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdvViewMode('collector_member')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                      advViewMode === 'collector_member'
+                        ? 'bg-[#0B1F3A] text-[#F5D061] shadow-2xs'
+                        : 'text-slate-600 hover:text-[#0B1F3A]'
+                    }`}
+                  >
+                    Collector &amp; Member Totals
+                  </button>
+                </div>
+              </>
+            )}
+
             {reportKey === 'collection' && (
               <>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -3752,6 +3878,291 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     </React.Fragment>
                   ))}
                 </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {/* ── 2B. ADVANCE COLLECTION REPORT TABLE ── */}
+        {reportKey === 'advance' && (
+          <div className="overflow-x-auto w-full custom-scrollbar">
+            {advViewMode === 'collector_member' ? (
+              filteredAdvanceCollectorSummaries.length === 0 && filteredAdvanceMemberSummaries.length === 0 ? (
+                <EmptyState
+                  message="No advance collection summaries match your filter criteria."
+                  onClear={() => {
+                    setSearchQuery('');
+                    setAdvGroupFilter('all');
+                    setAdvCollectorFilter('all');
+                  }}
+                />
+              ) : (
+                <div className="p-4 sm:p-5 space-y-6">
+                  {/* Table A: Collector-Wise Advance Attribution (Who collected how much) */}
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                      <h3 className="text-xs font-extrabold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
+                        <UserCheck size={14} className="text-[#D4AF37]" />
+                        <span>Collector-Wise Advance Holding (Who Collected How Much)</span>
+                      </h3>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {filteredAdvanceCollectorSummaries.length} Collectors
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse min-w-[960px]">
+                        <thead>
+                          <tr className="border-b border-[#E2E8F0] bg-slate-50/70 text-slate-600 font-bold text-[11px] uppercase tracking-wider">
+                            <th className="py-3 px-4">Collector Name &amp; ID</th>
+                            <th className="py-3 px-4">Branch</th>
+                            <th className="py-3 px-4 text-center">Members</th>
+                            <th className="py-3 px-4 text-center">Receipts</th>
+                            <th className="py-3 px-4 text-right">Cash Advance</th>
+                            <th className="py-3 px-4 text-right">UPI / Bank</th>
+                            <th className="py-3 px-4 text-right">Total Advance</th>
+                            <th className="py-3 px-4">Latest Date &amp; Time</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1F5F9]">
+                          {filteredAdvanceCollectorSummaries.map((c, idx) => (
+                            <tr
+                              key={`${c.collectorName}-${c.branchName}`}
+                              className={idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'}
+                            >
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-2.5">
+                                  <Avatar name={c.collectorName} size="sm" className="shrink-0" />
+                                  <div>
+                                    <div className="font-bold text-[#0B1F3A]">{c.collectorName}</div>
+                                    {c.collectorId && (
+                                      <div className="text-[10.5px] font-mono text-slate-400">
+                                        {c.collectorId}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 font-semibold text-slate-700">{c.branchName}</td>
+                              <td className="py-3 px-4 text-center font-mono font-bold text-[#0B1F3A]">
+                                {c.uniqueMembersCount}
+                              </td>
+                              <td className="py-3 px-4 text-center font-mono font-bold text-blue-700">
+                                {c.receiptCount}
+                              </td>
+                              <td className="py-3 px-4 text-right font-manrope font-semibold text-slate-700 tabular-nums">
+                                {fmt(c.cashAmount)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-manrope font-semibold text-slate-700 tabular-nums">
+                                {fmt(c.digitalAmount)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-manrope font-extrabold text-sm text-emerald-700 tabular-nums">
+                                {fmt(c.totalAdvanceAmount)}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                                {c.latestDateDisplay}
+                                {c.latestTime && c.latestTime !== '—' ? ` • ${c.latestTime}` : ''}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Table B: Member-Wise Total Advance Paid */}
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                      <h3 className="text-xs font-extrabold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
+                        <Users size={14} className="text-[#D4AF37]" />
+                        <span>Member-Wise Total Advance Summary</span>
+                      </h3>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {filteredAdvanceMemberSummaries.length} Members
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse min-w-[960px]">
+                        <thead>
+                          <tr className="border-b border-[#E2E8F0] bg-slate-50/70 text-slate-600 font-bold text-[11px] uppercase tracking-wider">
+                            <th className="py-3 px-4">Member Name &amp; ID</th>
+                            <th className="py-3 px-4">Phone</th>
+                            <th className="py-3 px-4">Group &amp; Loan ID</th>
+                            <th className="py-3 px-4">Collected By</th>
+                            <th className="py-3 px-4 text-center">Receipts</th>
+                            <th className="py-3 px-4 text-right">Total Advance</th>
+                            <th className="py-3 px-4">Last Paid Date &amp; Time</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1F5F9]">
+                          {filteredAdvanceMemberSummaries.map((m, idx) => (
+                            <tr
+                              key={`${m.customerId}-${m.loanId}`}
+                              className={idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'}
+                            >
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-2.5">
+                                  <Avatar name={m.customerName} size="sm" className="shrink-0" />
+                                  <div>
+                                    <div className="font-bold text-[#0B1F3A]">{m.customerName}</div>
+                                    <div className="text-[10.5px] font-mono text-slate-400">
+                                      {m.customerId}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-slate-700">{m.customerPhone}</td>
+                              <td className="py-3 px-4">
+                                <div className="font-bold text-[#0B1F3A]">{m.groupName}</div>
+                                <div className="text-[10.5px] font-mono text-slate-400">{m.loanId}</div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex flex-wrap gap-1">
+                                  {m.collectors.map((colName) => (
+                                    <span
+                                      key={colName}
+                                      className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 text-[10.5px] font-semibold"
+                                    >
+                                      {colName}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-center font-mono font-bold text-blue-700">
+                                {m.receiptCount}
+                              </td>
+                              <td className="py-3 px-4 text-right font-manrope font-extrabold text-sm text-emerald-700 tabular-nums">
+                                {fmt(m.totalAdvanceAmount)}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                                {m.latestDateDisplay}
+                                {m.latestTime && m.latestTime !== '—' ? ` • ${m.latestTime}` : ''}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : filteredAdvanceRows.length === 0 ? (
+              <EmptyState
+                message="No advance collection records found yet. Any advance amount recorded by CRO or on Business Loans appears here automatically."
+                onClear={() => {
+                  setSearchQuery('');
+                  setAdvGroupFilter('all');
+                  setAdvCollectorFilter('all');
+                }}
+              />
+            ) : (
+              <table className="w-full text-left text-xs border-collapse min-w-[1260px] font-sans">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-slate-50/80 text-slate-600 font-bold text-[11px] uppercase tracking-wider select-none">
+                    <th className="py-3.5 px-5 text-left whitespace-nowrap min-w-[155px]">Date &amp; Exact Time</th>
+                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[225px]">Member Name &amp; Phone</th>
+                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[195px]">Group &amp; Loan ID</th>
+                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[190px]">Collected By (Staff)</th>
+                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[155px]">Advance &amp; EMI</th>
+                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[160px]">Receipt &amp; Mode</th>
+                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[180px]">Branch &amp; Remarks</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[110px]">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F5F9]">
+                  {filteredAdvanceRows.map((row, idx) => (
+                    <tr
+                      key={row.id}
+                      className={`hover:bg-blue-50/40 transition-colors align-middle ${
+                        idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
+                      }`}
+                    >
+                      <td className="py-3.5 px-5 text-left whitespace-nowrap">
+                        <div className="font-bold text-[#0B1F3A] font-mono text-xs">
+                          {row.dateDisplay} ({row.dayOfWeek})
+                        </div>
+                        <div className="text-[11px] text-emerald-700 font-mono font-bold mt-0.5 flex items-center gap-1">
+                          <Clock size={11} />
+                          <span>{row.time || '—'}</span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-left whitespace-nowrap">
+                        <div className="flex items-center gap-2.5">
+                          <Avatar name={row.customerName} size="sm" className="shrink-0 ring-1 ring-slate-200/80" />
+                          <div>
+                            <div className="font-bold text-[#0B1F3A] text-xs">{row.customerName}</div>
+                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                              {row.customerId} • {row.customerPhone}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-left">
+                        <div className="font-bold text-[#0B1F3A] text-xs">{row.groupName}</div>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="font-mono text-[10.5px] text-slate-500">{row.loanId}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[9.5px] font-bold text-slate-600 border border-slate-200">
+                            {row.loanVertical}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-left whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <Avatar name={row.collectedBy} size="xs" className="shrink-0" />
+                          <div>
+                            <div className="font-bold text-[#0B1F3A] text-xs">{row.collectedBy}</div>
+                            {row.collectorId && (
+                              <div className="text-[10.5px] font-mono text-slate-400">
+                                {row.collectorId}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="font-manrope font-extrabold text-sm text-emerald-700 tabular-nums">
+                          {fmt(row.advanceAmount)}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 font-medium mt-0.5 tabular-nums">
+                          {row.regularEmi > 0 ? `EMI: ${fmt(row.regularEmi)}` : `${row.installmentsCovered} Inst.`}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-left whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 font-mono text-xs text-[#0B1F3A] font-bold border border-slate-200 block w-fit">
+                          {row.receiptNumber}
+                        </span>
+                        <div className="text-[10.5px] text-slate-500 font-semibold mt-1">
+                          {row.paymentMode}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-left">
+                        <div className="font-semibold text-slate-700 text-xs">{row.branchName}</div>
+                        <div className="text-[10.5px] text-slate-500 truncate max-w-[200px]" title={row.remarks}>
+                          {row.remarks}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                          <span>Advance</span>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-[#0B1F3A]/[0.04] border-t-2 border-slate-300 font-bold">
+                    <td colSpan={4} className="py-3.5 px-5 text-left text-xs text-[#0B1F3A] uppercase tracking-wider">
+                      Grand Total ({filteredAdvanceRows.length} Advance Receipts • {filteredAdvanceMemberSummaries.length} Members)
+                    </td>
+                    <td className="py-3.5 px-4 text-right text-sm font-extrabold text-emerald-700 tabular-nums">
+                      {fmt(filteredAdvanceRows.reduce((s, r) => s + r.advanceAmount, 0))}
+                    </td>
+                    <td colSpan={3} className="py-3.5 px-4 text-xs text-slate-600">
+                      Cash: {fmt(filteredAdvanceRows.filter((r) => !/upi|bank|neft|imps|rtgs|digital|online/i.test(r.paymentMode || '')).reduce((s, r) => s + r.advanceAmount, 0))} •
+                      UPI/Bank: {fmt(filteredAdvanceRows.filter((r) => /upi|bank|neft|imps|rtgs|digital|online/i.test(r.paymentMode || '')).reduce((s, r) => s + r.advanceAmount, 0))}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             )}
           </div>
@@ -4867,8 +5278,8 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     <thead>
                       <tr className="border-b border-[#E2E8F0] bg-slate-50/80 text-slate-600 font-bold text-[11px] uppercase tracking-wider select-none">
                         <th className="py-3.5 px-5 text-left whitespace-nowrap">Date &amp; Day</th>
-                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Collections</th>
-                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Pending</th>
+                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Collection Amount</th>
+                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Arrear Amount</th>
                         <th className="py-3.5 px-4 text-right whitespace-nowrap">New Group Loans</th>
                         <th className="py-3.5 px-4 text-right whitespace-nowrap">Gold Loans</th>
                         <th className="py-3.5 px-4 text-right whitespace-nowrap">Business Loans</th>
@@ -4976,7 +5387,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
             </div>
           ) : (
             <div className="space-y-6">
-              {branchLoanPortfolio && branchLoanPortfolio.totalPortfolio.totalLoanCount > 0 ? (
+              {!isBranchManagerRole && branchLoanPortfolio && branchLoanPortfolio.totalPortfolio.totalLoanCount > 0 ? (
                 <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5 shadow-xs font-sans">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                     <div>
@@ -5061,7 +5472,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                 {filteredBranchRows.length === 0 ? (
                   <EmptyState message="No branch records match your filter criteria." onClear={() => setSearchQuery('')} />
                 ) : (
-                  <table className="w-full text-left text-xs border-collapse min-w-[1280px] font-sans">
+                  <table className={`w-full text-left text-xs border-collapse font-sans ${isBranchManagerRole ? 'min-w-[880px]' : 'min-w-[1280px]'}`}>
                     <thead>
                       <tr className="border-b border-[#E2E8F0] bg-slate-50/80 text-slate-600 font-bold text-[11px] uppercase tracking-wider select-none">
                         <th className="py-3.5 px-4 text-left whitespace-nowrap">Branch Code</th>
@@ -5069,10 +5480,14 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                         <th className="py-3.5 px-4 text-left whitespace-nowrap">Manager</th>
                         <th className="py-3.5 px-3 text-center whitespace-nowrap">Total Staff</th>
                         <th className="py-3.5 px-3 text-center whitespace-nowrap">Customers</th>
-                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Collections</th>
-                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Pending</th>
-                        <th className="py-3.5 px-4 text-left whitespace-nowrap">Loans (G / GL / BL)</th>
-                        <th className="py-3.5 px-4 text-right whitespace-nowrap">FD Value</th>
+                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Collection Amount</th>
+                        <th className="py-3.5 px-4 text-right whitespace-nowrap">Arrear Amount</th>
+                        {!isBranchManagerRole && (
+                          <>
+                            <th className="py-3.5 px-4 text-left whitespace-nowrap">Loans (G / GL / BL)</th>
+                            <th className="py-3.5 px-4 text-right whitespace-nowrap">FD Value</th>
+                          </>
+                        )}
                         <th className="py-3.5 px-3 text-center whitespace-nowrap">Status</th>
                       </tr>
                     </thead>
@@ -5122,24 +5537,28 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                               {fmt(b.pendingCollections)}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 text-left whitespace-nowrap">
-                            <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-bold">
-                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
-                                G: {b.groupLoansCount} ({fmt(b.groupLoansAmount)})
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                GL: {b.goldLoansCount} ({fmt(b.goldLoansAmount)})
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                BL: {b.businessLoansCount} ({fmt(b.businessLoansAmount)})
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <span className="font-mono font-bold text-xs text-[#0B1F3A]">
-                              {fmt(b.totalFDValue || 0)}
-                            </span>
-                          </td>
+                          {!isBranchManagerRole && (
+                            <>
+                              <td className="py-3.5 px-4 text-left whitespace-nowrap">
+                                <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-bold">
+                                  <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                                    G: {b.groupLoansCount} ({fmt(b.groupLoansAmount)})
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                    GL: {b.goldLoansCount} ({fmt(b.goldLoansAmount)})
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    BL: {b.businessLoansCount} ({fmt(b.businessLoansAmount)})
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                                <span className="font-mono font-bold text-xs text-[#0B1F3A]">
+                                  {fmt(b.totalFDValue || 0)}
+                                </span>
+                              </td>
+                            </>
+                          )}
                           <td className="py-3.5 px-3 text-center whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
@@ -5200,6 +5619,15 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
+                  <a
+                    href={previewBlobUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs transition-all cursor-pointer"
+                  >
+                    <Eye size={13} />
+                    <span>Open Tab</span>
+                  </a>
                   <button
                     type="button"
                     onClick={handleDownloadPDF}
@@ -5217,6 +5645,29 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                     <X size={18} />
                   </button>
                 </div>
+              </div>
+
+              {/* Executive Download Context & Arrear / Collection Bar */}
+              <div className="bg-[#FAF8F3] border-b border-[#E6D5A7]/80 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-bold text-[#0B1F3A]">
+                    <Building2 size={12} className="text-[#D4AF37]" />
+                    {activeBranch ? activeBranch.name : 'All Branches'}
+                  </span>
+                  {reportKey === 'branch' && (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-emerald-800 tabular-nums">
+                        Collection Amount: {fmt(branchRows.reduce((s, b) => s + (b.totalCollections || 0), 0))}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 font-bold text-rose-800 tabular-nums">
+                        Arrear Amount: {fmt(branchRows.reduce((s, b) => s + (b.pendingCollections || 0), 0))}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  All tables, KPI cards &amp; audit totals included in PDF
+                </span>
               </div>
 
               {/* Modal Body: PDF Viewer iFrame */}

@@ -5,7 +5,7 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRight, ArrowLeft, CheckCircle2, User, Shield, Users,
@@ -33,6 +33,7 @@ import { uploadCustomerPhoto, uploadKYCDocument, uploadImage } from '../../servi
 import { DobInput, Modal } from '../../components/ui';
 import { calculateAge, parseDobToDate } from '../../utils/dateUtils';
 import { calculateGroupLoanFees, getGroupLoanSlabForWeeks } from '../../services/groupLoanSlabService';
+import { normalizeLoanCycle, type LoanCollectionCycle } from '../../utils/loanCycleRules';
 import { checkKycDuplicates, type DuplicateCheckResult } from '../../services/kycDuplicateCheckService';
 import {
   getPincodeDetailsSync,
@@ -40,6 +41,17 @@ import {
   resolvePincodeByLocationSync,
   fetchPincodeByLocation,
 } from '../../services/pincodeService';
+import {
+  type CustomerRegistrationDraft,
+  type CustomerRegistrationDraftDocs,
+  hasMeaningfulDraftContent,
+  saveCustomerRegistrationDraft,
+  loadCustomerRegistrationDraft,
+  clearCustomerRegistrationDraft,
+  saveBackupCustomerDraft,
+  loadBackupCustomerDraft,
+  clearBackupCustomerDraft,
+} from '../../utils/customerRegistrationDraft';
 
 interface StepDef {
   id: string;
@@ -49,9 +61,9 @@ interface StepDef {
 }
 
 const steps: StepDef[] = [
-  { id: 'personal', label: '1. PERSONAL INFO', subtitle: 'Identity, socio-economic & address', icon: <User size={15} /> },
-  { id: 'kyc_bank', label: '2. KYC & BANK DETAILS', subtitle: 'Aadhaar, PAN, Bank A/C & docs', icon: <Shield size={15} /> },
-  { id: 'nominee_guarantor', label: '3. NOMINEE & GUARANTOR', subtitle: 'Family nominee & co-borrower', icon: <Users size={15} /> },
+  { id: 'personal', label: '1. PERSONAL INFO', subtitle: 'Identity, Govt IDs & address', icon: <User size={15} /> },
+  { id: 'kyc_bank', label: '2. KYC & BANK DETAILS', subtitle: 'Bank A/C & KYC document uploads', icon: <Shield size={15} /> },
+  { id: 'nominee_guarantor', label: '3. NOMINEE DETAILS', subtitle: 'Family nominee particulars', icon: <Users size={15} /> },
   { id: 'loan_setup', label: '4. LOAN & EMI SETUP', subtitle: 'Product, principal & EMI schedule', icon: <Calculator size={15} /> },
   { id: 'review_submit', label: '5. REVIEW & SUBMIT', subtitle: 'Compliance check & enrollment', icon: <CheckCircle2 size={15} /> },
 ];
@@ -203,7 +215,6 @@ const CustomerRegistrationPage: React.FC = () => {
   // Combobox states for Dropdown + Manual Entry
   const [isOccupationOpen, setIsOccupationOpen] = useState(false);
   const [isHouseOpen, setIsHouseOpen] = useState(false);
-  const [isCenterOpen, setIsCenterOpen] = useState(false);
   const [isGroupOpen, setIsGroupOpen] = useState(false);
   const [isBankOpen, setIsBankOpen] = useState(false);
   const [isNomineeRelationOpen, setIsNomineeRelationOpen] = useState(false);
@@ -214,7 +225,6 @@ const CustomerRegistrationPage: React.FC = () => {
 
   const occupationRef = useRef<HTMLDivElement>(null);
   const houseRef = useRef<HTMLDivElement>(null);
-  const centerRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const bankRef = useRef<HTMLDivElement>(null);
   const nomineeRelationRef = useRef<HTMLDivElement>(null);
@@ -229,9 +239,6 @@ const CustomerRegistrationPage: React.FC = () => {
       }
       if (houseRef.current && !houseRef.current.contains(e.target as Node)) {
         setIsHouseOpen(false);
-      }
-      if (centerRef.current && !centerRef.current.contains(e.target as Node)) {
-        setIsCenterOpen(false);
       }
       if (groupRef.current && !groupRef.current.contains(e.target as Node)) {
         setIsGroupOpen(false);
@@ -278,11 +285,44 @@ const CustomerRegistrationPage: React.FC = () => {
   }, [currentUser, selectedStoreBranchId]);
 
   // Group Enrollment Hub state (selected group + member being modified)
+  const location = useLocation();
   const [selectedEnrollmentGroup, setSelectedEnrollmentGroup] =
     useState<BranchCollectionGroup | null>(null);
   const [editingMember, setEditingMember] = useState<EnrolledGroupMember | null>(null);
   const [hubRefreshRev, setHubRefreshRev] = useState(0);
   const formCardRef = useRef<HTMLDivElement>(null);
+
+  // Auto-select group if navigated from CRO Dashboard / Collection Groups with ?groupId=
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const groupIdParam = params.get('groupId');
+    if (!groupIdParam) return;
+    const branchGroups = getBranchCollectionGroups(activeBranchId || null);
+    const matched = branchGroups.find(
+      (g) => g.id.toLowerCase() === groupIdParam.trim().toLowerCase()
+    );
+    if (matched) {
+      setSelectedEnrollmentGroup(matched);
+      setFormData((prev) => ({
+        ...prev,
+        branchId: matched.branchId || activeBranchId,
+        centerName: `${matched.id} - ${matched.name}`,
+        groupId: `${matched.id} (${matched.name})`,
+        ...(matched.loanAmount && !prev.requestedAmount
+          ? { requestedAmount: String(matched.loanAmount) }
+          : {}),
+        ...(matched.tenorWeeks && !prev.tenorWeeks
+          ? { tenorWeeks: String(matched.tenorWeeks) }
+          : {}),
+        ...(matched.collectionFrequency && !prev.repaymentFrequency
+          ? { repaymentFrequency: matched.collectionFrequency }
+          : {}),
+        ...(matched.interestRateAnnual && !prev.interestRateAnnual
+          ? { interestRateAnnual: String(matched.interestRateAnnual) }
+          : {}),
+      }));
+    }
+  }, [location.search, activeBranchId]);
 
   // Resilient official Golden Leaf logo src
   const [logoSrc, setLogoSrc] = useState<string>('/logo-icon.png');
@@ -294,25 +334,11 @@ const CustomerRegistrationPage: React.FC = () => {
     }
   };
 
-  // Dynamically loaded centers & collection groups (synced live on group creation)
-  const [centerOptions, setCenterOptions] = useState<Array<{ value: string; label: string }>>([]);
+  // Dynamically loaded collection groups (synced live on group creation)
   const [groupOptions, setGroupOptions] = useState<Array<{ value: string; label: string }>>([]);
 
   useEffect(() => {
     const syncCentersAndGroups = () => {
-      getCenters().then((centers) => {
-        if (Array.isArray(centers) && centers.length > 0) {
-          setCenterOptions(
-            centers.map((c) => ({
-              value: `${c.shortId} - ${c.name}`,
-              label: `${c.shortId} - ${c.name}`,
-            }))
-          );
-        } else {
-          setCenterOptions([]);
-        }
-      });
-
       const groups = getBranchCollectionGroups(activeBranchId || null);
       if (Array.isArray(groups) && groups.length > 0) {
         setGroupOptions(
@@ -432,6 +458,258 @@ const CustomerRegistrationPage: React.FC = () => {
     groupConsentVerified: false,
     officerRemarks: '',
   });
+
+  // Draft Auto-Save & Restore (survives accidental navigation to other sections)
+  const draftUserKey = currentUser?.uid || (currentUser as any)?.id || currentUser?.email || 'default';
+  const [lastDraftSavedAt, setLastDraftSavedAt] = useState<string | null>(null);
+  const [restoredFromDraftAt, setRestoredFromDraftAt] = useState<string | null>(null);
+  const [availableRestoreDraft, setAvailableRestoreDraft] = useState<CustomerRegistrationDraft | null>(null);
+  const draftInitializedRef = useRef(false);
+  const latestDraftRef = useRef<{
+    draftUserKey: string;
+    isRegisteredCompleted: boolean;
+    hasContent: boolean;
+    snapshot: CustomerRegistrationDraft;
+  } | null>(null);
+
+  const buildDraftSnapshot = (): CustomerRegistrationDraft => ({
+    savedAt: new Date().toISOString(),
+    branchId: formData.branchId || activeBranchId,
+    currentStep,
+    maxCompletedStep,
+    isCustomTenor,
+    selectedGroupId: selectedEnrollmentGroup?.id || '',
+    editingMemberClientId: editingMember?.clientId || null,
+    formData: { ...formData },
+    docs: {
+      photoPreview,
+      aadhaarDocName,
+      aadhaarPreview,
+      panDocName,
+      panPreview,
+      voterDocName,
+      voterPreview,
+      smartCardDocName,
+      smartCardPreview,
+      passbookDocName,
+      passbookPreview,
+      otherDocName,
+      otherDocTitle,
+      otherPreview,
+    },
+  });
+
+  const applyDraftSnapshot = (draft: CustomerRegistrationDraft, toastTitle?: string) => {
+    lastLocEditRef.current = 'auto';
+    setFormData((prev) => ({
+      ...prev,
+      ...draft.formData,
+      clientId: draft.formData?.clientId || prev.clientId,
+    }));
+
+    const docs: Partial<CustomerRegistrationDraftDocs> = draft.docs || {};
+    setPhotoPreview(docs.photoPreview ?? null);
+    setAadhaarDocName(docs.aadhaarDocName ?? null);
+    setAadhaarPreview(docs.aadhaarPreview ?? null);
+    setPanDocName(docs.panDocName ?? null);
+    setPanPreview(docs.panPreview ?? null);
+    setVoterDocName(docs.voterDocName ?? null);
+    setVoterPreview(docs.voterPreview ?? null);
+    setSmartCardDocName(docs.smartCardDocName ?? null);
+    setSmartCardPreview(docs.smartCardPreview ?? null);
+    setPassbookDocName(docs.passbookDocName ?? null);
+    setPassbookPreview(docs.passbookPreview ?? null);
+    setOtherDocName(docs.otherDocName ?? null);
+    setOtherDocTitle(docs.otherDocTitle ?? '');
+    setOtherPreview(docs.otherPreview ?? null);
+
+    setIsCustomTenor(Boolean(draft.isCustomTenor));
+    const safeMax = Math.max(-1, Math.min(steps.length - 1, Number(draft.maxCompletedStep ?? -1)));
+    const safeStep = Math.max(0, Math.min(steps.length - 1, Number(draft.currentStep ?? 0)));
+    setMaxCompletedStep(safeMax);
+    setCurrentStep(safeStep);
+
+    if (draft.selectedGroupId) {
+      const branchGroups = getBranchCollectionGroups(draft.branchId || activeBranchId || null);
+      const matched = branchGroups.find(
+        (g) => g.id.toLowerCase() === draft.selectedGroupId.trim().toLowerCase()
+      );
+      if (matched) {
+        setSelectedEnrollmentGroup(matched);
+      }
+    }
+
+    setErrors({});
+    setIsRegisteredCompleted(false);
+    setRestoredFromDraftAt(draft.savedAt || new Date().toISOString());
+    setLastDraftSavedAt(draft.savedAt || new Date().toISOString());
+    setAvailableRestoreDraft(null);
+    if (draft.formData?.pincode && String(draft.formData.pincode).length === 6) {
+      setPincodeAutoStatus('verified');
+    }
+
+    if (toastTitle) {
+      addToast({
+        type: 'info',
+        title: toastTitle,
+        message: draft.formData?.fullName
+          ? `Restored details for "${draft.formData.fullName}". You can continue filling or discard the draft.`
+          : 'Your previously entered registration details have been restored.',
+      });
+    }
+  };
+
+  // Auto-restore saved draft on mount so accidental section switches never lose entered data
+  useEffect(() => {
+    if (draftInitializedRef.current) return;
+    draftInitializedRef.current = true;
+
+    const saved = loadCustomerRegistrationDraft(draftUserKey);
+    const backup = loadBackupCustomerDraft(draftUserKey);
+    const params = new URLSearchParams(location.search);
+    const urlGroupId = (params.get('groupId') || '').trim().toLowerCase();
+
+    if (saved && hasMeaningfulDraftContent(saved.formData, saved.docs)) {
+      const sameGroupOrFree =
+        !urlGroupId ||
+        !saved.selectedGroupId ||
+        saved.selectedGroupId.toLowerCase() === urlGroupId;
+      if (sameGroupOrFree) {
+        applyDraftSnapshot(saved, 'Draft Restored');
+        return;
+      }
+      setAvailableRestoreDraft(saved);
+      return;
+    }
+
+    if (backup && hasMeaningfulDraftContent(backup.formData, backup.docs)) {
+      setAvailableRestoreDraft(backup);
+    }
+  }, [draftUserKey]);
+
+  // Keep latest draft ref synced for immediate flush on route unmount or tab close
+  const docsSnapshot: CustomerRegistrationDraftDocs = {
+    photoPreview,
+    aadhaarDocName,
+    aadhaarPreview,
+    panDocName,
+    panPreview,
+    voterDocName,
+    voterPreview,
+    smartCardDocName,
+    smartCardPreview,
+    passbookDocName,
+    passbookPreview,
+    otherDocName,
+    otherDocTitle,
+    otherPreview,
+  };
+  const hasDraftContent = hasMeaningfulDraftContent(formData, docsSnapshot);
+
+  latestDraftRef.current = {
+    draftUserKey,
+    isRegisteredCompleted,
+    hasContent: hasDraftContent,
+    snapshot: buildDraftSnapshot(),
+  };
+
+  // Debounced live auto-save while typing
+  useEffect(() => {
+    if (!draftInitializedRef.current || isRegisteredCompleted || !hasDraftContent) return;
+    const timer = window.setTimeout(() => {
+      const snap = buildDraftSnapshot();
+      if (saveCustomerRegistrationDraft(draftUserKey, snap)) {
+        setLastDraftSavedAt(snap.savedAt);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    draftUserKey,
+    isRegisteredCompleted,
+    hasDraftContent,
+    formData,
+    currentStep,
+    maxCompletedStep,
+    isCustomTenor,
+    selectedEnrollmentGroup?.id,
+    photoPreview,
+    aadhaarDocName,
+    aadhaarPreview,
+    panDocName,
+    panPreview,
+    voterDocName,
+    voterPreview,
+    smartCardDocName,
+    smartCardPreview,
+    passbookDocName,
+    passbookPreview,
+    otherDocName,
+    otherDocTitle,
+    otherPreview,
+  ]);
+
+  // Immediate synchronous flush if user clicks another sidebar section or refreshes page
+  useEffect(() => {
+    const flushNow = () => {
+      const latest = latestDraftRef.current;
+      if (!latest || latest.isRegisteredCompleted || !latest.hasContent) return;
+      saveCustomerRegistrationDraft(latest.draftUserKey, {
+        ...latest.snapshot,
+        savedAt: new Date().toISOString(),
+      });
+    };
+    window.addEventListener('beforeunload', flushNow);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      window.removeEventListener('beforeunload', flushNow);
+      window.removeEventListener('pagehide', flushNow);
+      flushNow();
+    };
+  }, []);
+
+  const handleManualSaveDraft = () => {
+    if (!hasDraftContent) {
+      addToast({
+        type: 'warning',
+        title: 'Nothing to Save Yet',
+        message: 'Enter customer details first to save a draft.',
+      });
+      return;
+    }
+    const snap = buildDraftSnapshot();
+    saveCustomerRegistrationDraft(draftUserKey, snap);
+    saveBackupCustomerDraft(draftUserKey, snap);
+    setLastDraftSavedAt(snap.savedAt);
+    setAvailableRestoreDraft(null);
+    addToast({
+      type: 'success',
+      title: 'Draft Saved',
+      message: 'All entered customer details are saved safely in Draft. You can restore them anytime.',
+    });
+  };
+
+  const handleRestoreDraftClick = () => {
+    const target = availableRestoreDraft || loadBackupCustomerDraft(draftUserKey) || loadCustomerRegistrationDraft(draftUserKey);
+    if (!target || !hasMeaningfulDraftContent(target.formData, target.docs)) {
+      addToast({ type: 'info', title: 'No Saved Draft', message: 'No saved draft details were found.' });
+      return;
+    }
+    saveCustomerRegistrationDraft(draftUserKey, target);
+    applyDraftSnapshot(target, 'Draft Details Restored');
+  };
+
+  const handleDiscardDraft = () => {
+    clearCustomerRegistrationDraft(draftUserKey);
+    clearBackupCustomerDraft(draftUserKey);
+    setLastDraftSavedAt(null);
+    setRestoredFromDraftAt(null);
+    setAvailableRestoreDraft(null);
+    addToast({
+      type: 'info',
+      title: 'Draft Cleared',
+      message: 'Saved draft has been removed from storage.',
+    });
+  };
 
   const lastLocEditRef = useRef<'init' | 'city' | 'pincode' | 'auto'>('init');
   const locRequestIdRef = useRef(0);
@@ -638,6 +916,10 @@ const CustomerRegistrationPage: React.FC = () => {
         } else {
           setDuplicateKycMatch(null);
         }
+      } else if (name === 'voterId') {
+        val = val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+      } else if (name === 'rationCard') {
+        val = val.toUpperCase().replace(/[^A-Z0-9/]/g, '').slice(0, 12);
       } else if (name === 'phone' || name === 'nomineePhone' || name === 'guarantorPhone') {
         val = val.replace(/\D/g, '').slice(0, 10);
       } else if (name === 'pincode') {
@@ -650,10 +932,20 @@ const CustomerRegistrationPage: React.FC = () => {
 
     setFormData(prev => ({ ...prev, [name]: val }));
 
-    if (errors[name]) {
+    if (
+      errors[name] ||
+      ((name === 'panNumber' || name === 'voterId' || name === 'rationCard') &&
+        errors.aadhaarNumber?.includes('Enter Aadhaar / PAN'))
+    ) {
       setErrors(prev => {
         const n = { ...prev };
         delete n[name];
+        if (
+          (name === 'panNumber' || name === 'voterId' || name === 'rationCard') &&
+          n.aadhaarNumber?.includes('Enter Aadhaar / PAN')
+        ) {
+          delete n.aadhaarNumber;
+        }
         return n;
       });
     }
@@ -845,15 +1137,24 @@ const CustomerRegistrationPage: React.FC = () => {
     }
   };
 
-  // Dynamic Loan, EMI & Fee Slabs Calculation
+  // Dynamic Loan, EMI & Fee Slabs Calculation (Unified with Business Loan cycle math)
   const loanCalculations = useMemo(() => {
     const P = Number(formData.requestedAmount) || 0;
     const weeks = Number(formData.tenorWeeks) || 0;
+    const cycle: LoanCollectionCycle = formData.repaymentFrequency
+      ? normalizeLoanCycle(formData.repaymentFrequency)
+      : 'Weekly';
     // For CRE: interest rate is strictly derived from policy slab (cannot override)
     // For Admin/BM/CM: allow custom rate override if entered in formData.interestRateAnnual
     const customRate = isCRE ? undefined : formData.interestRateAnnual;
-    return calculateGroupLoanFees(P, weeks, customRate);
-  }, [formData.requestedAmount, formData.tenorWeeks, formData.interestRateAnnual, isCRE]);
+    return calculateGroupLoanFees(P, weeks, customRate, cycle);
+  }, [
+    formData.requestedAmount,
+    formData.tenorWeeks,
+    formData.repaymentFrequency,
+    formData.interestRateAnnual,
+    isCRE,
+  ]);
 
   // Automatically adjust interest rate based on loan tenor weeks according to Admin Slabs
   useEffect(() => {
@@ -887,6 +1188,23 @@ const CustomerRegistrationPage: React.FC = () => {
     return () => window.removeEventListener('glf-group-loan-slabs-updated', handleSlabsUpdated);
   }, [formData.tenorWeeks, isCRE]);
 
+  const coreSupportingDocsCount = [
+    Boolean(panPreview || panDocName),
+    Boolean(voterPreview || voterDocName),
+    Boolean(smartCardPreview || smartCardDocName),
+    Boolean(passbookPreview || passbookDocName),
+  ].filter(Boolean).length;
+
+  useEffect(() => {
+    if (coreSupportingDocsCount >= 2 && errors.kycDocs) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.kycDocs;
+        return next;
+      });
+    }
+  }, [coreSupportingDocsCount, errors.kycDocs]);
+
   // Step Validation Logic
   const validateStep = (stepIdx: number): boolean => {
     const newErrors: Record<string, string> = {};
@@ -919,34 +1237,51 @@ const CustomerRegistrationPage: React.FC = () => {
       if (!formData.occupation || !formData.occupation.trim()) {
         newErrors.occupation = 'Primary Occupation is required (select or enter manually)';
       }
-    }
 
-    // ── STEP 2: KYC & BANK VALIDATION ──
-    else if (stepIdx === 1) {
+      // Government Identification: Aadhaar OR PAN is enough, or Voter ID OR Smart Card is enough
       const cleanAadhaar = formData.aadhaarNumber.replace(/\D/g, '');
-      if (!cleanAadhaar || cleanAadhaar.length < 12) {
-        newErrors.aadhaarNumber = 'Valid 12-digit Aadhaar UID number is required';
+      const cleanPan = formData.panNumber.trim();
+      const cleanVoter = formData.voterId.trim();
+      const cleanRation = formData.rationCard.trim();
+      const hasAnyGovtId = Boolean(cleanAadhaar || cleanPan || cleanVoter || cleanRation);
+
+      if (!hasAnyGovtId) {
+        newErrors.aadhaarNumber = 'Enter Aadhaar / PAN or Voter ID / Smart Card to proceed';
       }
-      if (formData.panNumber && formData.panNumber.trim().length !== 10) {
+      if (cleanAadhaar && cleanAadhaar.length !== 12) {
+        newErrors.aadhaarNumber = 'Aadhaar UID must be exactly 12 digits';
+      }
+      if (cleanPan && cleanPan.length !== 10) {
         newErrors.panNumber = 'PAN Card must be exactly 10 alphanumeric characters';
       }
-
-      // Strict KYC Duplicate Check: Do not allow already registered KYC numbers
-      const dupCheck = checkKycDuplicates({
-        aadhaarNumber: formData.aadhaarNumber,
-        panNumber: formData.panNumber,
-        currentClientId: formData.clientId,
-      });
-
-      if (dupCheck.isDuplicate) {
-        setDuplicateKycMatch(dupCheck);
-        if (dupCheck.matchedField === 'aadhaar') {
-          newErrors.aadhaarNumber = `Already registered! Linked to ${dupCheck.existingRecord?.customerName} (${dupCheck.existingRecord?.customerId}).`;
-        } else if (dupCheck.matchedField === 'pan') {
-          newErrors.panNumber = `Already registered! Linked to ${dupCheck.existingRecord?.customerName} (${dupCheck.existingRecord?.customerId}).`;
-        }
+      if (cleanVoter && cleanVoter.length !== 10) {
+        newErrors.voterId = 'Voter ID must be exactly 10 alphanumeric characters (e.g. ZVA0547372)';
+      }
+      if (cleanRation && (cleanRation.length < 10 || cleanRation.length > 12)) {
+        newErrors.rationCard = 'Smart Card / Ration Card must be 10–12 characters (max 12)';
       }
 
+      // Strict KYC Duplicate Check when Aadhaar or PAN is provided
+      if (cleanAadhaar || cleanPan) {
+        const dupCheck = checkKycDuplicates({
+          aadhaarNumber: formData.aadhaarNumber,
+          panNumber: formData.panNumber,
+          currentClientId: formData.clientId,
+        });
+
+        if (dupCheck.isDuplicate) {
+          setDuplicateKycMatch(dupCheck);
+          if (dupCheck.matchedField === 'aadhaar') {
+            newErrors.aadhaarNumber = `Already registered! Linked to ${dupCheck.existingRecord?.customerName} (${dupCheck.existingRecord?.customerId}).`;
+          } else if (dupCheck.matchedField === 'pan') {
+            newErrors.panNumber = `Already registered! Linked to ${dupCheck.existingRecord?.customerName} (${dupCheck.existingRecord?.customerId}).`;
+          }
+        }
+      }
+    }
+
+    // ── STEP 2: BANK & KYC DOCUMENTS VALIDATION ──
+    else if (stepIdx === 1) {
       if (!formData.accountNumber.trim() || formData.accountNumber.trim().length < 8) {
         newErrors.accountNumber = 'Valid Bank Account Number is required';
       }
@@ -962,9 +1297,12 @@ const CustomerRegistrationPage: React.FC = () => {
       if (!formData.accountHolderName.trim()) {
         newErrors.accountHolderName = 'Account Holder Name is required';
       }
+      if (coreSupportingDocsCount < 2) {
+        newErrors.kycDocs = `Upload at least 2 documents from PAN Card, Voter ID, Smart Card, or Bank Passbook (${coreSupportingDocsCount}/2 uploaded)`;
+      }
     }
 
-    // ── STEP 3: NOMINEE & GUARANTOR VALIDATION ──
+    // ── STEP 3: NOMINEE DETAILS VALIDATION ──
     else if (stepIdx === 2) {
       if (!formData.nomineeName.trim() || formData.nomineeName.trim().length < 3) {
         newErrors.nomineeName = 'Nominee Full Name is required';
@@ -972,13 +1310,6 @@ const CustomerRegistrationPage: React.FC = () => {
       const cleanNomineePhone = formData.nomineePhone.replace(/\D/g, '');
       if (formData.nomineePhone && cleanNomineePhone.length < 10) {
         newErrors.nomineePhone = 'Nominee phone must be 10 digits';
-      }
-      if (!formData.guarantorName.trim() || formData.guarantorName.trim().length < 3) {
-        newErrors.guarantorName = 'Co-Borrower / Guarantor Name is required';
-      }
-      const cleanGuarantorPhone = formData.guarantorPhone.replace(/\D/g, '');
-      if (formData.guarantorPhone && cleanGuarantorPhone.length < 10) {
-        newErrors.guarantorPhone = 'Guarantor phone must be 10 digits';
       }
     }
 
@@ -1058,6 +1389,14 @@ const CustomerRegistrationPage: React.FC = () => {
 
   const handleReset = () => {
     if (window.confirm("Are you sure you want to clear all registration fields?")) {
+      if (hasDraftContent) {
+        const backup = buildDraftSnapshot();
+        saveBackupCustomerDraft(draftUserKey, backup);
+        setAvailableRestoreDraft(backup);
+      }
+      clearCustomerRegistrationDraft(draftUserKey);
+      setLastDraftSavedAt(null);
+      setRestoredFromDraftAt(null);
       setFormData({
         clientId: `GLF-C-${Math.floor(10000 + Math.random() * 90000)}`,
         fullName: '', guardianName: '', phone: '', alternatePhone: '', email: '', dob: '', age: '',
@@ -1104,6 +1443,14 @@ const CustomerRegistrationPage: React.FC = () => {
 
   // Clean reset for next customer registration process (generates new ID and preserves active selected group)
   const resetForNextCustomer = (targetGroup?: BranchCollectionGroup | null | React.MouseEvent) => {
+    if (!isRegisteredCompleted && hasDraftContent) {
+      const backup = buildDraftSnapshot();
+      saveBackupCustomerDraft(draftUserKey, backup);
+      setAvailableRestoreDraft(backup);
+    }
+    clearCustomerRegistrationDraft(draftUserKey);
+    setLastDraftSavedAt(null);
+    setRestoredFromDraftAt(null);
     const grp =
       targetGroup && typeof targetGroup === 'object' && 'id' in targetGroup && 'name' in targetGroup
         ? (targetGroup as BranchCollectionGroup)
@@ -1124,8 +1471,12 @@ const CustomerRegistrationPage: React.FC = () => {
       nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeAge: '',
       nomineeSameAddress: false, nomineeAddress: '', guarantorName: '', guarantorRelation: '',
       guarantorPhone: '', guarantorAadhaar: '', guarantorIncome: '', groupGuaranteeConsent: false,
-      loanProduct: '', requestedAmount: '', tenorWeeks: '', repaymentFrequency: '',
-      interestRateAnnual: '', loanPurpose: '',
+      loanProduct: '',
+      requestedAmount: grp?.loanAmount ? String(grp.loanAmount) : '',
+      tenorWeeks: grp?.tenorWeeks ? String(grp.tenorWeeks) : '',
+      repaymentFrequency: grp?.collectionFrequency || '',
+      interestRateAnnual: grp?.interestRateAnnual ? String(grp.interestRateAnnual) : '',
+      loanPurpose: '',
       physicalVisitDone: false, originalDocsVerified: false, groupConsentVerified: false,
       officerRemarks: '',
     });
@@ -1174,6 +1525,18 @@ const CustomerRegistrationPage: React.FC = () => {
         branchId: group.branchId || activeBranchId,
         centerName: `${group.id} - ${group.name}`,
         groupId: `${group.id} (${group.name})`,
+        ...(group.loanAmount && !prev.requestedAmount
+          ? { requestedAmount: String(group.loanAmount) }
+          : {}),
+        ...(group.tenorWeeks && !prev.tenorWeeks
+          ? { tenorWeeks: String(group.tenorWeeks) }
+          : {}),
+        ...(group.collectionFrequency && !prev.repaymentFrequency
+          ? { repaymentFrequency: group.collectionFrequency }
+          : {}),
+        ...(group.interestRateAnnual && !prev.interestRateAnnual
+          ? { interestRateAnnual: String(group.interestRateAnnual) }
+          : {}),
       }));
       setErrors((prev) => {
         const next = { ...prev };
@@ -1263,10 +1626,10 @@ const CustomerRegistrationPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      // Ensure only valid HTTPS Cloudinary URLs are stored (never store raw binary/base64 in Supabase)
+      // Preserve valid HTTP/HTTPS Cloudinary URLs and safe data URIs (for offline/local image fallback)
       const sanitizeCloudUrl = (url: string | null | undefined): string | undefined => {
         if (!url) return undefined;
-        if (url.startsWith('https://') || url.startsWith('http://')) return url;
+        if (url.startsWith('https://') || url.startsWith('http://') || url.startsWith('data:')) return url;
         return undefined;
       };
 
@@ -1311,7 +1674,7 @@ const CustomerRegistrationPage: React.FC = () => {
         enrolledDate: new Date().toISOString(),
       });
 
-      // Synchronize seamlessly into Credit Manager's appraisal queue
+      // Synchronize seamlessly & instantaneously into Credit Manager's appraisal queue
       creditManagerService.addApplicant({
         customerId: formData.clientId,
         customerName: formData.fullName,
@@ -1331,12 +1694,36 @@ const CustomerRegistrationPage: React.FC = () => {
         loanAmount: Number(formData.requestedAmount) || 25000,
         loanProduct: formData.loanProduct,
         tenorWeeks: Number(formData.tenorWeeks) || 25,
+        repaymentFrequency: normalizeLoanCycle(formData.repaymentFrequency || 'Weekly'),
         proposedEmi: loanCalculations.weeklyEMI,
         loanPurpose: formData.loanPurpose,
+        interestRateAnnual: loanCalculations.interestRate,
+        insuranceFee: loanCalculations.insuranceFee,
+        documentFee: loanCalculations.documentFee,
+        totalDeductions: loanCalculations.totalDeductions,
+        netDisbursement: loanCalculations.netDisbursement,
+        totalPayable: loanCalculations.totalPayable,
+        dob: formData.dob,
+        age: formData.age,
+        gender: formData.gender,
+        maritalStatus: formData.maritalStatus,
+        district: formData.district,
+        state: formData.state,
+        pincode: formData.pincode,
+        bankName: formData.bankName,
+        accountNumber: formData.accountNumber,
+        ifscCode: formData.ifscCode,
+        accountHolderName: formData.accountHolderName,
+        nomineePhone: formData.nomineePhone,
+        nomineeAadhaar: formData.nomineeAadhaar,
+        nomineeAge: formData.nomineeAge,
+        registeredBy: currentUser?.displayName || 'Field Officer',
         aadhaarNumber: formData.aadhaarNumber,
         panNumber: formData.panNumber,
         voterId: formData.voterId,
         rationCard: formData.rationCard,
+        nomineeName: formData.nomineeName,
+        nomineeRelation: formData.nomineeRelation,
         customerPhotoUrl: cloudPhotoUrl,
         aadhaarFrontUrl: cloudAadhaarUrl,
         panCardUrl: cloudPanUrl,
@@ -1358,6 +1745,11 @@ const CustomerRegistrationPage: React.FC = () => {
         repaymentFrequency: formData.repaymentFrequency || 'Weekly',
       };
 
+      clearCustomerRegistrationDraft(draftUserKey);
+      clearBackupCustomerDraft(draftUserKey);
+      setLastDraftSavedAt(null);
+      setRestoredFromDraftAt(null);
+      setAvailableRestoreDraft(null);
       setEnrolledSuccessData(enrolledInfo);
       setIsRegisteredCompleted(true);
       setHubRefreshRev((n) => n + 1);
@@ -1388,18 +1780,6 @@ const CustomerRegistrationPage: React.FC = () => {
       animate={{ opacity: 1 }}
       className="flex flex-col gap-5 pb-16 font-body pr-1"
     >
-      {/* Group Enrollment & New Group Creation Workspace (Select Group -> View/Modify Members or Create New Group) */}
-      <GroupEnrollmentHub
-        branchId={activeBranchId}
-        branchName={activeBranchName}
-        selectedGroupId={selectedEnrollmentGroup?.id || formData.groupId}
-        editingClientId={editingMember?.clientId || null}
-        onSelectGroup={handleSelectEnrollmentGroup}
-        onModifyMember={handleModifyGroupMember}
-        onStartNewMemberInGroup={handleStartNewMemberInGroup}
-        refreshRevision={hubRefreshRev}
-      />
-
       {/* Top Header Card + Multi-Step Enrollment Form */}
       <div
         ref={formCardRef}
@@ -1429,9 +1809,6 @@ const CustomerRegistrationPage: React.FC = () => {
                 <h1 className="text-base font-bold !text-white text-white tracking-wide uppercase font-display">
                   Group &amp; Customer Enrollment Portal
                 </h1>
-                <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40">
-                  {formData.clientId}
-                </span>
               </div>
               <p className="text-xs text-gray-300 mt-1">
                 Golden Leaf Finance • {activeBranchName} • End-to-end verified microfinance group &amp; applicant enrollment
@@ -1454,6 +1831,81 @@ const CustomerRegistrationPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Active Draft Auto-Save & Restore Bar */}
+        {!isRegisteredCompleted && (hasDraftContent || availableRestoreDraft) && (
+          <div className="px-4 sm:px-6 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-[#0B1F3A]">
+              {hasDraftContent ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] uppercase tracking-wider">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                    Draft Auto-Saved
+                  </span>
+                  <span className="text-slate-600 font-medium">
+                    {restoredFromDraftAt
+                      ? `Restored previous entries`
+                      : `Your entered details are safely kept in draft even if you switch sections`}
+                    {lastDraftSavedAt &&
+                      ` • ${new Date(lastDraftSavedAt).toLocaleTimeString('en-IN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}`}
+                  </span>
+                </>
+              ) : availableRestoreDraft ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px] uppercase tracking-wider">
+                    Saved Draft Available
+                  </span>
+                  <span className="text-slate-700 font-medium">
+                    {availableRestoreDraft.formData?.fullName
+                      ? `${availableRestoreDraft.formData.fullName}${
+                          availableRestoreDraft.formData.phone
+                            ? ` (${availableRestoreDraft.formData.phone})`
+                            : ''
+                        }`
+                      : 'Previously entered customer details'}{' '}
+                    • Saved{' '}
+                    {new Date(availableRestoreDraft.savedAt).toLocaleTimeString('en-IN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              {availableRestoreDraft && (
+                <button
+                  type="button"
+                  onClick={handleRestoreDraftClick}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#132C50] text-white font-bold text-[11px] cursor-pointer transition-colors"
+                >
+                  <RotateCcw size={12} /> Restore Draft Details
+                </button>
+              )}
+              {hasDraftContent && (
+                <button
+                  type="button"
+                  onClick={handleManualSaveDraft}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[#0B1F3A] font-bold text-[11px] cursor-pointer transition-colors"
+                >
+                  <Save size={12} /> Save Draft
+                </button>
+              )}
+              {(lastDraftSavedAt || availableRestoreDraft) && (
+                <button
+                  type="button"
+                  onClick={handleDiscardDraft}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-red-600 hover:bg-red-50 font-semibold text-[11px] cursor-pointer transition-colors"
+                >
+                  <Trash2 size={12} /> Discard Draft
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Active Modify Member Banner */}
         {editingMember && selectedEnrollmentGroup && (
@@ -1564,11 +2016,16 @@ const CustomerRegistrationPage: React.FC = () => {
                   </span>
                 </div>
 
-                {/* Sub-section A: Identity & Contact */}
+                {/* Sub-section A: Identity, Contact & Govt Identification */}
                 <div>
-                  <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider mb-4 flex items-center gap-2">
-                    <User size={14} className="text-[#D4AF37]" /> A. Borrower Particulars & Contact
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
+                      <User size={14} className="text-[#D4AF37]" /> A. Borrower Particulars, Contact &amp; Govt Identification
+                    </h4>
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                      Any 1 Govt ID required (Aadhaar / PAN / Voter ID / Smart Card) — or enter multiple
+                    </span>
+                  </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                     {/* Full Name */}
                     <div className="flex flex-col gap-1.5">
@@ -1720,6 +2177,154 @@ const CustomerRegistrationPage: React.FC = () => {
                         className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
                       />
                     </div>
+                  </div>
+
+                  {/* Connected Govt Identification Fields inside Section A */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-5 pt-5 border-t border-gray-100">
+                    {/* Aadhaar Number */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Aadhaar Number (UIDAI)
+                        </label>
+                        <span className={`text-[10px] font-mono ${formData.aadhaarNumber?.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.aadhaarNumber?.length || 0}/12
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        name="aadhaarNumber"
+                        value={formData.aadhaarNumber}
+                        onChange={handleChange}
+                        placeholder="12-digit UID (e.g. 984012345678)"
+                        maxLength={12}
+                        inputMode="numeric"
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.aadhaarNumber ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
+                      />
+                      {errors.aadhaarNumber && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.aadhaarNumber}</span>}
+                    </div>
+
+                    {/* PAN Card */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          PAN Card Number
+                        </label>
+                        <span className={`text-[10px] font-mono ${formData.panNumber?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.panNumber?.length || 0}/10
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        name="panNumber"
+                        value={formData.panNumber}
+                        onChange={handleChange}
+                        placeholder="ABCDE1234F"
+                        maxLength={10}
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] uppercase font-body focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.panNumber ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
+                      />
+                      {errors.panNumber && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.panNumber}</span>}
+                    </div>
+
+                    {/* Voter ID */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Voter ID / EPIC Number
+                        </label>
+                        <span className={`text-[10px] font-mono ${formData.voterId?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.voterId?.length || 0}/10
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        name="voterId"
+                        value={formData.voterId}
+                        onChange={handleChange}
+                        placeholder="e.g. ZVA0547372"
+                        maxLength={10}
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] uppercase font-body focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.voterId ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
+                      />
+                      {errors.voterId && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.voterId}</span>}
+                    </div>
+
+                    {/* Ration Card */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Smart Card / Ration Card Number
+                        </label>
+                        <span className={`text-[10px] font-mono ${(formData.rationCard?.length || 0) >= 11 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.rationCard?.length || 0}/12
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        name="rationCard"
+                        value={formData.rationCard}
+                        onChange={handleChange}
+                        placeholder="e.g. 333761284758 or 02/G/0123456"
+                        maxLength={12}
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] uppercase font-body focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.rationCard ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
+                      />
+                      {errors.rationCard && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.rationCard}</span>}
+                    </div>
+
+                    {/* Duplicate KYC Record Warning Banner */}
+                    {duplicateKycMatch && duplicateKycMatch.isDuplicate && (
+                      <div className="md:col-span-2 p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-950 shadow-sm space-y-3 mt-2">
+                        <div className="flex items-center justify-between">
+                          <span className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-red-700">
+                            <AlertCircle size={18} className="text-red-600 shrink-0" />
+                            KYC Record Already Registered in System
+                          </span>
+                          <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-red-200 text-red-900 border border-red-300">
+                            Duplicate Blocked
+                          </span>
+                        </div>
+                        <p className="text-xs text-red-800 font-semibold">
+                          {duplicateKycMatch.message}
+                        </p>
+                        <div className="bg-white p-3.5 rounded-xl border border-red-200 text-xs flex flex-wrap items-center justify-between gap-3 shadow-xs">
+                          <div>
+                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Existing Borrower</span>
+                            <strong className="text-[#0B1F3A] font-bold text-sm">
+                              {duplicateKycMatch.existingRecord?.customerName}
+                            </strong>
+                            <span className="ml-2 font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                              {duplicateKycMatch.existingRecord?.customerId}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Center / Group</span>
+                            <span className="font-semibold text-gray-800">
+                              {duplicateKycMatch.existingRecord?.centerName} ({duplicateKycMatch.existingRecord?.groupName})
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Status</span>
+                            <span className="font-bold text-emerald-700">
+                              {duplicateKycMatch.existingRecord?.status || 'Active'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/customers/${duplicateKycMatch.existingRecord?.customerId}`)}
+                            className="px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5 active:scale-95"
+                          >
+                            <span>View / Edit Existing Record →</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1981,22 +2586,6 @@ const CustomerRegistrationPage: React.FC = () => {
                       />
                     </div>
 
-                    {/* Street Address Line 2 (Non-mandatory / Optional) */}
-                    <div className="flex flex-col gap-1.5 md:col-span-3">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center justify-between">
-                        <span>Residential Address Line 2</span>
-                        <span className="text-[11px] font-normal text-gray-400 lowercase">(optional)</span>
-                      </label>
-                      <input
-                        type="text"
-                        name="addressLine2"
-                        value={formData.addressLine2}
-                        onChange={handleChange}
-                        placeholder="Apartment, suite, unit, building, floor, area (optional)"
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                      />
-                    </div>
-
                     {/* City */}
                     <div className="flex flex-col gap-1.5">
                       <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
@@ -2057,107 +2646,8 @@ const CustomerRegistrationPage: React.FC = () => {
                       />
                     </div>
 
-                    {/* Center Assignment - Dropdown + Manual Entry */}
-                    <div className="flex flex-col gap-1.5 relative" ref={centerRef}>
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Center Assignment *
-                      </label>
-
-                      <div className="relative">
-                        <input
-                          type="text"
-                          name="centerName"
-                          id="center-assignment-input"
-                          list="center-presets"
-                          value={formData.centerName}
-                          onChange={handleChange}
-                          onFocus={() => setIsCenterOpen(true)}
-                          placeholder="Select or enter center name..."
-                          autoComplete="off"
-                          className={clsx(
-                            "w-full pl-3.5 pr-10 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body transition-all shadow-sm",
-                            "focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37]",
-                            errors.centerName ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 hover:border-gray-300'
-                          )}
-                        />
-                        <button
-                          type="button"
-                          id="center-dropdown-toggle"
-                          tabIndex={-1}
-                          onClick={() => setIsCenterOpen(prev => !prev)}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-gray-400 hover:text-[#0B1F3A] hover:bg-gray-100 transition-colors"
-                          title="Click to view all centers"
-                        >
-                          <ChevronDown size={17} className={clsx("transition-transform duration-200", isCenterOpen && "rotate-180 text-[#D4AF37]")} />
-                        </button>
-                      </div>
-
-                      {/* Native datalist */}
-                      <datalist id="center-presets">
-                        {centerOptions.map(opt => (
-                          <option key={opt.value} value={opt.value} />
-                        ))}
-                      </datalist>
-
-                      {/* Floating Dropdown */}
-                      <AnimatePresence>
-                        {isCenterOpen && (
-                          <motion.div
-                            initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                            transition={{ duration: 0.15 }}
-                            className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white rounded-xl shadow-2xl border border-gray-100 overflow-hidden py-1 max-h-60 overflow-y-auto"
-                          >
-                            <div className="px-3 py-1.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-gray-600">
-                              <span>Configured Centers</span>
-                              <span className="text-[9px] font-medium text-gray-400">Click to pick or type above</span>
-                            </div>
-                            <div className="p-1 space-y-0.5">
-                              {centerOptions.length === 0 ? (
-                                <div className="p-3 text-center text-[11px] text-gray-500">
-                                  No pre-configured centers found. Type your center name directly above.
-                                </div>
-                              ) : (
-                                centerOptions.map((opt) => {
-                                  const isSelected = formData.centerName?.trim().toLowerCase() === opt.value.toLowerCase();
-                                  return (
-                                    <button
-                                      key={opt.value}
-                                      type="button"
-                                      onClick={() => {
-                                        setFormData(prev => ({ ...prev, centerName: opt.value }));
-                                        setIsCenterOpen(false);
-                                        if (errors.centerName) {
-                                          setErrors(prev => {
-                                            const n = { ...prev };
-                                            delete n.centerName;
-                                            return n;
-                                          });
-                                        }
-                                      }}
-                                      className={clsx(
-                                        "w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between transition-colors",
-                                        isSelected
-                                          ? "bg-[#D4AF37]/15 text-[#0B1F3A] font-bold"
-                                          : "text-gray-700 hover:bg-amber-50 hover:text-[#0B1F3A]"
-                                      )}
-                                    >
-                                      <span>{opt.label}</span>
-                                      {isSelected && <Check size={14} className="text-[#D4AF37] shrink-0" />}
-                                    </button>
-                                  );
-                                })
-                              )}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                      {errors.centerName && <p className="text-[11px] text-red-500 mt-0.5">{errors.centerName}</p>}
-                    </div>
-
                     {/* Group Assignment - Dropdown + Manual Entry */}
-                    <div className="flex flex-col gap-1.5 md:col-span-2 relative" ref={groupRef}>
+                    <div className="flex flex-col gap-1.5 md:col-span-3 relative" ref={groupRef}>
                       <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
                         JLG Group / Route Name *
                       </label>
@@ -2260,7 +2750,7 @@ const CustomerRegistrationPage: React.FC = () => {
             )}
 
             {/* ══════════════════════════════════════════════════════ */}
-            {/* STEP 2: KYC & BANK ACCOUNT DETAILS */}
+            {/* STEP 2: BANK ACCOUNT & KYC DOCUMENT UPLOADS */}
             {/* ══════════════════════════════════════════════════════ */}
             {currentStep === 1 && (
               <motion.div
@@ -2273,10 +2763,10 @@ const CustomerRegistrationPage: React.FC = () => {
                 <div className="border-b border-gray-100 pb-3 flex items-center justify-between">
                   <div>
                     <h3 className="text-base font-bold text-[#0B1F3A] font-body tracking-tight">
-                      Section 2: Government Identity Proofs & Bank Disbursal Account
+                      Section 2: Bank Disbursal Account &amp; KYC Document Uploads
                     </h3>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Verify Aadhaar, PAN, Bank account particulars and attach KYC documents
+                      Verify bank account particulars and attach KYC documents
                     </p>
                   </div>
                   <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-50 text-emerald-800 rounded-lg border border-emerald-200">
@@ -2284,145 +2774,10 @@ const CustomerRegistrationPage: React.FC = () => {
                   </span>
                 </div>
 
-                {/* Sub-section A: Government Identity Numbers */}
+                {/* Sub-section A: Bank Account Details */}
                 <div>
                   <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider mb-4 flex items-center gap-2">
-                    <Shield size={14} className="text-[#D4AF37]" /> A. Government Identification Numbers
-                  </h4>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    {/* Aadhaar Number */}
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                          Aadhaar Number (UIDAI) *
-                        </label>
-                        <span className={`text-[10px] font-mono ${formData.aadhaarNumber?.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.aadhaarNumber?.length || 0}/12
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        name="aadhaarNumber"
-                        value={formData.aadhaarNumber}
-                        onChange={handleChange}
-                        placeholder="12-digit UID (e.g. 984012345678)"
-                        maxLength={12}
-                        inputMode="numeric"
-                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
-                          errors.aadhaarNumber ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
-                        }`}
-                      />
-                      {errors.aadhaarNumber && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.aadhaarNumber}</span>}
-                    </div>
-
-                    {/* PAN Card */}
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                          PAN Card Number
-                        </label>
-                        <span className={`text-[10px] font-mono ${formData.panNumber?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.panNumber?.length || 0}/10
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        name="panNumber"
-                        value={formData.panNumber}
-                        onChange={handleChange}
-                        placeholder="ABCDE1234F"
-                        maxLength={10}
-                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] uppercase font-body focus:outline-none focus:ring-1 shadow-sm ${
-                          errors.panNumber ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
-                        }`}
-                      />
-                      {errors.panNumber && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.panNumber}</span>}
-                    </div>
-
-                    {/* Voter ID */}
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Voter ID / EPIC Number
-                      </label>
-                      <input
-                        type="text"
-                        name="voterId"
-                        value={formData.voterId}
-                        onChange={handleChange}
-                        placeholder="e.g. TN/01/012/123456"
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] uppercase font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                      />
-                    </div>
-
-                    {/* Ration Card */}
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Smart Card / Ration Card Number
-                      </label>
-                      <input
-                        type="text"
-                        name="rationCard"
-                        value={formData.rationCard}
-                        onChange={handleChange}
-                        placeholder="e.g. 02/G/0123456"
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                      />
-                    </div>
-
-                    {/* Duplicate KYC Record Warning Banner */}
-                    {duplicateKycMatch && duplicateKycMatch.isDuplicate && (
-                      <div className="md:col-span-2 p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-950 shadow-sm space-y-3 mt-2">
-                        <div className="flex items-center justify-between">
-                          <span className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-red-700">
-                            <AlertCircle size={18} className="text-red-600 shrink-0" />
-                            KYC Record Already Registered in System
-                          </span>
-                          <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-red-200 text-red-900 border border-red-300">
-                            Duplicate Blocked
-                          </span>
-                        </div>
-                        <p className="text-xs text-red-800 font-semibold">
-                          {duplicateKycMatch.message}
-                        </p>
-                        <div className="bg-white p-3.5 rounded-xl border border-red-200 text-xs flex flex-wrap items-center justify-between gap-3 shadow-xs">
-                          <div>
-                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Existing Borrower</span>
-                            <strong className="text-[#0B1F3A] font-bold text-sm">
-                              {duplicateKycMatch.existingRecord?.customerName}
-                            </strong>
-                            <span className="ml-2 font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                              {duplicateKycMatch.existingRecord?.customerId}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Center / Group</span>
-                            <span className="font-semibold text-gray-800">
-                              {duplicateKycMatch.existingRecord?.centerName} ({duplicateKycMatch.existingRecord?.groupName})
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Status</span>
-                            <span className="font-bold text-emerald-700">
-                              {duplicateKycMatch.existingRecord?.status || 'Active'}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/customers/${duplicateKycMatch.existingRecord?.customerId}`)}
-                            className="px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5 active:scale-95"
-                          >
-                            <span>View / Edit Existing Record →</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Sub-section B: Bank Account Details */}
-                <div className="pt-4 border-t border-gray-100">
-                  <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider mb-4 flex items-center gap-2">
-                    <CreditCard size={14} className="text-[#D4AF37]" /> B. Bank Account for Direct Loan Disbursal
+                    <CreditCard size={14} className="text-[#D4AF37]" /> A. Bank Account for Direct Loan Disbursal
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                     {/* Bank Name - Dropdown + Manual Entry */}
@@ -2599,21 +2954,35 @@ const CustomerRegistrationPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Sub-section C: Document Attachments */}
+                {/* Sub-section B: Document Attachments */}
                 <div className="pt-4 border-t border-gray-100">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                     <div>
                       <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
-                        <UploadCloud size={14} className="text-[#D4AF37]" /> C. KYC & Supporting Document Attachments
+                        <UploadCloud size={14} className="text-[#D4AF37]" /> B. KYC & Supporting Document Attachments
                       </h4>
                       <p className="text-[11px] text-gray-500 mt-0.5">
-                        Upload mandatory identity proofs, bank passbook, and optional secondary documentation (Max 5MB each, JPEG / PNG / PDF)
+                        Upload any 2 from PAN Card, Voter ID, Smart Card, or Bank Passbook (Max 5MB each, JPEG / PNG / PDF)
                       </p>
                     </div>
-                    <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#0B1F3A]/5 text-[#0B1F3A] border border-[#0B1F3A]/10 self-start sm:self-auto">
-                      2-Column Verification Grid
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-full border self-start sm:self-auto ${
+                        coreSupportingDocsCount >= 2
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {coreSupportingDocsCount >= 2
+                        ? `${coreSupportingDocsCount}/2 Proofs Uploaded ✓`
+                        : `${coreSupportingDocsCount}/2 Required (PAN / Voter ID / Smart Card / Passbook)`}
                     </span>
                   </div>
+                  {errors.kycDocs && (
+                    <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center gap-2">
+                      <AlertCircle size={15} className="shrink-0 text-red-600" />
+                      <span>{errors.kycDocs}</span>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     {/* Card 1: Borrower Photo Card */}
@@ -2972,10 +3341,10 @@ const CustomerRegistrationPage: React.FC = () => {
                 <div className="border-b border-gray-100 pb-3 flex items-center justify-between">
                   <div>
                     <h3 className="text-base font-bold text-[#0B1F3A] font-body tracking-tight">
-                      Section 3: Family Nominee & Co-Borrower Guarantor
+                      Section 3: Family Nominee Details
                     </h3>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Required for microfinance insurance policy and joint liability group cross-guarantee
+                      Required for microfinance insurance policy &amp; family nominee record
                     </p>
                   </div>
                   <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-50 text-emerald-800 rounded-lg border border-emerald-200">
@@ -3165,175 +3534,6 @@ const CustomerRegistrationPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
-
-                {/* Sub-section B: Co-Borrower / Guarantor Details */}
-                <div className="pt-4 border-t border-gray-100">
-                  <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider mb-4 flex items-center gap-2">
-                    <Shield size={14} className="text-[#D4AF37]" /> B. Co-Borrower / Guarantor Details
-                  </h4>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    {/* Guarantor Name */}
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Guarantor Full Name *
-                      </label>
-                      <input
-                        type="text"
-                        name="guarantorName"
-                        value={formData.guarantorName}
-                        onChange={handleChange}
-                        placeholder="e.g. Ramanathan K"
-                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
-                          errors.guarantorName ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
-                        }`}
-                      />
-                      {errors.guarantorName && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.guarantorName}</span>}
-                    </div>
-
-                    {/* Guarantor Relation */}
-                    <div className="flex flex-col gap-1.5 relative" ref={guarantorRelationRef}>
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Relationship to Borrower
-                      </label>
-
-                      <div className="relative">
-                        <input
-                          type="text"
-                          name="guarantorRelation"
-                          id="guarantor-relation-input"
-                          list="guarantor-relation-presets"
-                          value={formData.guarantorRelation}
-                          onChange={handleChange}
-                          onFocus={() => setIsGuarantorRelationOpen(true)}
-                          placeholder="Select or enter relationship (e.g. Husband, Father)..."
-                          autoComplete="off"
-                          className="w-full pl-3.5 pr-10 py-3 rounded-xl bg-white border border-gray-200 hover:border-gray-300 text-sm text-[#0B1F3A] font-body transition-all shadow-sm focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37]"
-                        />
-                        <button
-                          type="button"
-                          id="guarantor-relation-dropdown-toggle"
-                          tabIndex={-1}
-                          onClick={() => setIsGuarantorRelationOpen(prev => !prev)}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-gray-400 hover:text-[#0B1F3A] hover:bg-gray-100 transition-colors"
-                          title="Click to view all relationships"
-                        >
-                          <ChevronDown size={17} className={clsx("transition-transform duration-200", isGuarantorRelationOpen && "rotate-180 text-[#D4AF37]")} />
-                        </button>
-                      </div>
-
-                      {/* Native datalist for quick autocomplete */}
-                      <datalist id="guarantor-relation-presets">
-                        {GUARANTOR_RELATION_OPTIONS.map(opt => (
-                          <option key={opt.value} value={opt.value} />
-                        ))}
-                      </datalist>
-
-                      {/* Dropdown Floating Options Menu */}
-                      <AnimatePresence>
-                        {isGuarantorRelationOpen && (
-                          <motion.div
-                            initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                            transition={{ duration: 0.15 }}
-                            className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white rounded-xl shadow-2xl border border-gray-100 overflow-hidden py-1 max-h-56 overflow-y-auto"
-                          >
-                            <div className="px-3 py-1.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-gray-600">
-                              <span>Standard Relationships</span>
-                              <span className="text-[9px] font-medium text-gray-400">Click to pick or type above</span>
-                            </div>
-                            <div className="p-1 space-y-0.5">
-                              {GUARANTOR_RELATION_OPTIONS.map((opt) => {
-                                const isSelected = formData.guarantorRelation?.trim().toLowerCase() === opt.value.toLowerCase();
-                                return (
-                                  <button
-                                    key={opt.value}
-                                    type="button"
-                                    onClick={() => {
-                                      setFormData(prev => ({ ...prev, guarantorRelation: opt.value }));
-                                      setIsGuarantorRelationOpen(false);
-                                    }}
-                                    className={clsx(
-                                      "w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between transition-colors",
-                                      isSelected
-                                        ? "bg-[#D4AF37]/15 text-[#0B1F3A] font-bold"
-                                        : "text-gray-700 hover:bg-amber-50 hover:text-[#0B1F3A]"
-                                    )}
-                                  >
-                                    <span>{opt.label}</span>
-                                    {isSelected && <Check size={14} className="text-[#D4AF37] shrink-0" />}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    {/* Guarantor Phone */}
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Guarantor Phone Number
-                      </label>
-                      <input
-                        type="tel"
-                        name="guarantorPhone"
-                        value={formData.guarantorPhone}
-                        onChange={handleChange}
-                        placeholder="9840112233"
-                        maxLength={10}
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                      />
-                    </div>
-
-                    {/* Guarantor Aadhaar */}
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Guarantor Aadhaar UID
-                      </label>
-                      <input
-                        type="text"
-                        name="guarantorAadhaar"
-                        value={formData.guarantorAadhaar}
-                        onChange={handleChange}
-                        placeholder="12 digits"
-                        maxLength={14}
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                      />
-                    </div>
-
-                    {/* Guarantor Monthly Income */}
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Guarantor Monthly Income (₹)
-                      </label>
-                      <input
-                        type="number"
-                        name="guarantorIncome"
-                        value={formData.guarantorIncome}
-                        onChange={handleChange}
-                        placeholder="28000"
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                      />
-                    </div>
-
-                    {/* Group Guarantee Consent */}
-                    <div className="flex items-center gap-2 pt-6">
-                      <input
-                        type="checkbox"
-                        id="groupGuaranteeConsent"
-                        name="groupGuaranteeConsent"
-                        checked={formData.groupGuaranteeConsent}
-                        onChange={handleChange}
-                        className="w-4 h-4 rounded text-[#0B1F3A] focus:ring-[#D4AF37]"
-                      />
-                      <label htmlFor="groupGuaranteeConsent" className="text-xs font-semibold text-gray-700 cursor-pointer">
-                        Group Cross-Guarantee Consent Signed
-                      </label>
-                    </div>
-                  </div>
-                </div>
               </motion.div>
             )}
 
@@ -3362,9 +3562,10 @@ const CustomerRegistrationPage: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                  {/* Left Column: Loan Configuration Inputs */}
-                  <div className="lg:col-span-2 space-y-6">
+                {/* Loan Configuration Inputs — Balanced 2-Column Executive Grid */}
+                <div className="bg-[#FAFBFD]/70 p-5 sm:p-6 rounded-2xl border border-slate-200/80 space-y-6">
+                  {/* Row 1: Loan Product Scheme & Repayment Cycle */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                     {/* Loan Product */}
                     <div className="flex flex-col gap-1.5 relative" ref={loanProductRef}>
                       <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
@@ -3383,7 +3584,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           placeholder="Select or enter loan product scheme..."
                           autoComplete="off"
                           className={clsx(
-                            "w-full pl-3.5 pr-10 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body transition-all shadow-sm",
+                            "w-full h-[46px] pl-3.5 pr-10 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body transition-all shadow-sm",
                             "focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37]",
                             errors.loanProduct ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 hover:border-gray-300'
                           )}
@@ -3456,204 +3657,189 @@ const CustomerRegistrationPage: React.FC = () => {
                         )}
                       </AnimatePresence>
                       {errors.loanProduct && (
-                        <p className="text-[11px] text-red-500 mt-0.5">{errors.loanProduct}</p>
+                        <p className="text-[11px] text-red-500 font-semibold flex items-center gap-1 mt-0.5">
+                          <AlertCircle size={12} /> {errors.loanProduct}
+                        </p>
                       )}
                     </div>
 
+                    {/* Repayment Frequency */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                        Repayment Cycle *
+                      </label>
+                      <select
+                        name="repaymentFrequency"
+                        value={formData.repaymentFrequency}
+                        onChange={handleChange}
+                        className="w-full h-[46px] px-4 rounded-xl bg-white border border-gray-200 hover:border-gray-300 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm transition-colors"
+                      >
+                        <option value="">-- Select Repayment Cycle --</option>
+                        <option value="Daily">Daily Field Collection</option>
+                        <option value="Weekly">Weekly Center Collection</option>
+                        <option value="15 Days">15 Days Cycle Collection</option>
+                        <option value="Monthly">Monthly Branch Collection</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Requested Principal & Loan Tenor */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start pt-5 border-t border-slate-200/70">
                     {/* Requested Principal Amount */}
-                    <div className="flex flex-col gap-2">
+                    <div className="flex flex-col gap-1.5">
                       <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
                         Requested Principal Loan Amount (₹) *
                       </label>
-                      <input
-                        type="number"
-                        name="requestedAmount"
-                        value={formData.requestedAmount}
-                        onChange={handleChange}
-                        placeholder="e.g. 25000"
-                        className="w-full px-4 py-3.5 rounded-xl bg-white border border-gray-200 text-lg font-black text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                      />
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400 pointer-events-none">
+                          ₹
+                        </span>
+                        <input
+                          type="number"
+                          name="requestedAmount"
+                          value={formData.requestedAmount}
+                          onChange={handleChange}
+                          placeholder="e.g. 25000"
+                          className={`w-full h-[46px] pl-8 pr-4 rounded-xl bg-white border text-base font-bold text-[#0B1F3A] font-manrope tabular-nums focus:outline-none focus:ring-1 shadow-sm ${
+                            errors.requestedAmount
+                              ? 'border-red-400 focus:ring-red-200 bg-red-50/20'
+                              : 'border-gray-200 hover:border-gray-300 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                          }`}
+                        />
+                      </div>
+                      {errors.requestedAmount && (
+                        <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1">
+                          <AlertCircle size={12} /> {errors.requestedAmount}
+                        </span>
+                      )}
 
                       {/* Quick Amount Chips */}
-                      <div className="flex items-center gap-2 flex-wrap pt-1">
-                        <span className="text-[11px] font-bold text-gray-400">Quick Select:</span>
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                        <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wide mr-0.5">Quick:</span>
                         {QUICK_AMOUNTS.map((amt) => (
                           <button
                             key={amt}
                             type="button"
                             onClick={() => setFormData(prev => ({ ...prev, requestedAmount: String(amt) }))}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-manrope tabular-nums transition-all cursor-pointer ${
                               Number(formData.requestedAmount) === amt
-                                ? 'bg-[#0B1F3A] text-white shadow-sm'
-                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                ? 'bg-[#0B1F3A] text-white shadow-xs'
+                                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                             }`}
                           >
-                            ₹{(amt / 1000)}k
+                            ₹{amt / 1000}k
                           </button>
                         ))}
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                      {/* Tenor in Weeks */}
-                      <div className="flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between">
-                          <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                            Loan Tenor (Weeks) *
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => setIsCustomTenor(prev => !prev)}
-                            className="text-[11px] font-bold text-[#D4AF37] hover:text-[#0B1F3A] transition-colors flex items-center gap-1"
-                          >
-                            {isCustomTenor ? '📋 Presets' : '✏️ Manual Entry'}
-                          </button>
-                        </div>
+                    {/* Tenor in Weeks */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Loan Tenor (Weeks) *
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setIsCustomTenor(prev => !prev)}
+                          className="text-[11px] font-bold text-[#9A7209] hover:text-[#0B1F3A] transition-colors flex items-center gap-1 cursor-pointer"
+                        >
+                          {isCustomTenor ? 'Presets' : 'Manual Entry'}
+                        </button>
+                      </div>
 
-                        {isCustomTenor ? (
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min="1"
-                              max="104"
-                              name="tenorWeeks"
-                              value={formData.tenorWeeks}
-                              onChange={handleChange}
-                              placeholder="Enter weeks (e.g. 18, 28)"
-                              className={`w-full px-4 py-3 rounded-xl bg-white border text-sm font-bold text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
-                                errors.tenorWeeks ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
-                              }`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setIsCustomTenor(false)}
-                              className="px-3 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-bold text-[#0B1F3A] whitespace-nowrap transition-colors"
-                              title="Switch back to preset list"
-                            >
-                              List ▾
-                            </button>
-                          </div>
-                        ) : (
-                          <select
+                      {isCustomTenor ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="1"
+                            max="104"
                             name="tenorWeeks"
                             value={formData.tenorWeeks}
-                            onChange={(e) => {
-                              if (e.target.value === 'custom') {
-                                setIsCustomTenor(true);
-                              } else {
-                                handleChange(e);
-                              }
-                            }}
-                            className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
+                            onChange={handleChange}
+                            placeholder="Enter weeks (e.g. 18, 28)"
+                            className={`w-full h-[46px] px-4 rounded-xl bg-white border text-sm font-bold text-[#0B1F3A] font-manrope tabular-nums focus:outline-none focus:ring-1 shadow-sm ${
                               errors.tenorWeeks ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
                             }`}
-                          >
-                            <option value="">-- Select Loan Tenor --</option>
-                            {TENOR_PRESETS.map((t) => (
-                              <option key={t.value} value={t.value}>
-                                {t.label}
-                              </option>
-                            ))}
-                            <option value="custom">✏️ Enter Custom Weeks (Manual)...</option>
-                          </select>
-                        )}
-                        {errors.tenorWeeks && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.tenorWeeks}</span>}
-
-                        {/* Quick Tenor Chips */}
-                        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                          <span className="text-[10px] font-bold text-gray-400">Quick:</span>
-                          {TENOR_PRESETS.map((t) => (
-                            <button
-                              key={t.value}
-                              type="button"
-                              onClick={() => {
-                                setFormData(prev => ({ ...prev, tenorWeeks: t.value }));
-                                setIsCustomTenor(false);
-                              }}
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-all ${
-                                formData.tenorWeeks === t.value && !isCustomTenor
-                                  ? 'bg-[#0B1F3A] text-white shadow-sm'
-                                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                              }`}
-                            >
-                              {t.value}w
-                            </button>
-                          ))}
+                          />
                           <button
                             type="button"
-                            onClick={() => setIsCustomTenor(true)}
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-all ${
-                              isCustomTenor
-                                ? 'bg-[#D4AF37] text-[#0B1F3A] shadow-sm'
-                                : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                            }`}
+                            onClick={() => setIsCustomTenor(false)}
+                            className="h-[46px] px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-bold text-[#0B1F3A] whitespace-nowrap transition-colors cursor-pointer"
+                            title="Switch back to preset list"
                           >
-                            + Custom
+                            List ▾
                           </button>
                         </div>
-                      </div>
-
-                      {/* Repayment Frequency */}
-                      <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                          Repayment Cycle *
-                        </label>
-                        <select
-                          name="repaymentFrequency"
-                          value={formData.repaymentFrequency}
-                          onChange={handleChange}
-                          className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                        >
-                          <option value="">-- Select Repayment Cycle --</option>
-                          <option value="Weekly">Weekly Center Collection</option>
-                          <option value="Daily">Daily Field Collection</option>
-                          <option value="Monthly">Monthly Branch Collection</option>
-                        </select>
-                      </div>
-
-                      {/* Interest Rate - Hidden for CRE / Field Officers; Configurable only by Admin, BM, CM */}
-                      {canFixInterest ? (
-                        <div className="flex flex-col gap-1.5">
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                              Interest Rate (% p.a.)
-                            </label>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                              Admin / BM / CM Control
-                            </span>
-                          </div>
-                          <div className="relative">
-                            <input
-                              type="number"
-                              name="interestRateAnnual"
-                              value={formData.interestRateAnnual}
-                              onChange={handleChange}
-                              placeholder={`Slab: ${loanCalculations.slab.interestRate}%`}
-                              className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-bold font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
-                            />
-                            {formData.interestRateAnnual && Number(formData.interestRateAnnual) !== loanCalculations.slab.interestRate && (
-                              <button
-                                type="button"
-                                onClick={() => setFormData(prev => ({ ...prev, interestRateAnnual: String(loanCalculations.slab.interestRate) }))}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors"
-                                title="Reset to standard slab rate"
-                              >
-                                Reset to Slab ({loanCalculations.slab.interestRate}%)
-                              </button>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-gray-500">
-                            Institutional Slab Policy: {loanCalculations.slab.interestRate}% p.a. for {loanCalculations.slab.label}
-                          </span>
-                        </div>
                       ) : (
-                        /* For CRE / CRO: Rate is auto-locked to institutional slabs and hidden from CRE view */
-                        <input type="hidden" name="interestRateAnnual" value={formData.interestRateAnnual} />
+                        <select
+                          name="tenorWeeks"
+                          value={formData.tenorWeeks}
+                          onChange={(e) => {
+                            if (e.target.value === 'custom') {
+                              setIsCustomTenor(true);
+                            } else {
+                              handleChange(e);
+                            }
+                          }}
+                          className={`w-full h-[46px] px-4 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
+                            errors.tenorWeeks ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 hover:border-gray-300 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                          }`}
+                        >
+                          <option value="">-- Select Loan Tenor --</option>
+                          {TENOR_PRESETS.map((t) => (
+                            <option key={t.value} value={t.value}>
+                              {t.label}
+                            </option>
+                          ))}
+                          <option value="custom">Enter Custom Weeks (Manual)...</option>
+                        </select>
                       )}
-                    </div>
+                      {errors.tenorWeeks && (
+                        <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1">
+                          <AlertCircle size={12} /> {errors.tenorWeeks}
+                        </span>
+                      )}
 
+                      {/* Quick Tenor Chips */}
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                        <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wide mr-0.5">Quick:</span>
+                        {TENOR_PRESETS.map((t) => (
+                          <button
+                            key={t.value}
+                            type="button"
+                            onClick={() => {
+                              setFormData(prev => ({ ...prev, tenorWeeks: t.value }));
+                              setIsCustomTenor(false);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-manrope tabular-nums transition-all cursor-pointer ${
+                              formData.tenorWeeks === t.value && !isCustomTenor
+                                ? 'bg-[#0B1F3A] text-white shadow-xs'
+                                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {t.value}w
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setIsCustomTenor(true)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                            isCustomTenor
+                              ? 'bg-[#D4AF37] text-[#0B1F3A] shadow-xs'
+                              : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
+                          }`}
+                        >
+                          + Custom
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Purpose of Loan (+ Interest Rate if authorized) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start pt-5 border-t border-slate-200/70">
                     {/* Purpose of Loan */}
-                    <div className="flex flex-col gap-1.5 relative" ref={loanPurposeRef}>
+                    <div className={clsx('flex flex-col gap-1.5 relative', !canFixInterest && 'md:col-span-2')} ref={loanPurposeRef}>
                       <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
                         End Purpose of Borrowed Funds
                       </label>
@@ -3669,7 +3855,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           onFocus={() => setIsLoanPurposeOpen(true)}
                           placeholder="Select or enter loan purpose manually (e.g. Kirana store, dairy farming)..."
                           autoComplete="off"
-                          className="w-full pl-3.5 pr-10 py-3 rounded-xl bg-white border border-gray-200 hover:border-gray-300 text-sm text-[#0B1F3A] font-body transition-all shadow-sm focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37]"
+                          className="w-full h-[46px] pl-3.5 pr-10 rounded-xl bg-white border border-gray-200 hover:border-gray-300 text-sm text-[#0B1F3A] font-body transition-all shadow-sm focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37]"
                         />
                         <button
                           type="button"
@@ -3732,68 +3918,46 @@ const CustomerRegistrationPage: React.FC = () => {
                         )}
                       </AnimatePresence>
                     </div>
-                  </div>
 
-                  {/* Right Column: Live EMI Calculation Summary Card */}
-                  <div className="bg-[#FAFBFD] p-6 rounded-2xl border border-[#E5E7EB] flex flex-col justify-between shadow-sm">
-                    <div>
-                      <div className="flex items-center justify-between pb-3 border-b border-gray-200">
-                        <span className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">EMI Breakdown</span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                          {formData.repaymentFrequency} Cycle
+                    {/* Interest Rate - Hidden for CRE / Field Officers; Configurable only by Admin, BM, CM */}
+                    {canFixInterest ? (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                            Interest Rate (% p.a.)
+                          </label>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                            Admin / BM / CM Control
+                          </span>
+                        </div>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            name="interestRateAnnual"
+                            value={formData.interestRateAnnual}
+                            onChange={handleChange}
+                            placeholder={`Slab: ${loanCalculations.slab.interestRate}%`}
+                            className="w-full h-[46px] px-4 rounded-xl bg-white border border-gray-200 hover:border-gray-300 text-sm text-[#0B1F3A] font-bold font-manrope tabular-nums focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
+                          />
+                          {formData.interestRateAnnual && Number(formData.interestRateAnnual) !== loanCalculations.slab.interestRate && (
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, interestRateAnnual: String(loanCalculations.slab.interestRate) }))}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors cursor-pointer"
+                              title="Reset to standard slab rate"
+                            >
+                              Reset to Slab ({loanCalculations.slab.interestRate}%)
+                            </button>
+                          )}
+                        </div>
+                        <span className="text-[10.5px] text-slate-500">
+                          Institutional Slab Policy: {loanCalculations.slab.interestRate}% p.a. for {loanCalculations.slab.label}
                         </span>
                       </div>
-
-                      <div className="space-y-2.5 mt-4">
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="text-gray-500">Requested Principal:</span>
-                          <span className="font-bold text-[#0B1F3A]">₹{loanCalculations.principal.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="text-gray-500">Tenor:</span>
-                          <span className="font-bold text-[#0B1F3A]">{formData.tenorWeeks || 0} Weeks</span>
-                        </div>
-                        {!isCRE && (
-                          <div className="flex justify-between items-center text-xs">
-                            <span className="text-gray-500">Interest Rate:</span>
-                            <span className="font-bold text-[#0B1F3A]">{loanCalculations.interestRate}% p.a.</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="text-gray-500">Insurance Fee:</span>
-                          <span className="font-semibold text-emerald-700">₹{loanCalculations.insuranceFee.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="text-gray-500">Document Processing Fee:</span>
-                          <span className="font-semibold text-emerald-700">₹{loanCalculations.documentFee.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="text-gray-500">Estimated Total Interest:</span>
-                          <span className="font-bold text-[#D4AF37]">₹{loanCalculations.totalInterest.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-xs pt-2 border-t border-gray-200">
-                          <span className="text-gray-700 font-bold">Total Repayment:</span>
-                          <span className="font-black text-[#0B1F3A] text-sm">₹{loanCalculations.totalPayable.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-[11px] pt-1.5 border-t border-dashed border-gray-200">
-                          <span className="text-gray-600 font-medium">Net Disbursal (after fees):</span>
-                          <span className="font-bold text-emerald-700">₹{loanCalculations.netDisbursement.toLocaleString('en-IN')}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-6 p-4 rounded-xl bg-[#0B1F3A] text-white">
-                      <span className="text-[10px] text-gray-300 font-bold uppercase tracking-wider block">
-                        Calculated {formData.repaymentFrequency} EMI
-                      </span>
-                      <p className="text-2xl font-black text-[#D4AF37] font-body mt-0.5">
-                        ₹{loanCalculations.weeklyEMI.toLocaleString('en-IN')}
-                        <span className="text-xs text-gray-300 font-normal"> / week</span>
-                      </p>
-                      <p className="text-[10px] text-gray-400 mt-1">
-                        Principal: ₹{loanCalculations.weeklyPrincipal} + Interest: ₹{loanCalculations.weeklyInterest}
-                      </p>
-                    </div>
+                    ) : (
+                      /* For CRE / CRO: Rate is auto-locked to institutional slabs and hidden from CRE view */
+                      <input type="hidden" name="interestRateAnnual" value={formData.interestRateAnnual} />
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -3848,8 +4012,14 @@ const CustomerRegistrationPage: React.FC = () => {
                       <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">KYC & Bank Accounts</h4>
                     </div>
                     <div className="space-y-2 text-xs">
-                      <div><span className="text-gray-400 block text-[10px]">AADHAAR NUMBER</span><span className="font-mono font-bold text-[#0B1F3A]">{formData.aadhaarNumber}</span></div>
+                      <div><span className="text-gray-400 block text-[10px]">AADHAAR NUMBER</span><span className="font-mono font-bold text-[#0B1F3A]">{formData.aadhaarNumber || 'Not Submitted'}</span></div>
                       <div><span className="text-gray-400 block text-[10px]">PAN NUMBER</span><span className="font-mono font-semibold text-gray-800">{formData.panNumber || 'Not Submitted'}</span></div>
+                      {formData.voterId && (
+                        <div><span className="text-gray-400 block text-[10px]">VOTER ID</span><span className="font-mono font-semibold text-gray-800">{formData.voterId}</span></div>
+                      )}
+                      {formData.rationCard && (
+                        <div><span className="text-gray-400 block text-[10px]">SMART / RATION CARD</span><span className="font-mono font-semibold text-gray-800">{formData.rationCard}</span></div>
+                      )}
                       <div><span className="text-gray-400 block text-[10px]">DISBURSAL BANK</span><span className="font-semibold text-gray-800">{formData.bankName}</span></div>
                       <div><span className="text-gray-400 block text-[10px]">ACCOUNT NUMBER</span><span className="font-mono font-bold text-[#059669]">A/C {formData.accountNumber}</span></div>
                       <div><span className="text-gray-400 block text-[10px]">IFSC CODE</span><span className="font-mono text-gray-700">{formData.ifscCode}</span></div>
@@ -3864,7 +4034,9 @@ const CustomerRegistrationPage: React.FC = () => {
                     </div>
                     <div className="space-y-2 text-xs">
                       <div><span className="text-gray-400 block text-[10px]">NOMINEE</span><span className="font-bold text-[#0B1F3A]">{formData.nomineeName} ({formData.nomineeRelation})</span></div>
-                      <div><span className="text-gray-400 block text-[10px]">GUARANTOR</span><span className="font-semibold text-gray-800">{formData.guarantorName} ({formData.guarantorRelation})</span></div>
+                      {formData.guarantorName && (
+                        <div><span className="text-gray-400 block text-[10px]">GUARANTOR</span><span className="font-semibold text-gray-800">{formData.guarantorName}{formData.guarantorRelation ? ` (${formData.guarantorRelation})` : ''}</span></div>
+                      )}
                       <div><span className="text-gray-400 block text-[10px]">REQUESTED LOAN</span><span className="font-black text-[#0B1F3A] text-sm">₹{loanCalculations.principal.toLocaleString('en-IN')}</span></div>
                       <div><span className="text-gray-400 block text-[10px]">TENOR & EMI</span><span className="font-black text-[#D4AF37] text-sm">₹{loanCalculations.weeklyEMI.toLocaleString('en-IN')} ({formData.tenorWeeks} wks)</span></div>
                       <div><span className="text-gray-400 block text-[10px]">MANDATORY DEDUCTIONS</span><span className="font-semibold text-gray-700">₹{loanCalculations.totalDeductions.toLocaleString('en-IN')} (Ins: ₹{loanCalculations.insuranceFee} + Doc: ₹{loanCalculations.documentFee})</span></div>
@@ -4052,6 +4224,15 @@ const CustomerRegistrationPage: React.FC = () => {
               >
                 <Home size={15} /> Main Page
               </button>
+              {!isRegisteredCompleted && hasDraftContent && (
+                <button
+                  type="button"
+                  onClick={handleManualSaveDraft}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[44px] rounded-xl bg-[#0B1F3A]/5 border border-[#0B1F3A]/15 text-[#0B1F3A] hover:bg-[#0B1F3A]/10 font-bold font-body text-xs uppercase tracking-wider transition-all shadow-xs cursor-pointer active:scale-[0.98]"
+                >
+                  <Save size={15} /> Save Draft
+                </button>
+              )}
             </div>
 
             <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-3">
@@ -4118,6 +4299,18 @@ const CustomerRegistrationPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Group Enrollment & New Group Creation Workspace (Placed below Enrollment Portal) */}
+      <GroupEnrollmentHub
+        branchId={activeBranchId}
+        branchName={activeBranchName}
+        selectedGroupId={selectedEnrollmentGroup?.id || formData.groupId}
+        editingClientId={editingMember?.clientId || null}
+        onSelectGroup={handleSelectEnrollmentGroup}
+        onModifyMember={handleModifyGroupMember}
+        onStartNewMemberInGroup={handleStartNewMemberInGroup}
+        refreshRevision={hubRefreshRev}
+      />
 
       {/* ── CUSTOMER ENROLLMENT SUCCESS POPUP MODAL ── */}
       <Modal

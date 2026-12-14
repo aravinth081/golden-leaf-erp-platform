@@ -26,6 +26,7 @@ import {
   getStoredBranches, type DetailedBranch
 } from '../../services/branchService';
 import { useAuthStore, useUIStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 
 export const BranchDashboardPage: React.FC = () => {
@@ -33,10 +34,9 @@ export const BranchDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const rawRole = (user?.customClaims?.role || (user as any)?.role || 'admin').toString().toLowerCase();
-  const isAdmin = rawRole === 'admin' || rawRole === 'super_admin';
   const userBranchClaim = user?.customClaims?.branchId || (user as any)?.branchId;
   const userBranchNameClaim = user?.customClaims?.branchName || (user as any)?.branchName;
-  const isBranchScoped = !isAdmin;
+  const isBranchScoped = !canSwitchAllBranches(rawRole);
 
   const addToast = useUIStore((s) => s.addToast);
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
@@ -64,7 +64,7 @@ export const BranchDashboardPage: React.FC = () => {
         found = list.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805'))) || list[0];
       }
     } else {
-      const targetId = branchId || selectedBranchId;
+      const targetId = branchId || selectedBranchId || userBranchClaim;
       if (targetId) {
         found = list.find((b) => b.id === targetId || b.code === targetId || matchBranchId(targetId, b.id));
       }
@@ -82,7 +82,6 @@ export const BranchDashboardPage: React.FC = () => {
 
     let found: DetailedBranch | undefined;
 
-    // 1. If branch scoped, strictly prioritize userBranchClaim
     if (isBranchScoped) {
       const claim = userBranchClaim || userBranchNameClaim;
       if (claim) {
@@ -96,25 +95,13 @@ export const BranchDashboardPage: React.FC = () => {
         found = list.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805'))) || list[0];
       }
     } else {
-      const targetId = branchId || selectedBranchId;
+      const targetId = branchId || selectedBranchId || userBranchClaim;
       if (targetId) {
         found = list.find((b) => b.id === targetId || b.code === targetId || matchBranchId(targetId, b.id));
       }
       if (!found && list.length > 0) {
         found = list[0];
       }
-    }
-
-    // 2. Prioritize URL param, then stored selectedBranchId
-    if (!found) {
-      const targetId = branchId || (!isBranchScoped ? selectedBranchId : undefined);
-      if (targetId) {
-        found = list.find((b) => b.id === targetId || b.code === targetId);
-      }
-    }
-
-    if (!found && list.length > 0) {
-      found = list[0];
     }
 
     if (found) {
@@ -129,13 +116,13 @@ export const BranchDashboardPage: React.FC = () => {
       }
     }
     setIsLoading(false);
-  }, [branchId, user, userBranchClaim, isBranchScoped]);
+  }, [branchId, user, userBranchClaim, isBranchScoped, selectedBranchId]);
 
   const handleBranchSelect = (id: string) => {
     const found = branches.find((b) => b.id === id);
     if (found) {
       setSelectedBranch(found);
-      setSelectedBranchId(found.id);
+      useAuthStore.getState().switchActiveBranch(found.id, found.name);
       navigate(`/branches/${found.id}/dashboard`, { replace: true });
     }
   };

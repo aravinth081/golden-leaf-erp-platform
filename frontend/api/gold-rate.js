@@ -137,6 +137,109 @@ async function fetchJson(url, headers = {}) {
   }
 }
 
+async function fetchText(url) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+  const timer = setTimeout(() => {
+    try {
+      controller?.abort();
+    } catch {}
+  }, FETCH_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,*/*',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+      },
+      signal: controller?.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function stripHtmlToText(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&#x20b9;|&\#8377;/gi, '₹')
+    .replace(/\s+/g, ' ');
+}
+
+function parseBankBazaarHtml(html, todayIST) {
+  const text = stripHtmlToText(html);
+  const m22 =
+    text.match(/22\s*Carat\s*Gold\s*Rate\s*in\s*(?:Erode|Gobichettipalayam|Tamil\s*Nadu)[^₹]{0,160}1\s*gram\s*(?:₹|Rs\.?)\s*([\d,]+)/i) ||
+    text.match(/UPDATED\s*DAILY\s*Gold\s*Rate,\s*(?:Erode|Gobichettipalayam|Tamil\s*Nadu)\s*(?:₹|Rs\.?)\s*([\d,]+)\s*\/\s*1\s*gram\s*\(22K\)/i);
+  const rate22K = m22 ? Math.round(toNum(m22[1]) || 0) : NaN;
+  if (!isValid22K(rate22K)) return null;
+
+  const derived = deriveCarats(rate22K);
+  return {
+    rate22K,
+    rate24K: derived.rate24K,
+    rate20K: derived.rate20K,
+    rate18K: derived.rate18K,
+    rateDate: todayIST,
+  };
+}
+
+function parseGoodReturnsHtml(html, todayIST) {
+  const text = stripHtmlToText(html);
+  const m22 =
+    text.match(/22k\s*Gold\s*(?:₹|Rs\.?)\s*([\d,]+)\s*\/\s*gm/i) ||
+    text.match(/(?:₹|Rs\.?)\s*([\d,]+)\s*per\s*gram\s*for\s*22\s*karat/i);
+  const rate22K = m22 ? Math.round(toNum(m22[1]) || 0) : NaN;
+  if (!isValid22K(rate22K)) return null;
+
+  const m24 = text.match(/(?:₹|Rs\.?)\s*([\d,]+)\s*per\s*gram\s*for\s*24\s*karat/i);
+  const raw24 = m24 ? Math.round(toNum(m24[1]) || 0) : NaN;
+  const derived = deriveCarats(rate22K);
+  const rate24K = Number.isFinite(raw24) && raw24 >= rate22K ? raw24 : derived.rate24K;
+
+  return {
+    rate22K,
+    rate24K,
+    rate20K: derived.rate20K,
+    rate18K: derived.rate18K,
+    rateDate: todayIST,
+  };
+}
+
+async function fetchGobichettipalayamLiveRate(todayIST) {
+  const [bbErode, grErode, bbTn] = await Promise.allSettled([
+    fetchText('https://www.bankbazaar.com/gold-rate-erode.html').then((h) => parseBankBazaarHtml(h, todayIST)),
+    fetchText('https://www.goodreturns.in/gold-rates/erode.html').then((h) => parseGoodReturnsHtml(h, todayIST)),
+    fetchText('https://www.bankbazaar.com/gold-rate-tamil-nadu.html').then((h) => parseBankBazaarHtml(h, todayIST)),
+  ]);
+
+  const bbE = bbErode.status === 'fulfilled' ? bbErode.value : null;
+  const grE = grErode.status === 'fulfilled' ? grErode.value : null;
+  const bbT = bbTn.status === 'fulfilled' ? bbTn.value : null;
+
+  const chosen = bbE || grE || bbT;
+  if (!chosen) return null;
+
+  // Prefer GoodReturns pure 24K (99.9%) if both sources returned matching 22K rate
+  const rate24K = grE && grE.rate22K === chosen.rate22K ? grE.rate24K : chosen.rate24K;
+  const provider = bbE ? 'bankbazaar-erode-tn' : grE ? 'goodreturns-erode-tn' : 'bankbazaar-tamil-nadu';
+
+  return {
+    rate22K: chosen.rate22K,
+    rate24K,
+    rate20K: chosen.rate20K,
+    rate18K: chosen.rate18K,
+    sourceLabel: 'Gobichettipalayam (Erode, TN) Live Market',
+    sourceProvider: provider,
+    marketLocation: 'Gobichettipalayam, TN',
+  };
+}
+
 async function fetchOptionalGoldApiIo(todayIST) {
   const apiKey = process.env.GOLDAPI_KEY;
   if (!apiKey) return null;
@@ -230,20 +333,44 @@ export default async function handler(req, res) {
     const includeGst = gstParam !== '0' && gstParam !== 'false';
     const todayIST = getTodayISTDateKey();
 
-    const goldApiQuote = await fetchOptionalGoldApiIo(todayIST);
-    if (goldApiQuote) {
-      return sendJson(res, 200, goldApiQuote);
-    }
-
-    const [boardSettled, spotSettled] = await Promise.allSettled([
+    const [gobiSettled, boardSettled, spotSettled] = await Promise.allSettled([
+      fetchGobichettipalayamLiveRate(todayIST),
       fetchJson('https://ponn.in/kerala_gold_rate_today.json').then((p) => parseDirectBoardPayload(p, todayIST)),
       fetchSpotXauInr(),
     ]);
 
+    const gobiLive = gobiSettled.status === 'fulfilled' ? gobiSettled.value : null;
     const directBoard = boardSettled.status === 'fulfilled' ? boardSettled.value : null;
     const spotRaw = spotSettled.status === 'fulfilled' ? spotSettled.value : null;
     const spotComputed = spotRaw ? computeIndiaFromSpot(spotRaw.xauInrPerOz, dutyPercent, includeGst) : null;
     const syncedAtIso = new Date().toISOString();
+
+    if (gobiLive) {
+      const consistent =
+        !spotComputed ||
+        (gobiLive.rate22K >= spotComputed.rate22K * 0.75 &&
+          gobiLive.rate22K <= spotComputed.rate22K * 1.35);
+      if (consistent) {
+        return sendJson(res, 200, {
+          ok: true,
+          rate22KPerGram: gobiLive.rate22K,
+          rate24KPerGram: gobiLive.rate24K,
+          rate20KPerGram: gobiLive.rate20K,
+          rate18KPerGram: gobiLive.rate18K,
+          rateDate: todayIST,
+          sourceLabel: gobiLive.sourceLabel,
+          sourceProvider: gobiLive.sourceProvider,
+          marketLocation: gobiLive.marketLocation,
+          syncedAtIso,
+          spotXauInrPerOz: spotRaw ? Math.round(spotRaw.xauInrPerOz) : undefined,
+        });
+      }
+    }
+
+    const goldApiQuote = await fetchOptionalGoldApiIo(todayIST);
+    if (goldApiQuote) {
+      return sendJson(res, 200, { ...goldApiQuote, marketLocation: 'Gobichettipalayam, TN' });
+    }
 
     if (directBoard) {
       const consistent =
@@ -258,8 +385,9 @@ export default async function handler(req, res) {
           rate20KPerGram: directBoard.rate20K,
           rate18KPerGram: directBoard.rate18K,
           rateDate: todayIST,
-          sourceLabel: 'Live Online (India 22K Bullion)',
+          sourceLabel: 'Gobichettipalayam (South India 22K Bullion)',
           sourceProvider: 'india-22k-board',
+          marketLocation: 'Gobichettipalayam, TN',
           syncedAtIso,
           spotXauInrPerOz: spotRaw ? Math.round(spotRaw.xauInrPerOz) : undefined,
         });
@@ -274,8 +402,9 @@ export default async function handler(req, res) {
         rate20KPerGram: spotComputed.rate20K,
         rate18KPerGram: spotComputed.rate18K,
         rateDate: todayIST,
-        sourceLabel: 'Live Online (Global Spot XAU/INR + India Duty)',
+        sourceLabel: 'Gobichettipalayam (Live Spot XAU/INR + India Duty)',
         sourceProvider: spotRaw.provider,
+        marketLocation: 'Gobichettipalayam, TN',
         syncedAtIso,
         spotXauInrPerOz: Math.round(spotRaw.xauInrPerOz),
       });

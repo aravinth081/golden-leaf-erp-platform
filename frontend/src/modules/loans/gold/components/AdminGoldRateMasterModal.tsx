@@ -179,7 +179,11 @@ export const AdminGoldRateMasterModal: React.FC<AdminGoldRateMasterModalProps> =
               </div>
 
               <div className="text-[10px] text-gray-600 flex items-center justify-between gap-2 flex-wrap">
-                <span>Source: <strong>{rateMasterState.sourceLabel || 'Default'}</strong></span>
+                <span>
+                  Market: <strong className="text-[#0B1F3A]">{rateMasterState.marketLocation || 'Gobichettipalayam, TN'}</strong>
+                  {' · '}
+                  Source: <strong>{rateMasterState.sourceLabel || 'Gobichettipalayam (Erode, TN) Live Market'}</strong>
+                </span>
                 <span className="flex items-center gap-1">
                   <Clock size={10} /> {rateMasterState.updatedAt}
                 </span>

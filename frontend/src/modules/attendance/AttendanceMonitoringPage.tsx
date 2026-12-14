@@ -31,6 +31,7 @@ import {
   ChevronRight,
   ChevronDown,
 } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import { MonitoringNav } from '../monitoring/MonitoringNav';
 import { useUIStore } from '../../store';
 import { Avatar } from '../../components/ui';
@@ -46,7 +47,9 @@ import { fetchAttendanceCheckInsFromSupabase } from '../../services/attendanceGa
 import { fetchStaffUsersFromSupabase } from '../../services/staffService';
 import { fetchBranchesFromSupabase } from '../../services/branchService';
 import { LeaveODPanel } from './LeaveODPanel';
+import { ResignationExitPanel } from './ResignationExitPanel';
 import { getStoredLeaveRequests } from '../../services/leaveService';
+import { resignationService } from '../../services/resignationService';
 
 const isCroRole = (role: string): boolean => {
   const lower = role.toLowerCase();
@@ -82,21 +85,45 @@ export const AttendanceMonitoringPage: React.FC = () => {
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Admin View Tab: Live GPS vs Branch Manager Leave/OD Approvals
-  const [adminAttendanceTab, setAdminAttendanceTab] = useState<'live_register' | 'bm_leave_od'>('live_register');
+  // Admin View Tab: Live GPS vs Branch Manager Leave/OD vs Resignation & Exit Approvals
+  const location = useLocation();
+  const [adminAttendanceTab, setAdminAttendanceTab] = useState<'live_register' | 'bm_leave_od' | 'resignation_exit'>(() => {
+    const tabParam = new URLSearchParams(location.search).get('tab');
+    if (tabParam === 'resignation' || tabParam === 'exit') return 'resignation_exit';
+    if (tabParam === 'leave' || tabParam === 'od' || tabParam === 'leave_od') return 'bm_leave_od';
+    return 'live_register';
+  });
   const [pendingBMRequestsCount, setPendingBMRequestsCount] = useState<number>(0);
+  const [pendingAdminResignationsCount, setPendingAdminResignationsCount] = useState<number>(0);
 
   useEffect(() => {
-    const updateBMCount = () => {
-      const all = getStoredLeaveRequests();
-      setPendingBMRequestsCount(all.filter((r) => r.status === 'PENDING_ADMIN').length);
+    const tabParam = new URLSearchParams(location.search).get('tab');
+    if (tabParam === 'resignation' || tabParam === 'exit') {
+      setAdminAttendanceTab('resignation_exit');
+    } else if (tabParam === 'leave' || tabParam === 'od' || tabParam === 'leave_od') {
+      setAdminAttendanceTab('bm_leave_od');
+    }
+  }, [location.search]);
+
+  useEffect(() => {
+    const updateCounts = () => {
+      const allLeave = getStoredLeaveRequests();
+      setPendingBMRequestsCount(allLeave.filter((r) => r.status === 'PENDING_ADMIN').length);
+      const allRes = resignationService.getResignations();
+      setPendingAdminResignationsCount(
+        allRes.filter(
+          (r) => r.status === 'STAGE_2_APPROVED_STAGE_3_PENDING' || r.status === 'PENDING_ADMIN_SINGLE_STEP'
+        ).length
+      );
     };
-    updateBMCount();
-    window.addEventListener('glf_leave_updated', updateBMCount);
-    window.addEventListener('storage', updateBMCount);
+    updateCounts();
+    window.addEventListener('glf_leave_updated', updateCounts);
+    window.addEventListener('glf_resignation_updated', updateCounts);
+    window.addEventListener('storage', updateCounts);
     return () => {
-      window.removeEventListener('glf_leave_updated', updateBMCount);
-      window.removeEventListener('storage', updateBMCount);
+      window.removeEventListener('glf_leave_updated', updateCounts);
+      window.removeEventListener('glf_resignation_updated', updateCounts);
+      window.removeEventListener('storage', updateCounts);
     };
   }, []);
 
@@ -435,10 +462,31 @@ export const AttendanceMonitoringPage: React.FC = () => {
             size={15}
             className={adminAttendanceTab === 'bm_leave_od' ? 'text-[#D4AF37]' : 'text-slate-500'}
           />
-          <span>Branch Manager Leave &amp; OD Approvals</span>
+          <span>Leave &amp; OD Approvals</span>
           {pendingBMRequestsCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold leading-none font-manrope tabular-nums">
               {pendingBMRequestsCount} Action Required
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAdminAttendanceTab('resignation_exit')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer relative ${
+            adminAttendanceTab === 'resignation_exit'
+              ? 'bg-[#0B1F3A] text-white shadow-sm'
+              : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50'
+          }`}
+        >
+          <ShieldCheck
+            size={15}
+            className={adminAttendanceTab === 'resignation_exit' ? 'text-[#D4AF37]' : 'text-slate-500'}
+          />
+          <span>Resignation &amp; Exit Approvals</span>
+          {pendingAdminResignationsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-purple-600 text-white text-[10px] font-bold leading-none font-manrope tabular-nums">
+              {pendingAdminResignationsCount} Action Required
             </span>
           )}
         </button>
@@ -446,6 +494,8 @@ export const AttendanceMonitoringPage: React.FC = () => {
 
       {adminAttendanceTab === 'bm_leave_od' ? (
         <LeaveODPanel />
+      ) : adminAttendanceTab === 'resignation_exit' ? (
+        <ResignationExitPanel />
       ) : (
         <>
           {/* ── 1. EXECUTIVE KPI SUMMARY (LIVE GPS METRICS) ── */}

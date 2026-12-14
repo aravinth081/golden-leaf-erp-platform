@@ -104,7 +104,8 @@ export class GoldLoanService {
       rate18KPerGram: master.rate18KPerGram || derived.rate18K,
       maxPermittedLtvPercent: Number(master.maxPermittedLtvPercent) || 75,
       mode: master.mode || 'AUTO_LIVE',
-      sourceLabel: master.sourceLabel || (master.mode === 'MANUAL' ? 'Manual Admin Override' : 'Live Market Auto-Sync'),
+      sourceLabel: master.sourceLabel || (master.mode === 'MANUAL' ? 'Manual Admin Override' : 'Gobichettipalayam (Erode, TN) Live Market'),
+      marketLocation: master.marketLocation,
       syncedAtIso: master.syncedAtIso || new Date().toISOString(),
       updatedBy: master.updatedByAdminName || 'System',
     };
@@ -309,7 +310,12 @@ export class GoldLoanService {
     const runSync = async () => {
       const nowMs = options?.nowMs ?? Date.now();
       const check = shouldAutoSyncGoldRate(this.rateMaster, nowMs);
-      if (!options?.force && !check.shouldSync) {
+      const needsRegionalUpgrade =
+        !options?.fetcher &&
+        this.rateMaster.autoUpdateDaily !== false &&
+        this.rateMaster.mode !== 'MANUAL' &&
+        !this.rateMaster.marketLocation;
+      if (!options?.force && !check.shouldSync && !needsRegionalUpgrade) {
         return {
           updated: false,
           skippedReason: check.reason,
@@ -346,6 +352,7 @@ export class GoldLoanService {
           manualOverrideDate: undefined,
           sourceLabel: quote.sourceLabel,
           sourceProvider: quote.sourceProvider,
+          marketLocation: quote.marketLocation || 'Gobichettipalayam, TN',
           spotXauInrPerOz: quote.spotXauInrPerOz,
           syncedAtIso: nowDate.toISOString(),
           updatedAt: formatISTDisplayDateTime(nowDate),

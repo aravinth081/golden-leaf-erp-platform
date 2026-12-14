@@ -47,6 +47,7 @@ export interface GoldRateDailyHistoryEntry {
   maxPermittedLtvPercent: number;
   mode: GoldRateSourceMode;
   sourceLabel: string;
+  marketLocation?: string;
   syncedAtIso: string;
   updatedBy: string;
 }
@@ -61,6 +62,7 @@ export interface GoldRateMaster {
   autoUpdateDaily?: boolean;
   sourceLabel?: string;
   sourceProvider?: string;
+  marketLocation?: string;
   syncedAtIso?: string;
   manualOverrideDate?: string; // IST YYYY-MM-DD when Admin overrode today
   spotXauInrPerOz?: number;

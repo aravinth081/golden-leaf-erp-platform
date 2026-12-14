@@ -110,6 +110,35 @@ export async function uploadImage(
 
   const payload = await compressImage(file);
 
+  const fallbackToDataUrl = async (reason: string): Promise<CloudinaryUploadResult> => {
+    if (typeof payload === 'string') {
+      return {
+        secure_url: payload,
+        public_id: 'local_asset',
+        width: 0,
+        height: 0,
+        format: 'jpg',
+        bytes: payload.length,
+        original_filename: 'upload.jpg',
+      };
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error(reason));
+      reader.readAsDataURL(payload);
+    });
+    return {
+      secure_url: dataUrl,
+      public_id: 'local_compressed_asset',
+      width: 0,
+      height: 0,
+      format: 'jpg',
+      bytes: payload.size || dataUrl.length,
+      original_filename: (file as File)?.name || 'upload.jpg',
+    };
+  };
+
   const formData = new FormData();
   formData.append('file', payload as any);
   formData.append('upload_preset', UPLOAD_PRESET);
@@ -117,33 +146,37 @@ export async function uploadImage(
     formData.append('folder', `golden-leaf/${folder}`);
   }
 
-  let response = await fetch(UPLOAD_URL, {
-    method: 'POST',
-    body: formData,
-  });
+  try {
+    let response = await fetch(UPLOAD_URL, {
+      method: 'POST',
+      body: formData,
+    });
 
-  // Resilient Fallback: If preset restricts or overrides folder, retry without the folder parameter
-  if (!response.ok) {
-    const errorJson = await response.json().catch(() => null);
-    const errMsg = errorJson?.error?.message || response.statusText || '';
-    if (errMsg.toLowerCase().includes('folder')) {
-      const retryFormData = new FormData();
-      retryFormData.append('file', payload as any);
-      retryFormData.append('upload_preset', UPLOAD_PRESET);
-      response = await fetch(UPLOAD_URL, {
-        method: 'POST',
-        body: retryFormData,
-      });
-      if (!response.ok) {
-        const retryErr = await response.json().catch(() => null);
-        throw new Error(`Cloudinary upload failed: ${retryErr?.error?.message || response.statusText}`);
+    // Resilient Fallback: If preset restricts or overrides folder, retry without the folder parameter
+    if (!response.ok) {
+      const errorJson = await response.json().catch(() => null);
+      const errMsg = errorJson?.error?.message || response.statusText || '';
+      if (errMsg.toLowerCase().includes('folder')) {
+        const retryFormData = new FormData();
+        retryFormData.append('file', payload as any);
+        retryFormData.append('upload_preset', UPLOAD_PRESET);
+        response = await fetch(UPLOAD_URL, {
+          method: 'POST',
+          body: retryFormData,
+        });
+        if (response.ok) {
+          return response.json();
+        }
       }
-      return response.json();
+      console.warn('[Cloudinary] Upload failed, using compressed local image fallback:', errMsg);
+      return fallbackToDataUrl(`Cloudinary upload failed: ${errMsg}`);
     }
-    throw new Error(`Cloudinary upload failed: ${errMsg}`);
-  }
 
-  return response.json();
+    return response.json();
+  } catch (networkErr: any) {
+    console.warn('[Cloudinary] Network error, using compressed local image fallback:', networkErr?.message);
+    return fallbackToDataUrl(networkErr?.message || 'Image upload fallback failed');
+  }
 }
 
 // ─── Domain-Specific Upload Helpers ───

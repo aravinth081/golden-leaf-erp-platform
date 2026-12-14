@@ -20,6 +20,8 @@ import {
   type CroGoldReferral,
 } from '../../../types/goldLoan.types';
 import { useAuthStore, useUIStore } from '../../../store';
+import { BranchSwitchPill } from '../../../components/layout/BranchSwitchPill';
+import { matchBranchId } from '../../../services/creditManagerService';
 import { type UserRole } from '../../../types';
 
 // Modals & Components
@@ -33,7 +35,8 @@ import { GoldLoanCustomerDetailsModal } from './components/GoldLoanCustomerDetai
 export const GoldLoanPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const userRole = (currentUser?.customClaims?.role || 'admin') as UserRole;
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId } = useUIStore();
+  const activeBranchId = selectedBranchId || currentUser?.customClaims?.branchId || null;
 
   // If user is strictly a CRO / Collection Agent: render 3-Field Referral View Only
   if (userRole === 'collection_agent') {
@@ -119,13 +122,42 @@ export const GoldLoanPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [utrModalLoan]);
 
-  // Live Data
+  // Live Data scoped to active branch
   const rateMaster = goldLoanService.getRateMaster();
   const rate24K = goldLoanService.getRateForPurity('24K');
   const rate18K = goldLoanService.getRateForPurity('18K');
-  const allLoans = goldLoanService.getLoans();
-  const allReferrals = goldLoanService.getCroReferrals();
-  const vaultStats = goldLoanService.getVaultStats();
+  const allLoans = useMemo(() => {
+    const loans = goldLoanService.getLoans();
+    if (!activeBranchId || activeBranchId === 'all') return loans;
+    return loans.filter((l) => matchBranchId(activeBranchId, l.branchId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBranchId, refreshKey]);
+  const allReferrals = useMemo(() => {
+    const refs = goldLoanService.getCroReferrals();
+    if (!activeBranchId || activeBranchId === 'all') return refs;
+    return refs.filter((r) => matchBranchId(activeBranchId, r.branchId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBranchId, refreshKey]);
+  const vaultStats = useMemo(() => {
+    const active = allLoans.filter(
+      (l) => l.status === 'ACTIVE_IN_VAULT' || l.status.startsWith('OVERDUE')
+    );
+    let totalGrossWeight = 0;
+    let totalNetWeight = 0;
+    let totalDisbursedCorpus = 0;
+    active.forEach((l) => {
+      const totals = computeGoldLoanTotals(l, rateMaster.daily22KRatePerGram);
+      totalGrossWeight += totals.totalGrossWeightGrams;
+      totalNetWeight += totals.totalNetWeightGrams;
+      totalDisbursedCorpus += Number(l.sanctionedLoanAmount) || 0;
+    });
+    return {
+      totalPacketsInSafe: active.length,
+      totalGrossWeight: Math.round(totalGrossWeight * 1000) / 1000,
+      totalNetWeight: Math.round(totalNetWeight * 1000) / 1000,
+      totalDisbursedCorpus,
+    };
+  }, [allLoans, rateMaster.daily22KRatePerGram]);
 
   const handleRefresh = () => setRefreshKey((k) => k + 1);
 
@@ -133,8 +165,10 @@ export const GoldLoanPage: React.FC = () => {
     if (isSyncingLiveRate) return;
     setIsSyncingLiveRate(true);
     try {
-      const canForceOverride = userRole === 'admin';
-      const res = await goldLoanService.ensureDailyGoldRateSynced({ force: canForceOverride });
+      const canForceSync =
+        userRole === 'admin' ||
+        (rateMaster.mode !== 'MANUAL' && rateMaster.autoUpdateDaily !== false);
+      const res = await goldLoanService.ensureDailyGoldRateSynced({ force: canForceSync });
       if (res.updated) {
         addToast({
           type: 'success',
@@ -160,10 +194,12 @@ export const GoldLoanPage: React.FC = () => {
     }
   };
 
-  // Filtered Loans based on search query
+  // Filtered Loans based on branch & search query
   const filteredLoans = useMemo(() => {
-    return goldLoanService.searchLoans(searchQuery);
-  }, [searchQuery, refreshKey]);
+    const searched = goldLoanService.searchLoans(searchQuery);
+    if (!activeBranchId || activeBranchId === 'all') return searched;
+    return searched.filter((l) => matchBranchId(activeBranchId, l.branchId));
+  }, [searchQuery, refreshKey, activeBranchId]);
 
   // Tab 1: Referrals filtered
   const filteredReferrals = useMemo(() => {
@@ -350,6 +386,7 @@ export const GoldLoanPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap sm:flex-nowrap">
+            <BranchSwitchPill allowAllForAdmin />
             {userRole === 'admin' ? (
               <button
                 type="button"
@@ -393,6 +430,9 @@ export const GoldLoanPage: React.FC = () => {
           </span>
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200 whitespace-nowrap">
             Today&apos;s 22K Gold Rate
+          </span>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-500/20 text-sky-200 border border-sky-400/35 whitespace-nowrap">
+            {rateMaster.marketLocation || 'Gobichettipalayam, TN'}
           </span>
           {rateMaster.mode === 'MANUAL' ? (
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/20 text-amber-200 border border-amber-400/35 whitespace-nowrap">

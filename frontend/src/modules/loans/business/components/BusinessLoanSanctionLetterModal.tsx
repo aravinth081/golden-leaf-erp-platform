@@ -101,12 +101,16 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
   const freqUnit =
     loan.collectionFrequency === 'Daily'
       ? 'Day'
+      : loan.collectionFrequency === '15 Days'
+      ? '15 Days'
       : loan.collectionFrequency === 'Weekly'
       ? 'Week'
       : 'Month';
   const freqPlural =
     loan.collectionFrequency === 'Daily'
       ? 'Days'
+      : loan.collectionFrequency === '15 Days'
+      ? '15-Day Cycles'
       : loan.collectionFrequency === 'Weekly'
       ? 'Weeks'
       : 'Months';
@@ -623,7 +627,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                       <Scale size={16} className="text-[#D4AF37]" />
                       {language === 'ta'
                         ? 'பிரிவு 3: வணிக கடன் விதிகள் மற்றும் நிபந்தனைகள் (28 சட்டப்பூர்வ பிரிவுகள்)'
-                        : 'Section 3: Master Terms & Conditions & Declarations (28 Clauses)'}
+                        : `Section 3: Essential Terms & Conditions & Declarations (${LOAN_TERMS_28_CLAUSES.length} Clauses)`}
                     </h3>
                     <p className="text-[11px] text-gray-500 mt-0.5">
                       {language === 'ta'
@@ -661,45 +665,25 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                   </div>
                 </div>
 
-                {/* 28 Clauses List */}
-                <div className="space-y-2.5 mb-5">
+                {/* Terms & Conditions Clauses — Formal Letter Format */}
+                <div className="space-y-3 mb-5 border-t border-b border-gray-200 py-4 text-[11.5px] leading-relaxed text-gray-800">
                   {LOAN_TERMS_28_CLAUSES.map((clause) => (
-                    <div
-                      key={clause.number}
-                      className="border border-gray-200 rounded-xl p-3 bg-white space-y-1.5"
-                    >
-                      <div className="flex items-start gap-2">
-                        <span className="w-5 h-5 rounded-full bg-[#0B1F3A] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
-                          {clause.number}
-                        </span>
-                        <div>
-                          <h4 className="font-bold text-[#0B1F3A] text-xs">
-                            {language === 'ta' ? clause.titleTa : clause.titleEn}
-                          </h4>
-                          {language === 'bilingual' && (
-                            <p className="text-[10px] font-semibold text-gray-500">
-                              {clause.titleTa}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="pl-7 text-[11px] leading-relaxed text-gray-700">
+                    <div key={clause.number} className="space-y-1">
+                      <p className="font-bold text-[#0B1F3A]">
+                        {clause.number}. {language === 'ta' ? clause.titleTa : clause.titleEn}
+                        {language === 'bilingual' && (
+                          <span className="block text-[10.5px] font-semibold text-gray-600 mt-0.5">
+                            {clause.titleTa}
+                          </span>
+                        )}
+                      </p>
+                      <div className="pl-4 text-gray-700">
                         {language === 'en' && <p>{clause.textEn}</p>}
                         {language === 'ta' && <p>{clause.textTa}</p>}
                         {language === 'bilingual' && (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                            <div className="md:border-r md:border-gray-200 md:pr-3">
-                              <span className="text-[9px] uppercase font-bold text-gray-400 block mb-0.5">
-                                English
-                              </span>
-                              <p>{clause.textEn}</p>
-                            </div>
-                            <div>
-                              <span className="text-[9px] uppercase font-bold text-gray-400 block mb-0.5">
-                                தமிழ்
-                              </span>
-                              <p>{clause.textTa}</p>
-                            </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-0.5">
+                            <p>{clause.textEn}</p>
+                            <p>{clause.textTa}</p>
                           </div>
                         )}
                       </div>

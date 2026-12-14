@@ -15,6 +15,7 @@ import {
   Check, Layers, Info, RotateCcw
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
+import { canSwitchAllBranches } from '../../types';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 import {
@@ -174,13 +175,12 @@ export const DailyClosingPage: React.FC = () => {
   const userBranchClaim = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
   const userBranchNameClaim = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
   const userRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager').toString().toLowerCase();
-  const isAdmin = userRole === 'admin' || userRole === 'super_admin';
-  const isBranchScoped = !isAdmin;
+  const isBranchScoped = !canSwitchAllBranches(userRole);
 
   // Load all system branches
   const branches = useMemo(() => getStoredBranches(), []);
 
-  // Determine active branch selection (strictly match login branch when branch-scoped)
+  // Determine active branch selection
   const [activeBranchId, setActiveBranchId] = useState<string>(() => {
     if (isBranchScoped) {
       const claim = userBranchClaim || userBranchNameClaim;
@@ -195,15 +195,24 @@ export const DailyClosingPage: React.FC = () => {
       if (gobi) return gobi.id;
     }
     if (selectedBranchId) return selectedBranchId;
+    if (userBranchClaim) {
+      const matched = branches.find(
+        (b) => matchBranchId(userBranchClaim, b.id) || matchBranchId(userBranchClaim, b.name) || matchBranchId(userBranchClaim, b.code)
+      );
+      if (matched) return matched.id;
+      return userBranchClaim;
+    }
     return branches[0]?.id || 'BR-01';
   });
 
-  // Keep in sync if global selectedBranchId changes (only for non-branch-scoped)
+  // Keep in sync when global selectedBranchId or active claim changes
   useEffect(() => {
     if (!isBranchScoped && selectedBranchId && selectedBranchId !== activeBranchId) {
       setActiveBranchId(selectedBranchId);
+    } else if (!isBranchScoped && !selectedBranchId && userBranchClaim && userBranchClaim !== activeBranchId) {
+      setActiveBranchId(userBranchClaim);
     }
-  }, [selectedBranchId, isBranchScoped, activeBranchId]);
+  }, [selectedBranchId, userBranchClaim, isBranchScoped, activeBranchId]);
 
   // Find active branch details
   const activeBranch = useMemo(() => {
@@ -300,11 +309,11 @@ export const DailyClosingPage: React.FC = () => {
   // Handle branch change
   const handleSelectBranch = useCallback((branch: DetailedBranch) => {
     setActiveBranchId(branch.id);
-    setSelectedBranchId(branch.id);
+    useAuthStore.getState().switchActiveBranch(branch.id, branch.name);
     setBranchDropdownOpen(false);
     setFocusedBranchIndex(-1);
     triggerButtonRef.current?.focus();
-  }, [setSelectedBranchId]);
+  }, []);
 
   // Close dropdown on outside click
   useEffect(() => {

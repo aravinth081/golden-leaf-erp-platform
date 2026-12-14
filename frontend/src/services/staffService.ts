@@ -605,9 +605,13 @@ export async function createStaffProfile(
     throw new Error(`400 Bad Request: ${mobileCheck.message}`);
   }
 
-  // 6. Validate Branch for roles requiring branch
+  // 6. Validate Branch for roles requiring branch (CROs may pick any specific branch or 'ALL')
   const roleMeta = STAFF_ROLE_META[data.role];
-  if (roleMeta.requiresBranch && (!data.branchId || data.branchId.trim().length === 0)) {
+  if (
+    data.role !== 'CRO' &&
+    roleMeta.requiresBranch &&
+    (!data.branchId || data.branchId.trim().length === 0)
+  ) {
     throw new Error(`400 Bad Request: Branch assignment is mandatory for ${roleMeta.label}.`);
   }
 
@@ -643,7 +647,12 @@ export async function createStaffProfile(
   const cleanUsername = data.username.trim().toLowerCase();
   const cleanEmail = data.email.trim().toLowerCase();
   const cleanMobile = data.mobile.replace(/\D/g, '');
-  const branchName = resolveBranchName(data.branchId);
+  const isAllBranchCro =
+    data.role === 'CRO' &&
+    (!data.branchId || data.branchId.trim().toUpperCase() === 'ALL');
+  const branchName = isAllBranchCro
+    ? 'All Branches (Multi-Branch CRO)'
+    : resolveBranchName(data.branchId);
 
   const newProfile: StaffProfile = {
     id: `STF-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -652,8 +661,14 @@ export async function createStaffProfile(
     email: cleanEmail,
     mobile: cleanMobile,
     role: data.role,
-    branchId: data.role === 'ADMIN' ? null : (data.branchId || null),
-    branchName: branchName || (data.role === 'ADMIN' || data.role === 'HR' ? 'Corporate HQ (All Branches)' : null),
+    branchId: data.role === 'ADMIN' ? null : isAllBranchCro ? 'ALL' : (data.branchId || null),
+    branchName:
+      branchName ||
+      (data.role === 'ADMIN' || data.role === 'HR'
+        ? 'Corporate HQ (All Branches)'
+        : data.role === 'CRO'
+        ? 'All Branches (Multi-Branch CRO)'
+        : null),
     username: cleanUsername,
     passwordHash,
     status: data.status || 'active',
@@ -818,9 +833,17 @@ export async function updateStaffProfile(
   const targetRole = data.role || existing.role;
   const targetBranchId = data.branchId !== undefined ? data.branchId : existing.branchId;
 
-  if (targetRole !== 'HR' && (!targetBranchId || targetBranchId.trim().length === 0)) {
+  if (
+    targetRole !== 'HR' &&
+    targetRole !== 'CRO' &&
+    (!targetBranchId || targetBranchId.trim().length === 0)
+  ) {
     throw new Error(`400 Bad Request: Branch is required for ${STAFF_ROLE_META[targetRole].label}.`);
   }
+
+  const isAllBranchCroUpdate =
+    targetRole === 'CRO' &&
+    (!targetBranchId || targetBranchId.trim().toUpperCase() === 'ALL');
 
   const updated: StaffProfile = {
     ...existing,
@@ -828,8 +851,11 @@ export async function updateStaffProfile(
     email: data.email?.trim().toLowerCase() || existing.email,
     mobile: data.mobile ? data.mobile.replace(/\D/g, '') : existing.mobile,
     role: targetRole,
-    branchId: targetBranchId || null,
-    branchName: resolveBranchName(targetBranchId) || (targetRole === 'HR' ? 'Corporate HQ (All Branches)' : null),
+    branchId: isAllBranchCroUpdate ? 'ALL' : (targetBranchId || null),
+    branchName: isAllBranchCroUpdate
+      ? 'All Branches (Multi-Branch CRO)'
+      : resolveBranchName(targetBranchId) ||
+        (targetRole === 'HR' ? 'Corporate HQ (All Branches)' : null),
     updatedAt: new Date().toISOString(),
   };
 

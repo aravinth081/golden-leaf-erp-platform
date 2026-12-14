@@ -5,6 +5,14 @@
 
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { getStoredBranches } from './branchService';
+import { calculateGroupLoanFees } from './groupLoanSlabService';
+import {
+  recordLoanDisbursementTransaction,
+  upsertDisbursedMonitoredLoan,
+  getMonitoredCustomers,
+  saveMonitoredCustomers,
+} from './monitoringDataService';
+import { normalizeLoanCycle, type LoanCollectionCycle } from '../utils/loanCycleRules';
 
 export interface VerificationDocument {
   id: string;
@@ -41,8 +49,32 @@ export interface CreditApplicant {
   loanAmount: number;
   loanProduct: string;
   tenorWeeks: number;
+  repaymentFrequency?: LoanCollectionCycle;
   proposedEmi: number;
   loanPurpose: string;
+  interestRateAnnual?: number;
+  insuranceFee?: number;
+  documentFee?: number;
+  totalDeductions?: number;
+  netDisbursement?: number;
+  totalPayable?: number;
+
+  // Extended Customer Registration Particulars (CRO -> CM -> BM -> Admin)
+  dob?: string;
+  age?: string;
+  gender?: string;
+  maritalStatus?: string;
+  district?: string;
+  state?: string;
+  pincode?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifscCode?: string;
+  accountHolderName?: string;
+  nomineePhone?: string;
+  nomineeAadhaar?: string;
+  nomineeAge?: string;
+  registeredBy?: string;
 
   // Stage 1: Customer Profile Verification
   customerVerificationStatus: 'Pending' | 'Verified' | 'Rejected';
@@ -103,6 +135,17 @@ export interface CreditApplicant {
   branchManagerApprovedAt?: string;
   branchManagerBranchId?: string;
 
+  // Stage 7: Admin Final Approval & Disbursement Transaction Release
+  adminApprovalStatus?: 'Not Reached' | 'Pending' | 'Approved' | 'Rejected';
+  adminApprovedBy?: string;
+  adminApprovedAt?: string;
+  adminRemarks?: string;
+  disbursementTransactionId?: string;
+  disbursementUtr?: string;
+  disbursementMode?: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
+  disbursedAmount?: number;
+  disbursedAt?: string;
+
   appliedDate: string;
 }
 
@@ -113,79 +156,131 @@ export function createPdfCompliantDocuments(app: {
   aadhaarFrontUrl?: string;
   aadhaarBackUrl?: string;
   nomineePhotoUrl?: string;
+  panCardUrl?: string;
+  voterIdUrl?: string;
+  smartCardUrl?: string;
+  passbookUrl?: string;
+  otherDocUrl?: string;
+  otherDocTitle?: string;
   documentStatus?: string;
 }, existingDocs?: VerificationDocument[]): VerificationDocument[] {
   const nameSlug = (app.customerName || 'customer').toLowerCase().replace(/[^a-z0-9]/g, '_');
-  
+
   const isFullyVerifiedApplicant = app.documentStatus === 'Verified';
 
-  const getDocStatus = (docIdSuffix: string): 'verified' | 'pending' | 'rejected' => {
+  const findExistingDoc = (docIdSuffix: string, fallbackType?: string): VerificationDocument | undefined => {
+    if (!existingDocs || existingDocs.length === 0) return undefined;
+    return existingDocs.find(
+      (d) =>
+        d.id === `${app.id}-${docIdSuffix}` ||
+        d.id.endsWith(docIdSuffix) ||
+        (fallbackType && d.type === fallbackType)
+    );
+  };
+
+  const getDocStatus = (docIdSuffix: string, fallbackType?: string): 'verified' | 'pending' | 'rejected' => {
     if (isFullyVerifiedApplicant) return 'verified';
 
-    if (existingDocs && existingDocs.length > 0) {
-      const exact = existingDocs.find(d => d.id === `${app.id}-${docIdSuffix}` || d.id.endsWith(docIdSuffix));
-      if (exact && (exact.status === 'verified' || exact.status === 'rejected' || exact.status === 'pending')) {
-        return exact.status;
-      }
+    const exact = findExistingDoc(docIdSuffix, fallbackType);
+    if (exact && (exact.status === 'verified' || exact.status === 'rejected' || exact.status === 'pending')) {
+      return exact.status;
     }
 
     return 'pending';
   };
 
-  const getDocRemarks = (docIdSuffix: string): string | undefined => {
-    if (existingDocs && existingDocs.length > 0) {
-      const match = existingDocs.find(d => d.id === `${app.id}-${docIdSuffix}` || d.id.endsWith(docIdSuffix));
-      if (match?.remarks) return match.remarks;
-    }
-    return undefined;
+  const getDocRemarks = (docIdSuffix: string, fallbackType?: string): string | undefined => {
+    return findExistingDoc(docIdSuffix, fallbackType)?.remarks;
   };
 
-  return [
+  const docs: VerificationDocument[] = [
     {
       id: `${app.id}-customer-photo`,
       name: 'Customer Photo',
       type: 'photo',
       fileName: `${nameSlug}_customer_photo.jpg`,
-      fileUrl: app.customerPhotoUrl,
-      status: getDocStatus('customer-photo'),
-      verifiedAt: getDocStatus('customer-photo') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
+      fileUrl: app.customerPhotoUrl || findExistingDoc('customer-photo', 'photo')?.fileUrl,
+      status: getDocStatus('customer-photo', 'photo'),
+      remarks: getDocRemarks('customer-photo', 'photo'),
+      verifiedAt: getDocStatus('customer-photo', 'photo') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
     },
     {
       id: `${app.id}-aadhaar-front`,
       name: 'Aadhaar Front',
       type: 'aadhaar_front',
       fileName: `${nameSlug}_aadhaar_front.jpg`,
-      fileUrl: app.aadhaarFrontUrl,
-      status: getDocStatus('aadhaar-front'),
-      verifiedAt: getDocStatus('aadhaar-front') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
+      fileUrl: app.aadhaarFrontUrl || findExistingDoc('aadhaar-front', 'aadhaar_front')?.fileUrl,
+      status: getDocStatus('aadhaar-front', 'aadhaar_front'),
+      remarks: getDocRemarks('aadhaar-front', 'aadhaar_front'),
+      verifiedAt: getDocStatus('aadhaar-front', 'aadhaar_front') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
     },
     {
       id: `${app.id}-aadhaar-back`,
       name: 'Aadhaar Back',
       type: 'aadhaar_back',
       fileName: `${nameSlug}_aadhaar_back.jpg`,
-      fileUrl: app.aadhaarBackUrl,
-      status: getDocStatus('aadhaar-back'),
-      remarks: getDocRemarks('aadhaar-back'),
-      verifiedAt: getDocStatus('aadhaar-back') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
+      fileUrl: app.aadhaarBackUrl || findExistingDoc('aadhaar-back', 'aadhaar_back')?.fileUrl,
+      status: getDocStatus('aadhaar-back', 'aadhaar_back'),
+      remarks: getDocRemarks('aadhaar-back', 'aadhaar_back'),
+      verifiedAt: getDocStatus('aadhaar-back', 'aadhaar_back') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
     },
     {
       id: `${app.id}-nominee-photo`,
       name: 'Nominee Photo',
       type: 'nominee_photo',
       fileName: `${nameSlug}_nominee_photo.jpg`,
-      fileUrl: app.nomineePhotoUrl,
-      status: getDocStatus('nominee-photo'),
-      verifiedAt: getDocStatus('nominee-photo') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
+      fileUrl: app.nomineePhotoUrl || findExistingDoc('nominee-photo', 'nominee_photo')?.fileUrl,
+      status: getDocStatus('nominee-photo', 'nominee_photo'),
+      remarks: getDocRemarks('nominee-photo', 'nominee_photo'),
+      verifiedAt: getDocStatus('nominee-photo', 'nominee_photo') === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
     },
   ];
+
+  const optionalUploads: Array<{
+    suffix: string;
+    name: string;
+    type: string;
+    url?: string;
+    fileName: string;
+  }> = [
+    { suffix: 'pan-card', name: 'PAN Card', type: 'pan', url: app.panCardUrl, fileName: `${nameSlug}_pan_card.jpg` },
+    { suffix: 'voter-id', name: 'Voter ID', type: 'voter_id', url: app.voterIdUrl, fileName: `${nameSlug}_voter_id.jpg` },
+    { suffix: 'smart-card', name: 'Smart / Ration Card', type: 'smart_card', url: app.smartCardUrl, fileName: `${nameSlug}_smart_card.jpg` },
+    { suffix: 'passbook', name: 'Bank Passbook', type: 'bank_statement', url: app.passbookUrl, fileName: `${nameSlug}_passbook.jpg` },
+    {
+      suffix: 'other-doc',
+      name: app.otherDocTitle || 'Supporting Document',
+      type: 'other',
+      url: app.otherDocUrl,
+      fileName: `${nameSlug}_supporting_doc.jpg`,
+    },
+  ];
+
+  optionalUploads.forEach((opt) => {
+    const resolvedUrl = opt.url || findExistingDoc(opt.suffix, opt.type)?.fileUrl;
+    if (resolvedUrl) {
+      const st = getDocStatus(opt.suffix, opt.type);
+      docs.push({
+        id: `${app.id}-${opt.suffix}`,
+        name: opt.name,
+        type: opt.type,
+        fileName: opt.fileName,
+        fileUrl: resolvedUrl,
+        status: st,
+        remarks: getDocRemarks(opt.suffix, opt.type),
+        verifiedAt: st === 'verified' ? new Date().toISOString().split('T')[0] : undefined,
+      });
+    }
+  });
+
+  return docs;
 }
 
 export function calculateOverallDocumentStatus(docs: VerificationDocument[]): 'Pending' | 'Verified' | 'Rejected' | 'Incomplete' {
   if (!docs || docs.length === 0) return 'Pending';
   const hasRejected = docs.some(d => d.status === 'rejected');
   if (hasRejected) return 'Rejected';
-  const allVerified = docs.length === 4 && docs.every(d => d.status === 'verified');
+  const allVerified = docs.length > 0 && docs.every(d => d.status === 'verified');
   if (allVerified) return 'Verified';
   return 'Pending';
 }
@@ -452,6 +547,57 @@ class CreditManagerService {
 
   constructor() {
     this.loadState();
+    this.initRealtimeSync();
+  }
+
+  private initRealtimeSync() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (e) => {
+        if (e.key === STORAGE_KEY) {
+          this.reloadFromStorage();
+        }
+      });
+    }
+
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        supabase
+          .channel('glf_credit_applicants_realtime')
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'documents', filter: 'collection=eq.credit_applicants' },
+            () => {
+              void this.syncFromSupabase();
+            }
+          )
+          .subscribe();
+      } catch (e) {
+        console.warn('[Supabase] Credit applicants realtime channel unavailable:', e);
+      }
+    }
+  }
+
+  public async syncFromSupabase(): Promise<void> {
+    if (!isSupabaseConfigured() || !supabase) return;
+    try {
+      const { data: rows, error } = await supabase
+        .from('documents')
+        .select('data')
+        .eq('collection', 'credit_applicants')
+        .eq('is_deleted', false);
+      if (!error && Array.isArray(rows) && rows.length > 0) {
+        const cloudApplicants: CreditApplicant[] = rows.map((r: any) => r.data).filter(Boolean);
+        // Merge with existing local entries so brand-new local submissions are never lost
+        const merged = this.deduplicateApplicants([...this.applicants, ...cloudApplicants]);
+        this.applicants = merged;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.applicants));
+        } catch {}
+        this.notifyListeners();
+      }
+    } catch (e: unknown) {
+      console.warn('[Supabase] Failed to fetch credit applicants:', e);
+    }
   }
 
   private loadState() {
@@ -470,27 +616,7 @@ class CreditManagerService {
       this.applicants = [...DEFAULT_APPLICANTS];
     }
 
-    if (isSupabaseConfigured() && supabase) {
-      void (async () => {
-        try {
-          const { data: rows, error } = await supabase!
-            .from('documents')
-            .select('data')
-            .eq('collection', 'credit_applicants')
-            .eq('is_deleted', false);
-          if (!error && Array.isArray(rows) && rows.length > 0) {
-            const cloudApplicants = rows.map((r: any) => r.data).filter(Boolean);
-            this.applicants = this.deduplicateApplicants(cloudApplicants);
-            try {
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(this.applicants));
-            } catch {}
-            this.notifyListeners();
-          }
-        } catch (e: unknown) {
-          console.warn('[Supabase] Failed to fetch credit applicants:', e);
-        }
-      })();
-    }
+    void this.syncFromSupabase();
   }
 
   // Ensures strict 1 customer = 1 applicant entry
@@ -682,8 +808,8 @@ class CreditManagerService {
   ): CreditApplicant {
     this.applicants = this.applicants.map(app => {
       if (app.id === applicantId) {
-        // Ensure app.documents always has all 4 compliant documents
-        const currentDocs = (app.documents && app.documents.length === 4)
+        // Preserve existing/synced multi-document checklist (4-doc JLG/Customer or 5-doc Business Loan)
+        const currentDocs = (app.documents && app.documents.length > 0)
           ? app.documents
           : createPdfCompliantDocuments(app, app.documents);
 
@@ -846,23 +972,67 @@ class CreditManagerService {
     });
 
     if (existingIndex !== -1) {
-      // Customer already exists! Merge/update existing record rather than creating duplicate
+      // Customer already exists! Merge/update existing record cleanly without wiping uploaded images or docs
       const existing = this.applicants[existingIndex];
-      const updatedApplicant: CreditApplicant = {
+      const mergedApplicant: CreditApplicant = {
         ...existing,
         ...applicantData,
         id: existing.id, // Preserve original APP-ID
         customerId: existing.customerId,
+        customerPhotoUrl: applicantData.customerPhotoUrl || existing.customerPhotoUrl,
+        aadhaarFrontUrl: applicantData.aadhaarFrontUrl || existing.aadhaarFrontUrl,
+        aadhaarBackUrl: applicantData.aadhaarBackUrl || existing.aadhaarBackUrl,
+        nomineePhotoUrl: applicantData.nomineePhotoUrl || existing.nomineePhotoUrl,
+        panCardUrl: applicantData.panCardUrl || existing.panCardUrl,
+        voterIdUrl: applicantData.voterIdUrl || existing.voterIdUrl,
+        smartCardUrl: applicantData.smartCardUrl || existing.smartCardUrl,
+        passbookUrl: applicantData.passbookUrl || existing.passbookUrl,
+        otherDocUrl: applicantData.otherDocUrl || existing.otherDocUrl,
+        otherDocTitle: applicantData.otherDocTitle || existing.otherDocTitle,
+        nomineeName: applicantData.nomineeName || existing.nomineeName,
+        nomineeRelation: applicantData.nomineeRelation || existing.nomineeRelation,
+        documents:
+          applicantData.documents && applicantData.documents.length > 0
+            ? applicantData.documents
+            : existing.documents,
         customerVerificationStatus: existing.customerVerificationStatus !== 'Pending' ? existing.customerVerificationStatus : (applicantData.customerVerificationStatus || existing.customerVerificationStatus),
         kycStatus: existing.kycStatus !== 'Pending' ? existing.kycStatus : (applicantData.kycStatus || existing.kycStatus),
       };
-      this.applicants[existingIndex] = updatedApplicant;
+      this.applicants[existingIndex] = mergedApplicant;
       this.applicants = this.deduplicateApplicants(this.applicants);
       this.saveState();
-      return updatedApplicant;
+      return mergedApplicant;
     }
 
-    const newId = `APP-2024-${String(this.applicants.length + 1).padStart(3, '0')}`;
+    const numericSuffixes = this.applicants
+      .map((a) => {
+        const m = String(a.id || '').match(/(\d+)$/);
+        return m ? Number(m[1]) : 0;
+      })
+      .filter((n) => Number.isFinite(n));
+    const nextNum = (numericSuffixes.length > 0 ? Math.max(...numericSuffixes) : 0) + 1;
+    const newId = `APP-2024-${String(nextNum).padStart(3, '0')}`;
+
+    const baseDraft = {
+      id: newId,
+      customerName: applicantData.customerName,
+      customerPhotoUrl: applicantData.customerPhotoUrl,
+      aadhaarFrontUrl: applicantData.aadhaarFrontUrl,
+      aadhaarBackUrl: applicantData.aadhaarBackUrl,
+      nomineePhotoUrl: applicantData.nomineePhotoUrl,
+      panCardUrl: applicantData.panCardUrl,
+      voterIdUrl: applicantData.voterIdUrl,
+      smartCardUrl: applicantData.smartCardUrl,
+      passbookUrl: applicantData.passbookUrl,
+      otherDocUrl: applicantData.otherDocUrl,
+      otherDocTitle: applicantData.otherDocTitle,
+    };
+
+    const resolvedDocs =
+      applicantData.documents && applicantData.documents.length > 0
+        ? applicantData.documents
+        : createPdfCompliantDocuments(baseDraft);
+
     const newApplicant: CreditApplicant = {
       id: newId,
       customerId: applicantData.customerId,
@@ -885,32 +1055,64 @@ class CreditManagerService {
       loanAmount: applicantData.loanAmount || 25000,
       loanProduct: applicantData.loanProduct || 'Weekly Micro-Loan (JLG)',
       tenorWeeks: applicantData.tenorWeeks || 25,
+      repaymentFrequency: normalizeLoanCycle(applicantData.repaymentFrequency || 'Weekly'),
       proposedEmi: applicantData.proposedEmi || 1400,
       loanPurpose: applicantData.loanPurpose || 'Business development / livestock',
-      customerVerificationStatus: 'Pending',
+      interestRateAnnual: applicantData.interestRateAnnual,
+      insuranceFee: applicantData.insuranceFee,
+      documentFee: applicantData.documentFee,
+      totalDeductions: applicantData.totalDeductions,
+      netDisbursement: applicantData.netDisbursement,
+      totalPayable: applicantData.totalPayable,
+      dob: applicantData.dob,
+      age: applicantData.age,
+      gender: applicantData.gender,
+      maritalStatus: applicantData.maritalStatus,
+      district: applicantData.district,
+      state: applicantData.state,
+      pincode: applicantData.pincode,
+      bankName: applicantData.bankName,
+      accountNumber: applicantData.accountNumber,
+      ifscCode: applicantData.ifscCode,
+      accountHolderName: applicantData.accountHolderName,
+      nomineePhone: applicantData.nomineePhone,
+      nomineeAadhaar: applicantData.nomineeAadhaar,
+      nomineeAge: applicantData.nomineeAge,
+      registeredBy: applicantData.registeredBy,
+      customerVerificationStatus: applicantData.customerVerificationStatus || 'Pending',
+      customerVerificationRemarks: applicantData.customerVerificationRemarks,
       aadhaarNumber: applicantData.aadhaarNumber || 'XXXX-XXXX-1234',
       panNumber: applicantData.panNumber,
       voterId: applicantData.voterId,
       rationCard: applicantData.rationCard,
+      nomineeName: applicantData.nomineeName,
+      nomineeRelation: applicantData.nomineeRelation,
+      nomineePhotoUrl: applicantData.nomineePhotoUrl,
       customerPhotoUrl: applicantData.customerPhotoUrl,
       aadhaarFrontUrl: applicantData.aadhaarFrontUrl,
+      aadhaarBackUrl: applicantData.aadhaarBackUrl,
       panCardUrl: applicantData.panCardUrl,
       voterIdUrl: applicantData.voterIdUrl,
       smartCardUrl: applicantData.smartCardUrl,
       passbookUrl: applicantData.passbookUrl,
       otherDocUrl: applicantData.otherDocUrl,
       otherDocTitle: applicantData.otherDocTitle,
-      kycStatus: 'Pending',
-      documents: applicantData.documents || [
-        { id: 'DOC-1', name: 'Borrower Photo', type: 'photo', fileName: 'borrower_photo.jpg', status: 'verified' },
-        { id: 'DOC-2', name: 'Aadhaar Card (Front)', type: 'aadhaar_front', fileName: 'aadhaar_doc_front.pdf', status: 'pending' },
-        { id: 'DOC-3', name: 'Aadhaar Card (Back)', type: 'aadhaar_back', fileName: 'aadhaar_doc_back.pdf', status: 'pending' },
-      ],
+      kycStatus: applicantData.kycStatus || 'Pending',
+      documents: resolvedDocs,
       documentStatus: 'Pending',
       recommendationStatus: 'Pending',
       finalApprovalStatus: 'Pending',
       branchManagerApprovalStatus: 'Not Reached',
       appliedDate: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
+      history: applicantData.history && applicantData.history.length > 0
+        ? applicantData.history
+        : [
+            {
+              date: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
+              event: 'Submitted by CRO',
+              remarks: `${applicantData.customerName} (${applicantData.loanProduct || 'Loan Application'}) submitted directly to Credit Manager appraisal queue.`,
+            },
+          ],
     };
 
     this.applicants.unshift(newApplicant);
@@ -1015,8 +1217,8 @@ class CreditManagerService {
 
   /**
    * Branch Manager approves a loan application.
-   * Moves application to "ready for Loan Disbursement" stage.
-   * Does NOT auto-disburse.
+   * Moves application to Stage 4: "Pending Admin Final Approval & TXN Disbursement".
+   * Does NOT auto-disburse until Admin releases the transaction.
    */
   public branchManagerApprove(
     id: string,
@@ -1026,6 +1228,11 @@ class CreditManagerService {
   ): CreditApplicant {
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
+        const historyItem = {
+          date: new Date().toLocaleString(),
+          event: 'Branch Manager Sanctioned',
+          remarks: `Branch Manager (${managerName}): ${remarks}. Forwarded for Admin Final Approval & Transaction Release.`,
+        };
         return {
           ...app,
           branchManagerApprovalStatus: 'Approved' as const,
@@ -1033,6 +1240,8 @@ class CreditManagerService {
           branchManagerApprovedBy: managerName,
           branchManagerApprovedAt: new Date().toLocaleString(),
           branchManagerBranchId: branchId,
+          adminApprovalStatus: 'Pending' as const,
+          history: [historyItem, ...(app.history || [])],
         };
       }
       return app;
@@ -1059,6 +1268,179 @@ class CreditManagerService {
           branchManagerApprovedBy: managerName,
           branchManagerApprovedAt: new Date().toLocaleString(),
           branchManagerBranchId: branchId,
+          adminApprovalStatus: 'Not Reached' as const,
+        };
+      }
+      return app;
+    });
+    this.saveState();
+    return this.getApplicantById(id)!;
+  }
+
+  /**
+   * Stage 4 (Final Admin Queue): BM-approved Group Loan applications awaiting Admin Final Approval & TXN.
+   */
+  public getApplicationsForAdminFinalApproval(branchId?: string): CreditApplicant[] {
+    return this.applicants.filter((app) => {
+      if (branchId && branchId !== 'all' && !matchBranchId(branchId, app.branchId)) {
+        return false;
+      }
+      return (
+        app.branchManagerApprovalStatus === 'Approved' &&
+        app.adminApprovalStatus !== 'Approved' &&
+        app.adminApprovalStatus !== 'Rejected'
+      );
+    });
+  }
+
+  /**
+   * Admin Final Approval & Transaction Release for BM-approved Group Loans:
+   * 1. Marks applicant as Admin-approved with UTR & Transaction ID
+   * 2. Writes immutable entry into unified LoanDisbursementTransactions ledger
+   * 3. Activates MonitoredLoan with cycle-aware installment schedule
+   * 4. Updates MonitoredCustomer active loan summary
+   */
+  public adminFinalApproveAndDisburse(
+    id: string,
+    params: {
+      utrNumber: string;
+      disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
+      remarks?: string;
+      adminName: string;
+    }
+  ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found');
+
+    const cycle = normalizeLoanCycle(existing.repaymentFrequency || 'Weekly');
+    const principal = existing.recommendedAmount || existing.loanAmount || 25000;
+    const tenor = existing.recommendedTenor || existing.tenorWeeks || 25;
+    const feeBreakdown = calculateGroupLoanFees(principal, tenor, existing.interestRateAnnual, cycle);
+    const installmentAmount = existing.proposedEmi || feeBreakdown.weeklyEMI;
+    const disbursedAtIso = new Date().toISOString();
+    const branches = getStoredBranches();
+    const matchedBranch = branches.find((b) => matchBranchId(b.id, existing.branchId));
+    const resolvedBranchId = matchedBranch?.id || existing.branchId || 'BR-01';
+    const resolvedBranchName = matchedBranch?.name || existing.branchId || 'Main Branch';
+
+    const txn = recordLoanDisbursementTransaction({
+      loanCategory: 'Group Loan',
+      applicationId: existing.id,
+      applicationNumber: existing.sanctionLetterNo || existing.id,
+      customerId: existing.customerId,
+      customerName: existing.customerName,
+      customerPhone: existing.phone,
+      branchId: resolvedBranchId,
+      branchName: resolvedBranchName,
+      groupName: existing.groupName,
+      repaymentFrequency: cycle,
+      principalAmount: principal,
+      netDisbursedAmount: feeBreakdown.netDisbursement || principal,
+      installmentAmount,
+      tenorUnits: tenor,
+      utrNumber: params.utrNumber.trim(),
+      disbursementMode: params.disbursementMode,
+      approvedByAdmin: params.adminName,
+      branchManagerApprovedBy: existing.branchManagerApprovedBy,
+      creditManagerVerifiedBy: existing.approvedBy || existing.recommendedBy,
+      originatedByCro: 'Field Officer (CRO)',
+      status: 'Disbursed',
+      disbursedAt: disbursedAtIso,
+    });
+
+    const loanId = `LN-${existing.id.replace(/^APP-/, '')}`;
+    upsertDisbursedMonitoredLoan({
+      loanId,
+      customerId: existing.customerId,
+      customerName: existing.customerName,
+      branchId: resolvedBranchId,
+      branchName: resolvedBranchName,
+      planName: `${existing.loanProduct || 'Group Loan'} (${cycle})`,
+      principalAmount: principal,
+      totalPayable: feeBreakdown.totalPayable,
+      installmentAmount,
+      tenorUnits: tenor,
+      repaymentFrequency: cycle,
+      startDate: disbursedAtIso.slice(0, 10),
+      disbursementTransactionId: txn.id,
+      disbursementUtr: params.utrNumber.trim(),
+      disbursementMode: params.disbursementMode,
+    });
+
+    // Update customer active loan snapshot if present in monitoring master
+    const custs = getMonitoredCustomers('all');
+    let custUpdated = false;
+    const nextCusts = custs.map((c) => {
+      if (c.id === existing.customerId) {
+        custUpdated = true;
+        return {
+          ...c,
+          activeLoanId: loanId,
+          activeLoanAmount: principal,
+          outstandingBalance: feeBreakdown.totalPayable,
+          history: [
+            {
+              date: disbursedAtIso.slice(0, 10),
+              event: 'Admin Final Approval & Disbursement',
+              remarks: `TXN ${txn.id} (${params.disbursementMode} • UTR ${params.utrNumber.trim()}) • Net ₹${feeBreakdown.netDisbursement.toLocaleString('en-IN')}`,
+            },
+            ...(c.history || []),
+          ],
+        };
+      }
+      return c;
+    });
+    if (custUpdated) {
+      saveMonitoredCustomers(nextCusts);
+    }
+
+    const approvedAtLabel = new Date(disbursedAtIso).toLocaleString();
+    const historyItem = {
+      date: approvedAtLabel,
+      event: 'Admin Final Approval & TXN Disbursed',
+      remarks: `Admin (${params.adminName}) released ${params.disbursementMode} TXN ${txn.id} / UTR ${params.utrNumber.trim()} (₹${feeBreakdown.netDisbursement.toLocaleString('en-IN')}). ${params.remarks || ''}`.trim(),
+    };
+
+    this.applicants = this.applicants.map((app) => {
+      if (app.id === id) {
+        return {
+          ...app,
+          adminApprovalStatus: 'Approved' as const,
+          adminApprovedBy: params.adminName,
+          adminApprovedAt: approvedAtLabel,
+          adminRemarks: params.remarks || 'Final sanction & disbursement TXN verified.',
+          disbursementTransactionId: txn.id,
+          disbursementUtr: params.utrNumber.trim(),
+          disbursementMode: params.disbursementMode,
+          disbursedAmount: feeBreakdown.netDisbursement,
+          disbursedAt: approvedAtLabel,
+          history: [historyItem, ...(app.history || [])],
+        };
+      }
+      return app;
+    });
+    this.saveState();
+    return this.getApplicantById(id)!;
+  }
+
+  public adminRejectApplication(id: string, remarks: string, adminName: string): CreditApplicant {
+    const nowLabel = new Date().toLocaleString();
+    this.applicants = this.applicants.map((app) => {
+      if (app.id === id) {
+        return {
+          ...app,
+          adminApprovalStatus: 'Rejected' as const,
+          adminApprovedBy: adminName,
+          adminApprovedAt: nowLabel,
+          adminRemarks: remarks,
+          history: [
+            {
+              date: nowLabel,
+              event: 'Admin Final Approval Rejected',
+              remarks: `Admin (${adminName}): ${remarks}`,
+            },
+            ...(app.history || []),
+          ],
         };
       }
       return app;

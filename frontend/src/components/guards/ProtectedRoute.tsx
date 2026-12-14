@@ -43,8 +43,8 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Role check
-  if (allowedRoles && allowedRoles.length > 0) {
+  // Role check (Super Admin has unrestricted access across every route on the platform)
+  if (allowedRoles && allowedRoles.length > 0 && userRole !== 'admin') {
     if (!userRole || !allowedRoles.includes(userRole)) {
       return <Navigate to="/unauthorized" replace />;
     }

@@ -18,6 +18,8 @@ export interface CustomClaims {
   role: UserRole;
   branchId?: string;
   branchName?: string;
+  homeBranchId?: string;
+  homeBranchName?: string;
   companyId: string;
 }
 
@@ -102,6 +104,40 @@ export function canManageUser(actorRole: UserRole, targetRole: UserRole): boolea
  */
 export function isCompanyWideRole(role: UserRole): boolean {
   return role === 'admin' || role === 'hr_payroll_manager' || role === 'auditor';
+}
+
+/**
+ * Determines whether the signed-in role has All-Branch Switch Access
+ * (Admin, Area Manager, HR & Payroll Manager, Branch Manager, Credit Manager,
+ * or a Multi-Branch CRO assigned to 'ALL' / 'Corporate HQ').
+ */
+export function canSwitchAllBranches(
+  role?: UserRole | string | null,
+  branchId?: string | null,
+  branchName?: string | null
+): boolean {
+  if (!role) return false;
+  const normalized = role.toString().trim().toLowerCase();
+  if (
+    normalized === 'admin' ||
+    normalized === 'super_admin' ||
+    normalized === 'hr_payroll_manager' ||
+    normalized === 'area_manager' ||
+    normalized === 'branch_manager' ||
+    normalized === 'credit_manager'
+  ) {
+    return true;
+  }
+  if (normalized === 'collection_agent') {
+    const bId = (branchId || '').trim().toUpperCase();
+    const bName = (branchName || '').trim().toLowerCase();
+    return (
+      bId === 'ALL' ||
+      bName.includes('all branches') ||
+      bName.includes('corporate hq')
+    );
+  }
+  return false;
 }
 
 // Permission matrix per role (Centralized RBAC across institutional roles)
@@ -246,10 +282,12 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
 };
 
 export function hasPermission(role: UserRole, permission: string): boolean {
+  if (role === 'admin') return true;
   return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
 }
 
 export function isRolePermitted(userRole: UserRole | undefined, allowedRoles?: UserRole[]): boolean {
+  if (userRole === 'admin') return true;
   if (!allowedRoles || allowedRoles.length === 0) return true;
   if (!userRole) return false;
   return allowedRoles.includes(userRole);

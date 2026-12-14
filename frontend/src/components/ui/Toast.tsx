@@ -97,7 +97,7 @@ export const ToastContainer: React.FC = () => {
   const toasts = useUIStore((s) => s.toasts);
 
   return (
-    <div className="fixed top-3 sm:top-4 right-3 sm:right-4 left-3 sm:left-auto z-[100] flex flex-col gap-2.5 pointer-events-none items-end max-sm:items-center">
+    <div className="fixed top-3 sm:top-4 right-3 sm:right-4 left-3 sm:left-auto z-[9999] flex flex-col gap-2.5 pointer-events-none items-end max-sm:items-center">
       <AnimatePresence mode="popLayout">
         {toasts.map((toast) => (
           <div key={toast.id} className="pointer-events-auto">

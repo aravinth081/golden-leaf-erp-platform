@@ -9,6 +9,10 @@ import {
 } from '../types/businessLoan.types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { creditManagerService } from './creditManagerService';
+import {
+  recordLoanDisbursementTransaction,
+  upsertDisbursedMonitoredLoan,
+} from './monitoringDataService';
 
 const STORAGE_KEY = 'glf_business_loans_v2';
 
@@ -200,12 +204,17 @@ class BusinessLoanService {
         customerVerificationRemarks: loan.returnReason || loan.cmRemarks,
         aadhaarNumber: loan.aadhaarNumber || 'XXXX-XXXX-0000',
         panNumber: loan.panNumber,
+        nomineeName: loan.coApplicant?.fullName,
+        nomineeRelation: loan.coApplicant?.relationship,
         customerPhotoUrl: loan.documents?.applicantAndGuarantorPhotos?.fileUrl,
         aadhaarFrontUrl: loan.documents?.personalKycProofs?.fileUrl,
         panCardUrl: loan.documents?.businessProof?.fileUrl,
+        passbookUrl: loan.documents?.bankingProof?.fileUrl,
+        otherDocUrl: loan.documents?.liveShopPhoto?.fileUrl,
+        otherDocTitle: 'Mandatory Live Shop Photo with Owner',
         documents: [
           {
-            id: 'DOC-1',
+            id: `${loan.id}-DOC-1`,
             name: 'Applicant & Guarantor Photos',
             type: 'photo',
             fileName: 'applicant_photos.jpg',
@@ -213,15 +222,15 @@ class BusinessLoanService {
             status: loan.documents?.applicantAndGuarantorPhotos?.status === 'VERIFIED' ? 'verified' : 'pending',
           },
           {
-            id: 'DOC-2',
+            id: `${loan.id}-DOC-2`,
             name: 'Personal KYC Proofs (Aadhaar & PAN)',
-            type: 'aadhaar',
-            fileName: 'personal_kyc.pdf',
+            type: 'aadhaar_front',
+            fileName: 'personal_kyc.jpg',
             fileUrl: loan.documents?.personalKycProofs?.fileUrl,
             status: loan.documents?.personalKycProofs?.status === 'VERIFIED' ? 'verified' : 'pending',
           },
           {
-            id: 'DOC-3',
+            id: `${loan.id}-DOC-3`,
             name: 'Mandatory Live Shop Photo with Owner',
             type: 'address_proof',
             fileName: 'shop_photo.jpg',
@@ -229,18 +238,18 @@ class BusinessLoanService {
             status: loan.documents?.liveShopPhoto?.status === 'VERIFIED' ? 'verified' : 'pending',
           },
           {
-            id: 'DOC-4',
+            id: `${loan.id}-DOC-4`,
             name: 'Business Proof (MSME/GST/License)',
             type: 'business_proof',
-            fileName: 'business_proof.pdf',
+            fileName: 'business_proof.jpg',
             fileUrl: loan.documents?.businessProof?.fileUrl,
             status: loan.documents?.businessProof?.status === 'VERIFIED' ? 'verified' : 'pending',
           },
           {
-            id: 'DOC-5',
+            id: `${loan.id}-DOC-5`,
             name: 'Banking Proof (Passbook/Statement)',
             type: 'bank_statement',
-            fileName: 'bank_proof.pdf',
+            fileName: 'bank_proof.jpg',
             fileUrl: loan.documents?.bankingProof?.fileUrl,
             status: loan.documents?.bankingProof?.status === 'VERIFIED' ? 'verified' : 'pending',
           },
@@ -527,13 +536,64 @@ class BusinessLoanService {
     mode: 'NEFT' | 'IMPS' | 'RTGS' | 'CHEQUE',
     adminName: string
   ): BusinessLoanRecord {
-    return this.updateApplication(id, {
+    const existing = this.getLoanById(id);
+    const disbursedAtIso = new Date().toISOString();
+    const updated = this.updateApplication(id, {
       status: 'ACTIVE_COLLECTING',
       adminDisbursementUtr: utr,
       disbursementMode: mode,
       disbursedByAdminName: adminName,
-      disbursedAt: new Date().toLocaleString('en-IN'),
+      disbursedAt: new Date(disbursedAtIso).toLocaleString('en-IN'),
     });
+    this.syncToCreditManager(updated);
+
+    const txnMode = mode === 'CHEQUE' ? 'Bank Transfer' : mode;
+    const txn = recordLoanDisbursementTransaction({
+      loanCategory: 'Business Loan',
+      applicationId: updated.id,
+      applicationNumber: updated.id,
+      customerId: updated.id,
+      customerName: updated.customerName,
+      customerPhone: updated.primaryMobile,
+      branchId: updated.branchId,
+      branchName: updated.branchName,
+      repaymentFrequency: updated.collectionFrequency,
+      principalAmount: updated.sanctionedAmount,
+      netDisbursedAmount: updated.netDisbursementAmount,
+      installmentAmount: updated.exactEmiPerPeriod,
+      tenorUnits: updated.totalInstallmentsCount || updated.tenureUnits,
+      utrNumber: utr,
+      disbursementMode: txnMode,
+      bankName: updated.customerBankName,
+      accountNumber: updated.customerBankAccountNo,
+      ifscCode: updated.customerBankIfsc,
+      approvedByAdmin: adminName,
+      branchManagerApprovedBy: updated.bmSanctionedBy,
+      creditManagerVerifiedBy: updated.cmReviewedBy,
+      originatedByCro: updated.originatingCroName,
+      status: 'Disbursed',
+      disbursedAt: disbursedAtIso,
+    });
+
+    upsertDisbursedMonitoredLoan({
+      loanId: updated.id,
+      customerId: updated.id,
+      customerName: existing?.customerName || updated.customerName,
+      branchId: updated.branchId,
+      branchName: updated.branchName,
+      planName: `Business Loan (${updated.collectionFrequency})`,
+      principalAmount: updated.sanctionedAmount,
+      totalPayable: updated.totalRepayableAmount,
+      installmentAmount: updated.exactEmiPerPeriod,
+      tenorUnits: updated.totalInstallmentsCount || updated.tenureUnits,
+      repaymentFrequency: updated.collectionFrequency,
+      startDate: updated.installmentStartDate,
+      disbursementTransactionId: txn.id,
+      disbursementUtr: utr,
+      disbursementMode: mode,
+    });
+
+    return updated;
   }
 
   // Collection Action: Standard or Advance Receipt
