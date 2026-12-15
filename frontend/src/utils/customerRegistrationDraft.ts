@@ -19,6 +19,13 @@ export interface CustomerRegistrationDraftDocs {
   otherDocName: string | null;
   otherDocTitle: string;
   otherPreview: string | null;
+  nomineePhotoPreview?: string | null;
+  nomineeAadhaarDocName?: string | null;
+  nomineeAadhaarPreview?: string | null;
+  nomineePanDocName?: string | null;
+  nomineePanPreview?: string | null;
+  nomineeVoterDocName?: string | null;
+  nomineeVoterPreview?: string | null;
 }
 
 export interface CustomerRegistrationDraft {
@@ -69,7 +76,10 @@ const MEANINGFUL_TEXT_FIELDS = [
   'nomineeRelation',
   'nomineePhone',
   'nomineeAadhaar',
+  'nomineeDob',
   'nomineeAge',
+  'nomineePanNumber',
+  'nomineeVoterId',
   'nomineeAddress',
   'guarantorName',
   'guarantorRelation',

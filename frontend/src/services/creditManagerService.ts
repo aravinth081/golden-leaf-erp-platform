@@ -73,7 +73,10 @@ export interface CreditApplicant {
   accountHolderName?: string;
   nomineePhone?: string;
   nomineeAadhaar?: string;
+  nomineeDob?: string;
   nomineeAge?: string;
+  nomineePanNumber?: string;
+  nomineeVoterId?: string;
   registeredBy?: string;
 
   // Stage 1: Customer Profile Verification
@@ -95,6 +98,9 @@ export interface CreditApplicant {
   nomineeName?: string;
   nomineeRelation?: string;
   nomineePhotoUrl?: string;
+  nomineeAadhaarUrl?: string;
+  nomineePanUrl?: string;
+  nomineeVoterUrl?: string;
   customerPhotoUrl?: string;
   aadhaarFrontUrl?: string;
   aadhaarBackUrl?: string;
@@ -156,6 +162,9 @@ export function createPdfCompliantDocuments(app: {
   aadhaarFrontUrl?: string;
   aadhaarBackUrl?: string;
   nomineePhotoUrl?: string;
+  nomineeAadhaarUrl?: string;
+  nomineePanUrl?: string;
+  nomineeVoterUrl?: string;
   panCardUrl?: string;
   voterIdUrl?: string;
   smartCardUrl?: string;
@@ -247,6 +256,9 @@ export function createPdfCompliantDocuments(app: {
     { suffix: 'voter-id', name: 'Voter ID', type: 'voter_id', url: app.voterIdUrl, fileName: `${nameSlug}_voter_id.jpg` },
     { suffix: 'smart-card', name: 'Smart / Ration Card', type: 'smart_card', url: app.smartCardUrl, fileName: `${nameSlug}_smart_card.jpg` },
     { suffix: 'passbook', name: 'Bank Passbook', type: 'bank_statement', url: app.passbookUrl, fileName: `${nameSlug}_passbook.jpg` },
+    { suffix: 'nominee-aadhaar', name: 'Nominee Aadhaar', type: 'nominee_aadhaar', url: app.nomineeAadhaarUrl, fileName: `${nameSlug}_nominee_aadhaar.jpg` },
+    { suffix: 'nominee-pan', name: 'Nominee PAN Card', type: 'nominee_pan', url: app.nomineePanUrl, fileName: `${nameSlug}_nominee_pan.jpg` },
+    { suffix: 'nominee-voter', name: 'Nominee Voter ID', type: 'nominee_voter', url: app.nomineeVoterUrl, fileName: `${nameSlug}_nominee_voter.jpg` },
     {
       suffix: 'other-doc',
       name: app.otherDocTitle || 'Supporting Document',
@@ -1004,6 +1016,9 @@ class CreditManagerService {
         aadhaarFrontUrl: applicantData.aadhaarFrontUrl || existing.aadhaarFrontUrl,
         aadhaarBackUrl: applicantData.aadhaarBackUrl || existing.aadhaarBackUrl,
         nomineePhotoUrl: applicantData.nomineePhotoUrl || existing.nomineePhotoUrl,
+        nomineeAadhaarUrl: applicantData.nomineeAadhaarUrl || existing.nomineeAadhaarUrl,
+        nomineePanUrl: applicantData.nomineePanUrl || existing.nomineePanUrl,
+        nomineeVoterUrl: applicantData.nomineeVoterUrl || existing.nomineeVoterUrl,
         panCardUrl: applicantData.panCardUrl || existing.panCardUrl,
         voterIdUrl: applicantData.voterIdUrl || existing.voterIdUrl,
         smartCardUrl: applicantData.smartCardUrl || existing.smartCardUrl,
@@ -1012,6 +1027,12 @@ class CreditManagerService {
         otherDocTitle: applicantData.otherDocTitle || existing.otherDocTitle,
         nomineeName: applicantData.nomineeName || existing.nomineeName,
         nomineeRelation: applicantData.nomineeRelation || existing.nomineeRelation,
+        nomineePhone: applicantData.nomineePhone || existing.nomineePhone,
+        nomineeDob: applicantData.nomineeDob || existing.nomineeDob,
+        nomineeAge: applicantData.nomineeAge || existing.nomineeAge,
+        nomineeAadhaar: applicantData.nomineeAadhaar || existing.nomineeAadhaar,
+        nomineePanNumber: applicantData.nomineePanNumber || existing.nomineePanNumber,
+        nomineeVoterId: applicantData.nomineeVoterId || existing.nomineeVoterId,
         documents:
           applicantData.documents && applicantData.documents.length > 0
             ? applicantData.documents
@@ -1041,6 +1062,9 @@ class CreditManagerService {
       aadhaarFrontUrl: applicantData.aadhaarFrontUrl,
       aadhaarBackUrl: applicantData.aadhaarBackUrl,
       nomineePhotoUrl: applicantData.nomineePhotoUrl,
+      nomineeAadhaarUrl: applicantData.nomineeAadhaarUrl,
+      nomineePanUrl: applicantData.nomineePanUrl,
+      nomineeVoterUrl: applicantData.nomineeVoterUrl,
       panCardUrl: applicantData.panCardUrl,
       voterIdUrl: applicantData.voterIdUrl,
       smartCardUrl: applicantData.smartCardUrl,
@@ -1098,7 +1122,10 @@ class CreditManagerService {
       accountHolderName: applicantData.accountHolderName,
       nomineePhone: applicantData.nomineePhone,
       nomineeAadhaar: applicantData.nomineeAadhaar,
+      nomineeDob: applicantData.nomineeDob,
       nomineeAge: applicantData.nomineeAge,
+      nomineePanNumber: applicantData.nomineePanNumber,
+      nomineeVoterId: applicantData.nomineeVoterId,
       registeredBy: applicantData.registeredBy,
       customerVerificationStatus: applicantData.customerVerificationStatus || 'Pending',
       customerVerificationRemarks: applicantData.customerVerificationRemarks,
@@ -1109,6 +1136,9 @@ class CreditManagerService {
       nomineeName: applicantData.nomineeName,
       nomineeRelation: applicantData.nomineeRelation,
       nomineePhotoUrl: applicantData.nomineePhotoUrl,
+      nomineeAadhaarUrl: applicantData.nomineeAadhaarUrl,
+      nomineePanUrl: applicantData.nomineePanUrl,
+      nomineeVoterUrl: applicantData.nomineeVoterUrl,
       customerPhotoUrl: applicantData.customerPhotoUrl,
       aadhaarFrontUrl: applicantData.aadhaarFrontUrl,
       aadhaarBackUrl: applicantData.aadhaarBackUrl,

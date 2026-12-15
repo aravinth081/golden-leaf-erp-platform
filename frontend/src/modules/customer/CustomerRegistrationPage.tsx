@@ -391,6 +391,15 @@ const CustomerRegistrationPage: React.FC = () => {
   const [otherDocTitle, setOtherDocTitle] = useState<string>('');
   const [otherPreview, setOtherPreview] = useState<string | null>(null);
 
+  // Nominee Photo & KYC Document Upload State & Previews
+  const [nomineePhotoPreview, setNomineePhotoPreview] = useState<string | null>(null);
+  const [nomineeAadhaarDocName, setNomineeAadhaarDocName] = useState<string | null>(null);
+  const [nomineeAadhaarPreview, setNomineeAadhaarPreview] = useState<string | null>(null);
+  const [nomineePanDocName, setNomineePanDocName] = useState<string | null>(null);
+  const [nomineePanPreview, setNomineePanPreview] = useState<string | null>(null);
+  const [nomineeVoterDocName, setNomineeVoterDocName] = useState<string | null>(null);
+  const [nomineeVoterPreview, setNomineeVoterPreview] = useState<string | null>(null);
+
   // Cloudinary upload status indicators
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [isUploadingAadhaar, setIsUploadingAadhaar] = useState(false);
@@ -399,6 +408,10 @@ const CustomerRegistrationPage: React.FC = () => {
   const [isUploadingSmartCard, setIsUploadingSmartCard] = useState(false);
   const [isUploadingPassbook, setIsUploadingPassbook] = useState(false);
   const [isUploadingOther, setIsUploadingOther] = useState(false);
+  const [isUploadingNomineePhoto, setIsUploadingNomineePhoto] = useState(false);
+  const [isUploadingNomineeAadhaar, setIsUploadingNomineeAadhaar] = useState(false);
+  const [isUploadingNomineePan, setIsUploadingNomineePan] = useState(false);
+  const [isUploadingNomineeVoter, setIsUploadingNomineeVoter] = useState(false);
 
   // Form State - Starts completely empty so all data is entered manually
   const [formData, setFormData] = useState({
@@ -445,7 +458,10 @@ const CustomerRegistrationPage: React.FC = () => {
     nomineeRelation: '',
     nomineePhone: '',
     nomineeAadhaar: '',
+    nomineeDob: '',
     nomineeAge: '',
+    nomineePanNumber: '',
+    nomineeVoterId: '',
     nomineeSameAddress: false,
     nomineeAddress: '',
     guarantorName: '',
@@ -507,6 +523,13 @@ const CustomerRegistrationPage: React.FC = () => {
       otherDocName,
       otherDocTitle,
       otherPreview,
+      nomineePhotoPreview,
+      nomineeAadhaarDocName,
+      nomineeAadhaarPreview,
+      nomineePanDocName,
+      nomineePanPreview,
+      nomineeVoterDocName,
+      nomineeVoterPreview,
     },
   });
 
@@ -533,6 +556,13 @@ const CustomerRegistrationPage: React.FC = () => {
     setOtherDocName(docs.otherDocName ?? null);
     setOtherDocTitle(docs.otherDocTitle ?? '');
     setOtherPreview(docs.otherPreview ?? null);
+    setNomineePhotoPreview(docs.nomineePhotoPreview ?? null);
+    setNomineeAadhaarDocName(docs.nomineeAadhaarDocName ?? null);
+    setNomineeAadhaarPreview(docs.nomineeAadhaarPreview ?? null);
+    setNomineePanDocName(docs.nomineePanDocName ?? null);
+    setNomineePanPreview(docs.nomineePanPreview ?? null);
+    setNomineeVoterDocName(docs.nomineeVoterDocName ?? null);
+    setNomineeVoterPreview(docs.nomineeVoterPreview ?? null);
 
     setIsCustomTenor(Boolean(draft.isCustomTenor));
     const safeMax = Math.max(-1, Math.min(steps.length - 1, Number(draft.maxCompletedStep ?? -1)));
@@ -896,6 +926,41 @@ const CustomerRegistrationPage: React.FC = () => {
     setFormData(prev => ({ ...prev, age: ageVal, dob: newDob }));
   };
 
+  const handleNomineeDobChange = (
+    e: { target: { name: string; value: string } } | React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const dobVal = e.target.value;
+    let computedAge = formData.nomineeAge;
+    if (dobVal) {
+      const calc = calculateAge(dobVal);
+      if (!isNaN(calc) && calc > 0 && calc < 120) {
+        computedAge = String(calc);
+      }
+    }
+    setFormData(prev => ({ ...prev, nomineeDob: dobVal, nomineeAge: computedAge }));
+  };
+
+  const handleNomineeAgeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const ageVal = e.target.value.replace(/\D/g, '').slice(0, 3);
+    const numAge = parseInt(ageVal, 10);
+    let newDob = formData.nomineeDob;
+
+    if (!isNaN(numAge) && numAge >= 1 && numAge <= 110) {
+      const currentYear = new Date().getFullYear();
+      const targetYear = currentYear - numAge;
+      const parsed = parseDobToDate(formData.nomineeDob);
+      if (parsed) {
+        const d = String(parsed.getDate()).padStart(2, '0');
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        newDob = `${d}-${m}-${targetYear}`;
+      } else {
+        newDob = `01-01-${targetYear}`;
+      }
+    }
+
+    setFormData(prev => ({ ...prev, nomineeAge: ageVal, nomineeDob: newDob }));
+  };
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
     let val: any = type === 'checkbox' ? (e.target as HTMLInputElement).checked : value;
@@ -927,8 +992,12 @@ const CustomerRegistrationPage: React.FC = () => {
         } else {
           setDuplicateKycMatch(null);
         }
-      } else if (name === 'voterId') {
+      } else if (name === 'voterId' || name === 'nomineeVoterId') {
         val = val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+      } else if (name === 'nomineePanNumber') {
+        val = val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+      } else if (name === 'nomineeAadhaar') {
+        val = val.replace(/\D/g, '').slice(0, 12);
       } else if (name === 'rationCard') {
         val = val.toUpperCase().replace(/[^A-Z0-9/]/g, '').slice(0, 12);
       } else if (name === 'phone' || name === 'nomineePhone' || name === 'guarantorPhone') {
@@ -1148,6 +1217,91 @@ const CustomerRegistrationPage: React.FC = () => {
     }
   };
 
+  const handleNomineePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploadingNomineePhoto(true);
+    try {
+      const targetId = formData.clientId || generatedClientId;
+      const resUrl = await uploadCustomerPhoto(file, `${targetId}_nominee`);
+      if (resUrl) {
+        setNomineePhotoPreview(resUrl);
+        addToast({
+          type: 'success',
+          title: 'Nominee Photo Uploaded',
+          message: `${file.name} uploaded and secured.`,
+        });
+      }
+    } catch (err: any) {
+      console.error('Nominee photo upload error:', err);
+      addToast({
+        type: 'error',
+        title: 'Upload Failed',
+        message: err.message || 'Could not upload nominee photo. Please try again.',
+      });
+    } finally {
+      setIsUploadingNomineePhoto(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleNomineeDocUpload = async (
+    type: 'nominee_aadhaar' | 'nominee_pan' | 'nominee_voter',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const targetId = formData.clientId || generatedClientId;
+
+    if (type === 'nominee_aadhaar') {
+      setIsUploadingNomineeAadhaar(true);
+      setNomineeAadhaarDocName(file.name);
+      try {
+        const resUrl = await uploadKYCDocument(file, `${targetId}_nominee`, 'aadhaar_front');
+        if (resUrl) {
+          setNomineeAadhaarPreview(resUrl);
+          addToast({ type: 'success', title: 'Nominee Aadhaar Uploaded', message: `${file.name} saved.` });
+        }
+      } catch (err: any) {
+        addToast({ type: 'error', title: 'Upload Failed', message: err.message || 'Could not upload nominee Aadhaar.' });
+      } finally {
+        setIsUploadingNomineeAadhaar(false);
+        e.target.value = '';
+      }
+    } else if (type === 'nominee_pan') {
+      setIsUploadingNomineePan(true);
+      setNomineePanDocName(file.name);
+      try {
+        const resUrl = await uploadKYCDocument(file, `${targetId}_nominee`, 'pan');
+        if (resUrl) {
+          setNomineePanPreview(resUrl);
+          addToast({ type: 'success', title: 'Nominee PAN Card Uploaded', message: `${file.name} saved.` });
+        }
+      } catch (err: any) {
+        addToast({ type: 'error', title: 'Upload Failed', message: err.message || 'Could not upload nominee PAN.' });
+      } finally {
+        setIsUploadingNomineePan(false);
+        e.target.value = '';
+      }
+    } else if (type === 'nominee_voter') {
+      setIsUploadingNomineeVoter(true);
+      setNomineeVoterDocName(file.name);
+      try {
+        const resUrl = await uploadKYCDocument(file, `${targetId}_nominee`, 'voter_id');
+        if (resUrl) {
+          setNomineeVoterPreview(resUrl);
+          addToast({ type: 'success', title: 'Nominee Voter ID Uploaded', message: `${file.name} saved.` });
+        }
+      } catch (err: any) {
+        addToast({ type: 'error', title: 'Upload Failed', message: err.message || 'Could not upload nominee Voter ID.' });
+      } finally {
+        setIsUploadingNomineeVoter(false);
+        e.target.value = '';
+      }
+    }
+  };
+
   // Dynamic Loan, EMI & Fee Slabs Calculation (Unified with Business Loan cycle math)
   const loanCalculations = useMemo(() => {
     const P = Number(formData.requestedAmount) || 0;
@@ -1322,6 +1476,18 @@ const CustomerRegistrationPage: React.FC = () => {
       if (formData.nomineePhone && cleanNomineePhone.length < 10) {
         newErrors.nomineePhone = 'Nominee phone must be 10 digits';
       }
+      const cleanNomAadhaar = formData.nomineeAadhaar.replace(/\D/g, '');
+      if (cleanNomAadhaar && cleanNomAadhaar.length !== 12) {
+        newErrors.nomineeAadhaar = 'Nominee Aadhaar UID must be 12 digits';
+      }
+      const cleanNomPan = formData.nomineePanNumber.trim();
+      if (cleanNomPan && cleanNomPan.length !== 10) {
+        newErrors.nomineePanNumber = 'Nominee PAN Card must be 10 alphanumeric characters';
+      }
+      const cleanNomVoter = formData.nomineeVoterId.trim();
+      if (cleanNomVoter && cleanNomVoter.length !== 10) {
+        newErrors.nomineeVoterId = 'Nominee Voter ID must be 10 alphanumeric characters';
+      }
     }
 
     // ── STEP 4: LOAN SETUP VALIDATION ──
@@ -1417,7 +1583,7 @@ const CustomerRegistrationPage: React.FC = () => {
         branchId: '', centerName: '', groupId: '',
         aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
         accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
-        nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeAge: '',
+        nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '',
         nomineeSameAddress: false, nomineeAddress: '', guarantorName: '', guarantorRelation: '',
         guarantorPhone: '', guarantorAadhaar: '', guarantorIncome: '', groupGuaranteeConsent: false,
         loanProduct: '', requestedAmount: '', tenorWeeks: '', repaymentFrequency: '',
@@ -1439,6 +1605,13 @@ const CustomerRegistrationPage: React.FC = () => {
       setOtherDocName(null);
       setOtherDocTitle('');
       setOtherPreview(null);
+      setNomineePhotoPreview(null);
+      setNomineeAadhaarDocName(null);
+      setNomineeAadhaarPreview(null);
+      setNomineePanDocName(null);
+      setNomineePanPreview(null);
+      setNomineeVoterDocName(null);
+      setNomineeVoterPreview(null);
       setErrors({});
       setIsCustomTenor(false);
       setMaxCompletedStep(-1);
@@ -1479,7 +1652,7 @@ const CustomerRegistrationPage: React.FC = () => {
       groupId: grp ? `${grp.id} (${grp.name})` : '',
       aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
       accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
-      nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeAge: '',
+      nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '',
       nomineeSameAddress: false, nomineeAddress: '', guarantorName: '', guarantorRelation: '',
       guarantorPhone: '', guarantorAadhaar: '', guarantorIncome: '', groupGuaranteeConsent: false,
       loanProduct: '',
@@ -1505,6 +1678,13 @@ const CustomerRegistrationPage: React.FC = () => {
     setOtherDocName(null);
     setOtherDocTitle('');
     setOtherPreview(null);
+    setNomineePhotoPreview(null);
+    setNomineeAadhaarDocName(null);
+    setNomineeAadhaarPreview(null);
+    setNomineePanDocName(null);
+    setNomineePanPreview(null);
+    setNomineeVoterDocName(null);
+    setNomineeVoterPreview(null);
     setErrors({});
     setIsCustomTenor(false);
     setMaxCompletedStep(-1);
@@ -1585,6 +1765,10 @@ const CustomerRegistrationPage: React.FC = () => {
     setSmartCardPreview(member.kycData?.smartCardUrl || null);
     setPassbookPreview(member.kycData?.passbookUrl || null);
     setOtherPreview(member.kycData?.otherDocUrl || null);
+    setNomineePhotoPreview(member.kycData?.nomineePhotoUrl || member.creditApplicant?.nomineePhotoUrl || null);
+    setNomineeAadhaarPreview(member.kycData?.nomineeAadhaarUrl || member.creditApplicant?.nomineeAadhaarUrl || null);
+    setNomineePanPreview(member.kycData?.nomineePanUrl || member.creditApplicant?.nomineePanUrl || null);
+    setNomineeVoterPreview(member.kycData?.nomineeVoterUrl || member.creditApplicant?.nomineeVoterUrl || null);
     setErrors({});
     setDuplicateKycMatch(null);
     setIsRegisteredCompleted(false);
@@ -1651,6 +1835,10 @@ const CustomerRegistrationPage: React.FC = () => {
       const cloudSmartCardUrl = sanitizeCloudUrl(smartCardPreview);
       const cloudPassbookUrl = sanitizeCloudUrl(passbookPreview);
       const cloudOtherUrl = sanitizeCloudUrl(otherPreview);
+      const cloudNomineePhotoUrl = sanitizeCloudUrl(nomineePhotoPreview);
+      const cloudNomineeAadhaarUrl = sanitizeCloudUrl(nomineeAadhaarPreview);
+      const cloudNomineePanUrl = sanitizeCloudUrl(nomineePanPreview);
+      const cloudNomineeVoterUrl = sanitizeCloudUrl(nomineeVoterPreview);
 
       const kycData = {
         aadhaarNumber: formData.aadhaarNumber,
@@ -1667,6 +1855,10 @@ const CustomerRegistrationPage: React.FC = () => {
         passbookUrl: cloudPassbookUrl,
         otherDocUrl: cloudOtherUrl,
         otherDocTitle: otherDocTitle || 'Supporting Document',
+        nomineePhotoUrl: cloudNomineePhotoUrl,
+        nomineeAadhaarUrl: cloudNomineeAadhaarUrl,
+        nomineePanUrl: cloudNomineePanUrl,
+        nomineeVoterUrl: cloudNomineeVoterUrl,
       };
 
       await createClientEnrollment(kycData, {
@@ -1727,7 +1919,10 @@ const CustomerRegistrationPage: React.FC = () => {
         accountHolderName: formData.accountHolderName,
         nomineePhone: formData.nomineePhone,
         nomineeAadhaar: formData.nomineeAadhaar,
+        nomineeDob: formData.nomineeDob,
         nomineeAge: formData.nomineeAge,
+        nomineePanNumber: formData.nomineePanNumber,
+        nomineeVoterId: formData.nomineeVoterId,
         registeredBy: currentUser?.displayName || 'Field Officer',
         aadhaarNumber: formData.aadhaarNumber,
         panNumber: formData.panNumber,
@@ -1735,6 +1930,10 @@ const CustomerRegistrationPage: React.FC = () => {
         rationCard: formData.rationCard,
         nomineeName: formData.nomineeName,
         nomineeRelation: formData.nomineeRelation,
+        nomineePhotoUrl: cloudNomineePhotoUrl,
+        nomineeAadhaarUrl: cloudNomineeAadhaarUrl,
+        nomineePanUrl: cloudNomineePanUrl,
+        nomineeVoterUrl: cloudNomineeVoterUrl,
         customerPhotoUrl: cloudPhotoUrl,
         aadhaarFrontUrl: cloudAadhaarUrl,
         panCardUrl: cloudPanUrl,
@@ -3494,43 +3693,116 @@ const CustomerRegistrationPage: React.FC = () => {
                         onChange={handleChange}
                         placeholder="9840100000"
                         maxLength={10}
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.nomineePhone ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
                       />
+                      {errors.nomineePhone && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.nomineePhone}</span>}
+                    </div>
+
+                    {/* Nominee Date of Birth (DOB) & Auto-Calculated Age */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                        Nominee Date of Birth / Age
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        <DobInput
+                          name="nomineeDob"
+                          value={formData.nomineeDob}
+                          onChange={handleNomineeDobChange}
+                          onAgeCalculated={(age) => setFormData(prev => ({ ...prev, nomineeAge: String(age) }))}
+                          containerClassName="col-span-2 !gap-0"
+                          className="!py-3 !text-xs sm:!text-sm"
+                          placeholder="DD-MM-YYYY"
+                        />
+                        <input
+                          type="number"
+                          name="nomineeAge"
+                          min={1}
+                          max={110}
+                          value={formData.nomineeAge}
+                          onChange={handleNomineeAgeChange}
+                          placeholder="Age"
+                          className="px-3 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body text-center focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
+                        />
+                      </div>
                     </div>
 
                     {/* Nominee Aadhaar */}
                     <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Nominee Aadhaar UID
-                      </label>
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Nominee Aadhaar UID
+                        </label>
+                        <span className={`text-[10px] font-mono ${formData.nomineeAadhaar?.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.nomineeAadhaar?.length || 0}/12
+                        </span>
+                      </div>
                       <input
                         type="text"
                         name="nomineeAadhaar"
                         value={formData.nomineeAadhaar}
                         onChange={handleChange}
                         placeholder="12-digit UID"
-                        maxLength={14}
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
+                        maxLength={12}
+                        inputMode="numeric"
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.nomineeAadhaar ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
                       />
+                      {errors.nomineeAadhaar && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.nomineeAadhaar}</span>}
                     </div>
 
-                    {/* Nominee Age */}
+                    {/* Nominee PAN Card Number */}
                     <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        Nominee Age (Years)
-                      </label>
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Nominee PAN Card Number
+                        </label>
+                        <span className={`text-[10px] font-mono ${formData.nomineePanNumber?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.nomineePanNumber?.length || 0}/10
+                        </span>
+                      </div>
                       <input
-                        type="number"
-                        name="nomineeAge"
-                        value={formData.nomineeAge}
+                        type="text"
+                        name="nomineePanNumber"
+                        value={formData.nomineePanNumber}
                         onChange={handleChange}
-                        placeholder="e.g. 32"
-                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
+                        placeholder="ABCDE1234F"
+                        maxLength={10}
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body uppercase focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.nomineePanNumber ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
                       />
+                      {errors.nomineePanNumber && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.nomineePanNumber}</span>}
+                    </div>
+
+                    {/* Nominee Voter ID / EPIC Number */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Nominee Voter ID / EPIC Number
+                        </label>
+                        <span className={`text-[10px] font-mono ${formData.nomineeVoterId?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.nomineeVoterId?.length || 0}/10
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        name="nomineeVoterId"
+                        value={formData.nomineeVoterId}
+                        onChange={handleChange}
+                        placeholder="e.g. ZVA0547372"
+                        maxLength={10}
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body uppercase focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.nomineeVoterId ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
+                      />
+                      {errors.nomineeVoterId && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.nomineeVoterId}</span>}
                     </div>
 
                     {/* Address Checkbox */}
-                    <div className="flex items-center gap-2 pt-6">
+                    <div className="flex items-center gap-2 pt-2 md:col-span-3">
                       <input
                         type="checkbox"
                         id="nomineeSameAddress"
@@ -3541,6 +3813,187 @@ const CustomerRegistrationPage: React.FC = () => {
                       />
                       <label htmlFor="nomineeSameAddress" className="text-xs font-semibold text-gray-700 cursor-pointer">
                         Same residential address as borrower
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sub-section B: Nominee Photo & KYC Document Uploads */}
+                <div className="pt-4 border-t border-gray-100">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                    <div>
+                      <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
+                        <UploadCloud size={14} className="text-[#D4AF37]" /> B. Nominee Photo &amp; KYC Documents
+                      </h4>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        Upload Nominee Passport Photo, Nominee Aadhaar, and Nominee PAN Card or Voter ID (synced to Credit Manager)
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    {/* Nominee Photo Card */}
+                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+                      <div className="flex flex-col items-center w-full">
+                        {nomineePhotoPreview ? (
+                          <div className="relative mb-2">
+                            <img src={nomineePhotoPreview} alt="Nominee" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                            <button
+                              type="button"
+                              onClick={() => setNomineePhotoPreview(null)}
+                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                              title="Remove nominee photo"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                              <Check size={10} />
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-[#D4AF37] mb-2 border border-amber-200/60 shadow-inner">
+                            <UploadCloud size={24} />
+                          </div>
+                        )}
+                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">1. Nominee Passport Photo</p>
+                        <p className="text-[10px] text-gray-400 mt-0.5">JPEG / PNG under 5MB • Face Portrait</p>
+                      </div>
+                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineePhoto ? 'opacity-70 pointer-events-none' : ''}`}>
+                        {isUploadingNomineePhoto ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                            <span>Uploading...</span>
+                          </>
+                        ) : (
+                          <span>{nomineePhotoPreview ? 'Change Nominee Photo' : 'Upload Nominee Photo'}</span>
+                        )}
+                        <input type="file" accept="image/*" onChange={handleNomineePhotoUpload} className="hidden" disabled={isUploadingNomineePhoto} />
+                      </label>
+                    </div>
+
+                    {/* Nominee Aadhaar Scan */}
+                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+                      <div className="flex flex-col items-center w-full">
+                        {nomineeAadhaarPreview ? (
+                          <div className="relative mb-2">
+                            <img src={nomineeAadhaarPreview} alt="Nominee Aadhaar" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNomineeAadhaarPreview(null);
+                                setNomineeAadhaarDocName(null);
+                              }}
+                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                              title="Remove nominee Aadhaar"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                              <Check size={10} />
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#0B1F3A] mb-2 border border-blue-200/60 shadow-inner">
+                            <FileText size={24} />
+                          </div>
+                        )}
+                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">2. Nominee Aadhaar Scan</p>
+                        <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineeAadhaarDocName || '12-digit UID • PDF or Image'}</p>
+                      </div>
+                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineeAadhaar ? 'opacity-70 pointer-events-none' : ''}`}>
+                        {isUploadingNomineeAadhaar ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                            <span>Uploading...</span>
+                          </>
+                        ) : (
+                          <span>{nomineeAadhaarPreview || nomineeAadhaarDocName ? 'Change Nominee Aadhaar' : 'Upload Nominee Aadhaar'}</span>
+                        )}
+                        <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_aadhaar', e)} className="hidden" disabled={isUploadingNomineeAadhaar} />
+                      </label>
+                    </div>
+
+                    {/* Nominee PAN Card Scan */}
+                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+                      <div className="flex flex-col items-center w-full">
+                        {nomineePanPreview ? (
+                          <div className="relative mb-2">
+                            <img src={nomineePanPreview} alt="Nominee PAN" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNomineePanPreview(null);
+                                setNomineePanDocName(null);
+                              }}
+                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                              title="Remove nominee PAN"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                              <Check size={10} />
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-700 mb-2 border border-indigo-200/60 shadow-inner">
+                            <CreditCard size={24} />
+                          </div>
+                        )}
+                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">3. Nominee PAN Card Scan</p>
+                        <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineePanDocName || '10-char PAN ID • PDF or Image'}</p>
+                      </div>
+                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineePan ? 'opacity-70 pointer-events-none' : ''}`}>
+                        {isUploadingNomineePan ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                            <span>Uploading...</span>
+                          </>
+                        ) : (
+                          <span>{nomineePanPreview || nomineePanDocName ? 'Change Nominee PAN' : 'Upload Nominee PAN'}</span>
+                        )}
+                        <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_pan', e)} className="hidden" disabled={isUploadingNomineePan} />
+                      </label>
+                    </div>
+
+                    {/* Nominee Voter ID Scan */}
+                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+                      <div className="flex flex-col items-center w-full">
+                        {nomineeVoterPreview ? (
+                          <div className="relative mb-2">
+                            <img src={nomineeVoterPreview} alt="Nominee Voter ID" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNomineeVoterPreview(null);
+                                setNomineeVoterDocName(null);
+                              }}
+                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                              title="Remove nominee Voter ID"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                              <Check size={10} />
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-700 mb-2 border border-emerald-200/60 shadow-inner">
+                            <Shield size={24} />
+                          </div>
+                        )}
+                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">4. Nominee Voter ID Scan</p>
+                        <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineeVoterDocName || 'Election Commission EPIC • PDF or Image'}</p>
+                      </div>
+                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineeVoter ? 'opacity-70 pointer-events-none' : ''}`}>
+                        {isUploadingNomineeVoter ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                            <span>Uploading...</span>
+                          </>
+                        ) : (
+                          <span>{nomineeVoterPreview || nomineeVoterDocName ? 'Change Nominee Voter ID' : 'Upload Nominee Voter ID'}</span>
+                        )}
+                        <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_voter', e)} className="hidden" disabled={isUploadingNomineeVoter} />
                       </label>
                     </div>
                   </div>

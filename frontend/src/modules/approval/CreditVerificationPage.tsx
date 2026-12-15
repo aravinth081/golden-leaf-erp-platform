@@ -1393,6 +1393,53 @@ export const CreditVerificationPage: React.FC = () => {
                       </strong>
                     </div>
                   </div>
+
+                  {/* Nominee & Contact Strip */}
+                  <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 bg-[#FAF8F3]/80 rounded-xl border border-[#E6D5A7]/70 px-4 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Nominee Name
+                      </span>
+                      <strong className="text-xs font-bold text-[#0B1F3A] truncate block">
+                        {app.nomineeName || 'Not Submitted'}
+                        {app.nomineeRelation ? ` (${app.nomineeRelation})` : ''}
+                      </strong>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Nominee Mobile Number
+                      </span>
+                      <strong className="font-manrope tabular-nums text-xs font-bold text-[#0B1F3A] truncate block">
+                        {app.nomineePhone || 'Not Submitted'}
+                      </strong>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Nominee DOB / Age
+                      </span>
+                      <strong className="font-manrope tabular-nums text-xs font-semibold text-slate-700 truncate block">
+                        {app.nomineeDob
+                          ? `${app.nomineeDob}${app.nomineeAge ? ` (${app.nomineeAge} yrs)` : ''}`
+                          : app.nomineeAge
+                          ? `${app.nomineeAge} yrs`
+                          : '—'}
+                      </strong>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Nominee KYC IDs
+                      </span>
+                      <strong className="font-mono text-[11px] font-semibold text-slate-700 truncate block">
+                        {app.nomineeAadhaar
+                          ? `UID: ${maskAadhaar(app.nomineeAadhaar)}`
+                          : app.nomineePanNumber
+                          ? `PAN: ${app.nomineePanNumber}`
+                          : app.nomineeVoterId
+                          ? `EPIC: ${app.nomineeVoterId}`
+                          : 'Not Submitted'}
+                      </strong>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Integrated Footer Strip */}
@@ -1867,6 +1914,12 @@ export const CreditVerificationPage: React.FC = () => {
                     ? app.aadhaarFrontUrl
                     : key.includes('aadhaar-back') || d.type === 'aadhaar_back'
                     ? app.aadhaarBackUrl
+                    : key.includes('nominee-aadhaar') || d.type === 'nominee_aadhaar'
+                    ? app.nomineeAadhaarUrl
+                    : key.includes('nominee-pan') || d.type === 'nominee_pan'
+                    ? app.nomineePanUrl
+                    : key.includes('nominee-voter') || d.type === 'nominee_voter'
+                    ? app.nomineeVoterUrl
                     : key.includes('nominee') || d.type === 'nominee_photo'
                     ? app.nomineePhotoUrl
                     : key.includes('pan') || d.type === 'pan' || d.type === 'business_proof'
@@ -3407,6 +3460,76 @@ export const CreditVerificationPage: React.FC = () => {
                       </div>
                     </div>
 
+                    {/* Section 2B: NOMINEE KYC & CONTACT */}
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-2.5">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5 border-b border-slate-100 pb-2">
+                        <span className="w-1.5 h-3 bg-[#D4AF37] rounded-full inline-block"></span>
+                        NOMINEE KYC &amp; FAMILY PARTICULARS
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block mb-0.5">
+                            Nominee Name &amp; Relation
+                          </span>
+                          <span className="font-bold text-[#0B1F3A] text-xs block truncate">
+                            {actionModal.applicant.nomineeName || 'NOT SUBMITTED'}
+                            {actionModal.applicant.nomineeRelation ? ` (${actionModal.applicant.nomineeRelation})` : ''}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block mb-0.5">
+                            Nominee Mobile Number
+                          </span>
+                          <span className="font-mono font-black text-[#0B1F3A] text-xs flex items-center gap-1.5">
+                            <Phone size={12} className="text-slate-600 shrink-0" />
+                            {actionModal.applicant.nomineePhone || 'NOT SUBMITTED'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block mb-0.5">
+                            Nominee DOB / Age
+                          </span>
+                          <span className="font-manrope tabular-nums font-bold text-[#0B1F3A] text-xs block truncate">
+                            {actionModal.applicant.nomineeDob
+                              ? `${actionModal.applicant.nomineeDob}${actionModal.applicant.nomineeAge ? ` (${actionModal.applicant.nomineeAge} yrs)` : ''}`
+                              : actionModal.applicant.nomineeAge
+                              ? `${actionModal.applicant.nomineeAge} yrs`
+                              : 'NOT SUBMITTED'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block mb-0.5">
+                            Nominee Aadhaar
+                          </span>
+                          <span className="font-mono font-black text-[#0B1F3A] text-xs block truncate">
+                            {actionModal.applicant.nomineeAadhaar
+                              ? maskAadhaar(actionModal.applicant.nomineeAadhaar)
+                              : 'NOT SUBMITTED'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block mb-0.5">
+                            Nominee PAN Card
+                          </span>
+                          <span className="font-mono font-black text-[#0B1F3A] text-xs uppercase block truncate">
+                            {actionModal.applicant.nomineePanNumber
+                              ? actionModal.applicant.nomineePanNumber.toUpperCase()
+                              : 'NOT SUBMITTED'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block mb-0.5">
+                            Nominee Voter ID
+                          </span>
+                          <span className="font-mono font-black text-[#0B1F3A] text-xs uppercase block truncate">
+                            {actionModal.applicant.nomineeVoterId
+                              ? actionModal.applicant.nomineeVoterId.toUpperCase()
+                              : 'NOT SUBMITTED'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Section 3: DOCUMENT UPLOADS */}
                     <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
                       <h4 className="text-xs font-black uppercase tracking-wider text-[#0B1F3A] flex items-center gap-1.5 border-b border-slate-100 pb-2">
@@ -3592,6 +3715,9 @@ export const CreditVerificationPage: React.FC = () => {
                           { label: 'Voter ID Proof', url: a.voterIdUrl, fileName: 'voter_id.jpg' },
                           { label: 'Smart / Ration Card', url: a.smartCardUrl, fileName: 'smart_card.jpg' },
                           { label: 'Bank Passbook / Statement', url: a.passbookUrl, fileName: 'bank_passbook.jpg' },
+                          { label: 'Nominee Aadhaar Card', url: a.nomineeAadhaarUrl, fileName: 'nominee_aadhaar.jpg' },
+                          { label: 'Nominee PAN Card', url: a.nomineePanUrl, fileName: 'nominee_pan.jpg' },
+                          { label: 'Nominee Voter ID', url: a.nomineeVoterUrl, fileName: 'nominee_voter.jpg' },
                           { label: a.otherDocTitle || 'Supporting / Live Shop Photo', url: a.otherDocUrl, fileName: 'supporting_doc.jpg' },
                         ].filter((item) => Boolean(item.url));
                         if (extras.length === 0) return null;
@@ -3898,6 +4024,87 @@ export const CreditVerificationPage: React.FC = () => {
                               {actionModal.applicant.address || '—'}
                             </span>
                           </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Nominee & Family Verification Details */}
+                    <div className="bg-white rounded-2xl border border-[#E6D5A7] shadow-xs overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-[#E6D5A7]/60 bg-[#FAF8F3] flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar
+                            src={actionModal.applicant.nomineePhotoUrl}
+                            name={actionModal.applicant.nomineeName || 'Nominee'}
+                            size="sm"
+                            className="!w-8 !h-8 !rounded-full ring-1 ring-[#D4AF37]/50 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A] block">
+                              Nominee Details
+                            </span>
+                            <span className="text-xs font-bold text-slate-700 truncate block">
+                              {actionModal.applicant.nomineeName || 'Not Submitted'}
+                              {actionModal.applicant.nomineeRelation
+                                ? ` • ${actionModal.applicant.nomineeRelation}`
+                                : ''}
+                            </span>
+                          </div>
+                        </div>
+                        {actionModal.applicant.nomineePhotoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewZoom(1);
+                              setPreviewRotation(0);
+                              setPreviewDocument({
+                                title: `Nominee Photo — ${actionModal.applicant?.nomineeName || actionModal.applicant?.customerName}`,
+                                url: actionModal.applicant?.nomineePhotoUrl || '',
+                                docName: 'Nominee Photo',
+                                customerName: actionModal.applicant?.customerName,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#E6D5A7] hover:bg-amber-50 text-[#0B1F3A] text-[11px] font-bold cursor-pointer shrink-0"
+                          >
+                            <Eye size={12} className="text-[#9A7209]" />
+                            <span>View Photo</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 text-xs">
+                        <div className="sm:col-span-4 px-4 py-2.5">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">
+                            Nominee Mobile Number
+                          </span>
+                          <span className="font-manrope tabular-nums font-bold text-[#0B1F3A] text-xs flex items-center gap-1.5">
+                            <Phone size={12} className="text-[#9A7209] shrink-0" />
+                            {actionModal.applicant.nomineePhone || 'Not Submitted'}
+                          </span>
+                        </div>
+                        <div className="sm:col-span-4 px-4 py-2.5">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">
+                            Nominee DOB / Age
+                          </span>
+                          <span className="font-manrope tabular-nums font-bold text-[#0B1F3A] text-xs block truncate">
+                            {actionModal.applicant.nomineeDob
+                              ? `${actionModal.applicant.nomineeDob}${actionModal.applicant.nomineeAge ? ` (${actionModal.applicant.nomineeAge} yrs)` : ''}`
+                              : actionModal.applicant.nomineeAge
+                              ? `${actionModal.applicant.nomineeAge} yrs`
+                              : 'Not Submitted'}
+                          </span>
+                        </div>
+                        <div className="sm:col-span-4 px-4 py-2.5">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">
+                            Nominee Aadhaar / PAN / Voter
+                          </span>
+                          <div className="text-[11px] font-mono font-bold text-[#0B1F3A] space-y-0.5">
+                            <div className="truncate">
+                              UID: {actionModal.applicant.nomineeAadhaar ? maskAadhaar(actionModal.applicant.nomineeAadhaar) : '—'}
+                            </div>
+                            <div className="truncate">
+                              PAN: {actionModal.applicant.nomineePanNumber || '—'} · EPIC: {actionModal.applicant.nomineeVoterId || '—'}
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
