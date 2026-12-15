@@ -11,8 +11,11 @@ declare const __dirname: string;
 
 import {
   buildDemandSheetCenters,
+  DENOMINATION_ITEMS,
   DENOMINATION_ROWS,
   formatDateDdMmYyyy,
+  formatDateSlashDdMmYyyy,
+  formatMeetingTime12h,
   formatShortDisbDate,
   getWeekdayFromIsoDate,
 } from '../src/utils/demandSheetBuilder';
@@ -106,11 +109,18 @@ function main() {
 
   assert(getWeekdayFromIsoDate('2026-12-10') === 'Thursday', '2026-12-10 resolves to Thursday');
   assert(formatDateDdMmYyyy('2026-12-10') === '10-12-2026', 'ISO date formats to 10-12-2026');
-  assert(formatShortDisbDate('2026-10-16') === '16/10/26', 'Disb date formats to 16/10/26');
+  assert(formatDateSlashDdMmYyyy('2026-10-16') === '16/10/2026', 'Disb / Meeting date formats to 16/10/2026');
+  assert(formatShortDisbDate('2026-10-16') === '16/10/26', 'Short Disb date formats to 16/10/26');
+  assert(
+    formatMeetingTime12h('09:45:00.0') === '09:45 AM' &&
+      formatMeetingTime12h('14:30:00') === '02:30 PM',
+    'Meeting time normalizes raw SQL/24h strings to hh:mm AM/PM'
+  );
   assert(
     DENOMINATION_ROWS.length === 8 &&
       DENOMINATION_ROWS[0] === 'Rs. 500' &&
-      DENOMINATION_ROWS[7] === 'Total',
+      DENOMINATION_ROWS[7] === 'Total' &&
+      DENOMINATION_ITEMS.length === 7,
     'Denomination grid contains Rs. 500 through Coins and Total'
   );
 
@@ -208,9 +218,10 @@ function main() {
       selvi.collectedDuesNo === 7 &&
       selvi.arrearAmount === 600 &&
       selvi.totalDemand === 1200 &&
+      selvi.disbDate === '16/10/2026' &&
       selvi.primaryPhone === '9942476035' &&
       selvi.secondaryPhone === '8438602991',
-    'Client row captures Curr=8, Coll=7, Arrear=600, TotalDemand=1200, and 2-line mobile numbers'
+    'Client row captures Curr=8, Coll=7, Arrear=600, TotalDemand=1200, DD/MM/YYYY disbDate, and 2-line mobile numbers'
   );
 
   // 3. PDF Generation (Client-wise & Center-wise A4 Landscape)
@@ -272,8 +283,14 @@ function main() {
       printingSrc.includes('RO Signature') &&
       printingSrc.includes('BM Signature') &&
       printingSrc.includes('Current Demand') &&
-      printingSrc.includes('Total Demand'),
-    'PrintingPage renders Golden Leaf logo, full MFI Demand columns, Denomination grid & CL/RO/BM signatures'
+      printingSrc.includes('Total Demand') &&
+      printingSrc.includes('-- SELECT --') &&
+      printingSrc.includes('Working...') &&
+      printingSrc.includes('Loading...') &&
+      printingSrc.includes('Cancel') &&
+      printingSrc.includes('No centers scheduled for this RO on the selected date') &&
+      printingSrc.includes('Current Working Date:'),
+    'PrintingPage renders Golden Leaf logo, full MFI Demand columns, Denomination grid, signatures, filter validation & overlay controls'
   );
   assert(
     routerSrc.includes("'collection_agent'") &&

@@ -26,6 +26,8 @@ import {
   Users,
   UserCheck,
   Clock,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
 import { canSwitchAllBranches } from '../../types';
@@ -48,8 +50,12 @@ import {
 } from '../../services/staffService';
 import {
   buildDemandSheetCenters,
+  DENOMINATION_ITEMS,
   DENOMINATION_ROWS,
   formatDateDdMmYyyy,
+  formatDateSlashDdMmYyyy,
+  formatMeetingTime12h,
+  getWeekdayFromIsoDate,
   type DemandSheetCenterGroup,
   type DemandSheetType,
 } from '../../utils/demandSheetBuilder';
@@ -236,12 +242,14 @@ export const PrintingPage: React.FC = () => {
     return getMonitoredCollections(activeBranch.id, 'all');
   }, [activeBranch.id, dataRevision]);
 
-  // Enrolled Branch RO / Employee options (real branch employees + agents from collections)
+  // Enrolled Branch RO / Employee options (branch Field Officers / CROs only)
   const roOptions = useMemo(() => {
     void dataRevision;
     const employees = getBranchAssignableEmployees(activeBranch.id, {
       branches,
       staffProfiles,
+      fieldOfficersOnly: true,
+      includeAllBranchCROs: false,
     });
     const optionMap = new Map<string, { value: string; code: string; name: string; label: string }>();
 
@@ -290,14 +298,22 @@ export const PrintingPage: React.FC = () => {
   const ownRoName = (currentUser?.displayName || '').trim();
   const ownRoId = ((currentUser as any)?.employeeId || currentUser?.uid || '').trim();
 
-  // Filter Form State (Draft -> Applied on Submit, also live-initialized for immediate usability)
+  // Filter Form State (Draft -> Applied on Submit; Demand Type starts unselected)
   const todayDateStr = useMemo(() => getIsoDateWithOffset(0), []);
   const tomorrowDateStr = useMemo(() => getIsoDateWithOffset(1), []);
 
   const [demandDateInput, setDemandDateInput] = useState<string>(todayDateStr);
   const [roInput, setRoInput] = useState<string>(() => (isCroUser && ownRoName ? ownRoName : 'all'));
-  const [demandTypeInput, setDemandTypeInput] = useState<DemandSheetType>('CLIENTWISE');
-  const [onlyMatchingDayInput, setOnlyMatchingDayInput] = useState<boolean>(false);
+  const [demandTypeInput, setDemandTypeInput] = useState<DemandSheetType | ''>('');
+  const [onlyMatchingDayInput, setOnlyMatchingDayInput] = useState<boolean>(true);
+  const [demandTypeError, setDemandTypeError] = useState<string>('');
+  const [hasSubmitted, setHasSubmitted] = useState<boolean>(false);
+  const [isLoadingCenters, setIsLoadingCenters] = useState<boolean>(false);
+  const [serverCenterList, setServerCenterList] = useState<DemandSheetCenterGroup[] | null>(null);
+  const [serverActiveCenter, setServerActiveCenter] = useState<DemandSheetCenterGroup | null>(null);
+  const [printingCenterId, setPrintingCenterId] = useState<string | null>(null);
+  const [denominationCounts, setDenominationCounts] = useState<Record<string, string>>({});
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const [appliedFilter, setAppliedFilter] = useState<{
     demandDate: string;
@@ -308,7 +324,7 @@ export const PrintingPage: React.FC = () => {
     demandDate: todayDateStr,
     selectedRo: isCroUser && ownRoName ? ownRoName : 'all',
     demandType: 'CLIENTWISE',
-    onlyMatchingDay: false,
+    onlyMatchingDay: true,
   }));
 
   // Keep CRO locked to own RO
@@ -319,8 +335,8 @@ export const PrintingPage: React.FC = () => {
     }
   }, [isCroUser, ownRoName]);
 
-  // Build Demand Sheet centers from real ERP records
-  const demandResult = useMemo(
+  // Build Demand Sheet centers from local ERP records (fallback / offline computation)
+  const localDemandResult = useMemo(
     () =>
       buildDemandSheetCenters({
         demandDate: appliedFilter.demandDate,
@@ -334,55 +350,233 @@ export const PrintingPage: React.FC = () => {
     [appliedFilter, branchGroups, branchCustomers, branchLoans, branchCollections]
   );
 
-  // Selected Center for Client-wise Sheet Preview/Print
+  const demandResult = useMemo(() => {
+    if (!serverCenterList) return localDemandResult;
+    const centers = serverCenterList.map((ctr) => ({
+      ...ctr,
+      meetingTime: formatMeetingTime12h(ctr.meetingTime),
+    }));
+    return {
+      meetingDay: localDemandResult.meetingDay,
+      centers,
+      grandTotals: {
+        clientCount: centers.reduce((s, c) => s + Number(c.totals?.clientCount || 0), 0),
+        loanAmount: centers.reduce((s, c) => s + Number(c.totals?.loanAmount || 0), 0),
+        outstandingAmount: centers.reduce((s, c) => s + Number(c.totals?.outstandingAmount || 0), 0),
+        arrearAmount: centers.reduce((s, c) => s + Number(c.totals?.arrearAmount || 0), 0),
+        currentDemand: centers.reduce((s, c) => s + Number(c.totals?.currentDemand || 0), 0),
+        totalDemand: centers.reduce((s, c) => s + Number(c.totals?.totalDemand || 0), 0),
+      },
+    };
+  }, [serverCenterList, localDemandResult]);
+
+  // Selected Center for Client-wise Sheet Preview/Print (only rendered after clicking Print)
   const [selectedCenterId, setSelectedCenterId] = useState<string | null>(null);
   const sheetSectionRef = useRef<HTMLDivElement>(null);
 
-  // Auto-select first center when centers change if previous selection no longer exists
-  useEffect(() => {
-    if (demandResult.centers.length === 0) {
-      setSelectedCenterId(null);
+  const activeCenter: DemandSheetCenterGroup | null = useMemo(() => {
+    if (!selectedCenterId) return null;
+    if (serverActiveCenter && serverActiveCenter.id === selectedCenterId) {
+      return serverActiveCenter;
+    }
+    return demandResult.centers.find((c) => c.id === selectedCenterId) || null;
+  }, [serverActiveCenter, demandResult.centers, selectedCenterId]);
+
+  const draftMeetingDay = useMemo(
+    () => getWeekdayFromIsoDate(demandDateInput || todayDateStr),
+    [demandDateInput, todayDateStr]
+  );
+
+  const resolveRoQueryParam = useCallback(
+    (roVal: string) => {
+      if (isCroUser) return ownRoId || ownRoName || 'all';
+      if (!roVal || roVal === 'all') return 'all';
+      const found = roOptions.find(
+        (r) => r.value.toLowerCase() === roVal.toLowerCase()
+      );
+      return found?.code || found?.name || roVal;
+    },
+    [isCroUser, ownRoId, ownRoName, roOptions]
+  );
+
+  const handleSubmitFilters = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!demandTypeInput) {
+      setDemandTypeError('Demand Type is mandatory. Please select a Demand Type.');
       return;
     }
-    if (!selectedCenterId || !demandResult.centers.some((c) => c.id === selectedCenterId)) {
-      setSelectedCenterId(demandResult.centers[0].id);
-    }
-  }, [demandResult.centers, selectedCenterId]);
 
-  const activeCenter: DemandSheetCenterGroup | null = useMemo(() => {
-    if (!selectedCenterId) return demandResult.centers[0] || null;
-    return demandResult.centers.find((c) => c.id === selectedCenterId) || demandResult.centers[0] || null;
-  }, [demandResult.centers, selectedCenterId]);
-
-  const handleSubmitFilters = (e: React.FormEvent) => {
-    e.preventDefault();
-    setAppliedFilter({
-      demandDate: demandDateInput || todayDateStr,
-      selectedRo: isCroUser && ownRoName ? ownRoName : roInput,
-      demandType: demandTypeInput,
+    setDemandTypeError('');
+    const targetDate = demandDateInput || todayDateStr;
+    const targetRo = isCroUser && ownRoName ? ownRoName : roInput;
+    const nextFilter = {
+      demandDate: targetDate,
+      selectedRo: targetRo,
+      demandType: demandTypeInput as DemandSheetType,
       onlyMatchingDay: onlyMatchingDayInput,
-    });
+    };
+
+    setAppliedFilter(nextFilter);
+    setSelectedCenterId(null);
+    setServerActiveCenter(null);
+    setHasSubmitted(true);
+
+    if (nextFilter.demandType !== 'CLIENTWISE') {
+      setServerCenterList(null);
+      setIsLoadingCenters(false);
+      return;
+    }
+
+    setIsLoadingCenters(true);
+    try {
+      const params = new URLSearchParams({
+        date: targetDate,
+        roId: resolveRoQueryParam(targetRo),
+        type: nextFilter.demandType,
+        branchId: activeBranch.id,
+        onlyMatchingDay: String(nextFilter.onlyMatchingDay),
+        role: userRole,
+        actorId: ownRoId || '',
+        actorName: ownRoName || '',
+      });
+      const res = await fetch(`/api/demand-sheet?${params.toString()}`);
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to load scheduled centers.');
+        }
+        if (Array.isArray(data?.centers) && data.centers.length > 0) {
+          setServerCenterList(data.centers);
+        } else {
+          // Use server empty list only when server is backed cleanly; otherwise keep synced local fallback if needed
+          setServerCenterList(Array.isArray(data?.centers) ? data.centers : null);
+        }
+      } else {
+        // Pure Vite dev mode without /api server: seamlessly fall back to local ERP builder
+        setServerCenterList(null);
+      }
+    } catch (err: any) {
+      console.error('Demand Sheet center list fetch error:', err);
+      setServerCenterList(null);
+      addToast({
+        type: 'error',
+        title: 'Demand Sheet Load Error',
+        message: err?.message || 'Unable to fetch scheduled centers from server. Showing branch cache.',
+      });
+    } finally {
+      setIsLoadingCenters(false);
+    }
   };
 
   const handleResetFilters = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     const defaultRo = isCroUser && ownRoName ? ownRoName : 'all';
     setDemandDateInput(todayDateStr);
     setRoInput(defaultRo);
-    setDemandTypeInput('CLIENTWISE');
-    setOnlyMatchingDayInput(false);
+    setDemandTypeInput('');
+    setDemandTypeError('');
+    setOnlyMatchingDayInput(true);
+    setHasSubmitted(false);
+    setIsLoadingCenters(false);
+    setPrintingCenterId(null);
+    setServerCenterList(null);
+    setServerActiveCenter(null);
+    setSelectedCenterId(null);
+    setDenominationCounts({});
     setAppliedFilter({
       demandDate: todayDateStr,
       selectedRo: defaultRo,
       demandType: 'CLIENTWISE',
-      onlyMatchingDay: false,
+      onlyMatchingDay: true,
     });
   };
 
-  const handleSelectCenterForSheet = (center: DemandSheetCenterGroup) => {
-    setSelectedCenterId(center.id);
-    setTimeout(() => {
-      sheetSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
+  const handleCancelPrintLoading = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setPrintingCenterId(null);
+  };
+
+  const handleSelectCenterForSheet = async (center: DemandSheetCenterGroup) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setPrintingCenterId(center.id);
+
+    try {
+      const params = new URLSearchParams({
+        date: appliedFilter.demandDate,
+        roId: resolveRoQueryParam(appliedFilter.selectedRo),
+        branchId: activeBranch.id,
+        role: userRole,
+        actorId: ownRoId || '',
+        actorName: ownRoName || '',
+      });
+      const res = await fetch(
+        `/api/demand-sheet/${encodeURIComponent(center.id)}?${params.toString()}`,
+        { signal: controller.signal }
+      );
+      const contentType = res.headers.get('content-type') || '';
+
+      let resolvedCenter: DemandSheetCenterGroup | null = null;
+      if (contentType.includes('application/json')) {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to generate demand sheet.');
+        }
+        if (data?.center) {
+          resolvedCenter = {
+            ...data.center,
+            meetingTime: formatMeetingTime12h(data.center.meetingTime),
+          };
+        }
+      } else {
+        // Pure Vite dev mode without Vercel API server: use local computed center
+        resolvedCenter = {
+          ...center,
+          meetingTime: formatMeetingTime12h(center.meetingTime),
+        };
+      }
+
+      if (controller.signal.aborted) return;
+
+      if (!resolvedCenter) {
+        resolvedCenter = {
+          ...center,
+          meetingTime: formatMeetingTime12h(center.meetingTime),
+        };
+      }
+
+      setServerActiveCenter(resolvedCenter);
+      setSelectedCenterId(resolvedCenter.id);
+      setDenominationCounts({});
+      setTimeout(() => {
+        sheetSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        return;
+      }
+      console.error('Failed to generate center demand sheet:', err);
+      addToast({
+        type: 'error',
+        title: 'Sheet Generation Failed',
+        message: err?.message || 'Could not generate demand sheet for the selected center.',
+      });
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setPrintingCenterId(null);
+    }
   };
 
   // Logo resilient src state (Guarantees crisp Golden Leaf logo)
@@ -416,6 +610,9 @@ export const PrintingPage: React.FC = () => {
       setFocusedBranchIndex(-1);
       setRoInput('all');
       setSelectedCenterId(null);
+      setServerCenterList(null);
+      setServerActiveCenter(null);
+      setHasSubmitted(false);
       setAppliedFilter((prev) => ({ ...prev, selectedRo: 'all' }));
       triggerButtonRef.current?.focus();
     },
@@ -474,7 +671,7 @@ export const PrintingPage: React.FC = () => {
 
   // Resolve header display metadata for the active printable sheet
   const formattedMeetingDate = useMemo(
-    () => formatDateDdMmYyyy(appliedFilter.demandDate),
+    () => formatDateSlashDdMmYyyy(appliedFilter.demandDate),
     [appliedFilter.demandDate]
   );
 
@@ -514,13 +711,33 @@ export const PrintingPage: React.FC = () => {
 
   const activeSheetMeetingTime =
     appliedFilter.demandType === 'CLIENTWISE' && activeCenter
-      ? activeCenter.meetingTime
+      ? formatMeetingTime12h(activeCenter.meetingTime)
       : '09:30 AM';
 
+  // Denomination auto-calculations for interactive screen view (kept blank on A4 print)
+  const denominationComputed = useMemo(() => {
+    let totalCount = 0;
+    let totalAmount = 0;
+    const rows = DENOMINATION_ROWS.map((label) => {
+      if (label === 'Total') {
+        return { label, faceValue: 0, count: totalCount, amount: totalAmount, isTotal: true };
+      }
+      const meta = DENOMINATION_ITEMS.find((d) => d.label === label);
+      const faceValue = meta?.value ?? 1;
+      const raw = denominationCounts[label] ?? '';
+      const count = Math.max(0, parseInt(raw, 10) || 0);
+      const amount = count * faceValue;
+      totalCount += count;
+      totalAmount += amount;
+      return { label, faceValue, count, amount, isTotal: false };
+    });
+    return { rows, totalCount, totalAmount };
+  }, [denominationCounts]);
+
   const hasPrintableContent =
-    appliedFilter.demandType === 'CLIENTWISE'
-      ? Boolean(activeCenter)
-      : demandResult.centers.length > 0;
+    hasSubmitted &&
+    appliedFilter.demandType === 'CLIENTWISE' &&
+    Boolean(activeCenter);
 
   // Build PDF options matching our A4 Landscape MFI Demand Sheet
   const buildPdfOptions = useCallback((): PDFDemandSheetOptions => {
@@ -693,7 +910,7 @@ export const PrintingPage: React.FC = () => {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2 }}
-      className="space-y-5 font-body pb-20 max-w-full mx-auto px-2 sm:px-4 lg:px-6 w-full min-w-0"
+      className="space-y-5 font-body pb-20 max-w-full mx-auto px-2 sm:px-4 lg:px-6 w-full min-w-0 overflow-x-hidden"
     >
       {/* Top Module Switcher (Hidden on print and hidden for CRO) */}
       {!isCroUser && (
@@ -875,7 +1092,7 @@ export const PrintingPage: React.FC = () => {
                       htmlFor="demand-sheet-date"
                       className="text-[11px] font-bold uppercase tracking-wider text-slate-600"
                     >
-                      Demand Date
+                      Demand Date <span className="text-slate-400 font-manrope">({formatDateSlashDdMmYyyy(demandDateInput || todayDateStr)})</span>
                     </label>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -927,11 +1144,14 @@ export const PrintingPage: React.FC = () => {
                       RO Name (Officer)
                     </label>
                     <span className="text-[10px] font-semibold text-slate-400 font-manrope tabular-nums">
-                      {roOptions.length} Branch Staff
+                      {roOptions.length} Branch ROs
                     </span>
                   </div>
                   {isCroUser && ownRoName ? (
-                    <div className="h-[42px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-[#0B1F3A] flex items-center gap-2">
+                    <div
+                      aria-readonly="true"
+                      className="h-[42px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-[#0B1F3A] flex items-center gap-2 select-none"
+                    >
                       <UserCheck size={14} className="text-[#9A7209] shrink-0" />
                       <span className="truncate">
                         {ownRoId ? `${ownRoId} - ${ownRoName.toUpperCase()}` : ownRoName.toUpperCase()}
@@ -954,23 +1174,42 @@ export const PrintingPage: React.FC = () => {
                   )}
                 </div>
 
-                {/* 3. Demand Type (CLIENTWISE / CENTERWISE) */}
+                {/* 3. Demand Type (-- SELECT -- / CLIENTWISE / CENTERWISE / GROUPWISE) */}
                 <div>
                   <label
                     htmlFor="demand-sheet-type"
                     className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5"
                   >
-                    Demand Type
+                    Demand Type <span className="text-rose-600">*</span>
                   </label>
                   <select
                     id="demand-sheet-type"
                     value={demandTypeInput}
-                    onChange={(e) => setDemandTypeInput(e.target.value as DemandSheetType)}
-                    className="w-full h-[42px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 cursor-pointer"
+                    onChange={(e) => {
+                      setDemandTypeInput(e.target.value as DemandSheetType | '');
+                      if (e.target.value) setDemandTypeError('');
+                    }}
+                    aria-invalid={Boolean(demandTypeError)}
+                    className={`w-full h-[42px] px-3.5 rounded-xl bg-white border text-xs font-bold text-[#0B1F3A] focus:outline-none focus:ring-2 cursor-pointer ${
+                      demandTypeError
+                        ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
+                        : 'border-slate-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]/20'
+                    }`}
                   >
-                    <option value="CLIENTWISE">CLIENTWISE (Detailed Center Sheet)</option>
-                    <option value="CENTERWISE">CENTERWISE (Center Summary Sheet)</option>
+                    <option value="">-- SELECT --</option>
+                    <option value="CLIENTWISE">CLIENTWISE</option>
+                    <option value="CENTERWISE">CENTERWISE (Placeholder)</option>
+                    <option value="GROUPWISE">GROUPWISE (Placeholder)</option>
                   </select>
+                  {demandTypeError && (
+                    <p
+                      role="alert"
+                      className="mt-1.5 text-[11px] font-semibold text-rose-600 flex items-center gap-1"
+                    >
+                      <AlertCircle size={12} className="shrink-0" />
+                      <span>{demandTypeError}</span>
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -984,18 +1223,23 @@ export const PrintingPage: React.FC = () => {
                     className="w-4 h-4 rounded border-slate-300 text-[#0B1F3A] focus:ring-[#D4AF37] cursor-pointer"
                   />
                   <span>
-                    Show only groups scheduled on{' '}
-                    <strong className="text-[#0B1F3A]">{demandResult.meetingDay}</strong>
+                    Show only centers scheduled on{' '}
+                    <strong className="text-[#0B1F3A]">{draftMeetingDay}</strong>
                   </span>
                 </label>
 
                 <div className="flex items-center gap-2.5">
                   <button
                     type="submit"
-                    className="px-6 h-[40px] rounded-xl bg-[#0B1F3A] hover:bg-[#132C50] text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
+                    disabled={isLoadingCenters}
+                    className="px-6 h-[40px] rounded-xl bg-[#0B1F3A] hover:bg-[#132C50] disabled:opacity-70 text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
                   >
-                    <Search size={13} className="text-[#D4AF37]" />
-                    <span>Submit</span>
+                    {isLoadingCenters ? (
+                      <Loader2 size={13} className="text-[#D4AF37] animate-spin" />
+                    ) : (
+                      <Search size={13} className="text-[#D4AF37]" />
+                    )}
+                    <span>{isLoadingCenters ? 'Loading...' : 'Submit'}</span>
                   </button>
                   <button
                     type="button"
@@ -1011,9 +1255,24 @@ export const PrintingPage: React.FC = () => {
           </div>
 
           {/* ══════════════════════════════════════════════════════════ */}
-          {/* 2. CENTER / GROUP LIST TABLE (CLIENTWISE MODE - Non-Print) */}
+          {/* 2. CENTER / GROUP LIST TABLE (SHOWN ONLY AFTER SUBMIT)     */}
           {/* ══════════════════════════════════════════════════════════ */}
-          {appliedFilter.demandType === 'CLIENTWISE' && (
+          {hasSubmitted &&
+            (appliedFilter.demandType === 'CENTERWISE' || appliedFilter.demandType === 'GROUPWISE') && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-8 text-center space-y-2.5 print:hidden">
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-[#9A7209] flex items-center justify-center mx-auto">
+                  <FileText size={22} />
+                </div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-[#0B1F3A] font-display">
+                  {appliedFilter.demandType} Demand Sheet — Placeholder
+                </h2>
+                <p className="text-xs text-slate-600 max-w-lg mx-auto">
+                  The <strong className="text-[#0B1F3A]">{appliedFilter.demandType}</strong> summary format is reserved as a placeholder. Select <strong className="text-[#0B1F3A]">CLIENTWISE</strong> and click Submit to fetch scheduled centers and print Client-wise Demand Sheets.
+                </p>
+              </div>
+            )}
+
+          {hasSubmitted && appliedFilter.demandType === 'CLIENTWISE' && (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden print:hidden">
               <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1030,17 +1289,24 @@ export const PrintingPage: React.FC = () => {
                 </span>
               </div>
 
-              {demandResult.centers.length === 0 ? (
+              {isLoadingCenters ? (
+                <div className="py-12 px-4 text-center space-y-3">
+                  <Loader2 size={28} className="text-[#0B1F3A] animate-spin mx-auto" />
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#0B1F3A]">
+                    Loading scheduled centers...
+                  </p>
+                </div>
+              ) : demandResult.centers.length === 0 ? (
                 <div className="py-12 px-4 text-center space-y-2">
                   <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                     <Users size={20} />
                   </div>
                   <p className="text-sm font-bold text-[#0B1F3A]">
-                    No collection groups found for the selected filters
+                    No centers scheduled for this RO on the selected date
                   </p>
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
                     {appliedFilter.onlyMatchingDay
-                      ? `No groups are currently scheduled for ${demandResult.meetingDay}. Uncheck "Show only groups scheduled on ${demandResult.meetingDay}" or assign weekdays inside Loan Approvals → Collection Groups.`
+                      ? `No groups are scheduled for ${demandResult.meetingDay} under the selected RO. Uncheck "Show only centers scheduled on ${demandResult.meetingDay}" or choose another date.`
                       : 'Create collection groups and assign branch employees under Loan Approvals → Collection Groups.'}
                   </p>
                 </div>
@@ -1056,13 +1322,13 @@ export const PrintingPage: React.FC = () => {
                           RO / Officer
                         </th>
                         <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider">
-                          Meeting Day &amp; Time
+                          Meeting Time
                         </th>
                         <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider text-center">
                           Clients
                         </th>
                         <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider text-right">
-                          Total Demand (₹)
+                          Total Demand (Rs.)
                         </th>
                         <th className="py-3 px-4 font-bold uppercase text-[10.5px] tracking-wider text-center">
                           Print
@@ -1072,6 +1338,7 @@ export const PrintingPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-200/80">
                       {demandResult.centers.map((center) => {
                         const isActive = activeCenter?.id === center.id;
+                        const isRowWorking = printingCenterId === center.id;
                         return (
                           <tr
                             key={center.id}
@@ -1081,7 +1348,7 @@ export const PrintingPage: React.FC = () => {
                           >
                             <td className="py-3 px-4">
                               <div className="font-bold text-[#0B1F3A]">
-                                {center.groupCode} — {center.centerName.toUpperCase()}
+                                {center.groupCode} - {center.centerName.toUpperCase()}
                               </div>
                             </td>
                             <td className="py-3 px-4 font-semibold text-slate-700">
@@ -1100,9 +1367,9 @@ export const PrintingPage: React.FC = () => {
                                 >
                                   {center.meetingDay}
                                 </span>
-                                <span className="inline-flex items-center gap-1 text-slate-500 font-manrope tabular-nums">
+                                <span className="inline-flex items-center gap-1 text-slate-700 font-semibold font-manrope tabular-nums">
                                   <Clock size={11} />
-                                  {center.meetingTime}
+                                  {formatMeetingTime12h(center.meetingTime)}
                                 </span>
                               </div>
                             </td>
@@ -1115,15 +1382,27 @@ export const PrintingPage: React.FC = () => {
                             <td className="py-3 px-4 text-center">
                               <button
                                 type="button"
+                                disabled={isRowWorking}
                                 onClick={() => handleSelectCenterForSheet(center)}
-                                className={`px-4 py-1.5 rounded-lg font-bold text-xs transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                                  isActive
-                                    ? 'bg-[#D4AF37] text-[#0B1F3A] shadow-xs'
-                                    : 'bg-[#0B1F3A] hover:bg-[#132C50] text-white'
+                                className={`px-4 py-1.5 rounded-lg font-bold text-xs transition-all inline-flex items-center gap-1.5 ${
+                                  isRowWorking
+                                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                    : isActive
+                                      ? 'bg-[#D4AF37] text-[#0B1F3A] shadow-xs cursor-pointer'
+                                      : 'bg-[#0B1F3A] hover:bg-[#132C50] text-white cursor-pointer'
                                 }`}
                               >
-                                <Printer size={12} />
-                                <span>{isActive ? 'Selected' : 'Print'}</span>
+                                {isRowWorking ? (
+                                  <>
+                                    <Loader2 size={12} className="animate-spin" />
+                                    <span>Working...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Printer size={12} />
+                                    <span>{isActive ? 'Selected' : 'Print'}</span>
+                                  </>
+                                )}
                               </button>
                             </td>
                           </tr>
@@ -1265,9 +1544,9 @@ export const PrintingPage: React.FC = () => {
                 </div>
 
                 {/* Main MFI Demand Table */}
-                <div className="overflow-x-auto border border-slate-700 rounded-lg">
+                <div className="overflow-x-auto print:overflow-visible border border-slate-700 rounded-lg">
                   {appliedFilter.demandType === 'CLIENTWISE' && activeCenter ? (
-                    <table className="w-full text-[11.5px] border-collapse min-w-[920px]">
+                    <table className="demand-sheet-table w-full text-[11.5px] border-collapse min-w-[920px] print:min-w-0">
                       <thead>
                         <tr className="bg-[#0B1F3A] text-white">
                           <th
@@ -1353,7 +1632,7 @@ export const PrintingPage: React.FC = () => {
                               colSpan={12}
                               className="py-8 text-center text-slate-500 font-medium border border-slate-300"
                             >
-                              No customers enrolled in {activeCenter.centerName} yet. Assign customers under Manage Customers to populate this demand sheet.
+                              No customers enrolled in {activeCenter.centerName} yet
                             </td>
                           </tr>
                         ) : (
@@ -1367,7 +1646,7 @@ export const PrintingPage: React.FC = () => {
                               </td>
                               <td className="py-2 px-2.5 border border-slate-300 font-bold text-[#0B1F3A] uppercase leading-snug">
                                 {client.spouseOrNomineeName
-                                  ? `${client.clientName} / ${client.spouseOrNomineeName}`
+                                  ? `${client.clientName}/${client.spouseOrNomineeName}`
                                   : client.clientName}
                               </td>
                               <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums text-slate-700 leading-tight">
@@ -1409,14 +1688,16 @@ export const PrintingPage: React.FC = () => {
                         )}
                       </tbody>
                       <tfoot>
-                        <tr className="bg-slate-100 font-bold text-[#0B1F3A]">
-                          <td colSpan={2} className="py-2.5 px-2.5 border border-slate-400">
+                        <tr className="bg-slate-50 font-bold text-[#0B1F3A]">
+                          <td colSpan={12} className="py-2 px-2.5 border border-slate-400">
                             Total Clients :{' '}
                             <span className="font-manrope tabular-nums">
                               {activeCenter.totals.clientCount}
                             </span>
                           </td>
-                          <td colSpan={2} className="py-2.5 px-2.5 border border-slate-400 text-right">
+                        </tr>
+                        <tr className="bg-slate-100 font-bold text-[#0B1F3A]">
+                          <td colSpan={4} className="py-2.5 px-2.5 border border-slate-400 text-right uppercase tracking-wide text-[11px]">
                             Grand Total
                           </td>
                           <td className="py-2.5 px-2 border border-slate-400 text-right font-manrope tabular-nums">
@@ -1547,10 +1828,10 @@ export const PrintingPage: React.FC = () => {
                   )}
                 </div>
 
-                {/* Bottom Block: Writable Cash Denomination Grid (Left) + CL / RO / BM Signatures (Right) */}
-                <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
-                  {/* Writable Cash Denomination Table */}
-                  <div className="lg:col-span-4">
+                {/* Bottom Block: Interactive Cash Denomination Grid (Left) + CL / RO / BM Signatures (Right) */}
+                <div className="demand-denomination-block mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
+                  {/* Cash Denomination Table (Interactive Count -> Auto Amount/Total on screen, Blank on print) */}
+                  <div className="lg:col-span-5 overflow-x-auto print:overflow-visible">
                     <table className="w-full text-xs border-collapse border border-slate-700">
                       <thead>
                         <tr className="bg-slate-100 text-[#0B1F3A]">
@@ -1561,21 +1842,70 @@ export const PrintingPage: React.FC = () => {
                             Denomination
                           </th>
                         </tr>
+                        <tr className="bg-slate-50 text-slate-700 text-[10.5px]">
+                          <th className="py-1 px-2 border border-slate-400 text-center font-bold w-24">
+                            Notes / Coins
+                          </th>
+                          <th className="py-1 px-2 border border-slate-400 text-center font-bold w-24">
+                            Count
+                          </th>
+                          <th className="py-1 px-2 border border-slate-400 text-right font-bold">
+                            Amount (₹)
+                          </th>
+                        </tr>
                       </thead>
                       <tbody>
-                        {DENOMINATION_ROWS.map((denom) => (
-                          <tr key={denom}>
+                        {denominationComputed.rows.map((row) => (
+                          <tr key={row.label} className={row.isTotal ? 'bg-slate-50' : ''}>
                             <td
                               className={`py-1.5 px-2.5 border border-slate-400 text-center w-24 ${
-                                denom === 'Total'
-                                  ? 'font-extrabold bg-slate-50 text-[#0B1F3A]'
+                                row.isTotal
+                                  ? 'font-extrabold bg-slate-100 text-[#0B1F3A]'
                                   : 'font-bold text-slate-800'
                               }`}
                             >
-                              {denom}
+                              {row.label}
                             </td>
-                            <td className="py-1.5 px-2 border border-slate-400 w-24">&nbsp;</td>
-                            <td className="py-1.5 px-2 border border-slate-400">&nbsp;</td>
+                            <td className="py-1 px-2 border border-slate-400 text-center w-24">
+                              {row.isTotal ? (
+                                <span className="font-manrope tabular-nums font-extrabold text-[#0B1F3A] print:hidden">
+                                  {row.count > 0 ? row.count : ''}
+                                </span>
+                              ) : (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1}
+                                  inputMode="numeric"
+                                  aria-label={`${row.label} count`}
+                                  placeholder="0"
+                                  value={denominationCounts[row.label] ?? ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setDenominationCounts((prev) => ({
+                                      ...prev,
+                                      [row.label]: val === '' ? '' : String(Math.max(0, parseInt(val, 10) || 0)),
+                                    }));
+                                  }}
+                                  className="w-full text-center text-xs font-manrope tabular-nums font-semibold text-[#0B1F3A] bg-amber-50/40 border border-slate-200 rounded py-0.5 px-1 focus:outline-none focus:border-[#D4AF37] print:hidden"
+                                />
+                              )}
+                              <span className="hidden print:inline">&nbsp;</span>
+                            </td>
+                            <td
+                              className={`py-1.5 px-2.5 border border-slate-400 text-right font-manrope tabular-nums ${
+                                row.isTotal ? 'font-extrabold bg-slate-100 text-[#0B1F3A]' : 'font-semibold text-slate-800'
+                              }`}
+                            >
+                              <span className="print:hidden">
+                                {row.isTotal
+                                  ? row.amount.toLocaleString('en-IN')
+                                  : row.amount > 0
+                                    ? row.amount.toLocaleString('en-IN')
+                                    : '0'}
+                              </span>
+                              <span className="hidden print:inline">&nbsp;</span>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -1583,7 +1913,7 @@ export const PrintingPage: React.FC = () => {
                   </div>
 
                   {/* Three Signature Blocks: CL Signature, RO Signature, BM Signature */}
-                  <div className="lg:col-span-8 grid grid-cols-3 gap-4 sm:gap-8 pt-10 lg:pt-0 pb-1">
+                  <div className="lg:col-span-7 grid grid-cols-3 gap-4 sm:gap-8 pt-10 lg:pt-0 pb-1">
                     {[
                       { title: 'CL Signature', sub: 'Center Leader' },
                       { title: 'RO Signature', sub: 'Relationship Officer' },
@@ -1690,6 +2020,68 @@ export const PrintingPage: React.FC = () => {
               </div>
             )}
           </AnimatePresence>
+
+          {/* Page Footer (always shows Current Working Date: DD-MM-YYYY) */}
+          <footer className="print:hidden pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span className="font-semibold text-[#0B1F3A]">
+              Current Working Date:{' '}
+              <span className="font-manrope tabular-nums">{formatDateDdMmYyyy(todayDateStr)}</span>
+            </span>
+            <span>Golden Leaf Finance • Field Collections Demand Sheet</span>
+          </footer>
+
+          {/* Full-screen Loading... / Cancel Overlay when generating a center sheet */}
+          {printingCenterId && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Generating demand sheet"
+              className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
+            >
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl px-7 py-6 max-w-sm w-full text-center space-y-4">
+                <Loader2 size={32} className="text-[#0B1F3A] animate-spin mx-auto" />
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-[#0B1F3A] uppercase tracking-wider">
+                    Loading...
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Generating client-wise demand sheet for the selected center.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelPrintLoading}
+                  className="px-5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Scoped A4 Print Rules: Repeating Table Header, No Row Splits, Denomination Kept Together */}
+          <style>{`
+            @media print {
+              @page {
+                size: A4 landscape;
+                margin: 10mm;
+              }
+              .demand-sheet-table thead {
+                display: table-header-group;
+              }
+              .demand-sheet-table tfoot {
+                display: table-row-group;
+              }
+              .demand-sheet-table tr {
+                break-inside: avoid;
+                page-break-inside: avoid;
+              }
+              .demand-denomination-block {
+                break-inside: avoid;
+                page-break-inside: avoid;
+              }
+            }
+          `}</style>
         </>
       )}
     </motion.div>

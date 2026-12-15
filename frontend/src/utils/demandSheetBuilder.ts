@@ -13,7 +13,12 @@ import type {
   MonitoredLoan,
 } from '../services/monitoringDataService';
 
-export type DemandSheetType = 'CLIENTWISE' | 'CENTERWISE';
+export type DemandSheetType = 'CLIENTWISE' | 'CENTERWISE' | 'GROUPWISE';
+
+export interface DenominationItem {
+  label: (typeof DENOMINATION_ROWS)[number];
+  value: number;
+}
 
 export const DENOMINATION_ROWS = [
   'Rs. 500',
@@ -25,6 +30,16 @@ export const DENOMINATION_ROWS = [
   'Coins',
   'Total',
 ] as const;
+
+export const DENOMINATION_ITEMS: DenominationItem[] = [
+  { label: 'Rs. 500', value: 500 },
+  { label: 'Rs. 200', value: 200 },
+  { label: 'Rs. 100', value: 100 },
+  { label: 'Rs. 50', value: 50 },
+  { label: 'Rs. 20', value: 20 },
+  { label: 'Rs. 10', value: 10 },
+  { label: 'Coins', value: 1 },
+];
 
 export interface DemandSheetClientRow {
   cid: string;
@@ -93,6 +108,60 @@ export function formatDateDdMmYyyy(isoDate: string): string {
     return `${parts[2]}-${parts[1]}-${parts[0]}`;
   }
   return isoDate || '—';
+}
+
+export function formatDateSlashDdMmYyyy(rawDate?: string): string {
+  if (!rawDate) return '—';
+  const clean = rawDate.trim();
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(clean);
+  if (isoMatch) {
+    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+  }
+  const slashMatch = /^(\d{2})[/-](\d{2})[/-](\d{4})/.exec(clean);
+  if (slashMatch) {
+    return `${slashMatch[1]}/${slashMatch[2]}/${slashMatch[3]}`;
+  }
+  const shortSlash = /^(\d{2})[/-](\d{2})[/-](\d{2})$/.exec(clean);
+  if (shortSlash) {
+    return `${shortSlash[1]}/${shortSlash[2]}/20${shortSlash[3]}`;
+  }
+  const parsed = new Date(clean);
+  if (!Number.isNaN(parsed.getTime())) {
+    const dd = String(parsed.getDate()).padStart(2, '0');
+    const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+    const yyyy = String(parsed.getFullYear());
+    return `${dd}/${mm}/${yyyy}`;
+  }
+  return clean;
+}
+
+export function formatMeetingTime12h(rawTime?: string | null): string {
+  const clean = String(rawTime || '').trim();
+  if (!clean || clean === '—' || clean === '-') return '09:30 AM';
+
+  const amPmMatch = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(AM|PM)$/i.exec(clean);
+  if (amPmMatch) {
+    let h = parseInt(amPmMatch[1], 10);
+    const m = amPmMatch[2];
+    const period = amPmMatch[3].toUpperCase();
+    if (h === 0) h = 12;
+    if (h > 12) h = h % 12 || 12;
+    return `${String(h).padStart(2, '0')}:${m} ${period}`;
+  }
+
+  const h24Match = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(clean);
+  if (h24Match) {
+    let h = parseInt(h24Match[1], 10);
+    const m = h24Match[2];
+    if (!Number.isNaN(h) && h >= 0 && h <= 23) {
+      const period = h >= 12 ? 'PM' : 'AM';
+      if (h === 0) h = 12;
+      else if (h > 12) h -= 12;
+      return `${String(h).padStart(2, '0')}:${m} ${period}`;
+    }
+  }
+
+  return clean;
 }
 
 export function formatShortDisbDate(rawDate?: string): string {
@@ -197,7 +266,7 @@ export function buildDemandSheetCenters(
       roEmployeeId: g.assignedEmployeeId || '',
       roName: g.assignedEmployeeName || '',
       meetingDay: g.collectionDay || 'Unscheduled',
-      meetingTime: '09:30 AM',
+      meetingTime: formatMeetingTime12h((g as any).meetingTime || (g as any).collectionTime || '09:30 AM'),
     });
   }
 
@@ -229,7 +298,7 @@ export function buildDemandSheetCenters(
       roEmployeeId: fallbackAgentId || '',
       roName: fallbackAgentName || '',
       meetingDay: 'Unscheduled',
-      meetingTime: fallbackTime && fallbackTime !== '—' ? fallbackTime : '09:30 AM',
+      meetingTime: formatMeetingTime12h(fallbackTime && fallbackTime !== '—' ? fallbackTime : '09:30 AM'),
     };
     groupMap.set(mapKey, created);
     return created;
@@ -360,12 +429,15 @@ export function buildDemandSheetCenters(
       );
       const latestCol = dateMatchedCol || custCols[0];
 
+      const isClosedLoan = loan?.status === 'Closed';
       const loanAmount = Number(loan?.principalAmount ?? cust.activeLoanAmount ?? 0);
-      const outstandingAmount = Number(
-        loan?.outstandingAmount ??
-          cust.outstandingBalance ??
-          (loanAmount > 0 ? Math.max(0, loanAmount - (loan?.paidAmount || 0)) : 0)
-      );
+      const outstandingAmount = isClosedLoan
+        ? 0
+        : Number(
+            loan?.outstandingAmount ??
+              cust.outstandingBalance ??
+              (loanAmount > 0 ? Math.max(0, loanAmount - (loan?.paidAmount || 0)) : 0)
+          );
 
       // Determine Curr (current due #) & Coll (collected dues #)
       const parsedInstallment = parseInstallmentFraction(latestCol?.installment);
@@ -400,10 +472,10 @@ export function buildDemandSheetCenters(
         .filter((c) => c.status === 'delayed' || c.status === 'nc' || c.status === 'partial')
         .reduce((sum, c) => sum + Number(c.pendingAmount || 0), 0);
 
-      const arrearAmount = Math.max(schedulePendingArrear, collectionArrear);
+      const arrearAmount = isClosedLoan ? 0 : Math.max(schedulePendingArrear, collectionArrear);
 
       const currentDemand =
-        loan?.status === 'Closed'
+        isClosedLoan
           ? 0
           : Number(
               dateMatchedCol?.dueAmount ??
@@ -431,8 +503,8 @@ export function buildDemandSheetCenters(
         clientName: cust.name,
         spouseOrNomineeName: spouseOrNominee,
         primaryPhone: (cust.phone || latestCol?.customerPhone || '—').trim(),
-        secondaryPhone: (cust.nomineePhone || '').trim(),
-        disbDate: formatShortDisbDate(loan?.startDate || cust.registrationDate),
+        secondaryPhone: ((cust as any).alternatePhone || cust.nomineePhone || '').trim(),
+        disbDate: formatDateSlashDdMmYyyy(loan?.startDate || cust.registrationDate),
         loanId: loan?.id || cust.activeLoanId || latestCol?.loanId || '—',
         loanAmount,
         outstandingAmount,
@@ -462,7 +534,7 @@ export function buildDemandSheetCenters(
       roEmployeeId: seed.roEmployeeId,
       roName: seed.roName || 'Unassigned RO',
       meetingDay: seed.meetingDay,
-      meetingTime: seed.meetingTime,
+      meetingTime: formatMeetingTime12h(seed.meetingTime),
       matchesSelectedDay,
       clients,
       totals,
