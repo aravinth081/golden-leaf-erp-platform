@@ -122,24 +122,53 @@ export const ApprovalQueuePage: React.FC = () => {
 
   // Determine initial branch selection
   const defaultBranchId = useMemo(() => {
+    const findExactBranch = (claim?: string | null) => {
+      if (!claim || claim === 'all') return undefined;
+      const clean = claim.trim().toLowerCase();
+      return (
+        branches.find(
+          (b) =>
+            b.id.trim().toLowerCase() === clean ||
+            (b.code || '').trim().toLowerCase() === clean ||
+            b.name.trim().toLowerCase() === clean
+        ) ||
+        branches.find(
+          (b) =>
+            matchBranchId(claim, b.id) ||
+            matchBranchId(claim, b.name) ||
+            (b.code ? matchBranchId(claim, b.code) : false)
+        )
+      );
+    };
+
     if (isBranchScoped) {
-      const claim = userBranchClaim || userBranchNameClaim;
-      if (claim) {
-        const matched = branches.find((b) => matchBranchId(claim, b.id) || matchBranchId(claim, b.name) || matchBranchId(claim, b.code));
-        if (matched) return matched.id;
-        return claim;
-      }
-      const gobi = branches.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805')));
-      if (gobi) return gobi.id;
-    }
-    if (selectedBranchId) return selectedBranchId;
-    if (userBranchClaim) {
-      const matched = branches.find((b) => matchBranchId(userBranchClaim, b.id) || matchBranchId(userBranchClaim, b.name) || matchBranchId(userBranchClaim, b.code));
+      const matched = findExactBranch(userBranchClaim) || findExactBranch(userBranchNameClaim);
       if (matched) return matched.id;
-      return userBranchClaim;
+      if (userBranchClaim) return userBranchClaim;
+      return branches[0]?.id || 'BR-01';
+    }
+    if (selectedBranchId) {
+      if (selectedBranchId === 'all') return 'all';
+      return findExactBranch(selectedBranchId)?.id || selectedBranchId;
+    }
+    const homeClaim =
+      currentUser?.customClaims?.homeBranchId ||
+      userBranchClaim ||
+      currentUser?.customClaims?.homeBranchName ||
+      userBranchNameClaim;
+    if (homeClaim) {
+      return findExactBranch(homeClaim)?.id || homeClaim;
     }
     return branches[0]?.id || 'BR-01';
-  }, [selectedBranchId, userBranchClaim, userBranchNameClaim, isBranchScoped, branches]);
+  }, [
+    selectedBranchId,
+    currentUser?.customClaims?.homeBranchId,
+    currentUser?.customClaims?.homeBranchName,
+    userBranchClaim,
+    userBranchNameClaim,
+    isBranchScoped,
+    branches,
+  ]);
 
   // Active selected branch state
   const [activeBranchId, setActiveBranchId] = useState<string>(defaultBranchId);
@@ -290,8 +319,8 @@ export const ApprovalQueuePage: React.FC = () => {
       applicationFormNo: app.id,
       applicationDate: app.appliedDate || '30/07/2025',
       sanctionDate: app.approvedAt ? app.approvedAt.slice(0, 10) : new Date().toLocaleDateString('en-IN'),
-      place: branchObj ? `${branchObj.city.toUpperCase()} GLFL` : 'CHENNAI GLFL',
-      branchName: branchObj ? branchObj.name : 'Main Branch',
+      place: branchObj ? `${branchObj.city.toUpperCase()} GLFL` : 'GOLDEN LEAF GLFL',
+      branchName: branchObj ? branchObj.name : app.branchId || currentUser?.customClaims?.branchName || 'Assigned Branch',
       branchCode: app.branchId,
       applicantName: app.customerName,
       applicantPhone: app.phone,

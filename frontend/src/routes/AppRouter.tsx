@@ -39,6 +39,7 @@ const GroupLoanRateSlabsPage = lazyWithRetry(() => import('../modules/admin/Grou
 const FDReferralPage = lazyWithRetry(() => import('../modules/fd/FDReferralPage'), 'fixed-deposits/referral');
 const BusinessLoanPage = lazyWithRetry(() => import('../modules/loans/business/BusinessLoanPage'), 'business-loans');
 const GoldLoanPage = lazyWithRetry(() => import('../modules/loans/gold/GoldLoanPage'), 'gold-loans');
+const GroupLoanWorkspacePage = lazyWithRetry(() => import('../modules/loans/group/GroupLoanWorkspacePage'), 'group-loans');
 const BranchListPage = lazyWithRetry(() => import('../modules/branch/BranchListPage'), 'branches');
 const BranchDashboardPage = lazyWithRetry(() => import('../modules/branch/BranchDashboardPage'), 'branches/detail');
 const EmployeeListPage = lazyWithRetry(() => import('../modules/employee/EmployeeListPage'), 'employees');
@@ -380,10 +381,18 @@ export const router = createBrowserRouter([
         ),
       },
 
-      // ── BUSINESS LOANS & GOLD LOANS MODULES ──
+      // ── GROUP LOANS, BUSINESS LOANS & GOLD LOANS MODULES ──
       {
         path: '/loans',
         element: <Navigate to="/loans/business" replace />,
+      },
+      {
+        path: '/loans/group',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent']}>
+            <SuspenseWrapper><GroupLoanWorkspacePage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
       },
       {
         path: '/loans/business',

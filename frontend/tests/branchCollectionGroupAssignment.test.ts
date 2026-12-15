@@ -178,6 +178,23 @@ function main() {
     "getBranchAssignableEmployees('GL-BR-002') matches by branch code and excludes other branches, inactive, admin & legacy mock names"
   );
 
+  // Field Officers only (excludes BM / CM / Admin / EMP-TEST-* / other branches)
+  const gobiFieldOfficers = getBranchAssignableEmployees('BR-6805', {
+    staffProfiles: [
+      ...staffProfiles,
+      makeStaff({ id: 'EMP-TEST-9991', fullName: 'Kavitha Murugan Updated', role: 'CRO', branchId: 'BR-01', branchName: 'Main Branch (Chennai)' }),
+    ],
+    employeeDocs,
+    branches: [chennaiBranch, gobiBranch],
+    includeAllBranchCROs: false,
+    fieldOfficersOnly: true,
+  });
+  assert(
+    gobiFieldOfficers.length === 2 &&
+      gobiFieldOfficers.map((e) => e.name).join(',') === 'Bala,Kavipriya',
+    `fieldOfficersOnly: true returns ONLY active Field Officers of that branch (got ${gobiFieldOfficers.map((e) => e.name).join(', ')})`
+  );
+
   // 3. Event tracking for add & update
   let groupUpdateEvents = 0;
   (globalThis as any).addEventListener('glf-collection-groups-updated', () => {
@@ -265,10 +282,23 @@ function main() {
   );
   const dashboardSrc = fs.readFileSync(path.join(srcRoot, 'modules/dashboard/BranchDashboard.tsx'), 'utf8');
 
+  const bmNavBlockMatch = sidebarSrc.match(/BRANCH MANAGER EXCLUSIVE NAVIGATION[\s\S]*?CREDIT MANAGER EXCLUSIVE NAVIGATION/);
+  const bmNavBlock = bmNavBlockMatch ? bmNavBlockMatch[0] : '';
   assert(
     !sidebarSrc.includes("label: 'Create Collection Groups'") &&
-      !sidebarSrc.includes("path: '/collection-groups'"),
+      bmNavBlock.length > 0 &&
+      !bmNavBlock.includes("path: '/collection-groups'"),
     'Sidebar no longer has a separate Create Collection Groups menu item for Branch Manager'
+  );
+  assert(
+    sidebarSrc.includes("path: '/loans/group', label: 'Group Loans', roles: ['collection_agent']") &&
+      sidebarSrc.includes("path: '/client/enrollment', label: '↳ Customer Registration', roles: ['collection_agent']"),
+    'Sidebar puts Customer Registration directly underneath Group Loans for CRO / Field Officers'
+  );
+  assert(
+    sidebarSrc.includes("path: '/verification/customer', label: 'Group Loans', roles: ['credit_manager']") &&
+      !sidebarSrc.includes("label: 'Verification & Approval', icon: <ShieldCheck size={20} />, roles: ['credit_manager']"),
+    'Sidebar unifies Group Loans & Verification under Credit Manager'
   );
   assert(
     approvalSrc.includes('BranchCollectionGroupsPanel') &&

@@ -30,15 +30,27 @@ export const BranchSwitchPill: React.FC<BranchSwitchPillProps> = ({
   const canSwitch = canSwitchAllBranches(role);
   const branches = React.useMemo(() => getStoredBranches(), [selectedBranchId]);
 
-  const rawBranch = selectedBranchId || user?.customClaims?.branchId;
-  const matched = branches.find(
-    (b) =>
-      rawBranch &&
-      rawBranch !== 'all' &&
-      (matchBranchId(rawBranch, b.id) ||
-        matchBranchId(rawBranch, b.code) ||
-        matchBranchId(rawBranch, b.name))
-  );
+  const rawBranch =
+    selectedBranchId ||
+    user?.customClaims?.branchId ||
+    user?.customClaims?.homeBranchId ||
+    user?.customClaims?.branchName;
+  const cleanRaw = (rawBranch || '').trim().toLowerCase();
+  const matched =
+    rawBranch && rawBranch !== 'all'
+      ? branches.find(
+          (b) =>
+            b.id.trim().toLowerCase() === cleanRaw ||
+            (b.code || '').trim().toLowerCase() === cleanRaw ||
+            b.name.trim().toLowerCase() === cleanRaw
+        ) ||
+        branches.find(
+          (b) =>
+            matchBranchId(rawBranch, b.id) ||
+            (b.code ? matchBranchId(rawBranch, b.code) : false) ||
+            matchBranchId(rawBranch, b.name)
+        )
+      : undefined;
 
   const selectValue =
     rawBranch === 'all' && allowAllForAdmin && isAdmin

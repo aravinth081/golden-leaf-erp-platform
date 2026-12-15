@@ -163,11 +163,12 @@ export const TopBar: React.FC = () => {
   const branchLabel =
     activeMatchedBranch?.name ||
     user?.customClaims?.branchName ||
+    user?.customClaims?.homeBranchName ||
     (user?.customClaims?.branchId
       ? `Branch ${user.customClaims.branchId}`
       : user?.customClaims?.role === 'admin' || user?.customClaims?.role === 'hr_payroll_manager'
       ? 'Corporate HQ'
-      : 'Main Branch - Anna Nagar');
+      : 'Assigned Branch');
 
   const topBarSubtitle = isNameSameAsRole ? branchLabel : roleName;
 

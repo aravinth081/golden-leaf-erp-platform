@@ -16,7 +16,7 @@ import type {
   StaffStatus,
 } from '../types/staff.types';
 import { STAFF_ROLE_META } from '../types/staff.types';
-import { getStoredBranches } from './branchService';
+import { getStoredBranches, fetchBranchesFromSupabase } from './branchService';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { cachedQuery, invalidateQueryCache, withRetry } from '../lib/queryCache';
 
@@ -1515,9 +1515,10 @@ export async function authenticateStaffCredentials(
     );
   };
 
-  // 1. First, check Supabase staff_users table with Single-Flight caching
+  // 1. First, ensure dynamic branches are synced and check Supabase staff_users table
   if (isSupabaseConfigured() && supabase) {
     try {
+      await waitUpTo(fetchBranchesFromSupabase(), 1200);
       const { data: rows, error } = await cachedQuery('staff:staff_users_table', async () => {
         return withRetry(
           async () => supabase!
@@ -1537,6 +1538,11 @@ export async function authenticateStaffCredentials(
         );
 
         if (matched) {
+          const resolvedBranch =
+            resolveBranchName(matched.branch_id) ||
+            (typeof matched.branch_name === 'string' && matched.branch_name.trim()
+              ? matched.branch_name.trim()
+              : null);
           staff = {
             id: matched.id,
             fullName: matched.full_name,
@@ -1545,7 +1551,11 @@ export async function authenticateStaffCredentials(
             mobile: matched.mobile,
             role: normalizeStaffRole(matched.role),
             branchId: matched.branch_id,
-            branchName: resolveBranchName(matched.branch_id) || (matched.role?.toUpperCase() === 'ADMIN' || matched.role?.toUpperCase() === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)'),
+            branchName:
+              resolvedBranch ||
+              (matched.role?.toUpperCase() === 'ADMIN' || matched.role?.toUpperCase() === 'HR'
+                ? 'Corporate HQ (All Branches)'
+                : matched.branch_id || 'Assigned Branch'),
             username: normalizeStaffUsername(matched.username),
             passwordHash: matched.password_hash,
             status: matched.status === 'inactive' ? 'inactive' : 'active',

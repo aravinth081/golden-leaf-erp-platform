@@ -302,14 +302,12 @@ const navItems: NavItem[] = [
     icon: <Briefcase size={20} />,
     roles: ['credit_manager'],
     subItems: [
-      { path: '/verification/approval', label: 'Group Loans', roles: ['credit_manager'] },
+      { path: '/verification/customer', label: 'Group Loans', roles: ['credit_manager'] },
       { path: '/loans/gold', label: 'Gold Loans', roles: ['credit_manager'] },
       { path: '/loans/business', label: 'Business Loans', roles: ['credit_manager'] },
     ],
   },
   { path: '/fixed-deposits/referral', label: 'FD Lead Referral', icon: <Send size={20} />, roles: ['credit_manager'] },
-  { path: '/verification/customer', label: 'Verification & Approval', icon: <ShieldCheck size={20} />, roles: ['credit_manager'] },
-  { path: '/verification/recommend', label: 'Loan Recommendation', icon: <CreditCard size={20} />, roles: ['credit_manager'] },
   { path: '/sanction-letter', label: 'Sanction Letter & T&C', icon: <FileCheck size={20} />, roles: ['credit_manager'] },
   { path: '/attendance', label: 'Attendance, Leave & Exit', icon: <Clock size={20} />, roles: ['credit_manager'] },
   { path: '/my-payslips', label: 'My Payslips', icon: <FileText size={20} />, roles: ['credit_manager'] },
@@ -323,6 +321,8 @@ const navItems: NavItem[] = [
     icon: <Briefcase size={20} />,
     roles: ['collection_agent'],
     subItems: [
+      { path: '/loans/group', label: 'Group Loans', roles: ['collection_agent'] },
+      { path: '/client/enrollment', label: '↳ Customer Registration', roles: ['collection_agent'] },
       { path: '/loans/business', label: 'Business Loans', roles: ['collection_agent'] },
       { path: '/loans/gold', label: 'Gold Loans (Referral)', roles: ['collection_agent'] },
     ],
@@ -414,23 +414,33 @@ export const Sidebar: React.FC = () => {
     }
   }, [user?.customClaims?.branchId, selectedBranchId]);
 
-  const activeClaimBranchId = selectedBranchId || user?.customClaims?.branchId;
-  const activeMatchedBranch = allBranches.find(
-    (b) =>
-      activeClaimBranchId &&
-      (matchBranchId(activeClaimBranchId, b.id) ||
-        matchBranchId(activeClaimBranchId, b.code) ||
-        matchBranchId(activeClaimBranchId, b.name))
-  );
+  const activeClaimBranchId = selectedBranchId || user?.customClaims?.branchId || user?.customClaims?.homeBranchId;
+  const cleanSidebarClaim = (activeClaimBranchId || '').trim().toLowerCase();
+  const activeMatchedBranch =
+    activeClaimBranchId && activeClaimBranchId !== 'all'
+      ? allBranches.find(
+          (b) =>
+            b.id.trim().toLowerCase() === cleanSidebarClaim ||
+            (b.code || '').trim().toLowerCase() === cleanSidebarClaim ||
+            b.name.trim().toLowerCase() === cleanSidebarClaim
+        ) ||
+        allBranches.find(
+          (b) =>
+            matchBranchId(activeClaimBranchId, b.id) ||
+            (b.code ? matchBranchId(activeClaimBranchId, b.code) : false) ||
+            matchBranchId(activeClaimBranchId, b.name)
+        )
+      : undefined;
 
   const branchLabel =
     activeMatchedBranch?.name ||
     user?.customClaims?.branchName ||
+    user?.customClaims?.homeBranchName ||
     (user?.customClaims?.branchId
       ? `Branch ${user.customClaims.branchId}`
       : userRole === 'admin' || userRole === 'hr_payroll_manager'
       ? 'Corporate HQ'
-      : 'Main Branch - Anna Nagar');
+      : 'Assigned Branch');
 
   const profileSubtitle = isNameSameAsRole ? branchLabel : displayRoleName;
   const hasAllBranchSwitch = canSwitchAllBranches(
@@ -567,6 +577,7 @@ export const Sidebar: React.FC = () => {
     '/verification/customer',
     '/verification/kyc',
     '/verification/docs',
+    '/verification/recommend',
     '/verification/approval',
   ];
 

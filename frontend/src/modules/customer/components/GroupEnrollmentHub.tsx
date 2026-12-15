@@ -186,6 +186,8 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
       getBranchAssignableEmployees(branchId, {
         branches: getStoredBranches(),
         staffProfiles,
+        includeAllBranchCROs: false,
+        fieldOfficersOnly: true,
       }),
     [branchId, staffProfiles]
   );
@@ -797,10 +799,10 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                       htmlFor="new-group-ro-select"
                       className="text-[11px] font-bold text-slate-700 uppercase tracking-wider"
                     >
-                      Assign Worked Branch Member
+                      Assign Branch Field Officer (CRO)
                     </label>
                     <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-manrope tabular-nums">
-                      {branchEmployees.length} Worked Staff
+                      {branchEmployees.length} Branch Field {branchEmployees.length === 1 ? 'Officer' : 'Officers'}
                     </span>
                   </div>
                   <select
@@ -809,7 +811,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                     onChange={(e) => setNewGroupEmpId(e.target.value)}
                     className="w-full h-[40px] px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] cursor-pointer"
                   >
-                    <option value="">-- Select Worked Employee (Optional) --</option>
+                    <option value="">-- Select Field Officer (Optional) --</option>
                     {branchEmployees.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.name} — {formatShortRole(emp.role)} ({emp.id})

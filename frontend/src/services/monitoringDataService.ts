@@ -320,11 +320,15 @@ export function getBranchAssignableEmployees(
     employeeDocs?: Partial<PDFEmployee>[];
     branches?: DetailedBranch[];
     includeAllBranchCROs?: boolean;
+    fieldOfficersOnly?: boolean;
+    includeTestRecords?: boolean;
   }
 ): PDFEmployee[] {
   const branches = overrides?.branches ?? getStoredBranches();
   const staffProfiles = overrides?.staffProfiles ?? getStoredStaffProfiles();
-  const includeAllBranchCROs = overrides?.includeAllBranchCROs !== false;
+  const includeAllBranchCROs = overrides?.includeAllBranchCROs === true;
+  const fieldOfficersOnly = overrides?.fieldOfficersOnly === true;
+  const includeTestRecords = overrides?.includeTestRecords === true;
 
   let employeeDocs: Partial<PDFEmployee>[] = overrides?.employeeDocs ?? [];
   if (!overrides?.employeeDocs) {
@@ -360,7 +364,12 @@ export function getBranchAssignableEmployees(
     (emp) =>
       emp.status === 'active' &&
       emp.role !== 'admin' &&
-      emp.role !== 'hr_payroll_manager'
+      emp.role !== 'hr_payroll_manager' &&
+      (!fieldOfficersOnly || emp.role === 'collection_agent') &&
+      (includeTestRecords ||
+        (!/^EMP-TEST-/i.test(emp.id || '') &&
+          !/^STF-TEST-/i.test(emp.staffProfileId || '') &&
+          !/^EMP-TEST-/i.test(emp.employeeDocId || '')))
   );
 
   let scoped = merged;
@@ -389,12 +398,12 @@ export function getBranchAssignableEmployees(
   if (targetClean && norm !== 'all') {
     scoped = merged.filter((emp) => {
       if (isInTargetBranch(emp)) return true;
-      // Active CROs (collection_agent) can be assigned across ANY branch
+      // Only include cross-branch CROs / Corporate HQ when explicitly enabled
       if (includeAllBranchCROs && emp.role === 'collection_agent') return true;
-      // Employees explicitly marked All Branches / Corporate HQ
       if (
-        (emp.branchId || '').trim().toUpperCase() === 'ALL' ||
-        isCorporateHQBranchName(emp.branchName)
+        includeAllBranchCROs &&
+        ((emp.branchId || '').trim().toUpperCase() === 'ALL' ||
+          isCorporateHQBranchName(emp.branchName))
       ) {
         return true;
       }
@@ -463,15 +472,31 @@ export function getBranchAgents(branchId?: string | null): string[] {
           emp.role === 'CRO' ||
           (emp.role && typeof emp.role === 'string' && emp.role.toLowerCase().includes('agent'));
 
+        const branches = getStoredBranches();
+        const targetBranchObj =
+          branchId && branchId !== 'all'
+            ? branches.find(
+                (b) =>
+                  b.id.toLowerCase() === branchId.toLowerCase() ||
+                  (b.code || '').toLowerCase() === branchId.toLowerCase() ||
+                  b.name.toLowerCase() === branchId.toLowerCase()
+              )
+            : undefined;
+
         const matchesBranch =
           !branchId ||
           branchId === 'all' ||
-          isCroRole ||
-          emp.branchId?.toLowerCase() === branchId.toLowerCase() ||
-          (branchId.toUpperCase() === 'BR-01' &&
-            (emp.branchId?.toLowerCase() === 'b1' || emp.branchName?.toLowerCase()?.includes('anna nagar')));
+          (targetBranchObj
+            ? doesEmployeeMatchBranch(
+                { branchId: emp.branchId || '', branchName: emp.branchName || '' },
+                targetBranchObj
+              )
+            : emp.branchId?.toLowerCase() === branchId.toLowerCase() ||
+              emp.branchName?.toLowerCase() === branchId.toLowerCase() ||
+              (branchId.toUpperCase() === 'BR-01' &&
+                (emp.branchId?.toLowerCase() === 'b1' || emp.branchName?.toLowerCase() === 'main branch')));
 
-        if (matchesBranch && isCroRole) {
+        if (matchesBranch && isCroRole && !/^EMP-TEST-/i.test(emp.id || '')) {
           agentsSet.add(emp.name.trim());
         }
       });
@@ -480,10 +505,41 @@ export function getBranchAgents(branchId?: string | null): string[] {
     console.warn('Error fetching branch agents from employee master:', e);
   }
 
-  // 3. Active CROs from Staff Profiles (assignable across ANY branch)
+  // 3. Active CROs from Staff Profiles scoped strictly to the target branch
   try {
+    const branches = getStoredBranches();
+    const targetBranchObj =
+      branchId && branchId !== 'all'
+        ? branches.find(
+            (b) =>
+              b.id.toLowerCase() === branchId.toLowerCase() ||
+              (b.code || '').toLowerCase() === branchId.toLowerCase() ||
+              b.name.toLowerCase() === branchId.toLowerCase()
+          )
+        : undefined;
+
     getStoredStaffProfiles().forEach((sp) => {
-      if (sp && sp.status === 'active' && sp.role === 'CRO' && sp.fullName) {
+      if (
+        !sp ||
+        sp.status !== 'active' ||
+        sp.role !== 'CRO' ||
+        !sp.fullName ||
+        /^STF-TEST-/i.test(sp.id || '') ||
+        /^EMP-TEST-/i.test(sp.employeeId || '')
+      ) {
+        return;
+      }
+      const spMatches =
+        !branchId ||
+        branchId === 'all' ||
+        (targetBranchObj
+          ? doesEmployeeMatchBranch(
+              { branchId: sp.branchId || '', branchName: sp.branchName || '' },
+              targetBranchObj
+            )
+          : (sp.branchId || '').toLowerCase() === branchId.toLowerCase() ||
+            (sp.branchName || '').toLowerCase() === branchId.toLowerCase());
+      if (spMatches) {
         agentsSet.add(sp.fullName.trim());
       }
     });

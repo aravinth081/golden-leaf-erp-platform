@@ -225,41 +225,40 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     const list = externalBranches && externalBranches.length > 0 ? externalBranches : getStoredBranches();
     let target: DetailedBranch | undefined;
 
-    if (isBranchScoped) {
-      const claim = userBranchClaim || userBranchNameClaim;
-      if (claim) {
-        target = list.find(
+    const findBranchClaimMatch = (claim?: string | null): DetailedBranch | undefined => {
+      if (!claim || claim === 'all') return undefined;
+      const clean = claim.trim().toLowerCase();
+      return (
+        list.find(
+          (b) =>
+            b.id.trim().toLowerCase() === clean ||
+            (b.code || '').trim().toLowerCase() === clean ||
+            b.name.trim().toLowerCase() === clean
+        ) ||
+        list.find(
           (b) =>
             matchBranchId(claim, b.id) ||
             matchBranchId(claim, b.name) ||
             (b.code ? matchBranchId(claim, b.code) : false)
-        );
-      }
-      if (!target && userBranchNameClaim) {
-        const claimName = userBranchNameClaim.toLowerCase();
-        target = list.find(
-          (b) =>
-            b.name.toLowerCase().includes(claimName) ||
-            claimName.includes(b.name.toLowerCase())
-        );
-      }
+        )
+      );
+    };
+
+    if (isBranchScoped) {
+      target = findBranchClaimMatch(userBranchClaim) || findBranchClaimMatch(userBranchNameClaim);
       if (!target && list.length > 0) {
-        target =
-          list.find(
-            (b) =>
-              b.name.toLowerCase().includes('gobi') ||
-              (b.code && b.code.toLowerCase().includes('6805'))
-          ) || list[0];
+        target = list[0];
       }
     } else {
-      if (selectedBranchId) {
-        target = list.find(
-          (b) =>
-            b.id === selectedBranchId ||
-            b.code === selectedBranchId ||
-            matchBranchId(selectedBranchId, b.id)
-        );
-      }
+      const preferredToken =
+        selectedBranchId && selectedBranchId !== 'all'
+          ? selectedBranchId
+          : user?.customClaims?.homeBranchId ||
+            userBranchClaim ||
+            user?.customClaims?.homeBranchName ||
+            userBranchNameClaim;
+
+      target = findBranchClaimMatch(preferredToken);
       if (!target && list.length > 0) {
         target = list[0];
       }
@@ -276,6 +275,8 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     embedded,
     externalBranches,
     isBranchScoped,
+    user?.customClaims?.homeBranchId,
+    user?.customClaims?.homeBranchName,
     userBranchClaim,
     userBranchNameClaim,
     selectedBranchId,
@@ -537,14 +538,22 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   const selectedModalBranch =
     resolveBranchByToken(modalBranchId, branches) || effectiveBranch || branches[0];
 
+  useEffect(() => {
+    if (!isCreateModalOpen && defaultModalBranchId && modalBranchId !== defaultModalBranchId) {
+      setModalBranchId(defaultModalBranchId);
+    }
+  }, [isCreateModalOpen, defaultModalBranchId, modalBranchId]);
+
   const createModalEmployees = useMemo(
     () =>
-      getBranchAssignableEmployees(modalBranchId, {
+      getBranchAssignableEmployees(selectedModalBranch?.id || modalBranchId, {
         staffProfiles,
         employeeDocs,
         branches,
+        includeAllBranchCROs: false,
+        fieldOfficersOnly: true,
       }),
-    [modalBranchId, staffProfiles, employeeDocs, branches]
+    [selectedModalBranch?.id, modalBranchId, staffProfiles, employeeDocs, branches]
   );
 
   // Reset selected employee when changing branch in Create modal if not in that branch
@@ -590,11 +599,25 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
 
   const detailsModalEmployees = useMemo(() => {
     if (!selectedGroupDetails) return [];
+    const targetBranch =
+      resolveBranchByToken(
+        selectedGroupDetails.branchId || selectedGroupDetails.branchName || activeBranchId,
+        branches
+      ) || effectiveBranch;
     return getBranchAssignableEmployees(
-      selectedGroupDetails.branchId || selectedGroupDetails.branchName || activeBranchId,
-      { staffProfiles, employeeDocs, branches }
+      targetBranch?.id ||
+        selectedGroupDetails.branchId ||
+        selectedGroupDetails.branchName ||
+        activeBranchId,
+      {
+        staffProfiles,
+        employeeDocs,
+        branches,
+        includeAllBranchCROs: false,
+        fieldOfficersOnly: true,
+      }
     );
-  }, [selectedGroupDetails, activeBranchId, staffProfiles, employeeDocs, branches]);
+  }, [selectedGroupDetails, activeBranchId, effectiveBranch, staffProfiles, employeeDocs, branches]);
 
   const hasPreservedAssignedEmployee = useMemo(() => {
     if (!detailEmployeeId) return false;
@@ -1553,17 +1576,17 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                   </div>
                 </div>
 
-                {/* 3. Branch Employee Assignment (Active Worked Staff Only) */}
+                {/* 3. Branch Field Officer Assignment (Selected Branch CROs Only) */}
                 <div className="pt-1 border-t border-slate-100">
                   <div className="flex items-center justify-between mb-1.5">
                     <label
                       htmlFor="create-group-employee"
                       className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider"
                     >
-                      Assign Group — Worked Member
+                      Assign Group — Field Officer (CRO)
                     </label>
                     <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md font-manrope tabular-nums">
-                      {createModalEmployees.length} Active Worked Staff
+                      {createModalEmployees.length} Branch Field {createModalEmployees.length === 1 ? 'Officer' : 'Officers'}
                     </span>
                   </div>
                   <select
@@ -1586,9 +1609,9 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                     <p className="text-[10.5px] text-amber-700 mt-1 flex items-center gap-1">
                       <AlertCircle size={11} className="shrink-0" />
                       <span>
-                        No active worked employees are currently enrolled under{' '}
+                        No active Field Officers (CROs) are currently assigned under{' '}
                         {selectedModalBranch?.name || modalBranchId}. You can create the group now
-                        and assign staff once enrolled.
+                        and assign a Field Officer once enrolled.
                       </span>
                     </p>
                   )}
@@ -1900,18 +1923,18 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                       </p>
                     </div>
                     <span className="text-[10.5px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2.5 py-1 rounded-full font-manrope tabular-nums">
-                      {detailsModalEmployees.length} Worked Staff
+                      {detailsModalEmployees.length} Branch Field {detailsModalEmployees.length === 1 ? 'Officer' : 'Officers'}
                     </span>
                   </div>
 
-                  {/* Branch Employee Dropdown & Phone */}
+                  {/* Branch Field Officer Dropdown & Phone */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
                       <label
                         htmlFor="detail-group-employee"
                         className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5"
                       >
-                        Worked Branch Employee
+                        Assigned Field Officer (CRO)
                       </label>
                       <select
                         id="detail-group-employee"
@@ -1919,7 +1942,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                         onChange={(e) => setDetailEmployeeId(e.target.value)}
                         className="w-full h-[42px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20 cursor-pointer"
                       >
-                        <option value="">-- Unassigned / Select Worked Employee --</option>
+                        <option value="">-- Unassigned / Select Field Officer --</option>
                         {hasPreservedAssignedEmployee && detailEmployeeId && (
                           <option value={detailEmployeeId}>
                             {selectedGroupDetails.assignedEmployeeName || detailEmployeeId} (Currently
@@ -1959,7 +1982,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                     <p className="text-[11px] text-amber-700 flex items-center gap-1">
                       <AlertCircle size={12} className="shrink-0" />
                       <span>
-                        No active worked employees found for{' '}
+                        No active Field Officers (CROs) found for{' '}
                         {selectedGroupDetails.branchName || currentBranchName}.
                       </span>
                     </p>

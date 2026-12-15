@@ -110,18 +110,36 @@ function runTests(): void {
     },
   ];
 
-  // Test 1: Assigning in BR-02 returns BR-02 BM PLUS all active CROs (both BR-01 CRO & ALL-Branch CRO)
+  // Test 1: Assigning in BR-02 strictly scopes to BR-02 unless includeAllBranchCROs: true,
+  // and fieldOfficersOnly: true returns only BR-02 Field Officers (CROs)
   {
-    const assignableInGobi = getBranchAssignableEmployees('BR-02', {
+    const gobiStrict = getBranchAssignableEmployees('BR-02', {
       branches,
       staffProfiles,
       employeeDocs: [],
     });
 
-    const ids = assignableInGobi.map((e) => e.id);
-    assert.ok(ids.includes('EMP-BM-202'), 'Target branch staff must be included');
-    assert.ok(ids.includes('EMP-CRO-101'), 'CRO from BR-01 must be assignable in BR-02');
-    assert.ok(ids.includes('EMP-CRO-102'), 'ALL-Branch CRO must be assignable in BR-02');
+    const idsStrict = gobiStrict.map((e) => e.id);
+    assert.ok(idsStrict.includes('EMP-BM-202'), 'Target branch staff must be included');
+    assert.ok(!idsStrict.includes('EMP-CRO-101'), 'BR-01 CRO must NOT leak into BR-02 by default');
+    assert.ok(!idsStrict.includes('EMP-CRO-102'), 'ALL-Branch / HQ staff must NOT leak into BR-02 by default');
+
+    const withCrossBranch = getBranchAssignableEmployees('BR-02', {
+      branches,
+      staffProfiles,
+      employeeDocs: [],
+      includeAllBranchCROs: true,
+    });
+    assert.ok(withCrossBranch.some((e) => e.id === 'EMP-CRO-101'), 'Explicit includeAllBranchCROs includes cross-branch CRO');
+
+    const fieldOfficersOnly = getBranchAssignableEmployees('BR-01', {
+      branches,
+      staffProfiles,
+      employeeDocs: [],
+      fieldOfficersOnly: true,
+    });
+    assert.equal(fieldOfficersOnly.length, 1);
+    assert.equal(fieldOfficersOnly[0].id, 'EMP-CRO-101');
     passed++;
   }
 
@@ -144,15 +162,13 @@ function runTests(): void {
     passed++;
   }
 
-  // Test 3: getBranchAgents picks up active CROs across ANY branch from staff profiles
+  // Test 3: getBranchAgents strictly isolates CROs to the selected branch (BR-01 vs BR-02)
   {
     localStorage.setItem('glf_staff_profiles_master_v3', JSON.stringify(staffProfiles));
+    const agentsInBr01 = getBranchAgents('BR-01');
     const agentsInGobi = getBranchAgents('BR-02');
-    assert.ok(agentsInGobi.includes('Saravanan CRO'), 'BR-01 CRO appears in getBranchAgents(BR-02)');
-    assert.ok(
-      agentsInGobi.includes('All Branch Aravinth CRO'),
-      'Multi-branch CRO appears in getBranchAgents(BR-02)'
-    );
+    assert.ok(agentsInBr01.includes('Saravanan CRO'), 'BR-01 CRO appears in getBranchAgents(BR-01)');
+    assert.ok(!agentsInGobi.includes('Saravanan CRO'), 'BR-01 CRO does NOT leak into getBranchAgents(BR-02)');
     passed++;
   }
 

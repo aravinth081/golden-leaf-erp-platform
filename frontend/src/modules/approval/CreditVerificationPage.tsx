@@ -28,6 +28,7 @@ import { businessLoanService } from '../../services/businessLoanService';
 import { getStoredBranches } from '../../services/branchService';
 import { useUIStore, useAuthStore } from '../../store';
 import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
+import { BranchCollectionGroupsPanel } from '../collection/components/BranchCollectionGroupsPanel';
 import { Avatar } from '../../components/ui/Avatar';
 import {
   getAadhaarDocUrl,
@@ -42,12 +43,27 @@ export const CreditVerificationPage: React.FC = () => {
   const navigate = useNavigate();
   const { addToast, selectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
-  const activeBranchId = selectedBranchId || currentUser?.customClaims?.branchId || null;
+  const activeBranchId =
+    selectedBranchId ||
+    currentUser?.customClaims?.branchId ||
+    currentUser?.customClaims?.homeBranchId ||
+    null;
   const resolveBranchLabel = (branchId?: string): string => {
-    if (!branchId) return 'Main Branch';
-    const matched = getStoredBranches().find(
-      (b) => matchBranchId(b.id, branchId) || (b.code && matchBranchId(b.code, branchId))
-    );
+    if (!branchId) return currentUser?.customClaims?.branchName || 'Assigned Branch';
+    const clean = branchId.trim().toLowerCase();
+    const matched =
+      getStoredBranches().find(
+        (b) =>
+          b.id.trim().toLowerCase() === clean ||
+          (b.code || '').trim().toLowerCase() === clean ||
+          b.name.trim().toLowerCase() === clean
+      ) ||
+      getStoredBranches().find(
+        (b) =>
+          matchBranchId(b.id, branchId) ||
+          (b.code && matchBranchId(b.code, branchId)) ||
+          matchBranchId(b.name, branchId)
+      );
     if (matched) return `${matched.name}${matched.code ? ` (${matched.code})` : ''}`;
     return branchId;
   };
@@ -62,6 +78,9 @@ export const CreditVerificationPage: React.FC = () => {
   };
 
   const [activeTab, setActiveTab] = useState<VerificationTab>(getTabFromPath(location.pathname));
+  const [workspaceSection, setWorkspaceSection] = useState<'verification' | 'groups'>(() =>
+    new URLSearchParams(location.search).get('tab') === 'groups' ? 'groups' : 'verification'
+  );
   const [applicants, setApplicants] = useState<CreditApplicant[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('all');
@@ -890,11 +909,17 @@ export const CreditVerificationPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight">
-              {activeTab === 'customer' && 'Customer Verification'}
-              {activeTab === 'kyc' && 'KYC Verification'}
-              {activeTab === 'docs' && 'Document Verification'}
-              {activeTab === 'recommend' && 'Loan Recommendation'}
-              {activeTab === 'approval' && 'Customer Approval'}
+              {workspaceSection === 'groups'
+                ? 'Group Loans & Collection Groups'
+                : activeTab === 'customer'
+                ? 'Group Loan Verification — Customer'
+                : activeTab === 'kyc'
+                ? 'Group Loan Verification — KYC'
+                : activeTab === 'docs'
+                ? 'Group Loan Verification — Documents'
+                : activeTab === 'recommend'
+                ? 'Group Loan Recommendation'
+                : 'Group Loan Approval'}
             </h1>
             <span className="font-manrope tabular-nums px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
               {filteredApplicants.length} {filteredApplicants.length === 1 ? 'Customer' : 'Customers'}
@@ -902,7 +927,9 @@ export const CreditVerificationPage: React.FC = () => {
             <BranchSwitchPill allowAllForAdmin />
           </div>
           <p className="text-[13px] text-slate-500 mt-0.5">
-            {activeTab === 'customer'
+            {workspaceSection === 'groups'
+              ? 'Unified Credit Manager workspace for branch collection groups, field officer allocation, and group loan plans'
+              : activeTab === 'customer'
               ? 'Review and verify customer profiles before continuing the approval workflow'
               : activeTab === 'kyc'
               ? 'Validate Aadhaar, PAN, and identity proofs for credit underwriting'
@@ -914,16 +941,46 @@ export const CreditVerificationPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => navigate('/dashboard')}
-          className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200/90 text-xs font-semibold shadow-2xs transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer self-start sm:self-center shrink-0"
-        >
-          <ArrowLeft size={14} className="text-slate-500" />
-          <span>Back to Dashboard</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setWorkspaceSection('verification')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                workspaceSection === 'verification'
+                  ? 'bg-[#0B1F3A] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-[#0B1F3A]'
+              }`}
+            >
+              Verification &amp; Approvals
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceSection('groups')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                workspaceSection === 'groups'
+                  ? 'bg-[#0B1F3A] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-[#0B1F3A]'
+              }`}
+            >
+              Collection Groups
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard')}
+            className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200/90 text-xs font-semibold shadow-2xs transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft size={14} className="text-slate-500" />
+            <span>Back to Dashboard</span>
+          </button>
+        </div>
       </div>
 
+      {workspaceSection === 'groups' ? (
+        <BranchCollectionGroupsPanel embedded externalBranchId={activeBranchId || 'all'} />
+      ) : (
+        <>
       {/* Unified 5-Stage Sequential Workflow Card */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
         <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:grid lg:grid-cols-5 p-2 border-b border-slate-200/80 bg-slate-50/90 text-xs font-semibold">
@@ -5117,6 +5174,8 @@ export const CreditVerificationPage: React.FC = () => {
       </AnimatePresence>,
       document.body
     )}
+        </>
+      )}
     </motion.div>
   );
 };

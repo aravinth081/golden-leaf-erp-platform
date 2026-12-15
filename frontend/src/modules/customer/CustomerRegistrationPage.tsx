@@ -16,7 +16,7 @@ import {
 import { clsx } from 'clsx';
 import { useUIStore, useAuthStore } from '../../store';
 import { createClientEnrollment } from '../../services/clientService';
-import { creditManagerService } from '../../services/creditManagerService';
+import { creditManagerService, matchBranchId } from '../../services/creditManagerService';
 import { getCenters } from '../../services/centerService';
 import { getStoredBranches } from '../../services/branchService';
 import {
@@ -269,18 +269,29 @@ const CustomerRegistrationPage: React.FC = () => {
     const list = getStoredBranches();
     const claimId = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
     const claimName = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
-    const targetToken = claimId || claimName || (selectedStoreBranchId && selectedStoreBranchId !== 'all' ? selectedStoreBranchId : '');
+    const targetToken =
+      (selectedStoreBranchId && selectedStoreBranchId !== 'all' ? selectedStoreBranchId : '') ||
+      claimId ||
+      claimName ||
+      '';
+    const clean = targetToken.trim().toLowerCase();
     const matched = targetToken
       ? list.find(
           (b) =>
-            b.id.toLowerCase() === targetToken.toLowerCase() ||
-            (b.code || '').toLowerCase() === targetToken.toLowerCase() ||
-            b.name.toLowerCase() === targetToken.toLowerCase()
+            b.id.toLowerCase() === clean ||
+            (b.code || '').toLowerCase() === clean ||
+            b.name.toLowerCase() === clean
+        ) ||
+        list.find(
+          (b) =>
+            matchBranchId(targetToken, b.id) ||
+            (b.code ? matchBranchId(targetToken, b.code) : false) ||
+            matchBranchId(targetToken, b.name)
         )
       : list[0];
     return {
-      activeBranchId: matched?.id || claimId || 'BR-01',
-      activeBranchName: matched?.name || claimName || 'Main Branch',
+      activeBranchId: matched?.id || claimId || list[0]?.id || 'BR-01',
+      activeBranchName: matched?.name || claimName || list[0]?.name || 'Assigned Branch',
     };
   }, [currentUser, selectedStoreBranchId]);
 

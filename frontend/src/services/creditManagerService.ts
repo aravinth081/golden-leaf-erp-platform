@@ -299,7 +299,8 @@ export function normalizeBranchId(id?: string | null): string {
 
 /**
  * Robustly matches branch IDs, codes, names across all dynamically generated branches
- * (e.g. 'BR-6805' <-> 'GL-BR-002' <-> 'GOBI MAIN BRANCH', or 'b1' <-> 'BR-01').
+ * (e.g. 'BR-6805' <-> 'GL-BR-002' <-> 'GOBI MAIN BRANCH', or 'b1' <-> 'BR-01')
+ * without false substring collisions between distinct branches (e.g. 'Main Branch' vs 'GOBI MAIN BRANCH').
  */
 export function matchBranchId(filterBranchId?: string | null, appBranchId?: string | null): boolean {
   if (!filterBranchId || filterBranchId === 'all') return true;
@@ -314,33 +315,53 @@ export function matchBranchId(filterBranchId?: string | null, appBranchId?: stri
   const normA = normalizeBranchId(appBranchId).toLowerCase();
   if (normF && normA && normF === normA) return true;
 
-  // Dynamic system branches lookup
+  // Dynamic system branches lookup (exact token matching per branch to prevent substring collisions)
   try {
     const branches = getStoredBranches();
-    const branchF = branches.find(
-      (b) =>
-        b.id.toLowerCase() === f ||
-        b.code.toLowerCase() === f ||
-        normalizeBranchId(b.id).toLowerCase() === normF ||
-        normalizeBranchId(b.code).toLowerCase() === normF ||
-        b.name.toLowerCase() === f ||
-        b.name.toLowerCase().includes(f) ||
-        f.includes(b.name.toLowerCase())
-    );
-    const branchA = branches.find(
-      (b) =>
-        b.id.toLowerCase() === a ||
-        b.code.toLowerCase() === a ||
-        normalizeBranchId(b.id).toLowerCase() === normA ||
-        normalizeBranchId(b.code).toLowerCase() === normA ||
-        b.name.toLowerCase() === a ||
-        b.name.toLowerCase().includes(a) ||
-        a.includes(b.name.toLowerCase())
-    );
+    const resolveExactBranch = (raw: string, norm: string) =>
+      branches.find((b) => {
+        const bId = b.id.trim().toLowerCase();
+        const bCode = (b.code || '').trim().toLowerCase();
+        const bName = b.name.trim().toLowerCase();
+        const bNormId = normalizeBranchId(b.id).toLowerCase();
+        const bNormCode = normalizeBranchId(b.code).toLowerCase();
+        return (
+          bId === raw ||
+          (bCode && bCode === raw) ||
+          bName === raw ||
+          (bNormId && bNormId === norm) ||
+          (bNormCode && bNormCode === norm)
+        );
+      });
 
-    if (branchF && branchA && branchF.id === branchA.id) return true;
-    if (branchF && (branchF.id.toLowerCase() === a || branchF.code.toLowerCase() === a || branchF.name.toLowerCase().includes(a) || a.includes(branchF.name.toLowerCase()))) return true;
-    if (branchA && (branchA.id.toLowerCase() === f || branchA.code.toLowerCase() === f || branchA.name.toLowerCase().includes(f) || f.includes(branchA.name.toLowerCase()))) return true;
+    const branchF = resolveExactBranch(f, normF);
+    const branchA = resolveExactBranch(a, normA);
+
+    if (branchF && branchA) {
+      return branchF.id === branchA.id;
+    }
+
+    const matchesSingleBranch = (branch: ReturnType<typeof resolveExactBranch>, raw: string, norm: string) => {
+      if (!branch) return false;
+      const bId = branch.id.trim().toLowerCase();
+      const bCode = (branch.code || '').trim().toLowerCase();
+      const bName = branch.name.trim().toLowerCase();
+      if (raw === bId || (bCode && raw === bCode) || raw === bName) return true;
+      if (norm && (norm === normalizeBranchId(branch.id).toLowerCase() || (bCode && norm === normalizeBranchId(bCode).toLowerCase()))) {
+        return true;
+      }
+      // Explicit city aliases only for canonical BR-01 / BR-6805
+      if (bId === 'br-01' && (raw === 'main branch' || raw === 'main branch (chennai)' || raw === 'anna nagar')) {
+        return true;
+      }
+      if (bId === 'br-6805' && (raw === 'gobi' || raw === 'gobichettipalayam' || raw === 'gobi main branch')) {
+        return true;
+      }
+      return false;
+    };
+
+    if (branchF && matchesSingleBranch(branchF, a, normA)) return true;
+    if (branchA && matchesSingleBranch(branchA, f, normF)) return true;
   } catch {
     // Ignore lookup errors
   }
