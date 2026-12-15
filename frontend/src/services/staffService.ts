@@ -1573,8 +1573,8 @@ export async function authenticateStaffCredentials(
       console.warn('[Supabase] Auth lookup fallback to local cache:', e);
     }
 
-    // 2. Secondary check in documents collection 'staff_users' with Single-Flight caching
-    if (!staff) {
+    // 2. Secondary check in documents collection 'staff_users' (fallback or enrich missing branch info)
+    if (!staff || !staff.branchId || isGenericBranchFallback(staff.branchName)) {
       try {
         const { data: docRows, error: docErr } = await cachedQuery('staff:staff_documents_table', async () => {
           return withRetry(
@@ -1597,12 +1597,31 @@ export async function authenticateStaffCredentials(
 
           if (matchedDoc && matchedDoc.data) {
             const p = matchedDoc.data;
-            staff = {
-              ...p,
-              username: normalizeStaffUsername(p.username),
-              role: normalizeStaffRole(p.role),
-              status: p.status === 'inactive' ? 'inactive' : 'active',
-            };
+            const docBranchId = p.branchId || resolveBranchId(p.branchName);
+            const docBranchName =
+              resolveBranchName(p.branchId || p.branchName) ||
+              (p.branchName ? String(p.branchName).trim() : null);
+
+            if (!staff) {
+              staff = {
+                ...p,
+                branchId: docBranchId || null,
+                branchName:
+                  docBranchName ||
+                  (normalizeStaffRole(p.role) === 'ADMIN' || normalizeStaffRole(p.role) === 'HR'
+                    ? 'Corporate HQ (All Branches)'
+                    : docBranchId || 'Assigned Branch'),
+                username: normalizeStaffUsername(p.username),
+                role: normalizeStaffRole(p.role),
+                status: p.status === 'inactive' ? 'inactive' : 'active',
+              };
+            } else if (
+              Boolean(docBranchId) ||
+              Boolean(docBranchName && !isGenericBranchFallback(docBranchName))
+            ) {
+              staff.branchId = staff.branchId || docBranchId || null;
+              staff.branchName = docBranchName || staff.branchName;
+            }
           }
         }
       } catch (e) {

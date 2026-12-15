@@ -523,6 +523,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   const [createFrequency, setCreateFrequency] = useState<LoanCollectionCycle>('Weekly');
   const [createLoanAmount, setCreateLoanAmount] = useState<string>('25000');
   const [createTenorUnits, setCreateTenorUnits] = useState<string>('25');
+  const [createManualPayable, setCreateManualPayable] = useState<string | null>(null);
 
   const createFeeCalc = useMemo(
     () =>
@@ -534,6 +535,20 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
       ),
     [createLoanAmount, createTenorUnits, createFrequency]
   );
+
+  const createIsManualPayable = createManualPayable !== null;
+  const effectiveCreatePayable =
+    createIsManualPayable && createManualPayable.trim() !== ''
+      ? Math.max(0, Math.round(Number(createManualPayable) || 0))
+      : createIsManualPayable
+      ? 0
+      : createFeeCalc.weeklyEMI;
+  const effectiveCreateTotalPayable = createIsManualPayable
+    ? effectiveCreatePayable * Math.max(1, createFeeCalc.weeks)
+    : createFeeCalc.totalPayable;
+  const effectiveCreateTotalInterest = createIsManualPayable
+    ? Math.max(0, effectiveCreateTotalPayable - createFeeCalc.principal)
+    : createFeeCalc.totalInterest;
 
   const selectedModalBranch =
     resolveBranchByToken(modalBranchId, branches) || effectiveBranch || branches[0];
@@ -570,6 +585,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   const [detailFrequency, setDetailFrequency] = useState<LoanCollectionCycle>('Weekly');
   const [detailLoanAmount, setDetailLoanAmount] = useState<string>('');
   const [detailTenorUnits, setDetailTenorUnits] = useState<string>('');
+  const [detailManualPayable, setDetailManualPayable] = useState<string | null>(null);
   const assignmentSectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -577,13 +593,28 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     setDetailEmployeeId(selectedGroupDetails.assignedEmployeeId || '');
     setDetailCollectionDay(selectedGroupDetails.collectionDay || '');
     setDetailGroupPhone(selectedGroupDetails.groupPhone || '');
-    setDetailFrequency(selectedGroupDetails.collectionFrequency || 'Weekly');
+    const cycle = selectedGroupDetails.collectionFrequency || 'Weekly';
+    setDetailFrequency(cycle);
     setDetailLoanAmount(
       selectedGroupDetails.loanAmount ? String(selectedGroupDetails.loanAmount) : ''
     );
     setDetailTenorUnits(
       selectedGroupDetails.tenorWeeks ? String(selectedGroupDetails.tenorWeeks) : ''
     );
+    const autoCalc = calculateGroupLoanFees(
+      Number(selectedGroupDetails.loanAmount) || 0,
+      Number(selectedGroupDetails.tenorWeeks) || 0,
+      undefined,
+      cycle
+    );
+    if (
+      selectedGroupDetails.installmentAmount &&
+      selectedGroupDetails.installmentAmount !== autoCalc.weeklyEMI
+    ) {
+      setDetailManualPayable(String(selectedGroupDetails.installmentAmount));
+    } else {
+      setDetailManualPayable(null);
+    }
   }, [selectedGroupDetails]);
 
   const detailFeeCalc = useMemo(
@@ -596,6 +627,14 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
       ),
     [detailLoanAmount, detailTenorUnits, detailFrequency]
   );
+
+  const detailIsManualPayable = detailManualPayable !== null;
+  const effectiveDetailPayable =
+    detailIsManualPayable && detailManualPayable.trim() !== ''
+      ? Math.max(0, Math.round(Number(detailManualPayable) || 0))
+      : detailIsManualPayable
+      ? 0
+      : detailFeeCalc.weeklyEMI;
 
   const detailsModalEmployees = useMemo(() => {
     if (!selectedGroupDetails) return [];
@@ -632,7 +671,8 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
       detailGroupPhone.trim() !== (selectedGroupDetails.groupPhone || '').trim() ||
       detailFrequency !== (selectedGroupDetails.collectionFrequency || 'Weekly') ||
       (Number(detailLoanAmount) || 0) !== (selectedGroupDetails.loanAmount || 0) ||
-      (Number(detailTenorUnits) || 0) !== (selectedGroupDetails.tenorWeeks || 0)
+      (Number(detailTenorUnits) || 0) !== (selectedGroupDetails.tenorWeeks || 0) ||
+      effectiveDetailPayable !== (selectedGroupDetails.installmentAmount || 0)
     );
   }, [
     selectedGroupDetails,
@@ -642,6 +682,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     detailFrequency,
     detailLoanAmount,
     detailTenorUnits,
+    effectiveDetailPayable,
   ]);
 
   // ── 8. DROPDOWN & KEYBOARD HANDLERS ──
@@ -741,6 +782,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     setCreateFrequency('Weekly');
     setCreateLoanAmount('25000');
     setCreateTenorUnits('25');
+    setCreateManualPayable(null);
     setIsCreateModalOpen(true);
   }, [activeBranchId, effectiveBranch, branches]);
 
@@ -805,6 +847,18 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
         ? createModalEmployees.find((emp) => emp.id === createEmployeeId)
         : undefined;
       const feeSummary = calculateGroupLoanFees(parsedAmount, parsedTenor, undefined, createFrequency);
+      const finalPayable =
+        createManualPayable !== null && createManualPayable.trim() !== ''
+          ? Math.max(0, Math.round(Number(createManualPayable) || 0))
+          : feeSummary.weeklyEMI;
+      const finalTotalPayable =
+        createManualPayable !== null && createManualPayable.trim() !== ''
+          ? finalPayable * parsedTenor
+          : feeSummary.totalPayable;
+      const finalTotalInterest =
+        createManualPayable !== null && createManualPayable.trim() !== ''
+          ? Math.max(0, finalTotalPayable - parsedAmount)
+          : feeSummary.totalInterest;
 
       const newGroup: BranchCollectionGroup = {
         id: trimmedId,
@@ -821,15 +875,15 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
           : {}),
         ...(createCollectionDay ? { collectionDay: createCollectionDay } : {}),
         collectionFrequency: createFrequency,
-        ...(parsedAmount > 0
+        ...(parsedAmount > 0 || finalPayable > 0
           ? {
-              loanAmount: parsedAmount,
+              ...(parsedAmount > 0 ? { loanAmount: parsedAmount } : {}),
               tenorWeeks: parsedTenor,
               interestRateAnnual: feeSummary.interestRate,
-              installmentAmount: feeSummary.weeklyEMI,
-              totalInterest: feeSummary.totalInterest,
-              totalPayable: feeSummary.totalPayable,
-              netDisbursement: feeSummary.netDisbursement,
+              installmentAmount: finalPayable,
+              totalInterest: finalTotalInterest,
+              totalPayable: finalTotalPayable,
+              ...(parsedAmount > 0 ? { netDisbursement: feeSummary.netDisbursement } : {}),
             }
           : {
               tenorWeeks: parsedTenor,
@@ -846,7 +900,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
         loadData();
       }
 
-      const cycleText = `${parsedTenor} ${getCycleUnitLabel(createFrequency)} • ₹${feeSummary.weeklyEMI.toLocaleString('en-IN')} ${getCyclePerInstallmentSuffix(createFrequency)}`;
+      const cycleText = `${parsedTenor} ${getCycleUnitLabel(createFrequency)} • ₹${finalPayable.toLocaleString('en-IN')} ${getCyclePerInstallmentSuffix(createFrequency)}`;
       if (!chosenEmp || (!createCollectionDay && (createFrequency === 'Weekly' || createFrequency === '15 Days'))) {
         // Post-creation inside-group flow: open created group directly so BM can pick employee & day
         setSelectedGroupDetails(newGroup);
@@ -882,6 +936,18 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     const parsedAmount = Math.max(0, Number(detailLoanAmount) || 0);
     const parsedTenor = Math.max(1, Math.round(Number(detailTenorUnits) || getCycleDefaultTenure(detailFrequency)));
     const feeSummary = calculateGroupLoanFees(parsedAmount, parsedTenor, undefined, detailFrequency);
+    const finalPayable =
+      detailManualPayable !== null && detailManualPayable.trim() !== ''
+        ? Math.max(0, Math.round(Number(detailManualPayable) || 0))
+        : feeSummary.weeklyEMI;
+    const finalTotalPayable =
+      detailManualPayable !== null && detailManualPayable.trim() !== ''
+        ? finalPayable * parsedTenor
+        : feeSummary.totalPayable;
+    const finalTotalInterest =
+      detailManualPayable !== null && detailManualPayable.trim() !== ''
+        ? Math.max(0, finalTotalPayable - parsedAmount)
+        : feeSummary.totalInterest;
 
     const patch: Partial<BranchCollectionGroup> = {
       assignedEmployeeId: detailEmployeeId || undefined,
@@ -899,9 +965,9 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
       loanAmount: parsedAmount > 0 ? parsedAmount : undefined,
       tenorWeeks: parsedTenor,
       interestRateAnnual: parsedAmount > 0 ? feeSummary.interestRate : undefined,
-      installmentAmount: parsedAmount > 0 ? feeSummary.weeklyEMI : undefined,
-      totalInterest: parsedAmount > 0 ? feeSummary.totalInterest : undefined,
-      totalPayable: parsedAmount > 0 ? feeSummary.totalPayable : undefined,
+      installmentAmount: parsedAmount > 0 || finalPayable > 0 ? finalPayable : undefined,
+      totalInterest: parsedAmount > 0 || finalPayable > 0 ? finalTotalInterest : undefined,
+      totalPayable: parsedAmount > 0 || finalPayable > 0 ? finalTotalPayable : undefined,
       netDisbursement: parsedAmount > 0 ? feeSummary.netDisbursement : undefined,
       updatedAt: new Date().toISOString(),
     };
@@ -1633,6 +1699,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                             onClick={() => {
                               setCreateFrequency(cycle);
                               setCreateTenorUnits(String(getCycleDefaultTenure(cycle)));
+                              setCreateManualPayable(null);
                             }}
                             className={`py-2 px-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                               isSelected
@@ -1692,7 +1759,10 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                           min={0}
                           step={500}
                           value={createLoanAmount}
-                          onChange={(e) => setCreateLoanAmount(e.target.value)}
+                          onChange={(e) => {
+                            setCreateLoanAmount(e.target.value);
+                            setCreateManualPayable(null);
+                          }}
                           placeholder="Type amount e.g. 25000"
                           className="w-full pl-8 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-extrabold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20"
                         />
@@ -1702,7 +1772,10 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                           <button
                             key={amt}
                             type="button"
-                            onClick={() => setCreateLoanAmount(String(amt))}
+                            onClick={() => {
+                              setCreateLoanAmount(String(amt));
+                              setCreateManualPayable(null);
+                            }}
                             className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                               Number(createLoanAmount) === amt
                                 ? 'bg-[#0B1F3A] text-white'
@@ -1727,7 +1800,10 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                         type="number"
                         min={1}
                         value={createTenorUnits}
-                        onChange={(e) => setCreateTenorUnits(e.target.value)}
+                        onChange={(e) => {
+                          setCreateTenorUnits(e.target.value);
+                          setCreateManualPayable(null);
+                        }}
                         placeholder="e.g. 25"
                         className="w-full px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-extrabold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/20"
                       />
@@ -1741,7 +1817,10 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                           <button
                             key={preset}
                             type="button"
-                            onClick={() => setCreateTenorUnits(String(preset))}
+                            onClick={() => {
+                              setCreateTenorUnits(String(preset));
+                              setCreateManualPayable(null);
+                            }}
                             className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                               Number(createTenorUnits) === preset
                                 ? 'bg-[#0B1F3A] text-white'
@@ -1755,9 +1834,9 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                     </div>
                   </div>
 
-                  {/* Clear Live Payable Preview */}
-                  <div className="rounded-xl bg-[#0B1F3A] text-white p-3.5 grid grid-cols-3 gap-2 text-center shadow-xs">
-                    <div className="border-r border-white/10 pr-2">
+                  {/* Clear Live Payable Preview + Manual Payable Entry */}
+                  <div className="rounded-xl bg-[#0B1F3A] text-white p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-2 text-center shadow-xs items-center">
+                    <div className="sm:border-r sm:border-white/10 sm:pr-2">
                       <span className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-300 block">
                         Loan Amount
                       </span>
@@ -1765,7 +1844,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                         ₹{createFeeCalc.principal.toLocaleString('en-IN')}
                       </span>
                     </div>
-                    <div className="border-r border-white/10 px-2">
+                    <div className="sm:border-r sm:border-white/10 sm:px-2">
                       <span className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-300 block">
                         Total {getCycleUnitLabel(createFrequency)}
                       </span>
@@ -1773,20 +1852,61 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                         {createFeeCalc.weeks} {getCycleUnitLabel(createFrequency)}
                       </span>
                     </div>
-                    <div className="pl-2">
-                      <span className="text-[9.5px] font-semibold uppercase tracking-wider text-emerald-300 block">
-                        Payable {getCyclePerInstallmentSuffix(createFrequency)}
-                      </span>
-                      <span className="text-sm font-black font-manrope tabular-nums text-emerald-300 mt-0.5 block">
-                        ₹{createFeeCalc.weeklyEMI.toLocaleString('en-IN')}
-                      </span>
+                    <div className="sm:pl-2">
+                      <div className="flex items-center justify-center gap-1.5 mb-1">
+                        <label
+                          htmlFor="create-group-payable-manual"
+                          className="text-[9.5px] font-semibold uppercase tracking-wider text-emerald-300 cursor-pointer"
+                        >
+                          Payable {getCyclePerInstallmentSuffix(createFrequency)}
+                        </label>
+                        {createIsManualPayable && (
+                          <button
+                            type="button"
+                            onClick={() => setCreateManualPayable(null)}
+                            className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[#F5D061] cursor-pointer transition-colors"
+                            title="Reset to auto-calculated EMI"
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative max-w-[140px] mx-auto">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-300 pointer-events-none">
+                          ₹
+                        </span>
+                        <input
+                          id="create-group-payable-manual"
+                          type="number"
+                          min={0}
+                          value={
+                            createIsManualPayable
+                              ? createManualPayable ?? ''
+                              : String(createFeeCalc.weeklyEMI)
+                          }
+                          onChange={(e) => setCreateManualPayable(e.target.value)}
+                          onBlur={() => {
+                            if (createManualPayable !== null && createManualPayable.trim() === '') {
+                              setCreateManualPayable(null);
+                            }
+                          }}
+                          aria-label={`Manual Payable ${getCyclePerInstallmentSuffix(createFrequency)}`}
+                          placeholder={String(createFeeCalc.weeklyEMI)}
+                          className="w-full h-8 pl-6 pr-2 rounded-lg bg-white/10 hover:bg-white/15 focus:bg-white text-center text-sm font-black font-manrope tabular-nums text-emerald-300 focus:text-[#0B1F3A] border border-emerald-400/40 focus:border-[#D4AF37] focus:outline-none transition-colors"
+                        />
+                      </div>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between text-[10.5px] text-slate-600 font-medium px-0.5 gap-2">
                     <span>
-                      Interest: <strong>₹{createFeeCalc.totalInterest.toLocaleString('en-IN')}</strong> • Total Repayable:{' '}
-                      <strong>₹{createFeeCalc.totalPayable.toLocaleString('en-IN')}</strong>
+                      Interest: <strong>₹{effectiveCreateTotalInterest.toLocaleString('en-IN')}</strong> • Total Repayable:{' '}
+                      <strong>₹{effectiveCreateTotalPayable.toLocaleString('en-IN')}</strong>
+                      {createIsManualPayable && (
+                        <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                          Manual Payable
+                        </span>
+                      )}
                     </span>
                     <span>
                       Net Disbursal: <strong className="text-emerald-700">₹{createFeeCalc.netDisbursement.toLocaleString('en-IN')}</strong>
@@ -2004,6 +2124,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                               if (!detailTenorUnits) {
                                 setDetailTenorUnits(String(getCycleDefaultTenure(cycle)));
                               }
+                              setDetailManualPayable(null);
                             }}
                             className={`py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                               detailFrequency === cycle
@@ -2031,7 +2152,10 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                           min={0}
                           step={500}
                           value={detailLoanAmount}
-                          onChange={(e) => setDetailLoanAmount(e.target.value)}
+                          onChange={(e) => {
+                            setDetailLoanAmount(e.target.value);
+                            setDetailManualPayable(null);
+                          }}
                           placeholder="e.g. 25000"
                           className="w-full h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-bold text-[#0B1F3A]"
                         />
@@ -2048,19 +2172,54 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
                           type="number"
                           min={1}
                           value={detailTenorUnits}
-                          onChange={(e) => setDetailTenorUnits(e.target.value)}
+                          onChange={(e) => {
+                            setDetailTenorUnits(e.target.value);
+                            setDetailManualPayable(null);
+                          }}
                           placeholder="e.g. 25"
                           className="w-full h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-xs font-manrope tabular-nums font-bold text-[#0B1F3A]"
                         />
                       </div>
-                      <div className="rounded-xl bg-[#0B1F3A] text-white px-3 py-2 text-right">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-300 block">
-                          Per {getCycleUnitLabel(detailFrequency).replace(/s$/, '')} Amount
-                        </span>
-                        <span className="text-sm font-black font-manrope tabular-nums">
-                          ₹{detailFeeCalc.weeklyEMI.toLocaleString('en-IN')}{' '}
-                          {getCyclePerInstallmentSuffix(detailFrequency)}
-                        </span>
+                      <div className="rounded-xl bg-[#0B1F3A] text-white px-3 py-1.5">
+                        <div className="flex items-center justify-between gap-1 mb-0.5">
+                          <label
+                            htmlFor="detail-group-payable-manual"
+                            className="text-[9px] font-bold uppercase tracking-wider text-emerald-300 cursor-pointer"
+                          >
+                            Payable {getCyclePerInstallmentSuffix(detailFrequency)} (Manual)
+                          </label>
+                          {detailIsManualPayable && (
+                            <button
+                              type="button"
+                              onClick={() => setDetailManualPayable(null)}
+                              className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[#F5D061] cursor-pointer"
+                            >
+                              Auto
+                            </button>
+                          )}
+                        </div>
+                        <div className="relative">
+                          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-300 pointer-events-none">
+                            ₹
+                          </span>
+                          <input
+                            id="detail-group-payable-manual"
+                            type="number"
+                            min={0}
+                            value={
+                              detailIsManualPayable
+                                ? detailManualPayable ?? ''
+                                : String(detailFeeCalc.weeklyEMI)
+                            }
+                            onChange={(e) => setDetailManualPayable(e.target.value)}
+                            onBlur={() => {
+                              if (detailManualPayable !== null && detailManualPayable.trim() === '') {
+                                setDetailManualPayable(null);
+                              }
+                            }}
+                            className="w-full h-7 pl-5 pr-2 rounded-lg bg-white/10 focus:bg-white text-right text-sm font-black font-manrope tabular-nums text-emerald-300 focus:text-[#0B1F3A] border border-emerald-400/30 focus:border-[#D4AF37] focus:outline-none"
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>

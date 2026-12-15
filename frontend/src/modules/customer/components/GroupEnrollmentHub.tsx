@@ -119,6 +119,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
   const [newGroupFrequency, setNewGroupFrequency] = useState<LoanCollectionCycle>('Weekly');
   const [newGroupLoanAmount, setNewGroupLoanAmount] = useState<string>('25000');
   const [newGroupTenorUnits, setNewGroupTenorUnits] = useState<string>('25');
+  const [newGroupManualPayable, setNewGroupManualPayable] = useState<string | null>(null);
   const [groupIdError, setGroupIdError] = useState('');
   const [groupNameError, setGroupNameError] = useState('');
 
@@ -132,6 +133,14 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
       ),
     [newGroupLoanAmount, newGroupTenorUnits, newGroupFrequency]
   );
+
+  const newGroupIsManualPayable = newGroupManualPayable !== null;
+  const effectiveNewGroupPayable =
+    newGroupIsManualPayable && newGroupManualPayable.trim() !== ''
+      ? Math.max(0, Math.round(Number(newGroupManualPayable) || 0))
+      : newGroupIsManualPayable
+      ? 0
+      : newGroupFeeCalc.weeklyEMI;
 
   const loadSources = useCallback(async () => {
     const branchGroups = getBranchCollectionGroups(branchId || null);
@@ -256,6 +265,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
     setNewGroupFrequency('Weekly');
     setNewGroupLoanAmount('25000');
     setNewGroupTenorUnits('25');
+    setNewGroupManualPayable(null);
 
     // Auto-prefill logged-in user if they belong to this branch employee list
     const myName = (currentUser?.displayName || '').trim().toLowerCase();
@@ -318,6 +328,18 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
       undefined,
       newGroupFrequency
     );
+    const finalPayable =
+      newGroupManualPayable !== null && newGroupManualPayable.trim() !== ''
+        ? Math.max(0, Math.round(Number(newGroupManualPayable) || 0))
+        : feeSummary.weeklyEMI;
+    const finalTotalPayable =
+      newGroupManualPayable !== null && newGroupManualPayable.trim() !== ''
+        ? finalPayable * parsedTenor
+        : feeSummary.totalPayable;
+    const finalTotalInterest =
+      newGroupManualPayable !== null && newGroupManualPayable.trim() !== ''
+        ? Math.max(0, finalTotalPayable - parsedAmount)
+        : feeSummary.totalInterest;
 
     const created: BranchCollectionGroup = {
       id: trimmedId,
@@ -334,15 +356,15 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
         : {}),
       ...(newGroupDay ? { collectionDay: newGroupDay } : {}),
       collectionFrequency: newGroupFrequency,
-      ...(parsedAmount > 0
+      ...(parsedAmount > 0 || finalPayable > 0
         ? {
-            loanAmount: parsedAmount,
+            ...(parsedAmount > 0 ? { loanAmount: parsedAmount } : {}),
             tenorWeeks: parsedTenor,
             interestRateAnnual: feeSummary.interestRate,
-            installmentAmount: feeSummary.weeklyEMI,
-            totalInterest: feeSummary.totalInterest,
-            totalPayable: feeSummary.totalPayable,
-            netDisbursement: feeSummary.netDisbursement,
+            installmentAmount: finalPayable,
+            totalInterest: finalTotalInterest,
+            totalPayable: finalTotalPayable,
+            ...(parsedAmount > 0 ? { netDisbursement: feeSummary.netDisbursement } : {}),
           }
         : { tenorWeeks: parsedTenor }),
       updatedAt: new Date().toISOString(),
@@ -832,6 +854,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                         onClick={() => {
                           setNewGroupFrequency(cycle);
                           setNewGroupTenorUnits(String(getCycleDefaultTenure(cycle)));
+                          setNewGroupManualPayable(null);
                         }}
                         className={`h-9 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                           newGroupFrequency === cycle
@@ -852,11 +875,11 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                       Group Loan &amp; Installment Plan
                     </span>
                     <span className="font-manrope tabular-nums text-emerald-700">
-                      ₹{newGroupFeeCalc.weeklyEMI.toLocaleString('en-IN')}{' '}
+                      ₹{effectiveNewGroupPayable.toLocaleString('en-IN')}{' '}
                       {getCyclePerInstallmentSuffix(newGroupFrequency)}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
                         Loan Amount (₹)
@@ -866,7 +889,10 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                         min={0}
                         step={500}
                         value={newGroupLoanAmount}
-                        onChange={(e) => setNewGroupLoanAmount(e.target.value)}
+                        onChange={(e) => {
+                          setNewGroupLoanAmount(e.target.value);
+                          setNewGroupManualPayable(null);
+                        }}
                         className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs font-manrope tabular-nums font-bold text-[#0B1F3A]"
                       />
                     </div>
@@ -878,8 +904,47 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                         type="number"
                         min={1}
                         value={newGroupTenorUnits}
-                        onChange={(e) => setNewGroupTenorUnits(e.target.value)}
+                        onChange={(e) => {
+                          setNewGroupTenorUnits(e.target.value);
+                          setNewGroupManualPayable(null);
+                        }}
                         className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs font-manrope tabular-nums font-bold text-[#0B1F3A]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="new-group-payable-manual"
+                          className="block text-[10px] font-bold text-emerald-700 uppercase"
+                        >
+                          Payable {getCyclePerInstallmentSuffix(newGroupFrequency)} (₹)
+                        </label>
+                        {newGroupIsManualPayable && (
+                          <button
+                            type="button"
+                            onClick={() => setNewGroupManualPayable(null)}
+                            className="text-[9px] font-bold text-[#9A7209] hover:underline cursor-pointer"
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="new-group-payable-manual"
+                        type="number"
+                        min={0}
+                        value={
+                          newGroupIsManualPayable
+                            ? newGroupManualPayable ?? ''
+                            : String(newGroupFeeCalc.weeklyEMI)
+                        }
+                        onChange={(e) => setNewGroupManualPayable(e.target.value)}
+                        onBlur={() => {
+                          if (newGroupManualPayable !== null && newGroupManualPayable.trim() === '') {
+                            setNewGroupManualPayable(null);
+                          }
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg bg-white border border-emerald-300 text-xs font-manrope tabular-nums font-extrabold text-emerald-700 focus:outline-none focus:border-[#D4AF37]"
                       />
                     </div>
                   </div>

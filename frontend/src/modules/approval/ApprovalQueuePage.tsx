@@ -17,7 +17,7 @@ import {
 import { useUIStore, useAuthStore } from '../../store';
 import { canSwitchAllBranches } from '../../types';
 import { creditManagerService, normalizeBranchId, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
-import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
+import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../services/branchService';
 import { getBranchCollectionGroups } from '../../services/monitoringDataService';
 import { BranchCollectionGroupsPanel } from '../collection/components/BranchCollectionGroupsPanel';
 import { SanctionLetterModal } from '../loan/components/SanctionLetterModal';
@@ -117,8 +117,25 @@ export const ApprovalQueuePage: React.FC = () => {
   const userRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager').toString().toLowerCase();
   const isBranchScoped = !canSwitchAllBranches(userRole);
 
-  // Load all system branches from branchService
-  const branches = useMemo(() => getStoredBranches(), []);
+  // Load all system branches from branchService (and keep synced with cloud updates)
+  const [branches, setBranches] = useState<DetailedBranch[]>(() => getStoredBranches());
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncBranches = () => {
+      if (!cancelled) setBranches(getStoredBranches());
+    };
+    void fetchBranchesFromSupabase().then((loaded) => {
+      if (!cancelled && Array.isArray(loaded) && loaded.length > 0) {
+        setBranches(loaded);
+      }
+    });
+    window.addEventListener('glf-branches-updated', syncBranches);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('glf-branches-updated', syncBranches);
+    };
+  }, []);
 
   // Determine initial branch selection
   const defaultBranchId = useMemo(() => {
