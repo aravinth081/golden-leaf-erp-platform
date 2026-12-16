@@ -206,16 +206,204 @@ async function fetchCollectionDocs(collectionName, limit = 1000) {
   return rows.map((r) => (r && r.data ? r.data : null)).filter(Boolean);
 }
 
-async function loadDemandDatasets() {
-  const [groups, customers, loans, collections, branches] = await Promise.all([
-    fetchCollectionDocs('collection_groups', 1000),
-    fetchCollectionDocs('customers', 1000),
-    fetchCollectionDocs('loans', 1000),
-    fetchCollectionDocs('collections', 1000),
-    fetchCollectionDocs('branches', 200),
-  ]);
+function pickCleanString(...candidates) {
+  for (const candidate of candidates) {
+    const clean = String(candidate || '').trim();
+    if (clean && clean !== '—' && clean !== '-' && clean.toLowerCase() !== 'null' && clean.toLowerCase() !== 'undefined') {
+      return clean;
+    }
+  }
+  return '';
+}
 
-  return { groups, customers, loans, collections, branches };
+function parseGroupCodeFromLabel(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  const match = /^([A-Z0-9_-]+)\s*\(/i.exec(clean);
+  if (match) return match[1].toUpperCase();
+  const dashMatch = /^([A-Z0-9_-]+)\s*-\s*/i.exec(clean);
+  if (dashMatch) return dashMatch[1].toUpperCase();
+  return '';
+}
+
+function buildEnrichedCustomersList({
+  customers = [],
+  clients = [],
+  creditApplicants = [],
+  loanTransactions = [],
+}) {
+  const clientById = new Map();
+  const applicantById = new Map();
+  const txnById = new Map();
+
+  for (const doc of clients || []) {
+    if (!doc || doc.isDeleted) continue;
+    const f = doc.formData || doc;
+    const id = pickCleanString(doc.id, f.clientId, f.customerId);
+    if (!id) continue;
+    clientById.set(id, { ...f, id });
+  }
+
+  for (const app of creditApplicants || []) {
+    if (!app) continue;
+    const id = pickCleanString(app.customerId, app.clientId);
+    if (!id || applicantById.has(id)) continue;
+    applicantById.set(id, app);
+  }
+
+  for (const txn of loanTransactions || []) {
+    if (!txn) continue;
+    const id = pickCleanString(txn.customerId);
+    if (!id || txnById.has(id)) continue;
+    txnById.set(id, txn);
+  }
+
+  const mergedById = new Map();
+
+  const mergeOne = (cust) => {
+    if (!cust) return;
+    const id = pickCleanString(cust.id, cust.customerId, cust.clientId);
+    if (!id) return;
+    const cl = clientById.get(id);
+    const app = applicantById.get(id);
+    const txn = txnById.get(id);
+    const prev = mergedById.get(id) || {};
+
+    const rawGroup = pickCleanString(
+      cl?.groupCode,
+      cust.groupId,
+      prev.groupId,
+      cl?.groupId,
+      app?.groupName,
+      txn?.groupName
+    );
+    const parsedGroupId =
+      pickCleanString(
+        cl?.groupCode,
+        parseGroupCodeFromLabel(cust.groupId),
+        parseGroupCodeFromLabel(prev.groupId),
+        parseGroupCodeFromLabel(rawGroup),
+        cust.groupId,
+        prev.groupId
+      ) || rawGroup;
+    const groupName = pickCleanString(
+      cust.groupName,
+      prev.groupName,
+      cl?.groupId,
+      cl?.centerName,
+      app?.groupName,
+      txn?.groupName
+    );
+    const phone = pickCleanString(
+      cust.phone,
+      cust.mobile,
+      prev.phone,
+      cl?.phone,
+      cl?.mobile,
+      app?.phone,
+      txn?.customerPhone
+    );
+    const alternatePhone = pickCleanString(
+      cust.alternatePhone,
+      prev.alternatePhone,
+      cl?.alternatePhone,
+      app?.alternatePhone
+    );
+    const nomineePhone = pickCleanString(
+      cust.nomineePhone,
+      prev.nomineePhone,
+      cl?.nomineePhone,
+      app?.nomineePhone
+    );
+    const appGuardian =
+      app?.fatherOrSpouseName && norm(app.fatherOrSpouseName) !== 'guardian'
+        ? app.fatherOrSpouseName
+        : '';
+    const spouseName = pickCleanString(
+      cust.spouseName,
+      cust.fatherOrSpouseName,
+      cust.guardianName,
+      prev.spouseName,
+      cl?.guardianName,
+      cl?.spouseName,
+      appGuardian
+    );
+    const nomineeName = pickCleanString(
+      cust.nomineeName,
+      prev.nomineeName,
+      cl?.nomineeName,
+      app?.nomineeName
+    );
+
+    mergedById.set(id, {
+      ...cl,
+      ...prev,
+      ...cust,
+      id,
+      name: pickCleanString(cust.name, prev.name, cl?.fullName, cl?.clientName, app?.customerName, txn?.customerName),
+      phone,
+      alternatePhone,
+      nomineePhone,
+      spouseName,
+      nomineeName,
+      branchId: pickCleanString(cust.branchId, prev.branchId, cl?.branchId, app?.branchId, txn?.branchId),
+      branchName: pickCleanString(cust.branchName, prev.branchName, cl?.branchName, app?.branchName, txn?.branchName),
+      groupId: parsedGroupId,
+      groupName: groupName || parsedGroupId,
+      centerName: pickCleanString(cust.centerName, prev.centerName, cl?.centerName, app?.centerName, groupName),
+      registrationDate: pickCleanString(
+        cust.registrationDate,
+        prev.registrationDate,
+        cl?.enrolledDate,
+        app?.submittedAt,
+        txn?.disbursedAt
+      ),
+      activeLoanAmount:
+        Number(cust.activeLoanAmount || prev.activeLoanAmount || cl?.requestedAmount || app?.loanAmount || txn?.principalAmount || 0) ||
+        undefined,
+    });
+  };
+
+  for (const c of customers || []) mergeOne(c);
+  for (const [id, cl] of clientById.entries()) {
+    if (!mergedById.has(id)) mergeOne(cl);
+  }
+  for (const [id, app] of applicantById.entries()) {
+    if (!mergedById.has(id)) {
+      mergeOne({
+        id,
+        name: app.customerName,
+        phone: app.phone,
+        alternatePhone: app.alternatePhone,
+        nomineePhone: app.nomineePhone,
+        nomineeName: app.nomineeName,
+        spouseName: app.fatherOrSpouseName,
+        branchId: app.branchId,
+        centerName: app.centerName,
+        groupName: app.groupName,
+        registrationDate: app.submittedAt,
+        activeLoanAmount: app.loanAmount,
+      });
+    }
+  }
+
+  return Array.from(mergedById.values());
+}
+
+async function loadDemandDatasets() {
+  const [groups, customers, loans, collections, branches, clients, creditApplicants, loanTransactions] =
+    await Promise.all([
+      fetchCollectionDocs('collection_groups', 1000),
+      fetchCollectionDocs('customers', 1000),
+      fetchCollectionDocs('loans', 1000),
+      fetchCollectionDocs('collections', 1000),
+      fetchCollectionDocs('branches', 200),
+      fetchCollectionDocs('clients', 1000),
+      fetchCollectionDocs('credit_applicants', 1000),
+      fetchCollectionDocs('loan_transactions', 1000),
+    ]);
+
+  return { groups, customers, loans, collections, branches, clients, creditApplicants, loanTransactions };
 }
 
 function buildServerDemandCenters({
@@ -231,6 +419,9 @@ function buildServerDemandCenters({
   loans,
   collections,
   branches,
+  clients = [],
+  creditApplicants = [],
+  loanTransactions = [],
 }) {
   const isRoRole = norm(role) === 'collection_agent' || norm(role) === 'cro';
   const effectiveBranch = branchId || '';
@@ -246,10 +437,17 @@ function buildServerDemandCenters({
     throw err;
   }
 
+  const enrichedCustomers = buildEnrichedCustomersList({
+    customers,
+    clients,
+    creditApplicants,
+    loanTransactions,
+  });
+
   const branchGroups = groups.filter((g) =>
     recordMatchesBranch(g.branchId, g.branchName, effectiveBranch, branches)
   );
-  const branchCustomers = customers.filter((c) =>
+  const branchCustomers = enrichedCustomers.filter((c) =>
     recordMatchesBranch(c.branchId, c.branchName, effectiveBranch, branches)
   );
   const branchLoans = loans.filter((l) =>
@@ -316,10 +514,40 @@ function buildServerDemandCenters({
     fallbackTime
   ) => {
     const idNorm = norm(groupId);
+    const parsedIdNorm = norm(parseGroupCodeFromLabel(groupId));
     const nameNorm = norm(groupName);
-    for (const seed of groupMap.values()) {
-      if (idNorm && norm(seed.id) === idNorm) return seed;
-      if (nameNorm && norm(seed.centerName) === nameNorm) return seed;
+    const parsedNameCodeNorm = norm(parseGroupCodeFromLabel(groupName));
+    const centerNorm = norm(centerName);
+    const parsedCenterCodeNorm = norm(parseGroupCodeFromLabel(centerName));
+    const allSeeds = Array.from(groupMap.values());
+
+    if (idNorm) {
+      const byExactId = allSeeds.find((seed) => norm(seed.id) === idNorm || (parsedIdNorm && norm(seed.id) === parsedIdNorm));
+      if (byExactId) return byExactId;
+    }
+    if (nameNorm) {
+      const byExactName = allSeeds.find((seed) => norm(seed.centerName) === nameNorm);
+      if (byExactName) return byExactName;
+    }
+    if (parsedNameCodeNorm || parsedCenterCodeNorm) {
+      const byLabelCode = allSeeds.find(
+        (seed) =>
+          (parsedNameCodeNorm && norm(seed.id) === parsedNameCodeNorm) ||
+          (parsedCenterCodeNorm && norm(seed.id) === parsedCenterCodeNorm)
+      );
+      if (byLabelCode) return byLabelCode;
+    }
+    if (!idNorm && centerNorm) {
+      const byCenter = allSeeds.find(
+        (seed) => norm(seed.centerName) === centerNorm || centerNorm.includes(norm(seed.centerName))
+      );
+      if (byCenter) return byCenter;
+    }
+    if (nameNorm) {
+      const byNameSubstr = allSeeds.find(
+        (seed) => seed.centerName && nameNorm.includes(norm(seed.centerName))
+      );
+      if (byNameSubstr) return byNameSubstr;
     }
     const resolvedName = String(groupName || centerName || groupId || 'General Center').trim();
     const resolvedId = String(groupId || `CTR-${String(groupMap.size + 1).padStart(3, '0')}`).trim();
@@ -435,6 +663,11 @@ function buildServerDemandCenters({
           (targetIsoDate && toIsoDateString(c.date) === targetIsoDate) ||
           c.date === 'Today'
       );
+      const exactDateMatchedCol = custCols.find(
+        (c) =>
+          c.date === demandDate ||
+          (targetIsoDate && toIsoDateString(c.date) === targetIsoDate)
+      );
       const latestCol = dateMatchedCol || custCols[0];
 
       const isClosed = loan?.status === 'Closed';
@@ -448,10 +681,11 @@ function buildServerDemandCenters({
               (loanAmount > 0 ? Math.max(0, loanAmount - (loan?.paidAmount || 0)) : 0)
           );
 
-      const scheduleForDate = (loan?.schedule || []).find(
+      const loanSchedule = Array.isArray(loan?.schedule) ? loan.schedule : [];
+      const scheduleForDate = loanSchedule.find(
         (s) => s.dueDate === demandDate || (targetIsoDate && toIsoDateString(s.dueDate) === targetIsoDate)
       );
-      const schedulePendingArrear = (loan?.schedule || [])
+      const schedulePendingArrear = loanSchedule
         .filter((s) => {
           if (s.status !== 'Pending') return false;
           const dueIso = toIsoDateString(s.dueDate) || s.dueDate;
@@ -462,7 +696,7 @@ function buildServerDemandCenters({
       const collectionArrear = custCols
         .filter((c) => {
           const colIso = toIsoDateString(c.date);
-          const beforeDemand = !colIso || (targetIsoDate ? colIso < targetIsoDate : c.date < demandDate);
+          const beforeDemand = Boolean(colIso && targetIsoDate && colIso < targetIsoDate);
           return beforeDemand && (c.status === 'delayed' || c.status === 'nc' || c.status === 'partial');
         })
         .reduce((sum, c) => sum + Number(c.pendingAmount || 0), 0);
@@ -479,12 +713,12 @@ function buildServerDemandCenters({
             )
           : 0;
 
-      const currentDemand = isClosed
+      const baseInstallmentDemand = isClosed
         ? 0
         : pickPositiveAmount(
+            scheduleForDate?.expectedAmount,
             dateMatchedCol?.dueAmount,
             dateMatchedCol?.expectedAmount,
-            scheduleForDate?.expectedAmount,
             loan?.weeklyAmount,
             latestCol?.dueAmount,
             latestCol?.expectedAmount,
@@ -492,15 +726,36 @@ function buildServerDemandCenters({
           );
 
       const parsedInstallment = parseInstallmentFraction(latestCol?.installment);
+      const resolvedTenorWeeks = Math.max(
+        0,
+        Number(
+          loan?.tenorWeeks ||
+            seed.tenorWeeks ||
+            (loanSchedule.length > 0 ? loanSchedule.length : 0) ||
+            parsedInstallment?.total ||
+            0
+        )
+      );
+
       let collectedDuesNo = 0;
       let currentDueNo = 0;
 
       if (loan) {
-        collectedDuesNo = Math.max(0, Number(loan.weeksCompleted || 0));
+        const paidScheduleCount = loanSchedule.filter((s) => s.status === 'Paid').length;
+        collectedDuesNo = Math.max(0, Number(loan.weeksCompleted || 0), paidScheduleCount);
         if (isClosed) {
           currentDueNo = collectedDuesNo;
+        } else if (scheduleForDate && Number(scheduleForDate.week) > 0) {
+          currentDueNo = Number(scheduleForDate.week);
+        } else if (
+          loanSchedule.length > 0 &&
+          targetIsoDate &&
+          toIsoDateString(loanSchedule[0].dueDate) &&
+          targetIsoDate < toIsoDateString(loanSchedule[0].dueDate)
+        ) {
+          currentDueNo = Number(loanSchedule[0].week || 1);
         } else {
-          const tenor = Math.max(collectedDuesNo, Number(loan.tenorWeeks || seed.tenorWeeks || 0));
+          const tenor = Math.max(collectedDuesNo, resolvedTenorWeeks);
           currentDueNo = tenor > 0 ? Math.min(tenor, collectedDuesNo + 1) : collectedDuesNo + 1;
         }
       } else if (parsedInstallment) {
@@ -512,35 +767,93 @@ function buildServerDemandCenters({
       } else if (latestCol) {
         currentDueNo = 1;
         collectedDuesNo = latestCol.status === 'collected' ? 1 : 0;
-      } else if (!isClosed && loanAmount > 0 && currentDemand > 0) {
+      } else if (!isClosed && loanAmount > 0 && baseInstallmentDemand > 0) {
         currentDueNo = 1;
         collectedDuesNo = 0;
       }
 
-      const totalDemand = arrearAmount + currentDemand;
-      const collectedAmount = Number(dateMatchedCol?.collectedAmount || 0);
+      // Compute Current Demand: zero out installments already Paid/Collected/covered by Advance
+      let currentDemand = baseInstallmentDemand;
+      const isDateColStandaloneAdvance = Boolean(
+        exactDateMatchedCol &&
+          (/^\s*advance collection/i.test(exactDateMatchedCol.installment || '') ||
+            /\(advance collection\)/i.test(exactDateMatchedCol.paymentMode || '') ||
+            (exactDateMatchedCol.regularCollectedAmount === 0 && Number(exactDateMatchedCol.advanceAmount || 0) > 0))
+      );
+      const isSchedulePaid = Boolean(scheduleForDate && scheduleForDate.status === 'Paid');
+      const isDateRegularSettled = Boolean(
+        exactDateMatchedCol &&
+          !isDateColStandaloneAdvance &&
+          (exactDateMatchedCol.status === 'collected' || exactDateMatchedCol.status === 'advance') &&
+          Number(exactDateMatchedCol.pendingAmount || 0) === 0 &&
+          Number(exactDateMatchedCol.collectedAmount || 0) > 0
+      );
 
-      const spouseOrNominee = String(
-        cust.spouseName ||
-          cust.fatherOrSpouseName ||
-          cust.guardianName ||
-          cust.nomineeName ||
-          ''
-      ).trim();
+      if (isClosed || isSchedulePaid || isDateRegularSettled) {
+        currentDemand = 0;
+      } else if (
+        exactDateMatchedCol &&
+        !isDateColStandaloneAdvance &&
+        exactDateMatchedCol.status === 'partial' &&
+        Number(exactDateMatchedCol.pendingAmount || 0) > 0
+      ) {
+        currentDemand = Number(exactDateMatchedCol.pendingAmount);
+      } else {
+        let advPool = Math.max(0, Number(loan?.advanceBalance || 0));
+        if (advPool > 0 && currentDemand > 0) {
+          if (scheduleForDate && loanSchedule.length > 0) {
+            for (const item of loanSchedule) {
+              if (item.status === 'Paid') continue;
+              const reqAmt = Number(item.expectedAmount || loan?.weeklyAmount || baseInstallmentDemand || 0);
+              const applied = Math.min(advPool, Math.max(0, reqAmt));
+              advPool -= applied;
+              if (Number(item.week) === Number(scheduleForDate.week)) {
+                currentDemand = Math.max(0, currentDemand - applied);
+                break;
+              }
+              if (advPool <= 0) break;
+            }
+          } else if (currentDueNo === collectedDuesNo + 1) {
+            currentDemand = Math.max(0, currentDemand - advPool);
+          }
+        }
+      }
+
+      const totalDemand = arrearAmount + currentDemand;
+      const collectedAmount = Number(exactDateMatchedCol?.collectedAmount || dateMatchedCol?.collectedAmount || 0);
+
+      const spouseOrNominee = pickCleanString(
+        cust.spouseName,
+        cust.fatherOrSpouseName,
+        cust.guardianName,
+        cust.nomineeName
+      );
+      const resolvedPrimaryPhone =
+        pickCleanString(
+          cust.phone,
+          cust.mobile,
+          latestCol?.customerPhone
+        ) || '—';
+      const resolvedSecondaryCandidate = pickCleanString(cust.alternatePhone, cust.nomineePhone);
+      const resolvedSecondaryPhone =
+        resolvedSecondaryCandidate && resolvedSecondaryCandidate !== resolvedPrimaryPhone
+          ? resolvedSecondaryCandidate
+          : '';
 
       return {
         cid,
         customerId: cust.id,
         clientName: cust.name || '',
         spouseOrNomineeName: spouseOrNominee,
-        primaryPhone: String(cust.phone || latestCol?.customerPhone || '—').trim(),
-        secondaryPhone: String(cust.alternatePhone || cust.nomineePhone || '').trim(),
+        primaryPhone: resolvedPrimaryPhone,
+        secondaryPhone: resolvedSecondaryPhone,
         disbDate: formatDateSlashDdMmYyyy(loan?.startDate || cust.registrationDate),
         loanId: loan?.id || cust.activeLoanId || latestCol?.loanId || '—',
         loanAmount,
         outstandingAmount,
         currentDueNo,
         collectedDuesNo,
+        tenorWeeks: resolvedTenorWeeks,
         arrearAmount,
         currentDemand,
         totalDemand,

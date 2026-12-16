@@ -1,5 +1,6 @@
 import { createDocumentWithId, hardDeleteDocument, queryDocuments } from './firestore';
 import { creditManagerService } from './creditManagerService';
+import { saveMonitoredCustomers } from './monitoringDataService';
 
 const COLLECTION = 'clients';
 const LOCAL_STORAGE_KEY = 'glf_clients_cache';
@@ -156,8 +157,7 @@ export async function createClientEnrollment(
           { date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }), event: 'Customer Registration', remarks: 'Enrolled via Customer Relationship Officer (CRO)' }
         ],
       });
-      localStorage.setItem('glf_monitored_customers_master', JSON.stringify(monitoredCusts));
-      window.dispatchEvent(new CustomEvent('glf-customers-updated'));
+      saveMonitoredCustomers(monitoredCusts);
     }
 
     // Also feed straight into Credit Verification Queue with all uploaded KYC documents & loan details

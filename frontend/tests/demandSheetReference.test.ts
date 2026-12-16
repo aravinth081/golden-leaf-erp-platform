@@ -91,6 +91,7 @@ function makeLoan(overrides: Partial<MonitoredLoan> & { id: string; customerId: 
     weeklyAmount: overrides.weeklyAmount ?? 600,
     tenorWeeks: overrides.tenorWeeks ?? 20,
     weeksCompleted: overrides.weeksCompleted ?? 7,
+    advanceBalance: overrides.advanceBalance,
     startDate: overrides.startDate ?? '2026-10-16',
     status: overrides.status ?? 'Active',
     approvalStage: 'Loan Disbursement',
@@ -278,10 +279,148 @@ function main() {
     Boolean(poongodiRow) &&
       poongodiRow!.currentDueNo === 1 &&
       poongodiRow!.collectedDuesNo === 0 &&
+      poongodiRow!.tenorWeeks === 18 &&
       poongodiRow!.currentDemand === 700 &&
       poongodiRow!.totalDemand === 700 &&
       zeroRow?.currentDemand === 0,
-    'BM group installmentAmount=700 populates Curr=1 & Current/Total Demand=700 for enrolled active client while keeping 0-loan member at 0'
+    'BM group installmentAmount=700 populates Curr=1 (tenor 18) & Current/Total Demand=700 for enrolled active client while keeping 0-loan member at 0'
+  );
+
+  // 2c. Advance / early Week 1 paid entry stays on Week 1 (1/18) with Current Demand=0 on 2026-12-18 (no premature jump to Week 2)
+  const fridayGroup: BranchCollectionGroup[] = [
+    {
+      id: 'GRP-009',
+      name: 'GOWRI HOUSE',
+      branchId: 'BR-9770',
+      branchName: 'KARUR BRANCH',
+      assignedEmployeeId: 'GLF012',
+      assignedEmployeeName: 'INDHU',
+      collectionDay: 'Friday',
+      collectionFrequency: 'Weekly',
+      loanAmount: 10000,
+      tenorWeeks: 18,
+      installmentAmount: 700,
+    },
+  ];
+  const gowriSchedule = [
+    { week: 1, dueDate: '2026-12-18', expectedAmount: 700, status: 'Paid' as const },
+    { week: 2, dueDate: '2026-12-25', expectedAmount: 700, status: 'Pending' as const },
+  ];
+  const advSchedule = [
+    { week: 1, dueDate: '2026-12-18', expectedAmount: 700, status: 'Pending' as const },
+    { week: 2, dueDate: '2026-12-25', expectedAmount: 700, status: 'Upcoming' as const },
+  ];
+  const friRes = buildDemandSheetCenters({
+    demandDate: '2026-12-18',
+    selectedRo: 'INDHU',
+    onlyMatchingDay: true,
+    groups: fridayGroup,
+    customers: [
+      makeCustomer({
+        id: 'GLF-C-69017',
+        name: 'GOWRI',
+        phone: '8148583068',
+        nomineePhone: '9000011111',
+        groupId: 'GRP-009',
+        groupName: 'GOWRI HOUSE',
+      }),
+      makeCustomer({
+        id: 'GLF-C-19505',
+        name: 'PADMAPRIYA',
+        phone: '9095059268',
+        nomineePhone: '9688964570',
+        groupId: 'GRP-009',
+        groupName: 'GOWRI HOUSE',
+      }),
+    ],
+    loans: [
+      makeLoan({
+        id: 'LN-2024-024',
+        customerId: 'GLF-C-69017',
+        customerName: 'GOWRI',
+        principalAmount: 10000,
+        paidAmount: 700,
+        outstandingAmount: 11900,
+        weeklyAmount: 700,
+        tenorWeeks: 18,
+        weeksCompleted: 1,
+        startDate: '2026-12-16',
+        schedule: gowriSchedule,
+      }),
+      makeLoan({
+        id: 'LN-2024-025',
+        customerId: 'GLF-C-19505',
+        customerName: 'PADMAPRIYA',
+        principalAmount: 10000,
+        paidAmount: 700,
+        outstandingAmount: 11900,
+        weeklyAmount: 700,
+        tenorWeeks: 18,
+        weeksCompleted: 0,
+        advanceBalance: 700,
+        startDate: '2026-12-16',
+        schedule: advSchedule,
+      }),
+    ],
+    collections: [],
+  });
+  const gowriRow = friRes.centers[0]?.clients.find((c) => c.customerId === 'GLF-C-69017');
+  const padmaAdvRow = friRes.centers[0]?.clients.find((c) => c.customerId === 'GLF-C-19505');
+  assert(
+    Boolean(gowriRow) &&
+      gowriRow!.currentDueNo === 1 &&
+      gowriRow!.collectedDuesNo === 1 &&
+      gowriRow!.tenorWeeks === 18 &&
+      gowriRow!.currentDemand === 0 &&
+      gowriRow!.totalDemand === 0 &&
+      gowriRow!.primaryPhone === '8148583068' &&
+      Boolean(padmaAdvRow) &&
+      padmaAdvRow!.currentDueNo === 1 &&
+      padmaAdvRow!.tenorWeeks === 18 &&
+      padmaAdvRow!.currentDemand === 0,
+    'Paid/Advance-covered Week 1 stays at Curr=1/18 with Current Demand=0 on 2026-12-18 instead of jumping to Week 2'
+  );
+
+  // Next week (2026-12-25) advances cleanly to Curr=2/18 with Current Demand=700
+  const friNextRes = buildDemandSheetCenters({
+    demandDate: '2026-12-25',
+    selectedRo: 'INDHU',
+    onlyMatchingDay: true,
+    groups: fridayGroup,
+    customers: [
+      makeCustomer({
+        id: 'GLF-C-69017',
+        name: 'GOWRI',
+        phone: '8148583068',
+        groupId: 'GRP-009',
+        groupName: 'GOWRI HOUSE',
+      }),
+    ],
+    loans: [
+      makeLoan({
+        id: 'LN-2024-024',
+        customerId: 'GLF-C-69017',
+        customerName: 'GOWRI',
+        principalAmount: 10000,
+        paidAmount: 700,
+        outstandingAmount: 11900,
+        weeklyAmount: 700,
+        tenorWeeks: 18,
+        weeksCompleted: 1,
+        startDate: '2026-12-16',
+        schedule: gowriSchedule,
+      }),
+    ],
+    collections: [],
+  });
+  const gowriNextRow = friNextRes.centers[0]?.clients[0];
+  assert(
+    Boolean(gowriNextRow) &&
+      gowriNextRow!.currentDueNo === 2 &&
+      gowriNextRow!.collectedDuesNo === 1 &&
+      gowriNextRow!.tenorWeeks === 18 &&
+      gowriNextRow!.currentDemand === 700,
+    'Next Friday (2026-12-25) shows Week 2/18 with Current Demand=700'
   );
 
   // 3. PDF Generation (Client-wise & Center-wise A4 Landscape)

@@ -43,6 +43,7 @@ import {
   getMonitoredCollections,
   getMonitoredCustomers,
   getMonitoredLoans,
+  refreshMonitoringDataFromCloud,
 } from '../../services/monitoringDataService';
 import {
   getStoredStaffProfiles,
@@ -160,9 +161,10 @@ export const PrintingPage: React.FC = () => {
     }
   }, [selectedBranchId, isBranchScoped, activeBranchId]);
 
-  // Read-only cloud hydration for branches & staff (zero writes on read)
+  // Read-only cloud hydration for branches, staff, and monitoring datasets (zero writes on read)
   useEffect(() => {
     let cancelled = false;
+    void refreshMonitoringDataFromCloud(false);
     void (async () => {
       try {
         const [cloudBranches, cloudStaff] = await Promise.all([
@@ -763,6 +765,7 @@ export const PrintingPage: React.FC = () => {
           outstandingAmount: c.outstandingAmount,
           currentDueNo: c.currentDueNo,
           collectedDuesNo: c.collectedDuesNo,
+          tenorWeeks: c.tenorWeeks,
           arrearAmount: c.arrearAmount,
           currentDemand: c.currentDemand,
           totalDemand: c.totalDemand,
@@ -872,11 +875,11 @@ export const PrintingPage: React.FC = () => {
     let lines: string[] = [];
     if (appliedFilter.demandType === 'CLIENTWISE' && activeCenter) {
       lines.push(
-        'CID,Customer ID,Client Name,Spouse/Nominee,Primary Phone,Secondary Phone,Disb Date,Loan Amt,Outstanding,Curr Due,Coll Dues,Arrear,Current Demand,Total Demand,Collected'
+        'CID,Customer ID,Client Name,Spouse/Nominee,Primary Phone,Secondary Phone,Disb Date,Loan Amt,Outstanding,Curr Due,Coll Dues,Total Weeks,Arrear,Current Demand,Total Demand,Collected'
       );
       activeCenter.clients.forEach((c) => {
         lines.push(
-          `"${c.cid}","${c.customerId}","${c.clientName}","${c.spouseOrNomineeName}","${c.primaryPhone}","${c.secondaryPhone}","${c.disbDate}",${c.loanAmount},${c.outstandingAmount},${c.currentDueNo},${c.collectedDuesNo},${c.arrearAmount},${c.currentDemand},${c.totalDemand},""`
+          `"${c.cid}","${c.customerId}","${c.clientName}","${c.spouseOrNomineeName}","${c.primaryPhone}","${c.secondaryPhone}","${c.disbDate}",${c.loanAmount},${c.outstandingAmount},${c.currentDueNo},${c.collectedDuesNo},${c.tenorWeeks || ''},${c.arrearAmount},${c.currentDemand},${c.totalDemand},""`
         );
       });
     } else {
@@ -1617,10 +1620,10 @@ export const PrintingPage: React.FC = () => {
                           </th>
                         </tr>
                         <tr className="bg-[#132C50] text-white text-[10.5px]">
-                          <th className="py-1 px-2 border border-slate-500 text-center font-bold w-12">
+                          <th className="py-1 px-2 border border-slate-500 text-center font-bold whitespace-nowrap min-w-[54px]">
                             Curr
                           </th>
-                          <th className="py-1 px-2 border border-slate-500 text-center font-bold w-12">
+                          <th className="py-1 px-2 border border-slate-500 text-center font-bold whitespace-nowrap min-w-[54px]">
                             Coll
                           </th>
                         </tr>
@@ -1666,11 +1669,15 @@ export const PrintingPage: React.FC = () => {
                               <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-semibold text-slate-800">
                                 {client.outstandingAmount.toLocaleString('en-IN')}
                               </td>
-                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-semibold text-slate-800">
-                                {client.currentDueNo}
+                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-semibold text-slate-800 whitespace-nowrap">
+                                {client.tenorWeeks > 0
+                                  ? `${client.currentDueNo} / ${client.tenorWeeks}`
+                                  : client.currentDueNo}
                               </td>
-                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-semibold text-slate-800">
-                                {client.collectedDuesNo}
+                              <td className="py-2 px-2 border border-slate-300 text-center font-manrope tabular-nums font-semibold text-slate-800 whitespace-nowrap">
+                                {client.tenorWeeks > 0
+                                  ? `${client.collectedDuesNo} / ${client.tenorWeeks}`
+                                  : client.collectedDuesNo}
                               </td>
                               <td className="py-2 px-2 border border-slate-300 text-right font-manrope tabular-nums font-semibold text-slate-800">
                                 {client.arrearAmount.toLocaleString('en-IN')}

@@ -123,6 +123,124 @@ let isMonitoringCloudSynced = false;
 let lastMonitoringCloudSyncAt = 0;
 let activeCloudSyncPromise: Promise<void> | null = null;
 
+function mergeCustomerEnrichmentFromCloud(
+  existingList: MonitoredCustomer[],
+  clientDocs: any[],
+  applicantDocs: any[]
+): MonitoredCustomer[] {
+  const byId = new Map<string, MonitoredCustomer>();
+  for (const c of existingList) {
+    if (c?.id) byId.set(c.id, c);
+  }
+
+  const pickStr = (...vals: unknown[]): string => {
+    for (const v of vals) {
+      const s = String(v || '').trim();
+      if (s && s !== '—' && s !== '-' && s.toLowerCase() !== 'null' && s.toLowerCase() !== 'undefined') {
+        return s;
+      }
+    }
+    return '';
+  };
+
+  const parseGrpId = (raw?: string): string => {
+    const clean = String(raw || '').trim();
+    const m = /^([A-Z0-9_-]+)\s*\(/i.exec(clean);
+    if (m) return m[1].toUpperCase();
+    const dash = /^([A-Z0-9_-]+)\s*-/i.exec(clean);
+    return dash ? dash[1].toUpperCase() : clean;
+  };
+
+  for (const doc of clientDocs || []) {
+    if (!doc || doc.isDeleted) continue;
+    const f = doc.formData || doc;
+    const kyc = doc.kycData || {};
+    const id = pickStr(doc.id, f.clientId, f.customerId);
+    if (!id) continue;
+    const prev = byId.get(id);
+    const groupLabel = pickStr(prev?.groupName, f.groupId, f.centerName);
+    const resolvedGroupId = pickStr(prev?.groupId, f.groupCode, parseGrpId(groupLabel));
+    byId.set(id, {
+      ...(prev || ({} as MonitoredCustomer)),
+      id,
+      name: pickStr(prev?.name, f.fullName, f.clientName, f.name) || id,
+      spouseName: pickStr((prev as any)?.spouseName, f.guardianName, f.spouseName),
+      phone: pickStr(prev?.phone, f.phone, f.mobile),
+      alternatePhone: pickStr((prev as any)?.alternatePhone, f.alternatePhone),
+      branchId: pickStr(prev?.branchId, f.branchId) || 'BR-01',
+      branchName: pickStr(prev?.branchName, f.branchName) || 'Main Branch',
+      centerName: pickStr(prev?.centerName, f.centerName, groupLabel) || 'Center 01',
+      groupId: resolvedGroupId || groupLabel,
+      groupName: groupLabel || resolvedGroupId,
+      address: pickStr(prev?.address, f.address),
+      city: pickStr(prev?.city, f.city),
+      state: pickStr(prev?.state, f.state),
+      pincode: pickStr(prev?.pincode, f.pincode),
+      aadhaarNumber: pickStr(prev?.aadhaarNumber, f.aadhaarNumber, kyc.aadhaarNumber),
+      aadhaarFrontAvailable: Boolean(prev?.aadhaarFrontAvailable || kyc.aadhaarUrl),
+      aadhaarBackAvailable: Boolean(prev?.aadhaarBackAvailable || kyc.aadhaarBackUrl),
+      panNumber: pickStr(prev?.panNumber, f.panNumber, kyc.panNumber),
+      voterId: pickStr(prev?.voterId, f.voterId, kyc.voterId),
+      customerPhotoAvailable: Boolean(prev?.customerPhotoAvailable || kyc.photoUrl),
+      nomineePhotoAvailable: Boolean(prev?.nomineePhotoAvailable || kyc.nomineePhotoUrl),
+      nomineeName: pickStr(prev?.nomineeName, f.nomineeName),
+      nomineeRelation: pickStr(prev?.nomineeRelation, f.nomineeRelation),
+      nomineePhone: pickStr(prev?.nomineePhone, f.nomineePhone),
+      kycStatus: prev?.kycStatus || 'Verified',
+      status: prev?.status || 'Active',
+      registrationDate: pickStr(prev?.registrationDate, f.enrolledDate, doc.createdAt),
+      activeLoanAmount: prev?.activeLoanAmount || Number(f.requestedAmount || 0) || undefined,
+      history: prev?.history || [],
+    } as MonitoredCustomer);
+  }
+
+  for (const app of applicantDocs || []) {
+    if (!app) continue;
+    const id = pickStr(app.customerId, app.clientId);
+    if (!id) continue;
+    const prev = byId.get(id);
+    const guard =
+      app.fatherOrSpouseName && String(app.fatherOrSpouseName).trim().toLowerCase() !== 'guardian'
+        ? app.fatherOrSpouseName
+        : '';
+    const groupLabel = pickStr(prev?.groupName, app.groupName, app.centerName);
+    byId.set(id, {
+      ...(prev || ({} as MonitoredCustomer)),
+      id,
+      name: pickStr(prev?.name, app.customerName) || id,
+      spouseName: pickStr((prev as any)?.spouseName, guard),
+      phone: pickStr(prev?.phone, app.phone),
+      alternatePhone: pickStr((prev as any)?.alternatePhone, app.alternatePhone),
+      branchId: pickStr(prev?.branchId, app.branchId) || 'BR-01',
+      branchName: prev?.branchName || 'Main Branch',
+      centerName: pickStr(prev?.centerName, app.centerName, groupLabel) || 'Center 01',
+      groupId: pickStr(prev?.groupId, parseGrpId(groupLabel)),
+      groupName: groupLabel,
+      address: pickStr(prev?.address, app.address),
+      city: pickStr(prev?.city, app.city),
+      state: prev?.state || 'Tamil Nadu',
+      pincode: prev?.pincode || '',
+      aadhaarNumber: pickStr(prev?.aadhaarNumber, app.aadhaarNumber),
+      aadhaarFrontAvailable: Boolean(prev?.aadhaarFrontAvailable || app.aadhaarFrontUrl),
+      aadhaarBackAvailable: Boolean(prev?.aadhaarBackAvailable || app.aadhaarBackUrl),
+      panNumber: pickStr(prev?.panNumber, app.panNumber),
+      voterId: pickStr(prev?.voterId, app.voterId),
+      customerPhotoAvailable: Boolean(prev?.customerPhotoAvailable || app.customerPhotoUrl),
+      nomineePhotoAvailable: Boolean(prev?.nomineePhotoAvailable || app.nomineePhotoUrl),
+      nomineeName: pickStr(prev?.nomineeName, app.nomineeName),
+      nomineeRelation: pickStr(prev?.nomineeRelation, app.nomineeRelation),
+      nomineePhone: pickStr(prev?.nomineePhone, app.nomineePhone),
+      kycStatus: prev?.kycStatus || 'Verified',
+      status: prev?.status || 'Active',
+      registrationDate: pickStr(prev?.registrationDate, app.submittedAt),
+      activeLoanAmount: prev?.activeLoanAmount || Number(app.loanAmount || 0) || undefined,
+      history: prev?.history || [],
+    } as MonitoredCustomer);
+  }
+
+  return Array.from(byId.values());
+}
+
 export async function refreshMonitoringDataFromCloud(force = false): Promise<void> {
   if (!isSupabaseConfigured() || !supabase) return;
   const now = Date.now();
@@ -134,14 +252,7 @@ export async function refreshMonitoringDataFromCloud(force = false): Promise<voi
   isMonitoringCloudSynced = true;
   activeCloudSyncPromise = (async () => {
     try {
-      // One bounded query per collection, run one after another. A single combined query was
-      // silently truncated at 1000 rows total and held every collection in memory at once.
-      const syncOne = async (
-        collectionName: string,
-        storageKey: string,
-        maxRows: number,
-        eventName?: string
-      ) => {
+      const fetchDocs = async (collectionName: string, maxRows: number): Promise<any[]> => {
         const { data: rows, error } = await supabase!
           .from('documents')
           .select('data')
@@ -149,8 +260,11 @@ export async function refreshMonitoringDataFromCloud(force = false): Promise<voi
           .eq('is_deleted', false)
           .order('updated_at', { ascending: false })
           .limit(maxRows);
-        if (error || !Array.isArray(rows)) return;
-        const items = rows.map((r: any) => r.data).filter(Boolean);
+        if (error || !Array.isArray(rows)) return [];
+        return rows.map((r: any) => r.data).filter(Boolean);
+      };
+
+      const writeSyncedCache = (items: any[], storageKey: string, eventName?: string) => {
         if (items.length === 0) return;
         try {
           const serialized = JSON.stringify(items);
@@ -160,13 +274,24 @@ export async function refreshMonitoringDataFromCloud(force = false): Promise<voi
             window.dispatchEvent(new CustomEvent(eventName));
           }
         } catch (quotaErr) {
-          console.warn(`[Monitoring] Skipped local cache for ${collectionName} (storage full):`, quotaErr);
+          console.warn(`[Monitoring] Skipped local cache for ${storageKey} (storage full):`, quotaErr);
         }
       };
-      await syncOne('collection_groups', GROUPS_STORAGE_KEY, 500, 'glf-collection-groups-updated');
-      await syncOne('customers', CUSTOMER_STORAGE_KEY, 1000, 'glf-customers-updated');
-      await syncOne('loans', LOAN_STORAGE_KEY, 1000, 'glf-loans-updated');
-      await syncOne('collections', COLLECTION_STORAGE_KEY, 1000, 'glf-collections-updated');
+
+      const [groups, rawCustomers, loans, collections, clients, applicants] = await Promise.all([
+        fetchDocs('collection_groups', 500),
+        fetchDocs('customers', 1000),
+        fetchDocs('loans', 1000),
+        fetchDocs('collections', 1000),
+        fetchDocs('clients', 1000),
+        fetchDocs('credit_applicants', 1000),
+      ]);
+
+      writeSyncedCache(groups, GROUPS_STORAGE_KEY, 'glf-collection-groups-updated');
+      const enrichedCustomers = mergeCustomerEnrichmentFromCloud(rawCustomers, clients, applicants);
+      writeSyncedCache(enrichedCustomers, CUSTOMER_STORAGE_KEY, 'glf-customers-updated');
+      writeSyncedCache(loans, LOAN_STORAGE_KEY, 'glf-loans-updated');
+      writeSyncedCache(collections, COLLECTION_STORAGE_KEY, 'glf-collections-updated');
       lastMonitoringCloudSyncAt = Date.now();
     } catch (e: unknown) {
       console.warn('[Supabase] Monitoring cloud sync error:', e);
@@ -703,13 +828,29 @@ export async function fetchMonitoredCustomersFromSupabase(
 
   const fetchPromise = (async (): Promise<MonitoredCustomer[]> => {
     try {
-      const { data: rows, error } = await supabase!
-        .from('documents')
-        .select('data')
-        .eq('collection', 'customers')
-        .eq('is_deleted', false)
-        .order('updated_at', { ascending: false })
-        .limit(1000);
+      const [{ data: rows, error }, { data: clientRows }, { data: appRows }] = await Promise.all([
+        supabase!
+          .from('documents')
+          .select('data')
+          .eq('collection', 'customers')
+          .eq('is_deleted', false)
+          .order('updated_at', { ascending: false })
+          .limit(1000),
+        supabase!
+          .from('documents')
+          .select('data')
+          .eq('collection', 'clients')
+          .eq('is_deleted', false)
+          .order('updated_at', { ascending: false })
+          .limit(1000),
+        supabase!
+          .from('documents')
+          .select('data')
+          .eq('collection', 'credit_applicants')
+          .eq('is_deleted', false)
+          .order('updated_at', { ascending: false })
+          .limit(1000),
+      ]);
 
       lastCustomerSyncAt = Date.now();
 
@@ -728,7 +869,9 @@ export async function fetchMonitoredCustomersFromSupabase(
         byId.set(cloudCustomer.id, existing ? { ...existing, ...cloudCustomer } : cloudCustomer);
       }
 
-      const merged = Array.from(byId.values());
+      const clientDocs = Array.isArray(clientRows) ? clientRows.map((r: any) => r?.data).filter(Boolean) : [];
+      const applicantDocs = Array.isArray(appRows) ? appRows.map((r: any) => r?.data).filter(Boolean) : [];
+      const merged = mergeCustomerEnrichmentFromCloud(Array.from(byId.values()), clientDocs, applicantDocs);
       const changed = writeLocalMonitoredCustomersIfChanged(merged);
       if (changed && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('glf-customers-updated'));

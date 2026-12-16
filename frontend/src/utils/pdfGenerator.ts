@@ -108,6 +108,7 @@ export interface PDFDemandSheetClientRow {
   outstandingAmount: number;
   currentDueNo: number;
   collectedDuesNo: number;
+  tenorWeeks?: number;
   arrearAmount: number;
   currentDemand: number;
   totalDemand: number;
@@ -1641,6 +1642,9 @@ export function buildDemandSheetPDFDoc(options: PDFDemandSheetOptions, logoBase6
       const phones = c.secondaryPhone
         ? `${c.primaryPhone},\n${c.secondaryPhone}`
         : c.primaryPhone;
+      const tenorNum = Number(c.tenorWeeks || 0);
+      const currText = tenorNum > 0 ? `${c.currentDueNo} / ${tenorNum}` : String(c.currentDueNo);
+      const collText = tenorNum > 0 ? `${c.collectedDuesNo} / ${tenorNum}` : String(c.collectedDuesNo);
       return [
         c.cid,
         displayName,
@@ -1648,8 +1652,8 @@ export function buildDemandSheetPDFDoc(options: PDFDemandSheetOptions, logoBase6
         c.disbDate,
         fmtNum(c.loanAmount),
         fmtNum(c.outstandingAmount),
-        String(c.currentDueNo),
-        String(c.collectedDuesNo),
+        currText,
+        collText,
         fmtNum(c.arrearAmount),
         fmtNum(c.currentDemand),
         fmtNum(c.totalDemand),
@@ -1731,17 +1735,17 @@ export function buildDemandSheetPDFDoc(options: PDFDemandSheetOptions, logoBase6
       },
       columnStyles: {
         0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
-        1: { cellWidth: 48, halign: 'left', fontStyle: 'bold' },
+        1: { cellWidth: 45, halign: 'left', fontStyle: 'bold' },
         2: { cellWidth: 30, halign: 'center' },
         3: { cellWidth: 18, halign: 'center' },
         4: { cellWidth: 23, halign: 'right' },
         5: { cellWidth: 24, halign: 'right' },
-        6: { cellWidth: 11, halign: 'center' },
-        7: { cellWidth: 11, halign: 'center' },
+        6: { cellWidth: 13.5, halign: 'center' },
+        7: { cellWidth: 13.5, halign: 'center' },
         8: { cellWidth: 20, halign: 'right' },
         9: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
         10: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
-        11: { cellWidth: 27, halign: 'center' },
+        11: { cellWidth: 25, halign: 'center' },
       },
     });
   } else {

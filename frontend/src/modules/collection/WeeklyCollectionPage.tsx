@@ -170,17 +170,26 @@ function buildWeeklyBorrowersList(
     }
 
     const regularCollectionsByLoan = new Map<string, MonitoredCollection[]>();
+    const unallocatedAdvanceByLoan = new Map<string, MonitoredCollection[]>();
     for (const col of collections) {
       if (!col) continue;
       const split = computeCollectionSplit(col);
-      if (split.isStandaloneAdvance) continue;
       const key = col.loanId || col.customerId;
       if (!key) continue;
+      if (split.isStandaloneAdvance) {
+        if (col.allocationStatus !== 'Allocated') {
+          const advArr = unallocatedAdvanceByLoan.get(key) || [];
+          advArr.push(col);
+          unallocatedAdvanceByLoan.set(key, advArr);
+        }
+        continue;
+      }
       const list = regularCollectionsByLoan.get(key) || [];
       list.push(col);
       regularCollectionsByLoan.set(key, list);
     }
 
+    const todayIso = new Date().toISOString().slice(0, 10);
     const items: WeeklyBorrowerRecord[] = [];
     const processedLoanIds = new Set<string>();
 
@@ -193,28 +202,57 @@ function buildWeeklyBorrowersList(
         ...(regularCollectionsByLoan.get(loan.id) || []),
         ...(customer ? regularCollectionsByLoan.get(customer.id) || [] : []),
       ];
+      const loanAdvCols = [
+        ...(unallocatedAdvanceByLoan.get(loan.id) || []),
+        ...(customer ? unallocatedAdvanceByLoan.get(customer.id) || [] : []),
+      ];
       const matchedGroup = resolveGroupPlan(
-        customer?.groupId || loanCols[0]?.groupId,
-        customer?.groupName || loanCols[0]?.groupName
+        customer?.groupId || loanCols[0]?.groupId || loanAdvCols[0]?.groupId,
+        customer?.groupName || loanCols[0]?.groupName || loanAdvCols[0]?.groupName
       );
 
       const timeline = computeLoanTimelineSummary(loan, customer, matchedGroup);
       const tenor = timeline.totalTenor;
       const isAllocatedReentry = Boolean(loan.advanceAllocatedForReentry);
+      const loanSchedule = Array.isArray(loan.schedule) ? loan.schedule : [];
+      const paidWeeksCount = Math.max(
+        0,
+        Number(loan.weeksCompleted || 0),
+        loanSchedule.filter((s) => s.status === 'Paid').length
+      );
+      const nextScheduleItem = loanSchedule.find((s) => s.status !== 'Paid');
+      const nextScheduleDueIso = nextScheduleItem?.dueDate || '';
+      const isNextScheduleStillFuture =
+        Boolean(nextScheduleDueIso) && nextScheduleDueIso > todayIso && paidWeeksCount > 0;
+      const latestRegularSameDay =
+        loanSchedule.length === 0 &&
+        paidWeeksCount > 0 &&
+        loanCols[0] &&
+        (loanCols[0].date === todayIso || loanCols[0].date === 'Today');
+
       const week = isAllocatedReentry
-        ? Math.min(tenor, Math.max(1, loan.advanceAllocatedWeek || (loan.weeksCompleted || 0) + 1))
-        : Math.min(tenor, (loan.weeksCompleted || 0) + 1);
+        ? Math.min(tenor, Math.max(1, loan.advanceAllocatedWeek || paidWeeksCount + 1))
+        : isNextScheduleStillFuture || latestRegularSameDay
+        ? Math.min(tenor, Math.max(1, paidWeeksCount))
+        : Math.min(tenor, paidWeeksCount + 1);
       const installmentStr = `${String(week).padStart(2, '0')} / ${tenor}`;
       const dueAmt = loan.weeklyAmount || matchedGroup?.installmentAmount || loanCols[0]?.dueAmount || 2500;
 
-      // Match regular collection for this installment slot
+      // Match regular collection strictly for this installment week
       const weekToken = String(week).padStart(2, '0');
+      const findMatchingWeekCol = () =>
+        loanCols.find((c) => {
+          const inst = (c.installment || '').trim();
+          return (
+            inst.startsWith(`${weekToken} `) ||
+            inst.startsWith(`${weekToken}/`) ||
+            inst === `Week ${weekToken} / ${tenor}` ||
+            Number((/^(\d+)/.exec(inst) || [])[1] || 0) === week
+          );
+        });
       const existingCol = isAllocatedReentry
-        ? loanCols.find((c) => {
-            const inst = (c.installment || '').trim();
-            return inst.startsWith(`${weekToken} `) || inst.startsWith(`${weekToken}/`) || inst === `Week ${weekToken} / ${tenor}`;
-          })
-        : loanCols[0];
+        ? findMatchingWeekCol()
+        : findMatchingWeekCol() || (isNextScheduleStillFuture ? loanCols[0] : undefined);
 
       let colAmt = 0;
       let pMode: 'Cash' | 'UPI' | 'Bank Transfer' | undefined = undefined;
@@ -222,6 +260,7 @@ function buildWeeklyBorrowersList(
       let colDate: string | undefined = undefined;
       let colTime: string | undefined = undefined;
       let rems: string | undefined = undefined;
+      let unallocatedAdvanceCovered = false;
 
       if (existingCol) {
         colAmt = existingCol.collectedAmount || 0;
@@ -234,27 +273,46 @@ function buildWeeklyBorrowersList(
         colDate = existingCol.date;
         colTime = existingCol.time;
         rems = existingCol.ncRemarks;
+      } else if (!isAllocatedReentry && (Number(loan.advanceBalance || 0) > 0 || loanAdvCols.length > 0)) {
+        const advPool = Math.max(
+          Number(loan.advanceBalance || 0),
+          loanAdvCols.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0)
+        );
+        if (advPool > 0) {
+          unallocatedAdvanceCovered = true;
+          colAmt = Math.min(dueAmt, advPool);
+          const latestAdv = loanAdvCols[0];
+          pMode = latestAdv?.paymentMode?.toLowerCase().includes('upi')
+            ? 'UPI'
+            : latestAdv?.paymentMode?.toLowerCase().includes('bank')
+            ? 'Bank Transfer'
+            : 'Cash';
+          rcptNo = latestAdv?.receiptNumber;
+          colDate = latestAdv?.date || loan.lastCollectionDate;
+          colTime = latestAdv?.time;
+          rems = latestAdv?.ncRemarks || 'Covered via Advance Collection';
+        }
       }
 
       const pendAmt = Math.max(0, dueAmt - colAmt);
-      const advAmt = Math.max(0, colAmt - dueAmt);
+      const advAmt = unallocatedAdvanceCovered ? colAmt : Math.max(0, colAmt - dueAmt);
 
       let calcStatus: WeeklyBorrowerRecord['status'] = 'Pending';
       if (colAmt === 0) {
         calcStatus = 'Pending';
+      } else if (unallocatedAdvanceCovered || colAmt > dueAmt) {
+        calcStatus = 'Advance';
       } else if (colAmt < dueAmt) {
         calcStatus = 'Partial';
-      } else if (colAmt === dueAmt) {
-        calcStatus = 'Collected';
       } else {
-        calcStatus = 'Advance';
+        calcStatus = 'Collected';
       }
 
       const locked = isWeeklyCollectionEntryLocked({
         pendingAmount: pendAmt,
         collectedAmount: colAmt,
         status: calcStatus,
-        advanceAllocatedForReentry: isAllocatedReentry && colAmt === 0,
+        advanceAllocatedForReentry: isAllocatedReentry && !existingCol,
       });
 
       items.push({
@@ -263,7 +321,7 @@ function buildWeeklyBorrowersList(
         hasRecordedCollection: Boolean(existingCol && existingCol.id),
         customerId: loan.customerId,
         customerName: loan.customerName || customer?.name || 'Registered Customer',
-        customerPhone: customer?.phone || '',
+        customerPhone: customer?.phone || loanCols[0]?.customerPhone || loanAdvCols[0]?.customerPhone || '',
         branchId: loan.branchId || 'BR-01',
         branchName: loan.branchName || customer?.branchName || 'Main Branch',
         centerName: customer?.centerName || matchedGroup?.name || 'Center 01',
@@ -284,12 +342,12 @@ function buildWeeklyBorrowersList(
         paymentMode: colAmt > 0 ? pMode : undefined,
         status: calcStatus,
         isEntryLocked: locked,
-        advanceAllocated: isAllocatedReentry && colAmt === 0,
+        advanceAllocated: isAllocatedReentry && !existingCol,
         collectionDate: colDate,
         collectionTime: colTime,
         receiptNumber: rcptNo,
         remarks: rems,
-        agentName: existingCol?.agentName || agentName,
+        agentName: existingCol?.agentName || loanAdvCols[0]?.agentName || agentName,
         totalOutstanding: loan.outstandingAmount || 0,
       });
     }

@@ -54,6 +54,7 @@ export interface DemandSheetClientRow {
   outstandingAmount: number;
   currentDueNo: number;
   collectedDuesNo: number;
+  tenorWeeks: number;
   arrearAmount: number;
   currentDemand: number;
   totalDemand: number;
@@ -239,6 +240,16 @@ function pickPositiveAmount(...candidates: Array<number | string | null | undefi
   return 0;
 }
 
+function pickCleanString(...candidates: Array<string | null | undefined>): string {
+  for (const candidate of candidates) {
+    const clean = String(candidate || '').trim();
+    if (clean && clean !== '—' && clean !== '-' && clean.toLowerCase() !== 'null' && clean.toLowerCase() !== 'undefined') {
+      return clean;
+    }
+  }
+  return '';
+}
+
 export interface BuildDemandSheetInput {
   demandDate: string; // YYYY-MM-DD
   selectedRo?: string; // 'all' | employeeId | employeeName
@@ -314,6 +325,15 @@ export function buildDemandSheetCenters(
     });
   }
 
+  const parseGroupCodeToken = (raw?: string): string => {
+    const clean = String(raw || '').trim();
+    if (!clean) return '';
+    const paren = /^([A-Z0-9_-]+)\s*\(/i.exec(clean);
+    if (paren) return paren[1].toLowerCase();
+    const dash = /^([A-Z0-9_-]+)\s*-/i.exec(clean);
+    return dash ? dash[1].toLowerCase() : '';
+  };
+
   const findOrRegisterGroup = (
     groupId?: string,
     groupName?: string,
@@ -323,12 +343,46 @@ export function buildDemandSheetCenters(
     fallbackTime?: string
   ): GroupSeed => {
     const idNorm = normalizeKey(groupId);
+    const parsedIdNorm = parseGroupCodeToken(groupId);
     const nameNorm = normalizeKey(groupName);
+    const parsedNameCodeNorm = parseGroupCodeToken(groupName);
     const centerNorm = normalizeKey(centerName);
+    const parsedCenterCodeNorm = parseGroupCodeToken(centerName);
+    const allSeeds = Array.from(groupMap.values());
 
-    for (const seed of groupMap.values()) {
-      if (idNorm && normalizeKey(seed.id) === idNorm) return seed;
-      if (nameNorm && normalizeKey(seed.centerName) === nameNorm) return seed;
+    if (idNorm) {
+      const byExactId = allSeeds.find(
+        (seed) =>
+          normalizeKey(seed.id) === idNorm ||
+          (parsedIdNorm && normalizeKey(seed.id) === parsedIdNorm)
+      );
+      if (byExactId) return byExactId;
+    }
+    if (nameNorm) {
+      const byExactName = allSeeds.find((seed) => normalizeKey(seed.centerName) === nameNorm);
+      if (byExactName) return byExactName;
+    }
+    if (parsedNameCodeNorm || parsedCenterCodeNorm) {
+      const byLabelCode = allSeeds.find(
+        (seed) =>
+          (parsedNameCodeNorm && normalizeKey(seed.id) === parsedNameCodeNorm) ||
+          (parsedCenterCodeNorm && normalizeKey(seed.id) === parsedCenterCodeNorm)
+      );
+      if (byLabelCode) return byLabelCode;
+    }
+    if (!idNorm && centerNorm) {
+      const byCenter = allSeeds.find(
+        (seed) =>
+          normalizeKey(seed.centerName) === centerNorm ||
+          (seed.centerName && centerNorm.includes(normalizeKey(seed.centerName)))
+      );
+      if (byCenter) return byCenter;
+    }
+    if (nameNorm) {
+      const byNameSubstr = allSeeds.find(
+        (seed) => seed.centerName && nameNorm.includes(normalizeKey(seed.centerName))
+      );
+      if (byNameSubstr) return byNameSubstr;
     }
 
     const resolvedName = (groupName || centerName || groupId || 'General Center').trim();
@@ -477,6 +531,11 @@ export function buildDemandSheetCenters(
           (targetIsoDate && toIsoDateString(c.date) === targetIsoDate) ||
           c.date === 'Today'
       );
+      const exactDateMatchedCol = custCols.find(
+        (c) =>
+          c.date === input.demandDate ||
+          (targetIsoDate && toIsoDateString(c.date) === targetIsoDate)
+      );
       const latestCol = dateMatchedCol || custCols[0];
 
       const isClosedLoan = loan?.status === 'Closed';
@@ -490,10 +549,11 @@ export function buildDemandSheetCenters(
           );
 
       // Compute Arrear (overdue pending installments) & Current Demand
-      const scheduleForDate = (loan?.schedule || []).find(
+      const loanSchedule = Array.isArray(loan?.schedule) ? loan!.schedule : [];
+      const scheduleForDate = loanSchedule.find(
         (s) => s.dueDate === input.demandDate || (targetIsoDate && toIsoDateString(s.dueDate) === targetIsoDate)
       );
-      const schedulePendingArrear = (loan?.schedule || [])
+      const schedulePendingArrear = loanSchedule
         .filter((s) => {
           if (s.status !== 'Pending') return false;
           const dueIso = toIsoDateString(s.dueDate) || s.dueDate;
@@ -502,7 +562,11 @@ export function buildDemandSheetCenters(
         .reduce((sum, s) => sum + Number(s.expectedAmount || 0), 0);
 
       const collectionArrear = custCols
-        .filter((c) => c.status === 'delayed' || c.status === 'nc' || c.status === 'partial')
+        .filter((c) => {
+          const colIso = toIsoDateString(c.date);
+          const beforeDemand = !colIso || (targetIsoDate ? colIso < targetIsoDate : c.date < input.demandDate);
+          return beforeDemand && (c.status === 'delayed' || c.status === 'nc' || c.status === 'partial');
+        })
         .reduce((sum, c) => sum + Number(c.pendingAmount || 0), 0);
 
       const arrearAmount = isClosedLoan ? 0 : Math.max(schedulePendingArrear, collectionArrear);
@@ -517,29 +581,49 @@ export function buildDemandSheetCenters(
             )
           : 0;
 
-      const currentDemand = isClosedLoan
+      const baseInstallmentDemand = isClosedLoan
         ? 0
         : pickPositiveAmount(
+            scheduleForDate?.expectedAmount,
             dateMatchedCol?.dueAmount,
             dateMatchedCol?.expectedAmount,
-            scheduleForDate?.expectedAmount,
             loan?.weeklyAmount,
             latestCol?.dueAmount,
             latestCol?.expectedAmount,
             customerEmiFallback
           );
 
-      // Determine Curr (current due #) & Coll (collected dues #)
+      // Determine Curr (current due #), Coll (collected dues #), and Tenor Weeks
       const parsedInstallment = parseInstallmentFraction(latestCol?.installment);
+      const resolvedTenorWeeks = Math.max(
+        0,
+        Number(
+          loan?.tenorWeeks ||
+            seed.tenorWeeks ||
+            (loanSchedule.length > 0 ? loanSchedule.length : 0) ||
+            parsedInstallment?.total ||
+            0
+        )
+      );
       let collectedDuesNo = 0;
       let currentDueNo = 0;
 
       if (loan) {
-        collectedDuesNo = Math.max(0, Number(loan.weeksCompleted || 0));
+        const paidScheduleCount = loanSchedule.filter((s) => s.status === 'Paid').length;
+        collectedDuesNo = Math.max(0, Number(loan.weeksCompleted || 0), paidScheduleCount);
         if (loan.status === 'Closed') {
           currentDueNo = collectedDuesNo;
+        } else if (scheduleForDate && Number(scheduleForDate.week) > 0) {
+          currentDueNo = Number(scheduleForDate.week);
+        } else if (
+          loanSchedule.length > 0 &&
+          targetIsoDate &&
+          toIsoDateString(loanSchedule[0].dueDate) &&
+          targetIsoDate < toIsoDateString(loanSchedule[0].dueDate)
+        ) {
+          currentDueNo = Number(loanSchedule[0].week || 1);
         } else {
-          const tenor = Math.max(collectedDuesNo, Number(loan.tenorWeeks || seed.tenorWeeks || 0));
+          const tenor = Math.max(collectedDuesNo, resolvedTenorWeeks);
           currentDueNo = tenor > 0 ? Math.min(tenor, collectedDuesNo + 1) : collectedDuesNo + 1;
         }
       } else if (parsedInstallment) {
@@ -551,35 +635,99 @@ export function buildDemandSheetCenters(
       } else if (latestCol) {
         currentDueNo = 1;
         collectedDuesNo = latestCol.status === 'collected' ? 1 : 0;
-      } else if (!isClosedLoan && loanAmount > 0 && currentDemand > 0) {
+      } else if (!isClosedLoan && loanAmount > 0 && baseInstallmentDemand > 0) {
         currentDueNo = 1;
         collectedDuesNo = 0;
       }
 
-      const totalDemand = arrearAmount + currentDemand;
-      const collectedAmount = Number(dateMatchedCol?.collectedAmount || 0);
+      // Compute Current Demand: zero out installments already Paid/Collected/covered by Advance
+      let currentDemand = baseInstallmentDemand;
+      const isDateColStandaloneAdvance = Boolean(
+        exactDateMatchedCol &&
+          (/^\s*advance collection/i.test(exactDateMatchedCol.installment || '') ||
+            /\(advance collection\)/i.test(exactDateMatchedCol.paymentMode || '') ||
+            (exactDateMatchedCol.regularCollectedAmount === 0 && Number(exactDateMatchedCol.advanceAmount || 0) > 0))
+      );
+      const isSchedulePaid = Boolean(scheduleForDate && scheduleForDate.status === 'Paid');
+      const isDateRegularSettled = Boolean(
+        exactDateMatchedCol &&
+          !isDateColStandaloneAdvance &&
+          (exactDateMatchedCol.status === 'collected' || exactDateMatchedCol.status === 'advance') &&
+          Number(exactDateMatchedCol.pendingAmount || 0) === 0 &&
+          Number(exactDateMatchedCol.collectedAmount || 0) > 0
+      );
 
-      const spouseOrNominee = (
-        (cust as any).spouseName ||
-        (cust as any).fatherOrSpouseName ||
-        (cust as any).guardianName ||
-        cust.nomineeName ||
-        ''
-      ).trim();
+      if (isClosedLoan || isSchedulePaid || isDateRegularSettled) {
+        currentDemand = 0;
+      } else if (
+        exactDateMatchedCol &&
+        !isDateColStandaloneAdvance &&
+        exactDateMatchedCol.status === 'partial' &&
+        Number(exactDateMatchedCol.pendingAmount || 0) > 0
+      ) {
+        currentDemand = Number(exactDateMatchedCol.pendingAmount);
+      } else {
+        let advPool = Math.max(0, Number(loan?.advanceBalance || 0));
+        if (advPool > 0 && currentDemand > 0) {
+          if (scheduleForDate && loanSchedule.length > 0) {
+            for (const item of loanSchedule) {
+              if (item.status === 'Paid') continue;
+              const reqAmt = Number(item.expectedAmount || loan?.weeklyAmount || baseInstallmentDemand || 0);
+              const applied = Math.min(advPool, Math.max(0, reqAmt));
+              advPool -= applied;
+              if (Number(item.week) === Number(scheduleForDate.week)) {
+                currentDemand = Math.max(0, currentDemand - applied);
+                break;
+              }
+              if (advPool <= 0) break;
+            }
+          } else if (currentDueNo === collectedDuesNo + 1) {
+            currentDemand = Math.max(0, currentDemand - advPool);
+          }
+        }
+      }
+
+      const totalDemand = arrearAmount + currentDemand;
+      const collectedAmount = Number(exactDateMatchedCol?.collectedAmount || dateMatchedCol?.collectedAmount || 0);
+
+      const spouseOrNominee = pickCleanString(
+        (cust as any).spouseName,
+        (cust as any).fatherOrSpouseName,
+        (cust as any).guardianName,
+        (cust as any).formData?.guardianName,
+        cust.nomineeName,
+        (cust as any).formData?.nomineeName
+      );
+      const resolvedPrimaryPhone =
+        pickCleanString(
+          cust.phone,
+          (cust as any).mobile,
+          (cust as any).formData?.phone,
+          latestCol?.customerPhone
+        ) || '—';
+      const secondaryCandidate = pickCleanString(
+        (cust as any).alternatePhone,
+        (cust as any).formData?.alternatePhone,
+        cust.nomineePhone,
+        (cust as any).formData?.nomineePhone
+      );
+      const resolvedSecondaryPhone =
+        secondaryCandidate && secondaryCandidate !== resolvedPrimaryPhone ? secondaryCandidate : '';
 
       return {
         cid,
         customerId: cust.id,
         clientName: cust.name,
         spouseOrNomineeName: spouseOrNominee,
-        primaryPhone: (cust.phone || latestCol?.customerPhone || '—').trim(),
-        secondaryPhone: ((cust as any).alternatePhone || cust.nomineePhone || '').trim(),
+        primaryPhone: resolvedPrimaryPhone,
+        secondaryPhone: resolvedSecondaryPhone,
         disbDate: formatDateSlashDdMmYyyy(loan?.startDate || cust.registrationDate),
         loanId: loan?.id || cust.activeLoanId || latestCol?.loanId || '—',
         loanAmount,
         outstandingAmount,
         currentDueNo,
         collectedDuesNo,
+        tenorWeeks: resolvedTenorWeeks,
         arrearAmount,
         currentDemand,
         totalDemand,
