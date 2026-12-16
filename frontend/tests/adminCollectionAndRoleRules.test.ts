@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 import {
+  adminDeleteCollectionEntry,
   adminUpdateOrZeroCollection,
   alignWeeklyDateToWeekday,
 } from '../src/utils/collectionAdminActions';
@@ -170,11 +171,42 @@ function main() {
     'adminUpdateOrZeroCollection zeroes ₹2,100 collection, moves date to 2026-12-18 & restores ₹12,600 loan balance'
   );
 
-  // 4. Static checks on role menus & routes
+  // 3b. Admin permanently deletes a duplicate/premature entry
+  const delResult = adminDeleteCollectionEntry({
+    collectionId: 'COL-TEST-ZERO',
+    loanId: 'LN-TEST-FRI',
+    customerId: 'CUST-FRI-1',
+    actorName: 'Admin',
+  });
+  const afterDelCol = getMonitoredCollections(null).find((c) => c.id === 'COL-TEST-ZERO');
+  const afterDelLoan = getMonitoredLoans(null).find((l) => l.id === 'LN-TEST-FRI');
+  assert(
+    delResult.deleted === true &&
+      !afterDelCol &&
+      afterDelLoan?.paidAmount === 0 &&
+      afterDelLoan?.outstandingAmount === 12600 &&
+      afterDelLoan?.weeksCompleted === 0,
+    'adminDeleteCollectionEntry removes collection record cleanly and preserves ₹12,600 Friday loan balance'
+  );
+
+  // 4. Static checks on role menus, routes, and Friday future-day guard
   const srcRoot = path.resolve(__dirname, '../src');
   const sidebarSrc = fs.readFileSync(path.join(srcRoot, 'components/layout/Sidebar.tsx'), 'utf8');
   const routerSrc = fs.readFileSync(path.join(srcRoot, 'routes/AppRouter.tsx'), 'utf8');
   const agentDashSrc = fs.readFileSync(path.join(srcRoot, 'modules/dashboard/AgentDashboard.tsx'), 'utf8');
+  const weeklySrc = fs.readFileSync(path.join(srcRoot, 'modules/collection/WeeklyCollectionPage.tsx'), 'utf8');
+  const adminModalSrc = fs.readFileSync(
+    path.join(srcRoot, 'modules/collection/components/AdminCollectionEditModal.tsx'),
+    'utf8'
+  );
+
+  assert(
+    weeklySrc.includes('isScheduledFutureDay') &&
+      weeklySrc.includes('Due ${') === false &&
+      weeklySrc.includes('Due {b.collectionDay || b.nextDueDate}') &&
+      adminModalSrc.includes('Remove Entry'),
+    'WeeklyCollectionPage guards future-scheduled weekdays (Friday) from Today Due queue and Admin modal supports Remove Entry'
+  );
 
   assert(
     !sidebarSrc.includes("{ path: '/client/enrollment', label: 'Customer Registration', roles: ['admin'] }") &&

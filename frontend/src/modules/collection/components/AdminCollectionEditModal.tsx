@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Calendar, Edit3, RotateCcw, X } from 'lucide-react';
-import { adminUpdateOrZeroCollection } from '../../../utils/collectionAdminActions';
+import { Calendar, Edit3, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  adminDeleteCollectionEntry,
+  adminUpdateOrZeroCollection,
+} from '../../../utils/collectionAdminActions';
 import { normalizeLedgerDateIso } from '../../../utils/collectionLedgerRules';
 
 export interface AdminCollectionEditTarget {
@@ -19,7 +22,7 @@ interface AdminCollectionEditModalProps {
   target: AdminCollectionEditTarget | null;
   actorName: string;
   onClose: () => void;
-  onSaved: (summary: { zeroed: boolean; amount: number; date: string }) => void;
+  onSaved: (summary: { zeroed: boolean; deleted?: boolean; amount: number; date: string }) => void;
 }
 
 export const AdminCollectionEditModal: React.FC<AdminCollectionEditModalProps> = ({
@@ -32,6 +35,7 @@ export const AdminCollectionEditModal: React.FC<AdminCollectionEditModalProps> =
   const [dateInput, setDateInput] = useState('');
   const [remarksInput, setRemarksInput] = useState('');
   const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (!target) return;
@@ -39,7 +43,30 @@ export const AdminCollectionEditModal: React.FC<AdminCollectionEditModalProps> =
     setDateInput(normalizeLedgerDateIso(target.collectionDate) || target.collectionDate || '');
     setRemarksInput(target.remarks || '');
     setError('');
+    setConfirmDelete(false);
   }, [target]);
+
+  const handleDeleteEntry = () => {
+    if (!target) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    adminDeleteCollectionEntry({
+      collectionId: target.collectionId,
+      loanId: target.loanId,
+      customerId: target.customerId,
+      remarks: remarksInput.trim() || `Removed duplicate/premature entry by ${actorName}`,
+      actorName,
+    });
+    onSaved({
+      zeroed: true,
+      deleted: true,
+      amount: 0,
+      date: dateInput.trim() || target.collectionDate,
+    });
+    onClose();
+  };
 
   const handleSave = (forceZero = false) => {
     if (!target) return;
@@ -180,15 +207,27 @@ export const AdminCollectionEditModal: React.FC<AdminCollectionEditModalProps> =
                 <button
                   type="button"
                   onClick={() => handleSave(true)}
-                  className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 min-w-[125px] py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw size={13} />
-                  <span>Reset to ₹0 (Zero)</span>
+                  <span>Reset to ₹0</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteEntry}
+                  className={`flex-1 min-w-[125px] py-2.5 px-3 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    confirmDelete
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700'
+                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  <Trash2 size={13} />
+                  <span>{confirmDelete ? 'Confirm Delete' : 'Remove Entry'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSave(false)}
-                  className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs cursor-pointer"
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs cursor-pointer"
                 >
                   Save Correction
                 </button>

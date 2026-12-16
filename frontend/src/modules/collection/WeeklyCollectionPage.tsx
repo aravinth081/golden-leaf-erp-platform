@@ -106,6 +106,8 @@ export interface WeeklyBorrowerRecord {
   tenorWeeks: number;
   remainingWeeks: number;
   nextDueDate: string;
+  nextDueDateIso?: string;
+  isScheduledFutureDay?: boolean;
   expectedEndDate: string;
   dueAmount: number;
   collectedAmount: number;
@@ -315,6 +317,23 @@ function buildWeeklyBorrowersList(
         advanceAllocatedForReentry: isAllocatedReentry && !existingCol,
       });
 
+      const todayWeekdayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+        new Date().getDay()
+      ];
+      const activeSchedItem = loanSchedule.find((s) => Number(s.week) === week) || nextScheduleItem;
+      const activeDueIso = activeSchedItem?.dueDate || timeline.nextDueDateIso || '';
+      const groupWeekday = (matchedGroup?.collectionDay || '').trim();
+      const isDifferentFutureWeekday =
+        Boolean(groupWeekday) &&
+        groupWeekday.toLowerCase() !== todayWeekdayName.toLowerCase() &&
+        (!activeDueIso || activeDueIso > todayIso);
+      const isScheduledFutureDay = Boolean(
+        !isAllocatedReentry &&
+          colAmt === 0 &&
+          pendAmt > 0 &&
+          ((activeDueIso && activeDueIso > todayIso) || isDifferentFutureWeekday)
+      );
+
       items.push({
         id: existingCol?.id || `COL-W-${loan.id.replace(/\D/g, '')}-${week}`,
         collectionRecordId: existingCol?.id,
@@ -334,6 +353,8 @@ function buildWeeklyBorrowersList(
         tenorWeeks: tenor,
         remainingWeeks: timeline.remainingWeeks,
         nextDueDate: timeline.nextDueDateDisplay,
+        nextDueDateIso: activeDueIso || undefined,
+        isScheduledFutureDay,
         expectedEndDate: timeline.expectedEndDateDisplay,
         dueAmount: dueAmt,
         collectedAmount: colAmt,
@@ -525,21 +546,34 @@ export const WeeklyCollectionPage: React.FC = () => {
     };
   }, [currentUser?.uid, selectedBranchId]);
 
-  // ── 2. DYNAMIC KPI COMPUTATIONS (Real Production Data) ──
-  const totalDemand = useMemo(() => borrowers.reduce((s, b) => s + b.dueAmount, 0), [borrowers]);
-  const totalCollected = useMemo(() => borrowers.reduce((s, b) => s + b.collectedAmount, 0), [borrowers]);
-  const totalPending = useMemo(() => borrowers.reduce((s, b) => s + b.pendingAmount, 0), [borrowers]);
-  const completedCount = useMemo(
-    () => borrowers.filter((b) => b.status === 'Collected' || b.status === 'Advance').length,
+  // ── 2. DYNAMIC KPI COMPUTATIONS (Real Production Data, excluding future-day uncollected schedules from Today's pending) ──
+  const activeTodayBorrowers = useMemo(
+    () => borrowers.filter((b) => !b.isScheduledFutureDay || b.collectedAmount > 0),
     [borrowers]
+  );
+  const totalDemand = useMemo(
+    () => activeTodayBorrowers.reduce((s, b) => s + b.dueAmount, 0),
+    [activeTodayBorrowers]
+  );
+  const totalCollected = useMemo(
+    () => activeTodayBorrowers.reduce((s, b) => s + b.collectedAmount, 0),
+    [activeTodayBorrowers]
+  );
+  const totalPending = useMemo(
+    () => activeTodayBorrowers.reduce((s, b) => s + b.pendingAmount, 0),
+    [activeTodayBorrowers]
+  );
+  const completedCount = useMemo(
+    () => activeTodayBorrowers.filter((b) => b.status === 'Collected' || b.status === 'Advance').length,
+    [activeTodayBorrowers]
   );
   const pendingCount = useMemo(
-    () => borrowers.filter((b) => b.status === 'Pending' || b.status === 'Partial').length,
-    [borrowers]
+    () => activeTodayBorrowers.filter((b) => b.status === 'Pending' || b.status === 'Partial').length,
+    [activeTodayBorrowers]
   );
   const advanceCount = useMemo(
-    () => borrowers.filter((b) => b.status === 'Advance').length,
-    [borrowers]
+    () => activeTodayBorrowers.filter((b) => b.status === 'Advance').length,
+    [activeTodayBorrowers]
   );
 
   // Distinct groups & centers for filter dropdown
@@ -557,9 +591,9 @@ export const WeeklyCollectionPage: React.FC = () => {
     const queryDigits = searchQuery.replace(/\D/g, '');
 
     return borrowers.filter((b) => {
-      // Status Filter ('actionable' hides already-completed/OK accounts so they don't repeat)
+      // Status Filter ('actionable' hides already-completed/OK & future-weekday scheduled accounts)
       if (statusFilter === 'actionable') {
-        if (b.isEntryLocked || b.status === 'Collected' || b.status === 'Advance') return false;
+        if (b.isEntryLocked || b.isScheduledFutureDay || b.status === 'Collected' || b.status === 'Advance') return false;
       } else if (statusFilter !== 'all' && b.status !== statusFilter) {
         return false;
       }
@@ -620,6 +654,14 @@ export const WeeklyCollectionPage: React.FC = () => {
       }
       return;
     }
+    if (b.isScheduledFutureDay) {
+      addToast({
+        type: 'info',
+        title: `Scheduled for ${b.collectionDay || 'Upcoming Due Date'} (${b.nextDueDate})`,
+        message: `${b.customerName} is scheduled for ${b.collectionDay || b.nextDueDate}. Regular collection opens on that day (or record an early payment under Advance Collection).`,
+      });
+      return;
+    }
     if (b.isEntryLocked) {
       addToast({
         type: 'warning',
@@ -639,6 +681,12 @@ export const WeeklyCollectionPage: React.FC = () => {
   const handleSaveCollection = async () => {
     if (!selectedBorrower) return;
 
+    if (selectedBorrower.isScheduledFutureDay) {
+      setCollectError(
+        `This installment is scheduled for ${selectedBorrower.collectionDay || selectedBorrower.nextDueDate}. Collect on ${selectedBorrower.nextDueDate} or use Advance Collection.`
+      );
+      return;
+    }
     if (selectedBorrower.isEntryLocked) {
       setCollectError(
         'Duplicate entry blocked: this installment already has ₹0 pending. Allocate from Advance Collection to enter the next installment.'
@@ -1424,6 +1472,11 @@ export const WeeklyCollectionPage: React.FC = () => {
                         <div className="text-[#64748B] text-[11px] flex items-center gap-1.5 mt-0.5">
                           <Building2 size={12} className="text-[#94A3B8] shrink-0" />
                           <span className="truncate">{b.centerName}</span>
+                          {b.collectionDay && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[9.5px] font-bold">
+                              {b.collectionDay}
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -1567,6 +1620,14 @@ export const WeeklyCollectionPage: React.FC = () => {
                             >
                               <Lock size={12} />
                               <span>{b.status === 'Advance' ? 'Advance Locked' : 'Entry Locked'}</span>
+                            </span>
+                          ) : b.isScheduledFutureDay ? (
+                            <span
+                              title={`Scheduled for ${b.collectionDay || 'Upcoming Due Date'} (${b.nextDueDate})`}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-slate-100 text-slate-700 border border-slate-200 font-bold text-xs cursor-not-allowed select-none"
+                            >
+                              <Calendar size={12} className="text-[#9A7209]" />
+                              <span>Due {b.collectionDay || b.nextDueDate}</span>
                             </span>
                           ) : (
                             <button
@@ -1724,6 +1785,11 @@ export const WeeklyCollectionPage: React.FC = () => {
                       <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-xs cursor-not-allowed">
                         <Lock size={12} />
                         <span>Entry Locked</span>
+                      </span>
+                    ) : b.isScheduledFutureDay ? (
+                      <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs cursor-not-allowed">
+                        <Calendar size={12} className="text-[#9A7209]" />
+                        <span>Due {b.collectionDay || b.nextDueDate}</span>
                       </span>
                     ) : (
                       <button
@@ -2054,8 +2120,14 @@ export const WeeklyCollectionPage: React.FC = () => {
           loadWeeklyCollections(true);
           addToast({
             type: 'success',
-            title: summary.zeroed ? 'Collection Reset to ₹0' : 'Collection Updated',
-            message: summary.zeroed
+            title: summary.deleted
+              ? 'Collection Entry Removed'
+              : summary.zeroed
+              ? 'Collection Reset to ₹0'
+              : 'Collection Updated',
+            message: summary.deleted
+              ? 'Collection entry deleted and loan/EOD balances recalculated.'
+              : summary.zeroed
               ? 'Collection entry zeroed and loan/EOD totals recalculated.'
               : `Updated collection to ₹${summary.amount.toLocaleString('en-IN')} (${summary.date}).`,
           });
