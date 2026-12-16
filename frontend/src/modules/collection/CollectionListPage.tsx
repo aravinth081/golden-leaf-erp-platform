@@ -32,6 +32,7 @@ import {
   Landmark,
   X,
   Phone,
+  Edit3,
 } from 'lucide-react';
 import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore, useUIStore } from '../../store';
@@ -53,6 +54,9 @@ import {
   computeCollectionSplit,
   computeLoanTimelineSummary,
 } from '../../utils/collectionLedgerRules';
+import AdminCollectionEditModal, {
+  type AdminCollectionEditTarget,
+} from './components/AdminCollectionEditModal';
 import {
   filterByBranchIfScoped,
   filterCollectionsForActor,
@@ -94,6 +98,9 @@ export const CollectionListPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const { addToast, selectedBranchId } = useUIStore();
   const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
+  const actorRole = getActorRole(currentUser);
+  const isAdminRole = actorRole === 'admin' || actorRole === 'super_admin';
+  const [adminEditTarget, setAdminEditTarget] = useState<AdminCollectionEditTarget | null>(null);
 
   // Core Data States
   const [records, setRecords] = useState<HistoryRecordItem[]>([]);
@@ -1026,6 +1033,28 @@ export const CollectionListPage: React.FC = () => {
                             >
                               <Download size={13} />
                             </button>
+                            {isAdminRole && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAdminEditTarget({
+                                    collectionId: r.id,
+                                    customerId: r.customerId,
+                                    customerName: r.customerName,
+                                    loanId: r.loanId,
+                                    dueAmount: r.expectedAmount,
+                                    collectedAmount: r.collectedAmount,
+                                    collectionDate: r.collectionDate,
+                                    remarks: r.ncRemarks,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-[11px] transition-colors cursor-pointer"
+                                title="Admin Edit or Zero Collection"
+                              >
+                                <Edit3 size={11} className="text-[#D4AF37]" />
+                                <span>Edit / Zero</span>
+                              </button>
+                            )}
                           </div>
                         ) : (
                           <span className="text-[11px] text-gray-300 font-medium">—</span>
@@ -1212,6 +1241,21 @@ export const CollectionListPage: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+      <AdminCollectionEditModal
+        target={adminEditTarget}
+        actorName={currentUser?.displayName || 'Admin'}
+        onClose={() => setAdminEditTarget(null)}
+        onSaved={(summary) => {
+          loadHistoryData();
+          addToast({
+            type: 'success',
+            title: summary.zeroed ? 'Collection Reset to ₹0' : 'Collection Updated',
+            message: summary.zeroed
+              ? 'Collection entry zeroed and loan/EOD totals reconciled.'
+              : `Updated collection to ₹${summary.amount.toLocaleString('en-IN')} (${summary.date}).`,
+          });
+        }}
+      />
     </motion.div>
   );
 };

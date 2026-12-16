@@ -34,6 +34,7 @@ import {
   Phone,
   History,
   Unlock,
+  Edit3,
 } from 'lucide-react';
 import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore, useUIStore } from '../../store';
@@ -74,6 +75,9 @@ import { canSwitchAllBranches } from '../../types';
 import BalanceHistoryModal, {
   type BalanceHistoryModalTarget,
 } from './components/BalanceHistoryModal';
+import AdminCollectionEditModal, {
+  type AdminCollectionEditTarget,
+} from './components/AdminCollectionEditModal';
 
 export interface AdvanceRecordItem {
   id: string;
@@ -225,6 +229,8 @@ export const AdvanceCollectionPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const { addToast, selectedBranchId } = useUIStore();
   const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
+  const actorRole = getActorRole(currentUser);
+  const isAdminRole = actorRole === 'admin' || actorRole === 'super_admin';
 
   // Core Data States
   const [records, setRecords] = useState<AdvanceRecordItem[]>(() =>
@@ -269,6 +275,7 @@ export const AdvanceCollectionPage: React.FC = () => {
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
   const [historyTarget, setHistoryTarget] = useState<BalanceHistoryModalTarget | null>(null);
+  const [adminEditTarget, setAdminEditTarget] = useState<AdminCollectionEditTarget | null>(null);
 
   const customerDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -863,17 +870,19 @@ export const AdvanceCollectionPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              setFormValidationError('');
-              setIsModalOpen(true);
-            }}
-            className="flex items-center gap-2 bg-[#D4AF37] hover:bg-[#C9A227] text-white px-5 py-2.5 min-h-[44px] rounded-xl font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer touch-target"
-          >
-            <Plus size={16} />
-            <span>Record Advance Payment</span>
-          </button>
+          {!isAdminRole && (
+            <button
+              type="button"
+              onClick={() => {
+                setFormValidationError('');
+                setIsModalOpen(true);
+              }}
+              className="flex items-center gap-2 bg-[#D4AF37] hover:bg-[#C9A227] text-white px-5 py-2.5 min-h-[44px] rounded-xl font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer touch-target"
+            >
+              <Plus size={16} />
+              <span>Record Advance Payment</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportPDF}
@@ -1054,14 +1063,16 @@ export const AdvanceCollectionPage: React.FC = () => {
                 : 'Try a different customer name, ID, mobile number or loan reference.'}
             </p>
             {records.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[10px] bg-[#D4AF37] text-white text-xs font-semibold hover:bg-[#C9A227] transition-colors cursor-pointer"
-              >
-                <Plus size={14} />
-                <span>Record Advance Payment</span>
-              </button>
+              !isAdminRole ? (
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[10px] bg-[#D4AF37] text-white text-xs font-semibold hover:bg-[#C9A227] transition-colors cursor-pointer"
+                >
+                  <Plus size={14} />
+                  <span>Record Advance Payment</span>
+                </button>
+              ) : null
             ) : (
               <button
                 type="button"
@@ -1243,6 +1254,28 @@ export const AdvanceCollectionPage: React.FC = () => {
                           >
                             <History size={13} />
                           </button>
+                          {isAdminRole && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAdminEditTarget({
+                                  collectionId: r.collectionId,
+                                  customerId: r.customerId,
+                                  customerName: r.customerName,
+                                  loanId: r.loanId,
+                                  dueAmount: r.weeklyDemand,
+                                  collectedAmount: r.totalCollectedAmount,
+                                  collectionDate: r.collectionDate,
+                                  remarks: r.remarks,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-[11px] transition-colors cursor-pointer"
+                              title="Admin Edit or Zero Advance Entry"
+                            >
+                              <Edit3 size={11} className="text-[#D4AF37]" />
+                              <span>Edit / Zero</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1701,6 +1734,21 @@ export const AdvanceCollectionPage: React.FC = () => {
       <BalanceHistoryModal
         target={historyTarget}
         onClose={() => setHistoryTarget(null)}
+      />
+      <AdminCollectionEditModal
+        target={adminEditTarget}
+        actorName={currentUser?.displayName || 'Admin'}
+        onClose={() => setAdminEditTarget(null)}
+        onSaved={(summary) => {
+          loadAdvanceData(true);
+          addToast({
+            type: 'success',
+            title: summary.zeroed ? 'Advance Entry Reset to ₹0' : 'Advance Entry Updated',
+            message: summary.zeroed
+              ? 'Premature advance entry zeroed and loan/EOD totals reconciled.'
+              : `Updated recorded amount to ₹${summary.amount.toLocaleString('en-IN')}.`,
+          });
+        }}
       />
     </div>
   );

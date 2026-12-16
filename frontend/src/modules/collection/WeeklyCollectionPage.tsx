@@ -36,6 +36,7 @@ import {
   FileText,
   History,
   Lock,
+  Edit3,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { Avatar } from '../../components/ui/Avatar';
@@ -82,9 +83,14 @@ import { canSwitchAllBranches } from '../../types';
 import BalanceHistoryModal, {
   type BalanceHistoryModalTarget,
 } from './components/BalanceHistoryModal';
+import AdminCollectionEditModal, {
+  type AdminCollectionEditTarget,
+} from './components/AdminCollectionEditModal';
 
 export interface WeeklyBorrowerRecord {
   id: string;
+  collectionRecordId?: string;
+  hasRecordedCollection?: boolean;
   customerId: string;
   customerName: string;
   customerPhone: string;
@@ -93,6 +99,7 @@ export interface WeeklyBorrowerRecord {
   centerName: string;
   groupId?: string;
   groupName: string;
+  collectionDay?: string;
   loanId: string;
   installmentNo: string;
   weekNumber: number;
@@ -252,6 +259,8 @@ function buildWeeklyBorrowersList(
 
       items.push({
         id: existingCol?.id || `COL-W-${loan.id.replace(/\D/g, '')}-${week}`,
+        collectionRecordId: existingCol?.id,
+        hasRecordedCollection: Boolean(existingCol && existingCol.id),
         customerId: loan.customerId,
         customerName: loan.customerName || customer?.name || 'Registered Customer',
         customerPhone: customer?.phone || '',
@@ -260,6 +269,7 @@ function buildWeeklyBorrowersList(
         centerName: customer?.centerName || matchedGroup?.name || 'Center 01',
         groupId: customer?.groupId || matchedGroup?.id,
         groupName: customer?.groupName || matchedGroup?.name || 'General Group',
+        collectionDay: matchedGroup?.collectionDay,
         loanId: loan.id,
         installmentNo: installmentStr,
         weekNumber: week,
@@ -323,6 +333,8 @@ function buildWeeklyBorrowersList(
 
       items.push({
         id: col.id,
+        collectionRecordId: col.id,
+        hasRecordedCollection: true,
         customerId: col.customerId,
         customerName: col.customerName,
         customerPhone: col.customerPhone || customer?.phone || '',
@@ -331,6 +343,7 @@ function buildWeeklyBorrowersList(
         centerName: col.area || customer?.centerName || matchedGroup?.name || 'Center 01',
         groupId: col.groupId || customer?.groupId || matchedGroup?.id,
         groupName: col.groupName || customer?.groupName || matchedGroup?.name || 'General Group',
+        collectionDay: matchedGroup?.collectionDay,
         loanId: col.loanId,
         installmentNo: col.installment || `01 / ${matchedGroup?.tenorWeeks || 20}`,
         weekNumber: 1,
@@ -365,6 +378,11 @@ export const WeeklyCollectionPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const { addToast, selectedBranchId } = useUIStore();
   const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
+  const actorRole = getActorRole(currentUser);
+  const isAdminRole = actorRole === 'admin' || actorRole === 'super_admin';
+  const todayWeekdayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+    new Date().getDay()
+  ];
 
   // Core Data States
   const [borrowers, setBorrowers] = useState<WeeklyBorrowerRecord[]>(() =>
@@ -375,12 +393,16 @@ export const WeeklyCollectionPage: React.FC = () => {
 
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'Pending' | 'Partial' | 'Collected' | 'Advance'>('all');
+  const [statusFilter, setStatusFilter] = useState<'actionable' | 'all' | 'Pending' | 'Partial' | 'Collected' | 'Advance'>(() =>
+    isAdminRole ? 'all' : 'actionable'
+  );
+  const [dayFilter, setDayFilter] = useState<'all' | 'today'>('all');
   const [groupFilter, setGroupFilter] = useState('all');
 
   // Collection Action Modal States
   const [selectedBorrower, setSelectedBorrower] = useState<WeeklyBorrowerRecord | null>(null);
   const [historyTarget, setHistoryTarget] = useState<BalanceHistoryModalTarget | null>(null);
+  const [adminEditTarget, setAdminEditTarget] = useState<AdminCollectionEditTarget | null>(null);
   const [collectAmount, setCollectAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Bank Transfer'>('Cash');
   const [remarks, setRemarks] = useState('');
@@ -477,9 +499,18 @@ export const WeeklyCollectionPage: React.FC = () => {
     const queryDigits = searchQuery.replace(/\D/g, '');
 
     return borrowers.filter((b) => {
-      // Status Filter
-      if (statusFilter !== 'all' && b.status !== statusFilter) {
+      // Status Filter ('actionable' hides already-completed/OK accounts so they don't repeat)
+      if (statusFilter === 'actionable') {
+        if (b.isEntryLocked || b.status === 'Collected' || b.status === 'Advance') return false;
+      } else if (statusFilter !== 'all' && b.status !== statusFilter) {
         return false;
+      }
+
+      // Scheduled Weekday Filter (keep Today's day separate from Friday/other weekdays)
+      if (dayFilter === 'today' && b.collectionDay) {
+        if (b.collectionDay.toLowerCase() !== todayWeekdayName.toLowerCase()) {
+          return false;
+        }
       }
 
       // Group Filter
@@ -499,16 +530,38 @@ export const WeeklyCollectionPage: React.FC = () => {
 
       return nameMatch || idMatch || groupMatch || phoneMatch;
     });
-  }, [borrowers, searchQuery, statusFilter, groupFilter]);
+  }, [borrowers, searchQuery, statusFilter, dayFilter, groupFilter, todayWeekdayName]);
 
   const handleResetFilters = () => {
     setSearchQuery('');
-    setStatusFilter('all');
+    setStatusFilter(isAdminRole ? 'all' : 'actionable');
+    setDayFilter('all');
     setGroupFilter('all');
   };
 
   // ── 4. COLLECTION MODAL HANDLERS ──
   const handleOpenCollect = (b: WeeklyBorrowerRecord) => {
+    if (isAdminRole) {
+      if (b.collectionRecordId) {
+        setAdminEditTarget({
+          collectionId: b.collectionRecordId,
+          customerId: b.customerId,
+          customerName: b.customerName,
+          loanId: b.loanId,
+          dueAmount: b.dueAmount,
+          collectedAmount: b.collectedAmount,
+          collectionDate: b.collectionDate || getTodayStr(),
+          remarks: b.remarks,
+        });
+      } else {
+        addToast({
+          type: 'info',
+          title: 'Admin Review Mode',
+          message: 'Admin can review Completed/Pending totals and Edit or Zero existing collection entries.',
+        });
+      }
+      return;
+    }
     if (b.isEntryLocked) {
       addToast({
         type: 'warning',
@@ -1113,7 +1166,7 @@ export const WeeklyCollectionPage: React.FC = () => {
               <Filter size={13} />
               <span>Status:</span>
             </div>
-            {(['all', 'Pending', 'Partial', 'Collected', 'Advance'] as const).map((status) => (
+            {(['actionable', 'all', 'Pending', 'Partial', 'Collected', 'Advance'] as const).map((status) => (
               <button
                 key={status}
                 type="button"
@@ -1124,9 +1177,22 @@ export const WeeklyCollectionPage: React.FC = () => {
                     : 'bg-white text-[#64748B] border border-[#E2E8F0] hover:bg-gray-100'
                 }`}
               >
-                {status === 'all' ? 'All' : status}
+                {status === 'actionable' ? 'Due / Pending Only' : status === 'all' ? 'All' : status}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={() => setDayFilter((prev) => (prev === 'today' ? 'all' : 'today'))}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer border ${
+                dayFilter === 'today'
+                  ? 'bg-[#D4AF37] text-[#0B1F3A] border-[#D4AF37] shadow-xs'
+                  : 'bg-white text-[#64748B] border-[#E2E8F0] hover:bg-gray-100'
+              }`}
+              title={`Filter groups scheduled on ${todayWeekdayName}`}
+            >
+              {dayFilter === 'today' ? `Today (${todayWeekdayName})` : `Schedule: ${todayWeekdayName} / All`}
+            </button>
 
             {/* Group selector */}
             {uniqueGroups.length > 0 && (
@@ -1406,10 +1472,37 @@ export const WeeklyCollectionPage: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Collection Action Button (Duplicate Entry Blocked unless Advance Allocated) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[195px]">
+                      {/* Collection Action Button (Admin Edit/Zero only; CRO Duplicate Lock) */}
+                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[205px]">
                         <div className="inline-flex items-center justify-center gap-1.5">
-                          {b.isEntryLocked ? (
+                          {isAdminRole ? (
+                            b.hasRecordedCollection && b.collectionRecordId ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAdminEditTarget({
+                                    collectionId: b.collectionRecordId!,
+                                    customerId: b.customerId,
+                                    customerName: b.customerName,
+                                    loanId: b.loanId,
+                                    dueAmount: b.dueAmount,
+                                    collectedAmount: b.collectedAmount,
+                                    collectionDate: b.collectionDate || getTodayStr(),
+                                    remarks: b.remarks,
+                                  })
+                                }
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
+                                title="Edit collection amount/date or reset to ₹0"
+                              >
+                                <Edit3 size={12} className="text-[#D4AF37]" />
+                                <span>Edit / Zero</span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center justify-center px-3 py-1.5 min-h-[36px] rounded-[8px] bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[11px]">
+                                Pending Verification
+                              </span>
+                            )
+                          ) : b.isEntryLocked ? (
                             <span
                               title="Entry locked to prevent duplicate collection. Allocate from Advance Collection to unlock next week."
                               className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs cursor-not-allowed select-none"
@@ -1543,7 +1636,33 @@ export const WeeklyCollectionPage: React.FC = () => {
                       <History size={13} />
                       <span>History</span>
                     </button>
-                    {b.isEntryLocked ? (
+                    {isAdminRole ? (
+                      b.hasRecordedCollection && b.collectionRecordId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAdminEditTarget({
+                              collectionId: b.collectionRecordId!,
+                              customerId: b.customerId,
+                              customerName: b.customerName,
+                              loanId: b.loanId,
+                              dueAmount: b.dueAmount,
+                              collectedAmount: b.collectedAmount,
+                              collectionDate: b.collectionDate || getTodayStr(),
+                              remarks: b.remarks,
+                            })
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#0B1F3A] text-white font-bold text-xs"
+                        >
+                          <Edit3 size={12} className="text-[#D4AF37]" />
+                          <span>Edit / Zero</span>
+                        </button>
+                      ) : (
+                        <span className="flex-1 inline-flex items-center justify-center py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-xs">
+                          Pending Review
+                        </span>
+                      )
+                    ) : b.isEntryLocked ? (
                       <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-xs cursor-not-allowed">
                         <Lock size={12} />
                         <span>Entry Locked</span>
@@ -1868,6 +1987,21 @@ export const WeeklyCollectionPage: React.FC = () => {
       <BalanceHistoryModal
         target={historyTarget}
         onClose={() => setHistoryTarget(null)}
+      />
+      <AdminCollectionEditModal
+        target={adminEditTarget}
+        actorName={currentUser?.displayName || 'Admin'}
+        onClose={() => setAdminEditTarget(null)}
+        onSaved={(summary) => {
+          loadWeeklyCollections(true);
+          addToast({
+            type: 'success',
+            title: summary.zeroed ? 'Collection Reset to ₹0' : 'Collection Updated',
+            message: summary.zeroed
+              ? 'Collection entry zeroed and loan/EOD totals recalculated.'
+              : `Updated collection to ₹${summary.amount.toLocaleString('en-IN')} (${summary.date}).`,
+          });
+        }}
       />
     </motion.div>
   );

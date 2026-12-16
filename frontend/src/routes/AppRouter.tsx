@@ -713,7 +713,7 @@ export const router = createBrowserRouter([
       {
         path: '/client/enrollment',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'branch_manager', 'collection_agent']}>
+          <ProtectedRoute allowedRoles={['branch_manager', 'collection_agent']}>
             <SuspenseWrapper><CustomerRegistrationPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -811,7 +811,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/eod',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant', 'auditor']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'recovery_officer', 'accountant', 'auditor']}>
             <SuspenseWrapper><EODPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),

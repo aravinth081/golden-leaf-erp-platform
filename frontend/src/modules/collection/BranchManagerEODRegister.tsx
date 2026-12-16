@@ -271,7 +271,7 @@ export const BranchManagerEODRegister: React.FC = () => {
           r.branchId.toLowerCase() === snapshot.branchId.toLowerCase()
       );
 
-      if (existing && !forceLiveResync) {
+      if (existing && !forceLiveResync && existing.status === 'COMPLETED') {
         setRegisterId(existing.id);
         setEodStarted(true);
         setStartedAt(existing.startedAt);
@@ -296,8 +296,20 @@ export const BranchManagerEODRegister: React.FC = () => {
         return;
       }
 
-      // Fresh or live-synced snapshot
-      if (!forceLiveResync) {
+      if (existing && existing.status !== 'COMPLETED') {
+        setRegisterId(existing.id);
+        setEodStarted(true);
+        setStartedAt(existing.startedAt);
+        setClosedAt(undefined);
+        setRegisterStatus('DRAFT_STARTED');
+        setBmName(existing.bmName || userDisplayName);
+        setBmId(existing.bmId || userEmpId);
+        setBmManagerName(existing.bmManagerName || snapshot.bmManagerName || userDisplayName);
+        setDenominations({ ...EMPTY_BM_DENOMINATIONS, ...existing.denominations });
+        setDenominationConfirmed(existing.denominationConfirmed);
+        setAttendanceFollowUpAcknowledged(existing.attendanceFollowUpAcknowledged);
+        setNotes(existing.notes || '');
+      } else if (!forceLiveResync) {
         setRegisterId(`BM-EOD-${dateToLoad.replace(/-/g, '')}-${snapshot.branchId}`);
         setEodStarted(false);
         setStartedAt('');
@@ -353,10 +365,14 @@ export const BranchManagerEODRegister: React.FC = () => {
     const refreshLiveBoard = () => {
       setAttendanceSummary(getPendingBranchCheckoutsForDate(selectedBranchId, eodDate));
       setSavedRegisters(getStoredBmEodRegisters(isAdminView ? adminBranchFilter : selectedBranchId));
+      loadForBranchAndDate(selectedBranchId, eodDate, false);
       setBoardRefreshTick((t) => t + 1);
     };
     const unsubscribeCollections = subscribeToLiveCollectionUpdates(refreshLiveBoard);
     if (typeof window !== 'undefined') {
+      window.addEventListener('glf-collections-updated', refreshLiveBoard);
+      window.addEventListener('glf-loans-updated', refreshLiveBoard);
+      window.addEventListener('glf-collection-groups-updated', refreshLiveBoard);
       window.addEventListener('glf-attendance-updated', refreshLiveBoard);
       window.addEventListener('glf-attendance-synced', refreshLiveBoard);
       window.addEventListener('glf-bm-eod-updated', refreshLiveBoard);
@@ -366,6 +382,9 @@ export const BranchManagerEODRegister: React.FC = () => {
     return () => {
       unsubscribeCollections();
       if (typeof window !== 'undefined') {
+        window.removeEventListener('glf-collections-updated', refreshLiveBoard);
+        window.removeEventListener('glf-loans-updated', refreshLiveBoard);
+        window.removeEventListener('glf-collection-groups-updated', refreshLiveBoard);
         window.removeEventListener('glf-attendance-updated', refreshLiveBoard);
         window.removeEventListener('glf-attendance-synced', refreshLiveBoard);
         window.removeEventListener('glf-bm-eod-updated', refreshLiveBoard);
@@ -373,7 +392,7 @@ export const BranchManagerEODRegister: React.FC = () => {
         window.removeEventListener('glf-daily-closing-synced', refreshLiveBoard);
       }
     };
-  }, [selectedBranchId, eodDate, isAdminView, adminBranchFilter]);
+  }, [selectedBranchId, eodDate, isAdminView, adminBranchFilter, loadForBranchAndDate]);
 
   const consolidatedBoard: AdminConsolidatedEodBoard = useMemo(
     () => getAdminConsolidatedEodBoard(eodDate, isAdminView ? adminBranchFilter : selectedBranchId),

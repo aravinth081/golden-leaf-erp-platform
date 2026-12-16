@@ -478,7 +478,38 @@ export const LoanMonitoringPage: React.FC = () => {
           </button>
         </div>
       )}
-      {/* ── 1. EXECUTIVE KPI SUMMARY (LIVE PORTFOLIO METRICS) ── */}
+      {/* ── 1. EXECUTIVE KPI SUMMARY (DISBURSEMENT OUTGOING SUMMARY) ── */}
+      <div className="bg-gradient-to-r from-[#0B1F3A] via-[#122C4F] to-[#0B1F3A] rounded-2xl p-4 sm:p-5 text-white border border-[#D4AF37]/30 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+        <div>
+          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#F5D061] block">
+            Admin Loan Disbursement Summary
+          </span>
+          <p className="text-xs text-slate-200 mt-0.5">
+            Total loans disbursed and total funds moved out across {selectedBranchId && selectedBranchId !== 'all' ? 'selected branch' : 'all branches'}.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+          <div>
+            <span className="text-[10px] uppercase tracking-wider text-slate-300 block">Loans Disbursed</span>
+            <strong className="text-xl font-black text-white font-manrope tabular-nums">
+              {Math.max(loans.length, transactions.length)} Loans
+            </strong>
+          </div>
+          <div className="h-8 w-px bg-white/15 hidden sm:block" />
+          <div>
+            <span className="text-[10px] uppercase tracking-wider text-slate-300 block">Total Outgoing Amount</span>
+            <strong className="text-xl font-black text-[#F5D061] font-manrope tabular-nums">
+              {fmt(
+                Math.max(
+                  stats.totalPrincipal,
+                  transactions.reduce((sum, t) => sum + (Number(t.principalAmount) || 0), 0)
+                )
+              )}
+            </strong>
+          </div>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Total Portfolio Outlay */}
         <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_2px_8px_rgba(11,31,58,0.04)] p-4 sm:p-5 flex flex-col justify-between transition-colors min-h-[136px]">

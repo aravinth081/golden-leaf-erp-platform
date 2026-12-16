@@ -1517,6 +1517,16 @@ class CreditManagerService {
       disbursedAt: disbursedAtIso,
     });
 
+    const matchingBmGroup = getBranchCollectionGroups(resolvedBranchId).find((g) => {
+      const token = (existing.groupName || '').trim().toLowerCase();
+      return (
+        token === g.id.toLowerCase() ||
+        token === g.name.toLowerCase() ||
+        token.includes(g.id.toLowerCase()) ||
+        token.includes(g.name.toLowerCase())
+      );
+    });
+
     const loanId = `LN-${existing.id.replace(/^APP-/, '')}`;
     upsertDisbursedMonitoredLoan({
       loanId,
@@ -1530,6 +1540,7 @@ class CreditManagerService {
       installmentAmount,
       tenorUnits: tenor,
       repaymentFrequency: cycle,
+      collectionDay: matchingBmGroup?.collectionDay,
       startDate: disbursedAtIso.slice(0, 10),
       disbursementTransactionId: txn.id,
       disbursementUtr: params.utrNumber.trim(),

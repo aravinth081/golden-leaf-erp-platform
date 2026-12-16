@@ -68,7 +68,6 @@ const navItems: NavItem[] = [
     roles: ['admin'],
     subItems: [
       { path: '/customers', label: 'Manage Customers', roles: ['admin'] },
-      { path: '/client/enrollment', label: 'Customer Registration', roles: ['admin'] },
       { path: '/client-search', label: 'Customer Search', roles: ['admin'] },
       { path: '/locate-center', label: 'Locate Center', roles: ['admin'] },
       { path: '/collection-groups', label: 'Collection Groups', roles: ['admin'] },
@@ -81,13 +80,10 @@ const navItems: NavItem[] = [
     roles: ['admin'],
     subItems: [
       { path: '/admin/loans?tab=approvals', label: 'Final Approval & TXN Release', roles: ['admin'] },
-      { path: '/admin/loans', label: 'Group Loans', roles: ['admin'] },
+      { path: '/admin/loans', label: 'Group Loans & Disbursements', roles: ['admin'] },
       { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest Slabs', roles: ['admin'] },
       { path: '/loans/gold', label: 'Gold Loans', roles: ['admin'] },
       { path: '/loans/business', label: 'Business Loans', roles: ['admin'] },
-      { path: '/approvals', label: 'Approve Loans (BM Queue)', roles: ['admin'] },
-      { path: '/verification/customer', label: 'Verification & Customer Approval', roles: ['admin'] },
-      { path: '/verification/recommend', label: 'Loan Recommendation', roles: ['admin'] },
     ],
   },
   {
@@ -348,7 +344,6 @@ const navItems: NavItem[] = [
       { path: '/collections/advance', label: 'Advance Collection', roles: ['collection_agent'] },
       { path: '/collections/pending', label: 'Pending Collection', roles: ['collection_agent'] },
       { path: '/collections/history', label: 'Collection History', roles: ['collection_agent'] },
-      { path: '/collections/eod', label: 'End of Day (EOD) Settlement', roles: ['collection_agent'] },
     ],
   },
   { path: '/attendance', label: 'Attendance, Leave & Exit', icon: <Clock size={20} />, roles: ['collection_agent'] },

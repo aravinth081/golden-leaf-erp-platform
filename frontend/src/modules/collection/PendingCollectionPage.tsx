@@ -224,6 +224,8 @@ export const PendingCollectionPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const { addToast, selectedBranchId } = useUIStore();
   const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
+  const actorRole = getActorRole(currentUser);
+  const isAdminRole = actorRole === 'admin' || actorRole === 'super_admin';
 
   // Core Data States
   const [records, setRecords] = useState<PendingRecordItem[]>(() =>
@@ -1077,14 +1079,16 @@ export const PendingCollectionPage: React.FC = () => {
                             <Eye size={12} className="text-blue-700" />
                             <span>Slip</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenCollectModal(r)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[34px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer touch-target"
-                          >
-                            <DollarSign size={13} className="text-blue-400" />
-                            <span>Collect</span>
-                          </button>
+                          {!isAdminRole && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCollectModal(r)}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[34px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer touch-target"
+                            >
+                              <DollarSign size={13} className="text-blue-400" />
+                              <span>Collect</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1168,14 +1172,16 @@ export const PendingCollectionPage: React.FC = () => {
                       <Eye size={13} />
                       <span>View Slip</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCollectModal(r)}
-                      className="flex-2 flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer touch-target"
-                    >
-                      <DollarSign size={14} className="text-blue-400" />
-                      <span>Collect (₹{r.pendingAmount.toLocaleString('en-IN')})</span>
-                    </button>
+                    {!isAdminRole && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCollectModal(r)}
+                        className="flex-2 flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer touch-target"
+                      >
+                        <DollarSign size={14} className="text-blue-400" />
+                        <span>Collect (₹{r.pendingAmount.toLocaleString('en-IN')})</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

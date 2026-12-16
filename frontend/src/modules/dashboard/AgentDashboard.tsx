@@ -355,7 +355,7 @@ export const AgentDashboard: React.FC = () => {
             Field Officer Operations Desk
           </span>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           <Link
             to="/client/enrollment"
             className="p-3 rounded-xl bg-slate-50 hover:bg-[#0B1F3A] text-slate-700 hover:text-white border border-slate-200 transition-all flex flex-col items-center justify-center text-center group cursor-pointer shadow-2xs hover:shadow-sm"
@@ -376,13 +376,6 @@ export const AgentDashboard: React.FC = () => {
           >
             <Banknote size={18} className="text-[#0B1F3A] group-hover:text-[#D4AF37] mb-1.5 transition-colors" />
             <span className="text-[11px] font-bold leading-tight">Advance Payment</span>
-          </Link>
-          <Link
-            to="/collections/eod"
-            className="p-3 rounded-xl bg-slate-50 hover:bg-[#0B1F3A] text-slate-700 hover:text-white border border-slate-200 transition-all flex flex-col items-center justify-center text-center group cursor-pointer shadow-2xs hover:shadow-sm"
-          >
-            <ShieldCheck size={18} className="text-[#0B1F3A] group-hover:text-[#D4AF37] mb-1.5 transition-colors" />
-            <span className="text-[11px] font-bold leading-tight">EOD Settlement</span>
           </Link>
           <Link
             to="/attendance"

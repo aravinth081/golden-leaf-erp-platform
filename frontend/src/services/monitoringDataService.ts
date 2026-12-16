@@ -2199,6 +2199,7 @@ export function upsertDisbursedMonitoredLoan(params: {
   installmentAmount: number;
   tenorUnits: number;
   repaymentFrequency: LoanCollectionCycle;
+  collectionDay?: string;
   startDate?: string;
   disbursementTransactionId: string;
   disbursementUtr: string;
@@ -2206,8 +2207,28 @@ export function upsertDisbursedMonitoredLoan(params: {
 }): MonitoredLoan {
   const startDate = params.startDate || new Date().toISOString().slice(0, 10);
   const count = Math.max(1, Math.round(params.tenorUnits || 1));
+
+  const resolveWeeklyDueDate = (weekNum: number): string => {
+    if (params.repaymentFrequency !== 'Weekly' || !params.collectionDay) {
+      return addCycleDateOffset(startDate, params.repaymentFrequency, weekNum);
+    }
+    const dayIndexMap: Record<string, number> = {
+      sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
+    };
+    const targetDay = dayIndexMap[params.collectionDay.trim().toLowerCase()];
+    if (targetDay === undefined) {
+      return addCycleDateOffset(startDate, params.repaymentFrequency, weekNum);
+    }
+    const [y, m, d] = startDate.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    let delta = (targetDay - dt.getDay() + 7) % 7;
+    if (delta === 0) delta = 7;
+    dt.setDate(dt.getDate() + delta + (weekNum - 1) * 7);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  };
+
   const schedule: MonitoredLoan['schedule'] = Array.from({ length: count }, (_, idx) => {
-    const dueDate = addCycleDateOffset(startDate, params.repaymentFrequency, idx + 1);
+    const dueDate = resolveWeeklyDueDate(idx + 1);
     return {
       week: idx + 1,
       dueDate,
