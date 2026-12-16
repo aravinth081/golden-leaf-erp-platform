@@ -252,20 +252,13 @@ export async function refreshMonitoringDataFromCloud(force = false): Promise<voi
   isMonitoringCloudSynced = true;
   activeCloudSyncPromise = (async () => {
     try {
-      const fetchDocs = async (collectionName: string, maxRows: number): Promise<any[]> => {
-        const { data: rows, error } = await supabase!
-          .from('documents')
-          .select('data')
-          .eq('collection', collectionName)
-          .eq('is_deleted', false)
-          .order('updated_at', { ascending: false })
-          .limit(maxRows);
-        if (error || !Array.isArray(rows)) return [];
-        return rows.map((r: any) => r.data).filter(Boolean);
-      };
-
-      const writeSyncedCache = (items: any[], storageKey: string, eventName?: string) => {
-        if (items.length === 0) return;
+      const writeSyncedCache = (
+        items: any[],
+        storageKey: string,
+        eventName?: string,
+        allowEmpty = false
+      ) => {
+        if (items.length === 0 && !allowEmpty) return;
         try {
           const serialized = JSON.stringify(items);
           const prev = localStorage.getItem(storageKey);
@@ -278,20 +271,53 @@ export async function refreshMonitoringDataFromCloud(force = false): Promise<voi
         }
       };
 
-      const [groups, rawCustomers, loans, collections, clients, applicants] = await Promise.all([
-        fetchDocs('collection_groups', 500),
-        fetchDocs('customers', 1000),
-        fetchDocs('loans', 1000),
-        fetchDocs('collections', 1000),
-        fetchDocs('clients', 1000),
-        fetchDocs('credit_applicants', 1000),
-      ]);
+      const fetchDocsResult = async (
+        collectionName: string,
+        maxRows: number
+      ): Promise<{ ok: boolean; items: any[] }> => {
+        const { data: rows, error } = await supabase!
+          .from('documents')
+          .select('data')
+          .eq('collection', collectionName)
+          .eq('is_deleted', false)
+          .order('updated_at', { ascending: false })
+          .limit(maxRows);
+        if (error || !Array.isArray(rows)) return { ok: false, items: [] };
+        return { ok: true, items: rows.map((r: any) => r.data).filter(Boolean) };
+      };
 
-      writeSyncedCache(groups, GROUPS_STORAGE_KEY, 'glf-collection-groups-updated');
-      const enrichedCustomers = mergeCustomerEnrichmentFromCloud(rawCustomers, clients, applicants);
-      writeSyncedCache(enrichedCustomers, CUSTOMER_STORAGE_KEY, 'glf-customers-updated');
-      writeSyncedCache(loans, LOAN_STORAGE_KEY, 'glf-loans-updated');
-      writeSyncedCache(collections, COLLECTION_STORAGE_KEY, 'glf-collections-updated');
+      const [groupsRes, rawCustomersRes, loansRes, collectionsRes, clientsRes, applicantsRes] =
+        await Promise.all([
+          fetchDocsResult('collection_groups', 500),
+          fetchDocsResult('customers', 1000),
+          fetchDocsResult('loans', 1000),
+          fetchDocsResult('collections', 1000),
+          fetchDocsResult('clients', 1000),
+          fetchDocsResult('credit_applicants', 1000),
+        ]);
+
+      if (groupsRes.ok) {
+        writeSyncedCache(groupsRes.items, GROUPS_STORAGE_KEY, 'glf-collection-groups-updated');
+      }
+      if (rawCustomersRes.ok || clientsRes.ok || applicantsRes.ok) {
+        const enrichedCustomers = mergeCustomerEnrichmentFromCloud(
+          rawCustomersRes.items,
+          clientsRes.items,
+          applicantsRes.items
+        );
+        writeSyncedCache(enrichedCustomers, CUSTOMER_STORAGE_KEY, 'glf-customers-updated');
+      }
+      if (loansRes.ok) {
+        writeSyncedCache(loansRes.items, LOAN_STORAGE_KEY, 'glf-loans-updated', true);
+      }
+      if (collectionsRes.ok) {
+        writeSyncedCache(
+          collectionsRes.items,
+          COLLECTION_STORAGE_KEY,
+          'glf-collections-updated',
+          true
+        );
+      }
       lastMonitoringCloudSyncAt = Date.now();
     } catch (e: unknown) {
       console.warn('[Supabase] Monitoring cloud sync error:', e);

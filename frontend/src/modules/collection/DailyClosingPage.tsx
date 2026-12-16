@@ -20,6 +20,7 @@ import { getStoredBranches, type DetailedBranch } from '../../services/branchSer
 import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 import {
   getMonitoredCollections,
+  refreshMonitoringDataFromCloud,
   type MonitoredCollection,
 } from '../../services/monitoringDataService';
 import { saveDailyBranchEODSnapshot } from '../../services/dailyBranchEodService';
@@ -243,14 +244,21 @@ export const DailyClosingPage: React.FC = () => {
   const listboxContainerRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Listen for external collection updates
+  // Force live cloud refresh on mount & listen for external collection/closing updates
   useEffect(() => {
+    void refreshMonitoringDataFromCloud(true);
     const handleUpdate = () => setRefreshKey((k) => k + 1);
     window.addEventListener('glf-collections-updated', handleUpdate);
+    window.addEventListener('glf-loans-updated', handleUpdate);
+    window.addEventListener('glf-collection-groups-updated', handleUpdate);
     window.addEventListener('glf-daily-closing-updated', handleUpdate);
+    window.addEventListener('glf-daily-closing-synced', handleUpdate);
     return () => {
       window.removeEventListener('glf-collections-updated', handleUpdate);
+      window.removeEventListener('glf-loans-updated', handleUpdate);
+      window.removeEventListener('glf-collection-groups-updated', handleUpdate);
       window.removeEventListener('glf-daily-closing-updated', handleUpdate);
+      window.removeEventListener('glf-daily-closing-synced', handleUpdate);
     };
   }, []);
 

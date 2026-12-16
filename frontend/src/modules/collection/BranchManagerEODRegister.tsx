@@ -47,7 +47,10 @@ import {
   type DenominationBreakdown,
 } from '../../services/eodService';
 import { getTodayStr } from '../../services/gpsAttendanceService';
-import { subscribeToLiveCollectionUpdates } from '../../services/monitoringDataService';
+import {
+  refreshMonitoringDataFromCloud,
+  subscribeToLiveCollectionUpdates,
+} from '../../services/monitoringDataService';
 import { formatAttendanceDateDisplay } from '../../services/reportsDataService';
 import {
   buildBalancedDenominations,
@@ -346,9 +349,12 @@ export const BranchManagerEODRegister: React.FC = () => {
     const syncRemote = async () => {
       setIsSyncingCloud(true);
       try {
-        await syncBmEodRegistersFromSupabase();
+        await Promise.all([
+          refreshMonitoringDataFromCloud(true),
+          syncBmEodRegistersFromSupabase(),
+        ]);
         if (active) {
-          setSavedRegisters(getStoredBmEodRegisters(isAdminView ? adminBranchFilter : selectedBranchId));
+          loadForBranchAndDate(selectedBranchId, eodDate, false);
           setBoardRefreshTick((t) => t + 1);
         }
       } finally {
