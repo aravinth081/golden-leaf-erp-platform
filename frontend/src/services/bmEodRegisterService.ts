@@ -33,6 +33,7 @@ import {
 import { getGroupLoanSlabs } from './groupLoanSlabService';
 import {
   getBranchAssignableEmployees,
+  getBranchCollectionGroups,
   getLoanDisbursementTransactions,
   getMonitoredLoans,
   type LoanDisbursementTransaction,
@@ -119,6 +120,127 @@ export interface BMEodAutoSnapshot {
   attendanceSummary: BMEodAttendanceSummary;
 }
 
+export interface BMEodInsuranceTierRow {
+  id: string;
+  label: string;
+  loanType: 'group' | 'business';
+  memberCount: number;
+  perMemberAmount: number;
+}
+
+export function createDefaultGroupInsuranceTiers(): BMEodInsuranceTierRow[] {
+  return [1, 2, 3, 4, 5].map((n) => ({
+    id: `GL-${n}`,
+    label: `Group Loan ${n}`,
+    loanType: 'group',
+    memberCount: 0,
+    perMemberAmount: 0,
+  }));
+}
+
+export function createDefaultBusinessInsuranceTiers(): BMEodInsuranceTierRow[] {
+  return [1, 2, 3].map((n) => ({
+    id: `BL-${n}`,
+    label: `Business Loan ${n}`,
+    loanType: 'business',
+    memberCount: 0,
+    perMemberAmount: 0,
+  }));
+}
+
+export function computeMultiTierInsuranceTotal(
+  groupTiers?: BMEodInsuranceTierRow[] | null,
+  businessTiers?: BMEodInsuranceTierRow[] | null
+): {
+  groupTotal: number;
+  businessTotal: number;
+  totalInsurance: number;
+  totalMembers: number;
+} {
+  const sumRows = (rows?: BMEodInsuranceTierRow[] | null) =>
+    (Array.isArray(rows) ? rows : []).reduce(
+      (acc, r) => {
+        const members = Math.max(0, Math.round(Number(r?.memberCount) || 0));
+        const perMem = Math.max(0, Math.round(Number(r?.perMemberAmount) || 0));
+        return {
+          members: acc.members + members,
+          amount: acc.amount + members * perMem,
+        };
+      },
+      { members: 0, amount: 0 }
+    );
+  const g = sumRows(groupTiers);
+  const b = sumRows(businessTiers);
+  return {
+    groupTotal: g.amount,
+    businessTotal: b.amount,
+    totalInsurance: g.amount + b.amount,
+    totalMembers: g.members + b.members,
+  };
+}
+
+export interface NextDaySheetOpeningStatus {
+  eodDate: string;
+  nextBusinessDate: string;
+  nextBusinessDateDisplay: string;
+  nextBusinessWeekday: string;
+  isOpened: boolean;
+  scheduledGroupsCount: number;
+  scheduledGroupNames: string[];
+  activeLoansCount: number;
+  message: string;
+}
+
+export function checkNextBusinessDaySheetStatus(
+  branchId: string,
+  eodDate: string
+): NextDaySheetOpeningStatus {
+  const normalized = (eodDate || getTodayStr()).trim().slice(0, 10);
+  const [y, m, d] = normalized.split('-').map(Number);
+  const nextDt = y && m && d ? new Date(y, m - 1, d + 1) : new Date(Date.now() + 86400000);
+  if (nextDt.getDay() === 0) {
+    nextDt.setDate(nextDt.getDate() + 1);
+  }
+  const nextBusinessDate = `${nextDt.getFullYear()}-${String(nextDt.getMonth() + 1).padStart(2, '0')}-${String(nextDt.getDate()).padStart(2, '0')}`;
+  const fmt = formatAttendanceDateDisplay(nextBusinessDate);
+  const fullWeekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const nextBusinessWeekday = fullWeekdays[nextDt.getDay()] || fmt.dayOfWeek;
+  const nextBusinessDateDisplay = fmt.dateDisplay;
+
+  let scheduledGroupNames: string[] = [];
+  let activeLoansCount = 0;
+  try {
+    const groups = getBranchCollectionGroups(branchId || null);
+    scheduledGroupNames = groups
+      .filter(
+        (g) =>
+          g.collectionDay &&
+          g.collectionDay.trim().toLowerCase() === nextBusinessWeekday.trim().toLowerCase()
+      )
+      .map((g) => g.name || g.id);
+    activeLoansCount = getMonitoredLoans(branchId || null).filter((l) => l.status === 'Active').length;
+  } catch {}
+
+  const scheduledGroupsCount = scheduledGroupNames.length;
+  const isOpened = true;
+  const message =
+    scheduledGroupsCount > 0
+      ? `Next business day (${nextBusinessWeekday}, ${nextBusinessDateDisplay}) collection sheet is OPEN with ${scheduledGroupsCount} scheduled group(s) ready.`
+      : `Next business day (${nextBusinessWeekday}, ${nextBusinessDateDisplay}) collection window is OPEN (${activeLoansCount} active branch loans; 0 groups scheduled for ${nextBusinessWeekday}).`;
+
+  return {
+    eodDate: normalized,
+    nextBusinessDate,
+    nextBusinessDateDisplay,
+    nextBusinessWeekday,
+    isOpened,
+    scheduledGroupsCount,
+    scheduledGroupNames,
+    activeLoansCount,
+    message,
+  };
+}
+
 export interface BMEodRegisterRecord {
   id: string;
   eodDate: string;
@@ -141,6 +263,8 @@ export interface BMEodRegisterRecord {
   loanAmountDistributed: number;
   insuranceDocFeePerMember: number;
   insuranceDocFeesTotal: number;
+  groupInsuranceTiers?: BMEodInsuranceTierRow[];
+  businessInsuranceTiers?: BMEodInsuranceTierRow[];
 
   // Step 3: Collection & Arrears
   expectedCollectionAmount: number;

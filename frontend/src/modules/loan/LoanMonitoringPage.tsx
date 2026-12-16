@@ -48,6 +48,8 @@ import {
 } from '../../services/creditManagerService';
 import { businessLoanService } from '../../services/businessLoanService';
 import type { BusinessLoanRecord } from '../../types/businessLoan.types';
+import { getStoredBranches } from '../../services/branchService';
+import { getTodayStr } from '../../services/gpsAttendanceService';
 import {
   getCyclePerInstallmentSuffix,
   getCycleUnitLabel,
@@ -90,7 +92,19 @@ export const LoanMonitoringPage: React.FC = () => {
   const [businessApprovals, setBusinessApprovals] = useState<BusinessLoanRecord[]>([]);
   const [transactions, setTransactions] = useState<LoanDisbursementTransaction[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'Active' | 'Closed' | 'Pending Approval'>('all');
+  const [disbursedDateFilter, setDisbursedDateFilter] = useState<string>(() => getTodayStr());
   const [searchQuery, setSearchQuery] = useState('');
+
+  const selectedBranchLabel = useMemo(() => {
+    if (!selectedBranchId || selectedBranchId === 'all') return 'All Branches';
+    const matched = getStoredBranches().find(
+      (b) =>
+        matchBranchId(selectedBranchId, b.id) ||
+        matchBranchId(selectedBranchId, b.code) ||
+        matchBranchId(selectedBranchId, b.name)
+    );
+    return matched ? `${matched.name} (${matched.code || matched.id})` : selectedBranchId;
+  }, [selectedBranchId]);
   const [selectedLoan, setSelectedLoan] = useState<MonitoredLoan | null>(null);
   const [approvalTarget, setApprovalTarget] = useState<AdminApprovalTarget | null>(null);
   const [utrInput, setUtrInput] = useState('');
@@ -206,7 +220,7 @@ export const LoanMonitoringPage: React.FC = () => {
 
   const handleExportTransactionsCsv = () => {
     const headers = ['TXN ID', 'Date', 'Category', 'App ID', 'Customer', 'Phone', 'Branch', 'Cycle', 'Principal', 'Net Disbursed', 'Installment', 'Tenor', 'Mode', 'UTR', 'Admin Approved By'];
-    const rows = transactions.map((t) => [
+    const rows = filteredTransactions.map((t) => [
       t.id,
       t.disbursedAt.slice(0, 10),
       t.loanCategory,
@@ -245,15 +259,25 @@ export const LoanMonitoringPage: React.FC = () => {
 
   const fmt = (num: number) => `₹${num.toLocaleString('en-IN')}`;
 
-  // Portfolio KPI metrics
+  // Portfolio KPI metrics (date-aware when Disbursed Date filter is active)
+  const dateScopedLoans = useMemo(() => {
+    if (!disbursedDateFilter) return loans;
+    return loans.filter((l) => (l.startDate || '').trim().slice(0, 10) === disbursedDateFilter);
+  }, [loans, disbursedDateFilter]);
+
+  const filteredTransactions = useMemo(() => {
+    if (!disbursedDateFilter) return transactions;
+    return transactions.filter((t) => (t.disbursedAt || '').trim().slice(0, 10) === disbursedDateFilter);
+  }, [transactions, disbursedDateFilter]);
+
   const stats = useMemo(() => {
-    const totalPrincipal = loans.reduce((acc, l) => acc + (l.principalAmount || 0), 0);
-    const totalOutstanding = loans.reduce((acc, l) => acc + (l.outstandingAmount || 0), 0);
-    const totalRepaid = loans.reduce((acc, l) => acc + (l.paidAmount || 0), 0);
-    const activeCount = loans.filter((l) => l.status === 'Active').length;
-    const closedCount = loans.filter((l) => l.status === 'Closed').length;
-    const pendingCount = loans.filter((l) => l.status === 'Pending Approval').length;
-    const weeklyDemand = loans
+    const totalPrincipal = dateScopedLoans.reduce((acc, l) => acc + (l.principalAmount || 0), 0);
+    const totalOutstanding = dateScopedLoans.reduce((acc, l) => acc + (l.outstandingAmount || 0), 0);
+    const totalRepaid = dateScopedLoans.reduce((acc, l) => acc + (l.paidAmount || 0), 0);
+    const activeCount = dateScopedLoans.filter((l) => l.status === 'Active').length;
+    const closedCount = dateScopedLoans.filter((l) => l.status === 'Closed').length;
+    const pendingCount = dateScopedLoans.filter((l) => l.status === 'Pending Approval').length;
+    const weeklyDemand = dateScopedLoans
       .filter((l) => l.status === 'Active')
       .reduce((acc, l) => acc + (l.weeklyAmount || 0), 0);
     const recoveryRate = totalPrincipal > 0 ? Math.round((totalRepaid / totalPrincipal) * 100) : 0;
@@ -268,12 +292,12 @@ export const LoanMonitoringPage: React.FC = () => {
       weeklyDemand,
       recoveryRate,
     };
-  }, [loans]);
+  }, [dateScopedLoans]);
 
   // Filter loans
   const filteredLoans = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return loans.filter((l) => {
+    return dateScopedLoans.filter((l) => {
       const matchesStatus = statusFilter === 'all' || l.status === statusFilter;
       const matchesSearch =
         !q ||
@@ -284,13 +308,15 @@ export const LoanMonitoringPage: React.FC = () => {
         (l.branchName && l.branchName.toLowerCase().includes(q));
       return matchesStatus && matchesSearch;
     });
-  }, [loans, statusFilter, searchQuery]);
+  }, [dateScopedLoans, statusFilter, searchQuery]);
 
-  const isAnyFilterActive = statusFilter !== 'all' || searchQuery.trim().length > 0;
+  const isAnyFilterActive =
+    statusFilter !== 'all' || searchQuery.trim().length > 0 || disbursedDateFilter !== getTodayStr();
 
   const handleResetFilters = () => {
     setStatusFilter('all');
     setSearchQuery('');
+    setDisbursedDateFilter(getTodayStr());
   };
 
   // Keyboard Navigation: Up/Down row highlight, Enter to inspect, Esc to close, Left/Right in modal
@@ -441,7 +467,7 @@ export const LoanMonitoringPage: React.FC = () => {
             <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-manrope tabular-nums ${
               workspaceTab === 'transactions' ? 'bg-white/15 text-[#F5D061]' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
             }`}>
-              {transactions.length}
+              {filteredTransactions.length}
             </span>
           </button>
         </div>
@@ -481,18 +507,52 @@ export const LoanMonitoringPage: React.FC = () => {
       {/* ── 1. EXECUTIVE KPI SUMMARY (DISBURSEMENT OUTGOING SUMMARY) ── */}
       <div className="bg-gradient-to-r from-[#0B1F3A] via-[#122C4F] to-[#0B1F3A] rounded-2xl p-4 sm:p-5 text-white border border-[#D4AF37]/30 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div>
-          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#F5D061] block">
-            Admin Loan Disbursement Summary
-          </span>
-          <p className="text-xs text-slate-200 mt-0.5">
-            Total loans disbursed and total funds moved out across {selectedBranchId && selectedBranchId !== 'all' ? 'selected branch' : 'all branches'}.
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#F5D061]">
+              Admin Loan Disbursement Summary
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 border border-[#D4AF37]/40 text-[10.5px] font-bold text-white">
+              <Building2 size={11} className="text-[#F5D061]" />
+              <span>{selectedBranchLabel}</span>
+            </span>
+          </div>
+          <p className="text-xs text-slate-200 mt-1">
+            Disbursed count and total outgoing funds for <strong className="text-white">{selectedBranchLabel}</strong>{' '}
+            {disbursedDateFilter ? `on ${disbursedDateFilter}` : '(All Dates)'}.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+          <div className="flex items-center gap-1.5 bg-white/10 border border-white/20 rounded-xl px-2.5 py-1.5">
+            <Calendar size={13} className="text-[#F5D061]" />
+            <input
+              type="date"
+              value={disbursedDateFilter}
+              onChange={(e) => setDisbursedDateFilter(e.target.value)}
+              aria-label="Filter disbursed loans by date"
+              className="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer [color-scheme:dark]"
+            />
+            {disbursedDateFilter ? (
+              <button
+                type="button"
+                onClick={() => setDisbursedDateFilter('')}
+                className="px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-[10px] font-bold text-[#F5D061] cursor-pointer"
+              >
+                All Dates
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setDisbursedDateFilter(getTodayStr())}
+                className="px-2 py-0.5 rounded-md bg-[#D4AF37] text-[#0B1F3A] text-[10px] font-extrabold cursor-pointer"
+              >
+                Today Only
+              </button>
+            )}
+          </div>
           <div>
             <span className="text-[10px] uppercase tracking-wider text-slate-300 block">Loans Disbursed</span>
             <strong className="text-xl font-black text-white font-manrope tabular-nums">
-              {Math.max(loans.length, transactions.length)} Loans
+              {Math.max(dateScopedLoans.length, filteredTransactions.length)} Loans
             </strong>
           </div>
           <div className="h-8 w-px bg-white/15 hidden sm:block" />
@@ -500,10 +560,9 @@ export const LoanMonitoringPage: React.FC = () => {
             <span className="text-[10px] uppercase tracking-wider text-slate-300 block">Total Outgoing Amount</span>
             <strong className="text-xl font-black text-[#F5D061] font-manrope tabular-nums">
               {fmt(
-                Math.max(
-                  stats.totalPrincipal,
-                  transactions.reduce((sum, t) => sum + (Number(t.principalAmount) || 0), 0)
-                )
+                filteredTransactions.length > 0
+                  ? filteredTransactions.reduce((sum, t) => sum + (Number(t.principalAmount) || 0), 0)
+                  : stats.totalPrincipal
               )}
             </strong>
           </div>
@@ -526,7 +585,7 @@ export const LoanMonitoringPage: React.FC = () => {
               {fmt(stats.totalPrincipal)}
             </span>
             <span className="text-[10.5px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200/80 whitespace-nowrap font-manrope tabular-nums">
-              {loans.length} Loans
+              {dateScopedLoans.length} Loans
             </span>
           </div>
           <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11.5px] text-slate-500 font-medium truncate">
@@ -613,7 +672,7 @@ export const LoanMonitoringPage: React.FC = () => {
         {/* Status Filter Pills */}
         <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80">
           {[
-            { key: 'all', label: 'All Loans', count: loans.length },
+            { key: 'all', label: 'All Loans', count: dateScopedLoans.length },
             { key: 'Active', label: 'Active Loans', count: stats.activeCount },
             { key: 'Closed', label: 'Closed Loans', count: stats.closedCount },
             { key: 'Pending Approval', label: 'Under Review', count: stats.pendingCount },
@@ -706,7 +765,7 @@ export const LoanMonitoringPage: React.FC = () => {
           </div>
           <div className="flex items-center gap-3">
             <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] text-slate-200 font-manrope font-semibold tabular-nums">
-              {filteredLoans.length} of {loans.length} loans
+              {filteredLoans.length} of {dateScopedLoans.length} loans
             </span>
             <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[11px] font-semibold border border-emerald-400/30">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -1122,7 +1181,7 @@ export const LoanMonitoringPage: React.FC = () => {
           <div className="bg-gradient-to-r from-[#0B1F3A] via-[#102A4C] to-[#0B1F3A] border-b border-[#D4AF37]/30 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-xs sm:text-sm font-bold text-white tracking-wider uppercase font-sans">
-                DISBURSEMENT TRANSACTIONS LEDGER (GROUP &amp; BUSINESS LOANS)
+                DISBURSEMENT TRANSACTIONS LEDGER ({selectedBranchLabel} • {disbursedDateFilter || 'All Dates'})
               </h2>
               <p className="text-[11px] text-slate-300 mt-0.5">
                 Every bank transfer &amp; UTR released after Admin Final Approval (CRO &rarr; CM &rarr; BM &rarr; Admin verified).
@@ -1130,9 +1189,9 @@ export const LoanMonitoringPage: React.FC = () => {
             </div>
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] text-[#F5D061] font-manrope font-bold tabular-nums">
-                {transactions.length} Transactions
+                {filteredTransactions.length} Transactions
               </span>
-              {transactions.length > 0 && (
+              {filteredTransactions.length > 0 && (
                 <button
                   type="button"
                   onClick={handleExportTransactionsCsv}
@@ -1145,16 +1204,18 @@ export const LoanMonitoringPage: React.FC = () => {
             </div>
           </div>
 
-          {transactions.length === 0 ? (
+          {filteredTransactions.length === 0 ? (
             <div className="py-14 px-6 text-center">
               <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 text-slate-500 flex items-center justify-center mx-auto mb-3">
                 <Receipt size={22} />
               </div>
               <h3 className="text-sm font-extrabold text-[#0B1F3A] font-display">
-                No Disbursement Transactions Yet
+                No Disbursement Transactions Found
               </h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-                Approve pending Group or Business loans in the Admin Final Approval tab to generate verified TXN &amp; UTR settlement entries.
+                {transactions.length === 0
+                  ? 'Approve pending Group or Business loans in the Admin Final Approval tab to generate verified TXN & UTR settlement entries.'
+                  : `No disbursements recorded for ${selectedBranchLabel} on ${disbursedDateFilter}. Clear the date filter or choose another date.`}
               </p>
             </div>
           ) : (
@@ -1172,7 +1233,7 @@ export const LoanMonitoringPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {transactions.map((txn) => (
+                  {filteredTransactions.map((txn) => (
                     <tr key={txn.id} className="hover:bg-[#FAF8F3]/70 transition-colors">
                       <td className="py-3.5 px-4 font-mono">
                         <div className="font-bold text-[#0B1F3A]">{txn.id}</div>

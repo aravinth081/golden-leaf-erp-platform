@@ -35,6 +35,8 @@ import {
   History,
   Unlock,
   Edit3,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore, useUIStore } from '../../store';
@@ -276,6 +278,7 @@ export const AdvanceCollectionPage: React.FC = () => {
   const [previewTitle, setPreviewTitle] = useState('');
   const [historyTarget, setHistoryTarget] = useState<BalanceHistoryModalTarget | null>(null);
   const [adminEditTarget, setAdminEditTarget] = useState<AdminCollectionEditTarget | null>(null);
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
 
   const customerDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -400,6 +403,36 @@ export const AdvanceCollectionPage: React.FC = () => {
       return nameMatch || idMatch || loanMatch || phoneMatch;
     });
   }, [records, searchQuery, selectedCenter]);
+
+  const groupedAdvanceRecords = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        groupName: string;
+        centerName: string;
+        members: AdvanceRecordItem[];
+        totalAdvance: number;
+        allocatedCount: number;
+      }
+    >();
+    for (const r of filteredRecords) {
+      const key = (r.groupName || r.centerName || 'General Group').trim();
+      const existing = map.get(key) || {
+        key,
+        groupName: r.groupName || 'General Group',
+        centerName: r.centerName || 'Center 01',
+        members: [],
+        totalAdvance: 0,
+        allocatedCount: 0,
+      };
+      existing.members.push(r);
+      existing.totalAdvance += r.advanceAmount;
+      if (r.allocationStatus === 'Allocated') existing.allocatedCount += 1;
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.groupName.localeCompare(b.groupName));
+  }, [filteredRecords]);
 
   // ── 4. CUSTOMER & ACTIVE LOAN SELECTION LOGIC (Section 6, 7) ──
   const selectedCustomer = useMemo(() => {
@@ -1088,300 +1121,303 @@ export const AdvanceCollectionPage: React.FC = () => {
             )}
           </div>
         ) : (
-          <>
-            {/* Desktop Table View */}
-            <div className="hidden md:block overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left text-xs font-body border-collapse min-w-[1360px]">
-                <thead className="bg-[#F8F9FA] border-b border-[#E5E7EB]">
-                  <tr className="text-[#64748B] font-bold uppercase tracking-wider text-[11px]">
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[110px]">Advance ID</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[200px]">Customer</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[170px]">Contact</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[190px]">Group / Center</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[130px]">Loan ID &amp; Tenor</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[130px]">Advance Amount</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Payment Mode</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Collection Date</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[150px]">Allocation</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[190px]">Receipt &amp; Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredRecords.map((r) => (
-                    <tr key={r.id} className="hover:bg-blue-50/30 transition-colors group">
-                      {/* Advance ID */}
-                      <td className="py-4 px-4 font-mono text-xs font-bold text-blue-600 hover:text-blue-700 whitespace-nowrap min-w-[110px]">
-                        {r.id}
-                      </td>
-
-                      {/* Customer */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[200px]">
-                        <div className="flex items-center gap-2.5">
-                          <Avatar name={r.customerName} size="sm" />
-                          <div className="min-w-0">
-                            <div className="font-bold text-sm text-[#0B1F3A] group-hover:text-blue-600 transition-colors whitespace-nowrap">
-                              {r.customerName}
-                            </div>
-                            <div className="text-[11px] text-[#64748B] font-mono font-semibold mt-0.5 whitespace-nowrap">
-                              {r.customerId}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Contact */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[170px]">
-                        <a
-                          href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1.5 font-mono text-xs text-[#0B1F3A] hover:text-blue-600 hover:underline transition-colors cursor-pointer group/call"
-                          title={`Click to call ${r.customerPhone}`}
-                        >
-                          <Phone size={12} className="text-[#94A3B8] group-hover/call:text-blue-600 transition-colors shrink-0" />
-                          <span>{r.customerPhone}</span>
-                        </a>
-                      </td>
-
-                      {/* Group / Center */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[190px]">
-                        <div className="font-semibold text-[#0B1F3A] flex items-center gap-1.5">
-                          <Users size={12} className="text-[#94A3B8] shrink-0" />
-                          <span className="truncate">{r.groupName}</span>
-                        </div>
-                        <div className="text-[#64748B] text-[11px] flex items-center gap-1.5 mt-0.5">
-                          <Building2 size={12} className="text-[#94A3B8] shrink-0" />
-                          <span className="truncate">{r.centerName}</span>
-                        </div>
-                      </td>
-
-                      {/* Loan ID & Remaining Weeks */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[160px]">
-                        <span className="font-mono text-xs font-semibold text-[#0B1F3A] bg-gray-100 hover:text-blue-600 hover:border-blue-300 px-2.5 py-0.5 rounded border border-gray-200 whitespace-nowrap inline-block transition-colors">
-                          {r.loanId}
-                        </span>
-                        <div className="text-[10px] font-semibold text-[#64748B] mt-1">
-                          {r.remainingWeeks} / {r.totalTenor} Wks Left • Ends {r.expectedEndDate}
-                        </div>
-                      </td>
-
-                      {/* Advance Amount (Strict split from Regular EMI) */}
-                      <td className="py-4 px-4 text-right whitespace-nowrap tabular-nums min-w-[140px]">
-                        <div className="font-bold text-sm text-[#16A37A]">
-                          ₹{r.advanceAmount.toLocaleString('en-IN')}
-                        </div>
-                        <div className="text-[10px] text-[#64748B]">
-                          {r.isStandaloneAdvance
-                            ? `EMI: ₹${r.weeklyDemand.toLocaleString('en-IN')} (Standalone)`
-                            : `Total Paid: ₹${r.totalCollectedAmount.toLocaleString('en-IN')}`}
-                        </div>
-                      </td>
-
-                      {/* Payment Mode */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[130px]">
-                        <span className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-gray-100 text-[#0B1F3A] border border-gray-200">
-                          {r.paymentMode === 'UPI' ? (
-                            <CreditCard size={11} className="text-blue-600" />
-                          ) : r.paymentMode === 'Bank Transfer' ? (
-                            <Landmark size={11} className="text-[#2563EB]" />
-                          ) : (
-                            <Banknote size={11} className="text-[#16A37A]" />
-                          )}
-                          <span>{r.paymentMode}</span>
-                        </span>
-                      </td>
-
-                      {/* Collection Date */}
-                      <td className="py-4 px-4 text-center text-xs text-gray-500 whitespace-nowrap min-w-[130px]">
-                        <p className="font-semibold text-[#0B1F3A]">{r.collectionDate}</p>
-                        <p className="text-[10px] text-gray-400 mt-0.5">By {r.collectedBy}</p>
-                      </td>
-
-                      {/* Allocation Status */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[150px]">
-                        {r.allocationStatus === 'Allocated' ? (
-                          <span className="inline-flex items-center justify-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold bg-[#ECFDF5] text-[#059669] border border-[#10B981]/30">
-                            <CheckCircle2 size={11} />
-                            <span>
-                              Allocated{r.allocatedWeek ? ` (W${r.allocatedWeek})` : ''}
-                            </span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleAllocateNextEntry(r)}
-                            className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-[11px] shadow-xs transition-all cursor-pointer"
-                            title="Allocate to unlock next Weekly Collection entry for this account"
-                          >
-                            <Unlock size={12} />
-                            <span>Allocate Next Entry</span>
-                          </button>
-                        )}
-                      </td>
-
-                      {/* Receipt Bill & Balance History Actions */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[190px]">
-                        <div className="inline-flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewBill(r)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] transition-colors cursor-pointer border border-blue-200"
-                            title="Preview Bill Receipt"
-                          >
-                            <Eye size={12} className="text-blue-700" />
-                            <span>Preview</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadBill(r)}
-                            className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 transition-colors cursor-pointer"
-                            title="Download Bill PDF"
-                          >
-                            <Download size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setHistoryTarget({
-                                customerId: r.customerId,
-                                customerName: r.customerName,
-                                loanId: r.loanId,
-                                groupName: r.groupName,
-                                centerName: r.centerName,
-                              })
-                            }
-                            className="p-1.5 rounded-lg bg-[#F8F9FA] hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-gray-200 transition-colors cursor-pointer"
-                            title="View Balance History & Remaining Weeks"
-                          >
-                            <History size={13} />
-                          </button>
-                          {isAdminRole && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setAdminEditTarget({
-                                  collectionId: r.collectionId,
-                                  customerId: r.customerId,
-                                  customerName: r.customerName,
-                                  loanId: r.loanId,
-                                  dueAmount: r.weeklyDemand,
-                                  collectedAmount: r.totalCollectedAmount,
-                                  collectionDate: r.collectionDate,
-                                  remarks: r.remarks,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-[11px] transition-colors cursor-pointer"
-                              title="Admin Edit or Zero Advance Entry"
-                            >
-                              <Edit3 size={11} className="text-[#D4AF37]" />
-                              <span>Edit / Zero</span>
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="divide-y divide-gray-200">
+            <div className="px-4 sm:px-6 py-2.5 bg-[#FAF8F3] border-b border-gray-200 flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+              <span>
+                <strong>{groupedAdvanceRecords.length}</strong> Center / Group{groupedAdvanceRecords.length === 1 ? '' : 's'} ({filteredRecords.length} advance record{filteredRecords.length === 1 ? '' : 's'}) — tap any Center / Group to view members
+              </span>
             </div>
 
-            {/* Mobile View: Responsive Cards (Section 40) */}
-            <div className="md:hidden divide-y divide-gray-200">
-              {filteredRecords.map((r) => (
-                <div key={r.id} className="p-4 space-y-3 hover:bg-[#F8FAFC] transition-colors">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={r.customerName} size="sm" />
-                      <div>
-                        <h4 className="text-sm font-bold text-[#0B1F3A]">{r.customerName}</h4>
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] mt-0.5">
-                          <span className="font-mono font-semibold">{r.customerId}</span>
-                          <span>•</span>
-                          <a
-                            href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 font-mono text-[#64748B] hover:text-[#0B1F3A] hover:underline transition-colors cursor-pointer"
-                            title={`Click to call ${r.customerPhone}`}
-                          >
-                            <Phone size={10} className="text-[#94A3B8]" />
-                            <span>{r.customerPhone}</span>
-                          </a>
+            {groupedAdvanceRecords.map((grp) => {
+              const isExpanded = expandedGroupKey === grp.key;
+              return (
+                <div key={grp.key} className="bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroupKey((prev) => (prev === grp.key ? null : grp.key))}
+                    className={`w-full px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                      isExpanded ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center shrink-0">
+                        <Users size={17} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-[#0B1F3A] truncate">{grp.groupName}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[#0B1F3A] border border-slate-200 text-[10px] font-bold">
+                            {grp.members.length} Member{grp.members.length === 1 ? '' : 's'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                            {grp.allocatedCount} Allocated
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#64748B] flex items-center gap-1.5 mt-0.5">
+                          <Building2 size={11} className="text-[#94A3B8] shrink-0" />
+                          <span className="truncate">{grp.centerName}</span>
                         </div>
                       </div>
                     </div>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] text-[#2563EB] border border-[#93C5FD]/40">
-                      {r.status}
-                    </span>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8F9FA] p-2.5 rounded-xl border border-[#E2E8F0]">
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Advance ID / Loan</span>
-                      <span className="font-mono font-bold text-blue-600 block">{r.id}</span>
-                      <span className="font-mono text-[11px] text-[#0B1F3A] block">{r.loanId}</span>
+                    <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 shrink-0">
+                      <div className="text-left sm:text-right">
+                        <div className="text-[10px] uppercase font-bold text-[#64748B]">Advance Total</div>
+                        <div className="text-sm font-black text-[#16A37A] tabular-nums">
+                          ₹{grp.totalAdvance.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="w-8 h-8 rounded-lg bg-[#F8F9FA] border border-[#E2E8F0] flex items-center justify-center text-[#0B1F3A]">
+                        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Advance Collected</span>
-                      <span className="font-black text-sm text-[#16A37A] block">₹{r.advanceAmount.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Group / Center</span>
-                      <span className="font-medium text-[#0B1F3A] truncate block">{r.groupName}</span>
-                      <span className="text-[#64748B] text-[11px] truncate block">{r.centerName}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Payment Mode &amp; Timeline</span>
-                      <span className="font-semibold text-[#0B1F3A] block">{r.paymentMode} • {r.collectionDate}</span>
-                      <span className="text-gray-500 text-[11px] block">{r.remainingWeeks} Wks Left • Ends {r.expectedEndDate}</span>
-                    </div>
-                  </div>
+                  </button>
 
-                  <div className="flex items-center gap-2 pt-1 flex-wrap">
-                    {r.allocationStatus !== 'Allocated' && (
-                      <button
-                        type="button"
-                        onClick={() => handleAllocateNextEntry(r)}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs transition-colors"
-                      >
-                        <Unlock size={13} />
-                        <span>Allocate Next Weekly Entry</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handlePreviewBill(r)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs hover:bg-blue-100 transition-colors"
-                    >
-                      <Eye size={13} />
-                      <span>Preview</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setHistoryTarget({
-                          customerId: r.customerId,
-                          customerName: r.customerName,
-                          loanId: r.loanId,
-                          groupName: r.groupName,
-                          centerName: r.centerName,
-                        })
-                      }
-                      className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#F8F9FA] border border-gray-200 text-[#0B1F3A] font-semibold text-xs"
-                    >
-                      <History size={13} />
-                      <span>History</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadBill(r)}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold text-xs hover:bg-blue-700 transition-colors shadow-xs"
-                    >
-                      <Download size={13} />
-                    </button>
-                  </div>
+                  {isExpanded && (
+                    <div className="border-t border-gray-200 bg-[#F8FAFC]/60">
+                      {/* Desktop Table View for THIS expanded group */}
+                      <div className="hidden md:block overflow-x-auto custom-scrollbar">
+                        <table className="w-full text-left text-xs font-body border-collapse min-w-[1180px]">
+                          <thead className="bg-[#F8F9FA] border-b border-[#E5E7EB]">
+                            <tr className="text-[#64748B] font-bold uppercase tracking-wider text-[11px]">
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Advance ID</th>
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Customer</th>
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Contact</th>
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Loan ID &amp; Tenor</th>
+                              <th className="py-3 px-4 text-right whitespace-nowrap">Advance Amount</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Payment Mode</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Collection Date</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Allocation</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Receipt &amp; Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100 bg-white">
+                            {grp.members.map((r) => (
+                              <tr key={r.id} className="hover:bg-blue-50/30 transition-colors group">
+                                <td className="py-3.5 px-4 font-mono text-xs font-bold text-blue-600 whitespace-nowrap">{r.id}</td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <div className="flex items-center gap-2.5">
+                                    <Avatar name={r.customerName} size="sm" />
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-sm text-[#0B1F3A] whitespace-nowrap">{r.customerName}</div>
+                                      <div className="text-[11px] text-[#64748B] font-mono font-semibold">{r.customerId}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <a
+                                    href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1.5 font-mono text-xs text-[#0B1F3A] hover:text-blue-600 hover:underline"
+                                  >
+                                    <Phone size={12} className="text-[#94A3B8] shrink-0" />
+                                    <span>{r.customerPhone}</span>
+                                  </a>
+                                </td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <span className="font-mono text-xs font-semibold text-[#0B1F3A] bg-gray-100 px-2.5 py-0.5 rounded border border-gray-200 inline-block">
+                                    {r.loanId}
+                                  </span>
+                                  <div className="text-[10px] font-semibold text-[#64748B] mt-1">
+                                    {r.remainingWeeks} / {r.totalTenor} Wks Left • Ends {r.expectedEndDate}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">
+                                  <div className="font-bold text-sm text-[#16A37A]">₹{r.advanceAmount.toLocaleString('en-IN')}</div>
+                                  <div className="text-[10px] text-[#64748B]">
+                                    {r.isStandaloneAdvance
+                                      ? `EMI: ₹${r.weeklyDemand.toLocaleString('en-IN')} (Standalone)`
+                                      : `Total Paid: ₹${r.totalCollectedAmount.toLocaleString('en-IN')}`}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  <span className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-gray-100 text-[#0B1F3A] border border-gray-200">
+                                    {r.paymentMode === 'UPI' ? (
+                                      <CreditCard size={11} className="text-blue-600" />
+                                    ) : r.paymentMode === 'Bank Transfer' ? (
+                                      <Landmark size={11} className="text-[#2563EB]" />
+                                    ) : (
+                                      <Banknote size={11} className="text-[#16A37A]" />
+                                    )}
+                                    <span>{r.paymentMode}</span>
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-4 text-center text-xs text-gray-500 whitespace-nowrap">
+                                  <p className="font-semibold text-[#0B1F3A]">{r.collectionDate}</p>
+                                  <p className="text-[10px] text-gray-400 mt-0.5">By {r.collectedBy}</p>
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  {r.allocationStatus === 'Allocated' ? (
+                                    <span className="inline-flex items-center justify-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold bg-[#ECFDF5] text-[#059669] border border-[#10B981]/30">
+                                      <CheckCircle2 size={11} />
+                                      <span>Allocated{r.allocatedWeek ? ` (W${r.allocatedWeek})` : ''}</span>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAllocateNextEntry(r)}
+                                      className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-[11px] shadow-xs cursor-pointer"
+                                    >
+                                      <Unlock size={12} />
+                                      <span>Allocate Next Entry</span>
+                                    </button>
+                                  )}
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  <div className="inline-flex items-center justify-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePreviewBill(r)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] border border-blue-200 cursor-pointer"
+                                    >
+                                      <Eye size={12} className="text-blue-700" />
+                                      <span>Preview</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDownloadBill(r)}
+                                      className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 cursor-pointer"
+                                      title="Download Bill PDF"
+                                    >
+                                      <Download size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setHistoryTarget({
+                                          customerId: r.customerId,
+                                          customerName: r.customerName,
+                                          loanId: r.loanId,
+                                          groupName: r.groupName,
+                                          centerName: r.centerName,
+                                        })
+                                      }
+                                      className="p-1.5 rounded-lg bg-[#F8F9FA] hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-gray-200 cursor-pointer"
+                                      title="View Balance History & Remaining Weeks"
+                                    >
+                                      <History size={13} />
+                                    </button>
+                                    {isAdminRole && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setAdminEditTarget({
+                                            collectionId: r.collectionId,
+                                            customerId: r.customerId,
+                                            customerName: r.customerName,
+                                            loanId: r.loanId,
+                                            dueAmount: r.weeklyDemand,
+                                            collectedAmount: r.totalCollectedAmount,
+                                            collectionDate: r.collectionDate,
+                                            remarks: r.remarks,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-[11px] cursor-pointer"
+                                      >
+                                        <Edit3 size={11} className="text-[#D4AF37]" />
+                                        <span>Edit / Zero</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Mobile View: Responsive Cards for THIS expanded group */}
+                      <div className="md:hidden divide-y divide-gray-200 bg-white">
+                        {grp.members.map((r) => (
+                          <div key={r.id} className="p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <Avatar name={r.customerName} size="sm" />
+                                <div>
+                                  <h4 className="text-sm font-bold text-[#0B1F3A]">{r.customerName}</h4>
+                                  <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] mt-0.5">
+                                    <span className="font-mono font-semibold">{r.customerId}</span>
+                                    <span>•</span>
+                                    <a
+                                      href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center gap-1 font-mono text-[#64748B] hover:text-[#0B1F3A] hover:underline"
+                                    >
+                                      <Phone size={10} className="text-[#94A3B8]" />
+                                      <span>{r.customerPhone}</span>
+                                    </a>
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] text-[#2563EB] border border-[#93C5FD]/40">
+                                {r.status}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8F9FA] p-2.5 rounded-xl border border-[#E2E8F0]">
+                              <div>
+                                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Advance ID / Loan</span>
+                                <span className="font-mono font-bold text-blue-600 block">{r.id}</span>
+                                <span className="font-mono text-[11px] text-[#0B1F3A] block">{r.loanId}</span>
+                              </div>
+                              <div>
+                                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Advance Collected</span>
+                                <span className="font-black text-sm text-[#16A37A] block">₹{r.advanceAmount.toLocaleString('en-IN')}</span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-1 flex-wrap">
+                              {r.allocationStatus !== 'Allocated' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAllocateNextEntry(r)}
+                                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs"
+                                >
+                                  <Unlock size={13} />
+                                  <span>Allocate Next Weekly Entry</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewBill(r)}
+                                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs"
+                              >
+                                <Eye size={13} />
+                                <span>Preview</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHistoryTarget({
+                                    customerId: r.customerId,
+                                    customerName: r.customerName,
+                                    loanId: r.loanId,
+                                    groupName: r.groupName,
+                                    centerName: r.centerName,
+                                  })
+                                }
+                                className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#F8F9FA] border border-gray-200 text-[#0B1F3A] font-semibold text-xs"
+                              >
+                                <History size={13} />
+                                <span>History</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadBill(r)}
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold text-xs"
+                              >
+                                <Download size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          </>
+              );
+            })}
+          </div>
         )}
       </div>
 

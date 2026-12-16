@@ -19,6 +19,7 @@ import {
   Wallet,
   Building2,
   Users,
+  ChevronDown,
   ChevronRight,
   Filter,
   X,
@@ -128,7 +129,8 @@ export interface WeeklyBorrowerRecord {
 function buildWeeklyBorrowersList(
   agentName: string,
   currentUser: any,
-  activeBranchId?: string | null
+  activeBranchId?: string | null,
+  targetDateIso?: string
 ): WeeklyBorrowerRecord[] {
   try {
     const role = getActorRole(currentUser);
@@ -136,6 +138,13 @@ function buildWeeklyBorrowersList(
       !canSwitchAllBranches(role) || (activeBranchId && activeBranchId !== 'all')
         ? activeBranchId || getActorBranchClaim(currentUser, activeBranchId)
         : null;
+    const todayIso = getTodayStr();
+    const refDateIso = (targetDateIso || todayIso).trim().slice(0, 10) || todayIso;
+    const [ry, rm, rd] = refDateIso.split('-').map(Number);
+    const refDateObj = ry && rm && rd ? new Date(ry, rm - 1, rd) : new Date();
+    const refWeekdayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+      refDateObj.getDay()
+    ];
 
     const allGroups = filterByBranchIfScoped(getBranchCollectionGroups(null), branchScope);
     const groups = filterGroupsForActor(allGroups, currentUser);
@@ -191,7 +200,6 @@ function buildWeeklyBorrowersList(
       regularCollectionsByLoan.set(key, list);
     }
 
-    const todayIso = new Date().toISOString().slice(0, 10);
     const items: WeeklyBorrowerRecord[] = [];
     const processedLoanIds = new Set<string>();
 
@@ -223,14 +231,14 @@ function buildWeeklyBorrowersList(
         loanSchedule.filter((s) => s.status === 'Paid').length
       );
       const nextScheduleItem = loanSchedule.find((s) => s.status !== 'Paid');
-      const nextScheduleDueIso = nextScheduleItem?.dueDate || '';
+      const nextScheduleDueIso = (nextScheduleItem?.dueDate || '').trim().slice(0, 10);
       const isNextScheduleStillFuture =
-        Boolean(nextScheduleDueIso) && nextScheduleDueIso > todayIso && paidWeeksCount > 0;
+        Boolean(nextScheduleDueIso) && nextScheduleDueIso > refDateIso && paidWeeksCount > 0;
       const latestRegularSameDay =
         loanSchedule.length === 0 &&
         paidWeeksCount > 0 &&
         loanCols[0] &&
-        (loanCols[0].date === todayIso || loanCols[0].date === 'Today');
+        (loanCols[0].date === refDateIso || (refDateIso === todayIso && loanCols[0].date === 'Today'));
 
       const week = isAllocatedReentry
         ? Math.min(tenor, Math.max(1, loan.advanceAllocatedWeek || paidWeeksCount + 1))
@@ -240,7 +248,7 @@ function buildWeeklyBorrowersList(
       const installmentStr = `${String(week).padStart(2, '0')} / ${tenor}`;
       const dueAmt = loan.weeklyAmount || matchedGroup?.installmentAmount || loanCols[0]?.dueAmount || 2500;
 
-      // Match regular collection strictly for this installment week
+      // Match regular collection strictly for this installment week (or selected date)
       const weekToken = String(week).padStart(2, '0');
       const findMatchingWeekCol = () =>
         loanCols.find((c) => {
@@ -317,21 +325,24 @@ function buildWeeklyBorrowersList(
         advanceAllocatedForReentry: isAllocatedReentry && !existingCol,
       });
 
-      const todayWeekdayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
-        new Date().getDay()
-      ];
       const activeSchedItem = loanSchedule.find((s) => Number(s.week) === week) || nextScheduleItem;
-      const activeDueIso = activeSchedItem?.dueDate || timeline.nextDueDateIso || '';
+      const explicitSchedDueIso = (activeSchedItem?.dueDate || '').trim().slice(0, 10);
       const groupWeekday = (matchedGroup?.collectionDay || '').trim();
+      const loanStartIso = (loan.startDate || '').trim().slice(0, 10);
+      // Day-1 Disbursal Guard: Loans disbursed on/after selected date start from next scheduled week (never Day 1).
+      const isDisbursedOnOrAfterRefDate = Boolean(loanStartIso && loanStartIso >= refDateIso);
+      const matchesRefWeekday =
+        Boolean(groupWeekday) && groupWeekday.toLowerCase() === refWeekdayName.toLowerCase();
+      const activeDueIso = explicitSchedDueIso || (matchesRefWeekday ? '' : timeline.nextDueDateIso) || '';
       const isDifferentFutureWeekday =
         Boolean(groupWeekday) &&
-        groupWeekday.toLowerCase() !== todayWeekdayName.toLowerCase() &&
-        (!activeDueIso || activeDueIso > todayIso);
+        !matchesRefWeekday &&
+        (!activeDueIso || activeDueIso > refDateIso);
       const isScheduledFutureDay = Boolean(
         !isAllocatedReentry &&
           colAmt === 0 &&
           pendAmt > 0 &&
-          ((activeDueIso && activeDueIso > todayIso) || isDifferentFutureWeekday)
+          (isDisbursedOnOrAfterRefDate || (activeDueIso && activeDueIso > refDateIso) || isDifferentFutureWeekday)
       );
 
       items.push({
@@ -459,13 +470,17 @@ export const WeeklyCollectionPage: React.FC = () => {
   const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
   const actorRole = getActorRole(currentUser);
   const isAdminRole = actorRole === 'admin' || actorRole === 'super_admin';
-  const todayWeekdayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
-    new Date().getDay()
-  ];
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayStr());
+  const selectedWeekdayName = useMemo(() => {
+    const [y, m, d] = (selectedDate || getTodayStr()).split('-').map(Number);
+    const dt = y && m && d ? new Date(y, m - 1, d) : new Date();
+    return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dt.getDay()];
+  }, [selectedDate]);
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
 
   // Core Data States
   const [borrowers, setBorrowers] = useState<WeeklyBorrowerRecord[]>(() =>
-    buildWeeklyBorrowersList(currentUser?.displayName || 'Collection Officer', currentUser, activeBranchId)
+    buildWeeklyBorrowersList(currentUser?.displayName || 'Collection Officer', currentUser, activeBranchId, getTodayStr())
   );
   const [isLoading, setIsLoading] = useState(false);
   const [dataError, setDataError] = useState(false);
@@ -475,7 +490,7 @@ export const WeeklyCollectionPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'actionable' | 'all' | 'Pending' | 'Partial' | 'Collected' | 'Advance'>(() =>
     isAdminRole ? 'all' : 'actionable'
   );
-  const [dayFilter, setDayFilter] = useState<'all' | 'today'>('all');
+  const [dayFilter, setDayFilter] = useState<'all' | 'today'>('today');
   const [groupFilter, setGroupFilter] = useState('all');
 
   // Collection Action Modal States
@@ -516,7 +531,8 @@ export const WeeklyCollectionPage: React.FC = () => {
         buildWeeklyBorrowersList(
           currentUser?.displayName || 'Collection Officer',
           currentUser,
-          activeBranchId
+          activeBranchId,
+          selectedDate
         )
       );
     } catch (err) {
@@ -544,7 +560,7 @@ export const WeeklyCollectionPage: React.FC = () => {
       window.removeEventListener('glf-customers-updated', handleCollectionsUpdated);
       window.removeEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
     };
-  }, [currentUser?.uid, selectedBranchId]);
+  }, [currentUser?.uid, selectedBranchId, selectedDate]);
 
   // ── 2. DYNAMIC KPI COMPUTATIONS (Real Production Data, excluding future-day uncollected schedules from Today's pending) ──
   const activeTodayBorrowers = useMemo(
@@ -598,9 +614,12 @@ export const WeeklyCollectionPage: React.FC = () => {
         return false;
       }
 
-      // Scheduled Weekday Filter (keep Today's day separate from Friday/other weekdays)
-      if (dayFilter === 'today' && b.collectionDay) {
-        if (b.collectionDay.toLowerCase() !== todayWeekdayName.toLowerCase()) {
+      // Scheduled Weekday Filter (keep selected date's weekday separate from other weekdays)
+      if (dayFilter === 'today') {
+        if (b.collectionDay && b.collectionDay.toLowerCase() !== selectedWeekdayName.toLowerCase()) {
+          return false;
+        }
+        if (b.isScheduledFutureDay && !b.collectionDay) {
           return false;
         }
       }
@@ -622,13 +641,54 @@ export const WeeklyCollectionPage: React.FC = () => {
 
       return nameMatch || idMatch || groupMatch || phoneMatch;
     });
-  }, [borrowers, searchQuery, statusFilter, dayFilter, groupFilter, todayWeekdayName]);
+  }, [borrowers, searchQuery, statusFilter, dayFilter, groupFilter, selectedWeekdayName]);
+
+  const groupedBorrowers = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        groupName: string;
+        centerName: string;
+        collectionDay?: string;
+        members: WeeklyBorrowerRecord[];
+        totalDue: number;
+        totalCollected: number;
+        totalPending: number;
+        pendingCount: number;
+      }
+    >();
+    for (const b of filteredBorrowers) {
+      const key = (b.groupId || b.groupName || 'General Group').trim();
+      const existing = map.get(key) || {
+        key,
+        groupName: b.groupName || 'General Group',
+        centerName: b.centerName || 'Center 01',
+        collectionDay: b.collectionDay,
+        members: [],
+        totalDue: 0,
+        totalCollected: 0,
+        totalPending: 0,
+        pendingCount: 0,
+      };
+      existing.members.push(b);
+      existing.totalDue += b.dueAmount;
+      existing.totalCollected += b.collectedAmount;
+      existing.totalPending += b.pendingAmount;
+      if (b.pendingAmount > 0) existing.pendingCount += 1;
+      if (!existing.collectionDay && b.collectionDay) existing.collectionDay = b.collectionDay;
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.groupName.localeCompare(b.groupName));
+  }, [filteredBorrowers]);
 
   const handleResetFilters = () => {
     setSearchQuery('');
+    setSelectedDate(getTodayStr());
     setStatusFilter(isAdminRole ? 'all' : 'actionable');
-    setDayFilter('all');
+    setDayFilter('today');
     setGroupFilter('all');
+    setExpandedGroupKey(null);
   };
 
   // ── 4. COLLECTION MODAL HANDLERS ──
@@ -1287,17 +1347,34 @@ export const WeeklyCollectionPage: React.FC = () => {
               </button>
             ))}
 
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#64748B] font-semibold">Date:</span>
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value || getTodayStr());
+                  setExpandedGroupKey(null);
+                }}
+                aria-label="Filter collection schedule by date"
+                className="px-2.5 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600/30 cursor-pointer"
+              />
+            </div>
+
             <button
               type="button"
-              onClick={() => setDayFilter((prev) => (prev === 'today' ? 'all' : 'today'))}
+              onClick={() => {
+                setDayFilter((prev) => (prev === 'today' ? 'all' : 'today'));
+                setExpandedGroupKey(null);
+              }}
               className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer border ${
                 dayFilter === 'today'
                   ? 'bg-[#D4AF37] text-[#0B1F3A] border-[#D4AF37] shadow-xs'
                   : 'bg-white text-[#64748B] border-[#E2E8F0] hover:bg-gray-100'
               }`}
-              title={`Filter groups scheduled on ${todayWeekdayName}`}
+              title={`Filter groups scheduled on ${selectedWeekdayName}`}
             >
-              {dayFilter === 'today' ? `Today (${todayWeekdayName})` : `Schedule: ${todayWeekdayName} / All`}
+              {dayFilter === 'today' ? `${selectedWeekdayName} Schedule` : `All Weekdays`}
             </button>
 
             {/* Group selector */}
@@ -1306,7 +1383,10 @@ export const WeeklyCollectionPage: React.FC = () => {
                 <span className="text-[#64748B] font-semibold">Group:</span>
                 <select
                   value={groupFilter}
-                  onChange={(e) => setGroupFilter(e.target.value)}
+                  onChange={(e) => {
+                    setGroupFilter(e.target.value);
+                    setExpandedGroupKey(null);
+                  }}
                   className="px-2.5 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs font-medium text-[#0B1F3A] focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600/30 cursor-pointer"
                 >
                   <option value="all">All Groups</option>
@@ -1323,7 +1403,7 @@ export const WeeklyCollectionPage: React.FC = () => {
           {/* Right Action Group: Reset Filters & Export Options */}
           <div className="flex items-center gap-2 sm:gap-3 ml-auto">
             {/* Reset Filters */}
-            {(searchQuery || statusFilter !== 'all' || groupFilter !== 'all') && (
+            {(searchQuery || statusFilter !== (isAdminRole ? 'all' : 'actionable') || groupFilter !== 'all' || selectedDate !== getTodayStr() || dayFilter !== 'today') && (
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -1413,398 +1493,416 @@ export const WeeklyCollectionPage: React.FC = () => {
             )}
           </div>
         ) : (
-          <>
-            {/* ── DESKTOP & TABLET VIEW: SaaS Table (Section 30: Column Alignment) ── */}
-            <div className="hidden md:block overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left text-xs font-body border-collapse min-w-[1360px]">
-                <thead className="bg-[#F8F9FA] border-b border-[#E5E7EB]">
-                  <tr className="text-[#64748B] font-bold uppercase tracking-wider text-[11px]">
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[200px]">Borrower</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[170px]">Contact</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[190px]">Group / Center</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[130px]">Installment</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[120px]">Due Demand</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[120px]">Collected</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[110px]">Pending</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[110px]">Status</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">Payment Mode</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[140px]">Receipt Bill</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[160px]">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredBorrowers.map((b) => (
-                    <tr key={b.id} className="hover:bg-blue-50/30 transition-colors group">
-                      {/* Borrower */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[200px]">
-                        <div className="flex items-center gap-2.5">
-                          <Avatar name={b.customerName} size="sm" />
-                          <div className="min-w-0">
-                            <div className="font-bold text-[#0B1F3A] text-sm group-hover:text-blue-600 transition-colors whitespace-nowrap">
-                              {b.customerName}
-                            </div>
-                            <div className="text-[11px] text-[#64748B] font-mono font-semibold mt-0.5 whitespace-nowrap">
-                              {b.customerId}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Contact */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[170px]">
-                        <a
-                          href={`tel:${b.customerPhone.replace(/[^0-9+]/g, '')}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1.5 font-mono text-xs text-[#0B1F3A] hover:text-blue-600 hover:underline transition-colors cursor-pointer group/call"
-                          title={`Click to call ${b.customerPhone}`}
-                        >
-                          <Phone size={12} className="text-[#94A3B8] group-hover/call:text-blue-600 transition-colors shrink-0" />
-                          <span>{b.customerPhone}</span>
-                        </a>
-                      </td>
-
-                      {/* Group / Center */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[190px]">
-                        <div className="font-semibold text-[#0B1F3A] flex items-center gap-1.5">
-                          <Users size={12} className="text-[#94A3B8] shrink-0" />
-                          <span className="truncate">{b.groupName}</span>
-                        </div>
-                        <div className="text-[#64748B] text-[11px] flex items-center gap-1.5 mt-0.5">
-                          <Building2 size={12} className="text-[#94A3B8] shrink-0" />
-                          <span className="truncate">{b.centerName}</span>
-                          {b.collectionDay && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[9.5px] font-bold">
-                              {b.collectionDay}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Installment / Loan / Remaining Weeks */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[165px]">
-                        <div className="font-semibold text-[#0B1F3A] flex items-center gap-1.5">
-                          <span>Week {b.installmentNo}</span>
-                          {b.advanceAllocated && (
-                            <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-bold uppercase">
-                              Allocated
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] font-mono text-blue-600 font-semibold mt-0.5">
-                          {b.loanId}
-                        </div>
-                        <div className="text-[10px] font-semibold text-[#64748B] mt-0.5">
-                          {b.remainingWeeks} Wks Left • Ends {b.expectedEndDate}
-                        </div>
-                      </td>
-
-                      {/* Due Demand (Right-aligned currency) */}
-                      <td className="py-4 px-4 text-right font-bold text-[#0B1F3A] text-sm whitespace-nowrap tabular-nums min-w-[120px]">
-                        ₹{b.dueAmount.toLocaleString('en-IN')}
-                      </td>
-
-                      {/* Collected Amount (Right-aligned currency) */}
-                      <td className="py-4 px-4 text-right font-bold text-[#16A37A] text-sm whitespace-nowrap tabular-nums min-w-[120px]">
-                        ₹{b.collectedAmount.toLocaleString('en-IN')}
-                      </td>
-
-                      {/* Pending Amount (Right-aligned currency) */}
-                      <td className="py-4 px-4 text-right font-bold text-sm whitespace-nowrap tabular-nums min-w-[110px]">
-                        <span className={b.pendingAmount > 0 ? 'text-[#DC2626]' : 'text-[#64748B]'}>
-                          ₹{b.pendingAmount.toLocaleString('en-IN')}
-                        </span>
-                      </td>
-
-                      {/* Status (Center-aligned badge per Section 31) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[110px]">
-                        <span
-                          className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                            b.status === 'Collected'
-                              ? 'bg-[#ECFDF5] text-[#059669] border-[#10B981]/30'
-                              : b.status === 'Advance'
-                              ? 'bg-[#EFF6FF] text-[#2563EB] border-[#93C5FD]/40'
-                              : b.status === 'Partial'
-                              ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30'
-                              : 'bg-[#FEF2F2] text-[#DC2626] border-[#EF4444]/30'
-                          }`}
-                        >
-                          {b.status}
-                        </span>
-                      </td>
-
-                      {/* Payment Mode (Only when collection exists per Section 18) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[120px]">
-                        {b.collectedAmount > 0 && b.paymentMode ? (
-                          <span className="inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[#0B1F3A] bg-[#F8F9FA] px-2.5 py-0.5 rounded border border-[#E2E8F0]">
-                            {b.paymentMode === 'UPI' ? (
-                              <CreditCard size={11} className="text-blue-600" />
-                            ) : (
-                              <Banknote size={11} className="text-[#16A37A]" />
-                            )}
-                            <span>{b.paymentMode}</span>
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 font-mono text-[11px]">—</span>
-                        )}
-                      </td>
-
-                      {/* Receipt Bill Actions (Section 19) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[140px]">
-                        {b.collectedAmount > 0 ? (
-                          <div className="inline-flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handlePreviewBill(b)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] transition-colors cursor-pointer border border-blue-200"
-                              title="Preview Bill Receipt"
-                            >
-                              <Eye size={12} className="text-blue-700" />
-                              <span>Preview</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadBill(b)}
-                              className="p-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 transition-colors cursor-pointer"
-                              title="Download Bill PDF"
-                            >
-                              <Download size={13} />
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewBill(b)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50/70 hover:bg-blue-100 text-blue-700 font-medium text-[11px] transition-colors cursor-pointer border border-blue-200/80"
-                            title="Preview Collection Demand Slip"
-                          >
-                            <Eye size={12} className="text-blue-700" />
-                            <span>Demand Slip</span>
-                          </button>
-                        )}
-                      </td>
-
-                      {/* Collection Action Button (Admin Edit/Zero only; CRO Duplicate Lock) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[205px]">
-                        <div className="inline-flex items-center justify-center gap-1.5">
-                          {isAdminRole ? (
-                            b.hasRecordedCollection && b.collectionRecordId ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setAdminEditTarget({
-                                    collectionId: b.collectionRecordId!,
-                                    customerId: b.customerId,
-                                    customerName: b.customerName,
-                                    loanId: b.loanId,
-                                    dueAmount: b.dueAmount,
-                                    collectedAmount: b.collectedAmount,
-                                    collectionDate: b.collectionDate || getTodayStr(),
-                                    remarks: b.remarks,
-                                  })
-                                }
-                                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
-                                title="Edit collection amount/date or reset to ₹0"
-                              >
-                                <Edit3 size={12} className="text-[#D4AF37]" />
-                                <span>Edit / Zero</span>
-                              </button>
-                            ) : (
-                              <span className="inline-flex items-center justify-center px-3 py-1.5 min-h-[36px] rounded-[8px] bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[11px]">
-                                Pending Verification
-                              </span>
-                            )
-                          ) : b.isEntryLocked ? (
-                            <span
-                              title="Entry locked to prevent duplicate collection. Allocate from Advance Collection to unlock next week."
-                              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs cursor-not-allowed select-none"
-                            >
-                              <Lock size={12} />
-                              <span>{b.status === 'Advance' ? 'Advance Locked' : 'Entry Locked'}</span>
-                            </span>
-                          ) : b.isScheduledFutureDay ? (
-                            <span
-                              title={`Scheduled for ${b.collectionDay || 'Upcoming Due Date'} (${b.nextDueDate})`}
-                              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-slate-100 text-slate-700 border border-slate-200 font-bold text-xs cursor-not-allowed select-none"
-                            >
-                              <Calendar size={12} className="text-[#9A7209]" />
-                              <span>Due {b.collectionDay || b.nextDueDate}</span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCollect(b)}
-                              className="inline-flex items-center justify-center gap-1 px-3.5 py-1.5 min-h-[36px] rounded-[8px] bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs hover:shadow-sm transition-all cursor-pointer"
-                            >
-                              <span>{b.advanceAllocated ? 'Collect Allocated' : b.pendingAmount > 0 && b.collectedAmount > 0 ? 'Collect Pending' : 'Collect EMI'}</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setHistoryTarget({
-                                customerId: b.customerId,
-                                customerName: b.customerName,
-                                loanId: b.loanId,
-                                groupName: b.groupName,
-                                centerName: b.centerName,
-                              })
-                            }
-                            className="p-2 min-h-[36px] rounded-[8px] bg-[#F8F9FA] hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-[#E5E7EB] transition-colors cursor-pointer"
-                            title="View Balance History, Remaining Weeks & Dates"
-                          >
-                            <History size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="divide-y divide-[#E5E7EB]">
+            <div className="px-4 sm:px-6 py-2.5 bg-[#FAF8F3] border-b border-[#E5E7EB] flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+              <span>
+                Showing <strong className="text-[#0B1F3A]">{groupedBorrowers.length}</strong> Center / Group{groupedBorrowers.length === 1 ? '' : 's'} ({filteredBorrowers.length} member{filteredBorrowers.length === 1 ? '' : 's'}) for <strong className="text-[#0B1F3A]">{selectedWeekdayName}, {selectedDate}</strong> — click any group to expand members
+              </span>
             </div>
 
-            {/* ── MOBILE VIEW: Responsive Cards (Section 36: Responsive Design) ── */}
-            <div className="md:hidden divide-y divide-[#E5E7EB]">
-              {filteredBorrowers.map((b) => (
-                <div key={b.id} className="p-4 space-y-3 hover:bg-[#F8FAFC] transition-colors">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={b.customerName} size="sm" />
-                      <div>
-                        <h4 className="text-sm font-bold text-[#0B1F3A]">{b.customerName}</h4>
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] mt-0.5">
-                          <span className="font-mono font-semibold">{b.customerId}</span>
-                          <span>•</span>
-                          <a
-                            href={`tel:${b.customerPhone.replace(/[^0-9+]/g, '')}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 font-mono text-[#64748B] hover:text-[#0B1F3A] hover:underline transition-colors cursor-pointer"
-                            title={`Click to call ${b.customerPhone}`}
-                          >
-                            <Phone size={10} className="text-[#94A3B8]" />
-                            <span>{b.customerPhone}</span>
-                          </a>
+            {groupedBorrowers.map((grp) => {
+              const isExpanded = expandedGroupKey === grp.key;
+              const hasPending = grp.totalPending > 0;
+              return (
+                <div key={grp.key} className="bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroupKey((prev) => (prev === grp.key ? null : grp.key))}
+                    className={`w-full px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                      isExpanded ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                          hasPending
+                            ? 'bg-amber-50 text-[#9A7209] border-amber-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        <Users size={17} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-[#0B1F3A] truncate">{grp.groupName}</span>
+                          {grp.collectionDay && (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold uppercase">
+                              {grp.collectionDay}
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-full bg-[#FAF8F3] text-[#0B1F3A] border border-[#E6D5A7] text-[10px] font-bold">
+                            {grp.members.length} {grp.members.length === 1 ? 'Member' : 'Members'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#64748B] flex items-center gap-1.5 mt-0.5">
+                          <Building2 size={11} className="text-[#94A3B8] shrink-0" />
+                          <span className="truncate">{grp.centerName}</span>
                         </div>
                       </div>
                     </div>
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        b.status === 'Collected'
-                          ? 'bg-[#ECFDF5] text-[#059669] border-[#10B981]/30'
-                          : b.status === 'Advance'
-                          ? 'bg-[#EFF6FF] text-[#2563EB] border-[#93C5FD]/40'
-                          : b.status === 'Partial'
-                          ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30'
-                          : 'bg-[#FEF2F2] text-[#DC2626] border-[#EF4444]/30'
-                      }`}
-                    >
-                      {b.status}
-                    </span>
-                  </div>
 
-                  {/* Details Grid */}
-                  <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8F9FA] p-2.5 rounded-xl border border-[#E2E8F0]">
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Group / Center</span>
-                      <span className="font-medium text-[#0B1F3A] truncate block">{b.groupName}</span>
+                    <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 shrink-0">
+                      <div className="text-left sm:text-right">
+                        <div className="text-[10px] uppercase font-bold text-[#64748B]">Group Due</div>
+                        <div className="text-xs font-extrabold text-[#0B1F3A] tabular-nums">
+                          ₹{grp.totalDue.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="text-left sm:text-right">
+                        <div className="text-[10px] uppercase font-bold text-[#64748B]">Collected</div>
+                        <div className="text-xs font-extrabold text-[#16A37A] tabular-nums">
+                          ₹{grp.totalCollected.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="text-left sm:text-right">
+                        <div className="text-[10px] uppercase font-bold text-[#64748B]">Pending</div>
+                        <div className={`text-xs font-extrabold tabular-nums ${hasPending ? 'text-[#DC2626]' : 'text-[#059669]'}`}>
+                          {hasPending ? `₹${grp.totalPending.toLocaleString('en-IN')} (${grp.pendingCount})` : 'Settled'}
+                        </div>
+                      </div>
+                      <div className="w-8 h-8 rounded-lg bg-[#F8F9FA] border border-[#E2E8F0] flex items-center justify-center text-[#0B1F3A]">
+                        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Installment &amp; Timeline</span>
-                      <span className="font-medium text-[#0B1F3A] block">Week {b.installmentNo}</span>
-                      <span className="text-[10px] text-[#64748B] block">{b.remainingWeeks} Wks Left • Ends {b.expectedEndDate}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Due Demand</span>
-                      <span className="font-bold text-[#0B1F3A] block">₹{b.dueAmount.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Collected / Pending</span>
-                      <span className="font-bold text-[#16A37A]">₹{b.collectedAmount.toLocaleString('en-IN')}</span>
-                      {b.pendingAmount > 0 && (
-                        <span className="text-[#DC2626] font-bold text-[11px] ml-1">
-                          (₹{b.pendingAmount.toLocaleString('en-IN')} due)
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  </button>
 
-                  {/* Actions Bar */}
-                  <div className="flex items-center gap-2 pt-1">
-                    {b.collectedAmount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handlePreviewBill(b)}
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs hover:bg-blue-100 transition-colors"
-                      >
-                        <Eye size={13} />
-                        <span>Preview Bill</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setHistoryTarget({
-                          customerId: b.customerId,
-                          customerName: b.customerName,
-                          loanId: b.loanId,
-                          groupName: b.groupName,
-                          centerName: b.centerName,
-                        })
-                      }
-                      className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#F8F9FA] border border-[#E5E7EB] text-[#0B1F3A] font-semibold text-xs hover:bg-gray-100 transition-colors"
-                    >
-                      <History size={13} />
-                      <span>History</span>
-                    </button>
-                    {isAdminRole ? (
-                      b.hasRecordedCollection && b.collectionRecordId ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAdminEditTarget({
-                              collectionId: b.collectionRecordId!,
-                              customerId: b.customerId,
-                              customerName: b.customerName,
-                              loanId: b.loanId,
-                              dueAmount: b.dueAmount,
-                              collectedAmount: b.collectedAmount,
-                              collectionDate: b.collectionDate || getTodayStr(),
-                              remarks: b.remarks,
-                            })
-                          }
-                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#0B1F3A] text-white font-bold text-xs"
-                        >
-                          <Edit3 size={12} className="text-[#D4AF37]" />
-                          <span>Edit / Zero</span>
-                        </button>
-                      ) : (
-                        <span className="flex-1 inline-flex items-center justify-center py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-xs">
-                          Pending Review
-                        </span>
-                      )
-                    ) : b.isEntryLocked ? (
-                      <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-xs cursor-not-allowed">
-                        <Lock size={12} />
-                        <span>Entry Locked</span>
-                      </span>
-                    ) : b.isScheduledFutureDay ? (
-                      <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs cursor-not-allowed">
-                        <Calendar size={12} className="text-[#9A7209]" />
-                        <span>Due {b.collectionDay || b.nextDueDate}</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenCollect(b)}
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs transition-colors"
-                      >
-                        <span>{b.advanceAllocated ? 'Collect Allocated' : 'Collect EMI'}</span>
-                      </button>
-                    )}
-                  </div>
+                  {isExpanded && (
+                    <div className="border-t border-[#E5E7EB] bg-[#F8FAFC]/60">
+                      {/* Desktop table for THIS expanded group's members */}
+                      <div className="hidden md:block overflow-x-auto custom-scrollbar">
+                        <table className="w-full text-left text-xs font-body border-collapse min-w-[1200px]">
+                          <thead className="bg-[#F8F9FA] border-b border-[#E5E7EB]">
+                            <tr className="text-[#64748B] font-bold uppercase tracking-wider text-[11px]">
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Borrower</th>
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Contact</th>
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Installment</th>
+                              <th className="py-3 px-4 text-right whitespace-nowrap">Due Demand</th>
+                              <th className="py-3 px-4 text-right whitespace-nowrap">Collected</th>
+                              <th className="py-3 px-4 text-right whitespace-nowrap">Pending</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Mode</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Receipt Bill</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100 bg-white">
+                            {grp.members.map((b) => (
+                              <tr key={b.id} className="hover:bg-blue-50/30 transition-colors group">
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <div className="flex items-center gap-2.5">
+                                    <Avatar name={b.customerName} size="sm" />
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-[#0B1F3A] text-sm">{b.customerName}</div>
+                                      <div className="text-[11px] text-[#64748B] font-mono font-semibold">{b.customerId}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <a
+                                    href={`tel:${b.customerPhone.replace(/[^0-9+]/g, '')}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1.5 font-mono text-xs text-[#0B1F3A] hover:text-blue-600 hover:underline"
+                                  >
+                                    <Phone size={12} className="text-[#94A3B8] shrink-0" />
+                                    <span>{b.customerPhone}</span>
+                                  </a>
+                                </td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <div className="font-semibold text-[#0B1F3A] flex items-center gap-1.5">
+                                    <span>Week {b.installmentNo}</span>
+                                    {b.advanceAllocated && (
+                                      <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-bold uppercase">
+                                        Allocated
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-blue-600 font-semibold">{b.loanId}</div>
+                                  <div className="text-[10px] font-semibold text-[#64748B]">
+                                    {b.remainingWeeks} Wks Left • Ends {b.expectedEndDate}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-bold text-[#0B1F3A] text-sm whitespace-nowrap tabular-nums">
+                                  ₹{b.dueAmount.toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-bold text-[#16A37A] text-sm whitespace-nowrap tabular-nums">
+                                  ₹{b.collectedAmount.toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-bold text-sm whitespace-nowrap tabular-nums">
+                                  <span className={b.pendingAmount > 0 ? 'text-[#DC2626]' : 'text-[#64748B]'}>
+                                    ₹{b.pendingAmount.toLocaleString('en-IN')}
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  <span
+                                    className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                                      b.status === 'Collected'
+                                        ? 'bg-[#ECFDF5] text-[#059669] border-[#10B981]/30'
+                                        : b.status === 'Advance'
+                                        ? 'bg-[#EFF6FF] text-[#2563EB] border-[#93C5FD]/40'
+                                        : b.status === 'Partial'
+                                        ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30'
+                                        : 'bg-[#FEF2F2] text-[#DC2626] border-[#EF4444]/30'
+                                    }`}
+                                  >
+                                    {b.status}
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  {b.collectedAmount > 0 && b.paymentMode ? (
+                                    <span className="inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[#0B1F3A] bg-[#F8F9FA] px-2.5 py-0.5 rounded border border-[#E2E8F0]">
+                                      {b.paymentMode === 'UPI' ? (
+                                        <CreditCard size={11} className="text-blue-600" />
+                                      ) : (
+                                        <Banknote size={11} className="text-[#16A37A]" />
+                                      )}
+                                      <span>{b.paymentMode}</span>
+                                    </span>
+                                  ) : (
+                                    <span className="text-gray-400 font-mono text-[11px]">—</span>
+                                  )}
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  {b.collectedAmount > 0 ? (
+                                    <div className="inline-flex items-center justify-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePreviewBill(b)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] transition-colors cursor-pointer border border-blue-200"
+                                      >
+                                        <Eye size={12} className="text-blue-700" />
+                                        <span>Preview</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadBill(b)}
+                                        className="p-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 transition-colors cursor-pointer"
+                                        title="Download Bill PDF"
+                                      >
+                                        <Download size={13} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePreviewBill(b)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50/70 hover:bg-blue-100 text-blue-700 font-medium text-[11px] transition-colors cursor-pointer border border-blue-200/80"
+                                    >
+                                      <Eye size={12} className="text-blue-700" />
+                                      <span>Demand Slip</span>
+                                    </button>
+                                  )}
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  <div className="inline-flex items-center justify-center gap-1.5">
+                                    {isAdminRole ? (
+                                      b.hasRecordedCollection && b.collectionRecordId ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setAdminEditTarget({
+                                              collectionId: b.collectionRecordId!,
+                                              customerId: b.customerId,
+                                              customerName: b.customerName,
+                                              loanId: b.loanId,
+                                              dueAmount: b.dueAmount,
+                                              collectedAmount: b.collectedAmount,
+                                              collectionDate: b.collectionDate || getTodayStr(),
+                                              remarks: b.remarks,
+                                            })
+                                          }
+                                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
+                                          title="Edit collection amount/date or reset to ₹0"
+                                        >
+                                          <Edit3 size={12} className="text-[#D4AF37]" />
+                                          <span>Edit / Zero</span>
+                                        </button>
+                                      ) : (
+                                        <span className="inline-flex items-center justify-center px-3 py-1.5 min-h-[36px] rounded-[8px] bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[11px]">
+                                          Pending Verification
+                                        </span>
+                                      )
+                                    ) : b.isEntryLocked ? (
+                                      <span
+                                        title="Entry locked to prevent duplicate collection."
+                                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs cursor-not-allowed select-none"
+                                      >
+                                        <Lock size={12} />
+                                        <span>{b.status === 'Advance' ? 'Advance Locked' : 'Entry Locked'}</span>
+                                      </span>
+                                    ) : b.isScheduledFutureDay ? (
+                                      <span
+                                        title={`Scheduled for ${b.collectionDay || 'Upcoming Due Date'} (${b.nextDueDate})`}
+                                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-slate-100 text-slate-700 border border-slate-200 font-bold text-xs cursor-not-allowed select-none"
+                                      >
+                                        <Calendar size={12} className="text-[#9A7209]" />
+                                        <span>Due {b.collectionDay || b.nextDueDate}</span>
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenCollect(b)}
+                                        className="inline-flex items-center justify-center gap-1 px-3.5 py-1.5 min-h-[36px] rounded-[8px] bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs hover:shadow-sm transition-all cursor-pointer"
+                                      >
+                                        <span>{b.advanceAllocated ? 'Collect Allocated' : b.pendingAmount > 0 && b.collectedAmount > 0 ? 'Collect Pending' : 'Collect EMI'}</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setHistoryTarget({
+                                          customerId: b.customerId,
+                                          customerName: b.customerName,
+                                          loanId: b.loanId,
+                                          groupName: b.groupName,
+                                          centerName: b.centerName,
+                                        })
+                                      }
+                                      className="p-2 min-h-[36px] rounded-[8px] bg-[#F8F9FA] hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-[#E5E7EB] transition-colors cursor-pointer"
+                                      title="View Balance History, Remaining Weeks & Dates"
+                                    >
+                                      <History size={14} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Mobile member cards for THIS expanded group */}
+                      <div className="md:hidden divide-y divide-[#E5E7EB] bg-white">
+                        {grp.members.map((b) => (
+                          <div key={b.id} className="p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <Avatar name={b.customerName} size="sm" />
+                                <div>
+                                  <h4 className="text-sm font-bold text-[#0B1F3A]">{b.customerName}</h4>
+                                  <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] mt-0.5">
+                                    <span className="font-mono font-semibold">{b.customerId}</span>
+                                    <span>•</span>
+                                    <a
+                                      href={`tel:${b.customerPhone.replace(/[^0-9+]/g, '')}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center gap-1 font-mono text-[#64748B] hover:text-[#0B1F3A] hover:underline"
+                                    >
+                                      <Phone size={10} className="text-[#94A3B8]" />
+                                      <span>{b.customerPhone}</span>
+                                    </a>
+                                  </div>
+                                </div>
+                              </div>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  b.status === 'Collected'
+                                    ? 'bg-[#ECFDF5] text-[#059669] border-[#10B981]/30'
+                                    : b.status === 'Advance'
+                                    ? 'bg-[#EFF6FF] text-[#2563EB] border-[#93C5FD]/40'
+                                    : b.status === 'Partial'
+                                    ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30'
+                                    : 'bg-[#FEF2F2] text-[#DC2626] border-[#EF4444]/30'
+                                }`}
+                              >
+                                {b.status}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8F9FA] p-2.5 rounded-xl border border-[#E2E8F0]">
+                              <div>
+                                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Installment</span>
+                                <span className="font-medium text-[#0B1F3A] block">Week {b.installmentNo}</span>
+                                <span className="text-[10px] text-[#64748B] block">{b.remainingWeeks} Wks Left</span>
+                              </div>
+                              <div>
+                                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Due / Collected</span>
+                                <span className="font-bold text-[#0B1F3A]">₹{b.dueAmount.toLocaleString('en-IN')}</span>
+                                <span className="text-[#16A37A] font-bold ml-1.5">/ ₹{b.collectedAmount.toLocaleString('en-IN')}</span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-1">
+                              {b.collectedAmount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePreviewBill(b)}
+                                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs"
+                                >
+                                  <Eye size={13} />
+                                  <span>Bill</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHistoryTarget({
+                                    customerId: b.customerId,
+                                    customerName: b.customerName,
+                                    loanId: b.loanId,
+                                    groupName: b.groupName,
+                                    centerName: b.centerName,
+                                  })
+                                }
+                                className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#F8F9FA] border border-[#E5E7EB] text-[#0B1F3A] font-semibold text-xs"
+                              >
+                                <History size={13} />
+                                <span>History</span>
+                              </button>
+                              {isAdminRole ? (
+                                b.hasRecordedCollection && b.collectionRecordId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAdminEditTarget({
+                                        collectionId: b.collectionRecordId!,
+                                        customerId: b.customerId,
+                                        customerName: b.customerName,
+                                        loanId: b.loanId,
+                                        dueAmount: b.dueAmount,
+                                        collectedAmount: b.collectedAmount,
+                                        collectionDate: b.collectionDate || getTodayStr(),
+                                        remarks: b.remarks,
+                                      })
+                                    }
+                                    className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#0B1F3A] text-white font-bold text-xs"
+                                  >
+                                    <Edit3 size={12} className="text-[#D4AF37]" />
+                                    <span>Edit / Zero</span>
+                                  </button>
+                                ) : (
+                                  <span className="flex-1 inline-flex items-center justify-center py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-xs">
+                                    Pending Review
+                                  </span>
+                                )
+                              ) : b.isEntryLocked ? (
+                                <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-xs cursor-not-allowed">
+                                  <Lock size={12} />
+                                  <span>Entry Locked</span>
+                                </span>
+                              ) : b.isScheduledFutureDay ? (
+                                <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs cursor-not-allowed">
+                                  <Calendar size={12} className="text-[#9A7209]" />
+                                  <span>Due {b.collectionDay || b.nextDueDate}</span>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenCollect(b)}
+                                  className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs"
+                                >
+                                  <span>{b.advanceAllocated ? 'Collect Allocated' : 'Collect EMI'}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          </>
+              );
+            })}
+          </div>
         )}
       </div>
 

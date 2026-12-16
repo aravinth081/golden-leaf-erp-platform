@@ -134,6 +134,9 @@ export const AgentDashboard: React.FC = () => {
       );
       const loanByCustomer = new Map(branchLoans.map((l) => [l.customerId, l]));
 
+      const nowDt = new Date();
+      const todayIso = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
+
       for (const cust of branchCustomers) {
         if (!cust || !cust.id) continue;
         const custIdKey = cust.id.trim().toLowerCase();
@@ -142,6 +145,16 @@ export const AgentDashboard: React.FC = () => {
         if (coveredCustomerIds.has(custIdKey) || (loanIdKey && coveredLoanIds.has(loanIdKey))) continue;
         if (loan?.status === 'Closed') continue;
 
+        // Day-1 Disbursal Guard: Same-day disbursed loans must NOT appear in Today's Collection.
+        const rawLoanStart = (loan?.startDate || '').trim().slice(0, 10);
+        if (rawLoanStart && rawLoanStart >= todayIso) continue;
+
+        const nextUnpaidSched = Array.isArray(loan?.schedule)
+          ? loan.schedule.find((s: any) => s.status !== 'Paid')
+          : undefined;
+        const nextDueIso = (nextUnpaidSched?.dueDate || '').trim().slice(0, 10);
+        if (nextDueIso && nextDueIso > todayIso) continue;
+
         const matchedGroup = findGroupPlan(cust.groupId, cust.groupName);
         const isGroupDueToday =
           matchedGroup?.collectionDay && matchedGroup.collectionDay.toLowerCase() === todayWeekday.toLowerCase();
@@ -149,8 +162,11 @@ export const AgentDashboard: React.FC = () => {
         const hasScheduledExposure = Boolean(loan?.status === 'Active' || (cust.activeLoanAmount || 0) > 0);
         if (!isGroupDueToday || !hasScheduledExposure || dueAmount <= 0) continue;
 
-        const nextWeek = (loan?.weeksCompleted || 0) + 1;
-        const tenor = loan?.tenorWeeks || matchedGroup?.tenorWeeks || 18;
+        const tenor = Math.max(1, Number(loan?.tenorWeeks || matchedGroup?.tenorWeeks || 18));
+        const nextWeek = Math.min(
+          tenor,
+          Math.max(1, Number(nextUnpaidSched?.week || (loan?.weeksCompleted || 0) + 1))
+        );
         mappedStops.push({
           id: `SCH-${cust.id}`,
           customer: cust.name,

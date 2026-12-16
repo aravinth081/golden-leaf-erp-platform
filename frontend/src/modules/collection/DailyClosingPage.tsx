@@ -177,6 +177,8 @@ export const DailyClosingPage: React.FC = () => {
   const userBranchNameClaim = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
   const userRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager').toString().toLowerCase();
   const isBranchScoped = !canSwitchAllBranches(userRole);
+  const isAdminVerificationOnly =
+    userRole === 'admin' || userRole === 'super_admin' || userRole === 'area_manager';
 
   // Load all system branches
   const branches = useMemo(() => getStoredBranches(), []);
@@ -1074,7 +1076,12 @@ export const DailyClosingPage: React.FC = () => {
         </div>
 
         <div className="shrink-0">
-          {!isConfirmed ? (
+          {isAdminVerificationOnly ? (
+            <div className="px-4 h-10 rounded-xl bg-slate-100 border border-slate-300 text-[#0B1F3A] text-xs font-bold inline-flex items-center gap-2">
+              <ShieldCheck size={15} className="text-[#D4AF37]" />
+              <span>Admin Verification View (Read-Only — BM Closes EOD)</span>
+            </div>
+          ) : !isConfirmed ? (
             <button
               type="button"
               onClick={() => setShowConfirmModal(true)}

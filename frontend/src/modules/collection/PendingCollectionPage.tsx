@@ -33,6 +33,8 @@ import {
   TrendingUp,
   ArrowUpDown,
   FileText,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore, useUIStore } from '../../store';
@@ -138,6 +140,7 @@ function buildPendingItems(currentUser?: any, activeBranchId?: string | null): P
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
     const pendingItems: PendingRecordItem[] = [];
 
@@ -147,6 +150,14 @@ function buildPendingItems(currentUser?: any, activeBranchId?: string | null): P
       }
 
       if (col.status === 'advance') {
+        continue;
+      }
+
+      const rawColDate = (col.date || '').trim();
+      if (rawColDate === 'Tomorrow') {
+        continue;
+      }
+      if (/^\d{4}-\d{2}-\d{2}/.test(rawColDate) && rawColDate.slice(0, 10) > todayIso) {
         continue;
       }
 
@@ -240,6 +251,7 @@ export const PendingCollectionPage: React.FC = () => {
   const [selectedStatus, setSelectedStatus] = useState<'all' | 'Pending' | 'Partial' | 'Pending (NC)' | 'Delayed'>('all');
   const [sortField, setSortField] = useState<SortField>('pendingAmount');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
 
   // Collect Modal States
   const [selectedRecord, setSelectedRecord] = useState<PendingRecordItem | null>(null);
@@ -363,6 +375,42 @@ export const PendingCollectionPage: React.FC = () => {
       return sortOrder === 'asc' ? comparison : -comparison;
     });
   }, [records, searchQuery, selectedCenter, selectedStatus, sortField, sortOrder]);
+
+  const groupedPendingRecords = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        groupName: string;
+        centerName: string;
+        members: PendingRecordItem[];
+        totalDue: number;
+        totalCollected: number;
+        totalPending: number;
+        delayedCount: number;
+      }
+    >();
+    for (const r of filteredRecords) {
+      const key = (r.groupName || r.centerName || 'General Group').trim();
+      const existing = map.get(key) || {
+        key,
+        groupName: r.groupName || 'General Group',
+        centerName: r.centerName || 'Center 01',
+        members: [],
+        totalDue: 0,
+        totalCollected: 0,
+        totalPending: 0,
+        delayedCount: 0,
+      };
+      existing.members.push(r);
+      existing.totalDue += r.dueAmount;
+      existing.totalCollected += r.collectedAmount;
+      existing.totalPending += r.pendingAmount;
+      if (r.isDelayed) existing.delayedCount += 1;
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalPending - a.totalPending);
+  }, [filteredRecords]);
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -922,271 +970,285 @@ export const PendingCollectionPage: React.FC = () => {
             )}
           </div>
         ) : (
-          <>
-            {/* Desktop Table View */}
-            <div className="hidden md:block overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left text-xs font-body border-collapse min-w-[1360px]">
-                <thead className="bg-[#F8F9FA] border-b border-[#E5E7EB]">
-                  <tr className="text-[#64748B] font-bold uppercase tracking-wider text-[11px]">
-                    <th
-                      className="py-3.5 px-4 text-left cursor-pointer hover:text-[#0B1F3A] whitespace-nowrap min-w-[200px]"
-                      onClick={() => toggleSort('customer')}
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Customer</span>
-                        <ArrowUpDown size={12} />
+          <div className="divide-y divide-gray-200">
+            <div className="px-4 sm:px-6 py-2.5 bg-[#FEF2F2] border-b border-[#FECACA] flex items-center justify-between text-[11px] font-semibold text-[#991B1B]">
+              <span>
+                <strong>{groupedPendingRecords.length}</strong> Center / Group{groupedPendingRecords.length === 1 ? '' : 's'} with Pending Balance ({filteredRecords.length} unpaid member{filteredRecords.length === 1 ? '' : 's'}) — tap a group in red to collect &amp; clear pending dues
+              </span>
+            </div>
+
+            {groupedPendingRecords.map((grp) => {
+              const isExpanded = expandedGroupKey === grp.key;
+              const isUnpaid = grp.totalPending > 0;
+              return (
+                <div
+                  key={grp.key}
+                  className={isUnpaid ? 'border-l-4 border-[#DC2626]' : ''}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroupKey((prev) => (prev === grp.key ? null : grp.key))}
+                    className={`w-full px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                      isUnpaid
+                        ? isExpanded
+                          ? 'bg-[#FEE2E2]/80'
+                          : 'bg-[#FEF2F2]/75 hover:bg-[#FEE2E2]/65'
+                        : 'bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                          isUnpaid
+                            ? 'bg-[#DC2626] text-white border-[#B91C1C]'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        <Users size={17} />
                       </div>
-                    </th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[170px]">Contact</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[190px]">Group / Center</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[130px]">Loan ID & Scheme</th>
-                    <th
-                      className="py-3.5 px-4 text-left cursor-pointer hover:text-[#0B1F3A] whitespace-nowrap min-w-[140px]"
-                      onClick={() => toggleSort('dueDate')}
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Due Date & Delay</span>
-                        <ArrowUpDown size={12} />
-                      </div>
-                    </th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[110px]">Due (₹)</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[110px]">Collected (₹)</th>
-                    <th
-                      className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0B1F3A] whitespace-nowrap min-w-[110px]"
-                      onClick={() => toggleSort('pendingAmount')}
-                    >
-                      <div className="flex items-center justify-end gap-1">
-                        <span>Pending (₹)</span>
-                        <ArrowUpDown size={12} />
-                      </div>
-                    </th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">Status</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredRecords.map((r) => (
-                    <tr key={r.id} className="hover:bg-blue-50/30 transition-colors group">
-                      {/* Customer */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[200px]">
-                        <div className="flex items-center gap-2.5">
-                          <Avatar name={r.customerName} size="sm" />
-                          <div className="min-w-0">
-                            <div className="font-bold text-sm text-[#0B1F3A] group-hover:text-blue-600 transition-colors whitespace-nowrap">
-                              {r.customerName}
-                            </div>
-                            <div className="text-[11px] text-[#64748B] font-mono font-semibold mt-0.5 whitespace-nowrap">
-                              {r.customerId}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Contact */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[170px]">
-                        <a
-                          href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1.5 font-mono text-xs text-[#0B1F3A] hover:text-blue-600 hover:underline transition-colors cursor-pointer group/call"
-                          title={`Click to call ${r.customerPhone}`}
-                        >
-                          <Phone size={12} className="text-[#94A3B8] group-hover/call:text-blue-600 transition-colors shrink-0" />
-                          <span>{r.customerPhone}</span>
-                        </a>
-                      </td>
-
-                      {/* Group / Center */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[190px]">
-                        <div className="font-semibold text-[#0B1F3A] flex items-center gap-1.5">
-                          <Users size={12} className="text-[#94A3B8] shrink-0" />
-                          <span className="truncate">{r.groupName}</span>
-                        </div>
-                        <div className="text-[#64748B] text-[11px] flex items-center gap-1.5 mt-0.5">
-                          <Building2 size={12} className="text-[#94A3B8] shrink-0" />
-                          <span className="truncate">{r.centerName}</span>
-                        </div>
-                      </td>
-
-                      {/* Loan ID & Scheme */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[130px]">
-                        <span className="font-mono text-xs font-semibold text-[#0B1F3A] bg-gray-100 hover:text-blue-600 hover:border-blue-300 px-2.5 py-1 rounded border border-gray-200 whitespace-nowrap inline-block transition-colors">
-                          {r.loanId}
-                        </span>
-                        <div className="text-[11px] font-mono text-blue-600 font-semibold mt-1 whitespace-nowrap">
-                          {r.installment}
-                        </div>
-                      </td>
-
-                      {/* Due Date & Delay Tracking (Section 12, 13) */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[140px]">
-                        <div className="font-semibold text-[#0B1F3A] whitespace-nowrap">{r.dueDate}</div>
-                        {r.isDelayed ? (
-                          <div className="inline-flex items-center gap-1 px-2 py-0.5 mt-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold whitespace-nowrap">
-                            <AlertTriangle size={10} className="shrink-0" />
-                            <span>{r.delayDays}d Delayed</span>
-                          </div>
-                        ) : (
-                          <div className="text-[10px] text-gray-400 mt-0.5 whitespace-nowrap">On Schedule</div>
-                        )}
-                      </td>
-
-                      {/* Due Amount (Right-aligned currency) */}
-                      <td className="py-4 px-4 text-right font-semibold text-gray-700 whitespace-nowrap tabular-nums min-w-[110px]">
-                        ₹{r.dueAmount.toLocaleString('en-IN')}
-                      </td>
-
-                      {/* Collected Amount (Right-aligned currency) */}
-                      <td className="py-4 px-4 text-right font-medium text-[#16A37A] whitespace-nowrap tabular-nums min-w-[110px]">
-                        ₹{r.collectedAmount.toLocaleString('en-IN')}
-                      </td>
-
-                      {/* Remaining Pending Amount (Right-aligned currency in bold red) */}
-                      <td className="py-4 px-4 text-right font-black text-sm text-[#DC2626] whitespace-nowrap tabular-nums min-w-[110px]">
-                        ₹{r.pendingAmount.toLocaleString('en-IN')}
-                      </td>
-
-                      {/* Status Badge (Section 27) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[120px]">
-                        <span
-                          className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                            r.status === 'Delayed'
-                              ? 'bg-[#FFF1F2] text-[#E11D48] border-[#FECDD3]'
-                              : r.status === 'Pending (NC)'
-                              ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
-                              : r.status === 'Partial'
-                              ? 'bg-[#EFF6FF] text-[#2563EB] border-[#BFDBFE]'
-                              : 'bg-[#FFFBEB] text-[#D99A19] border-[#FDE68A]'
-                          }`}
-                        >
-                          {r.status}
-                        </span>
-                        {r.ncReason && (
-                          <p className="text-[10px] text-gray-400 mt-0.5 max-w-[120px] truncate" title={r.ncRemarks || r.ncReason}>
-                            {r.ncReason}
-                          </p>
-                        )}
-                      </td>
-
-                      {/* Action Button (Section 18, 19) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[170px]">
-                        <div className="inline-flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewReceipt(r)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-xs border border-blue-200 transition-colors cursor-pointer"
-                            title="Preview Official Demand Slip / Receipt"
-                          >
-                            <Eye size={12} className="text-blue-700" />
-                            <span>Slip</span>
-                          </button>
-                          {!isAdminRole && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCollectModal(r)}
-                              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[34px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer touch-target"
-                            >
-                              <DollarSign size={13} className="text-blue-400" />
-                              <span>Collect</span>
-                            </button>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`font-extrabold text-sm truncate ${isUnpaid ? 'text-[#991B1B]' : 'text-[#0B1F3A]'}`}>
+                            {grp.groupName}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-white text-[#DC2626] border border-[#FECACA] text-[10px] font-bold">
+                            {grp.members.length} Unpaid Member{grp.members.length === 1 ? '' : 's'}
+                          </span>
+                          {grp.delayedCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold uppercase">
+                              {grp.delayedCount} Delayed
+                            </span>
                           )}
                         </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile View: Responsive Cards (Section 44) */}
-            <div className="md:hidden divide-y divide-gray-200">
-              {filteredRecords.map((r) => (
-                <div key={r.id} className="p-4 space-y-3 hover:bg-[#F8FAFC] transition-colors">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={r.customerName} size="sm" />
-                      <div>
-                        <h4 className="text-sm font-bold text-[#0B1F3A]">{r.customerName}</h4>
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] mt-0.5">
-                          <span className="font-mono font-semibold">{r.customerId}</span>
-                          <span>•</span>
-                          <a
-                            href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 font-mono text-[#64748B] hover:text-blue-600 hover:underline transition-colors cursor-pointer"
-                            title={`Click to call ${r.customerPhone}`}
-                          >
-                            <Phone size={10} className="text-[#94A3B8]" />
-                            <span>{r.customerPhone}</span>
-                          </a>
+                        <div className="text-[11px] text-[#64748B] flex items-center gap-1.5 mt-0.5">
+                          <Building2 size={11} className="text-[#94A3B8] shrink-0" />
+                          <span className="truncate">{grp.centerName}</span>
                         </div>
                       </div>
                     </div>
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        r.status === 'Delayed'
-                          ? 'bg-[#FFF1F2] text-[#E11D48] border-[#FECDD3]'
-                          : r.status === 'Pending (NC)'
-                          ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
-                          : r.status === 'Partial'
-                          ? 'bg-[#EFF6FF] text-[#2563EB] border-[#BFDBFE]'
-                          : 'bg-[#FFFBEB] text-[#D99A19] border-[#FDE68A]'
-                      }`}
-                    >
-                      {r.status}
-                    </span>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8F9FA] p-2.5 rounded-xl border border-[#E2E8F0]">
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Loan & Installment</span>
-                      <span className="font-mono font-bold text-blue-600 block">{r.loanId}</span>
-                      <span className="text-[11px] text-[#0B1F3A] block">{r.installment}</span>
+                    <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 shrink-0">
+                      <div className="text-left sm:text-right">
+                        <div className="text-[10px] uppercase font-bold text-[#64748B]">Due Total</div>
+                        <div className="text-xs font-bold text-[#0B1F3A] tabular-nums">
+                          ₹{grp.totalDue.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="text-left sm:text-right">
+                        <div className="text-[10px] uppercase font-bold text-[#991B1B]">Pending Balance</div>
+                        <div className="text-sm font-black text-[#DC2626] tabular-nums">
+                          ₹{grp.totalPending.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="w-8 h-8 rounded-lg bg-white border border-[#FECACA] flex items-center justify-center text-[#991B1B]">
+                        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Remaining Pending</span>
-                      <span className="font-black text-sm text-[#DC2626] block">₹{r.pendingAmount.toLocaleString('en-IN')}</span>
-                      <span className="text-[10px] text-gray-500 block">Due ₹{r.dueAmount}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Group / Center</span>
-                      <span className="font-medium text-[#0B1F3A] truncate block">{r.groupName}</span>
-                      <span className="text-[#64748B] text-[11px] truncate block">{r.centerName}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Due Date & Delay</span>
-                      <span className="font-semibold text-[#0B1F3A] block">{r.dueDate}</span>
-                      {r.isDelayed ? (
-                        <span className="text-rose-600 font-bold text-[10px] block">{r.delayDays}d Delayed</span>
-                      ) : (
-                        <span className="text-gray-400 text-[10px] block">On Schedule</span>
-                      )}
-                    </div>
-                  </div>
+                  </button>
 
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handlePreviewReceipt(r)}
-                      className="flex-1 inline-flex items-center justify-center gap-1 py-2.5 min-h-[44px] bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs rounded-xl hover:bg-blue-100 transition-colors"
-                    >
-                      <Eye size={13} />
-                      <span>View Slip</span>
-                    </button>
-                    {!isAdminRole && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenCollectModal(r)}
-                        className="flex-2 flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer touch-target"
-                      >
-                        <DollarSign size={14} className="text-blue-400" />
-                        <span>Collect (₹{r.pendingAmount.toLocaleString('en-IN')})</span>
-                      </button>
-                    )}
-                  </div>
+                  {isExpanded && (
+                    <div className="border-t border-[#FECACA] bg-white">
+                      {/* Desktop table for THIS group's unpaid members */}
+                      <div className="hidden md:block overflow-x-auto custom-scrollbar">
+                        <table className="w-full text-left text-xs font-body border-collapse min-w-[1160px]">
+                          <thead className="bg-[#F8F9FA] border-b border-[#E5E7EB]">
+                            <tr className="text-[#64748B] font-bold uppercase tracking-wider text-[11px]">
+                              <th
+                                className="py-3 px-4 text-left cursor-pointer hover:text-[#0B1F3A] whitespace-nowrap"
+                                onClick={() => toggleSort('customer')}
+                              >
+                                <div className="flex items-center gap-1">
+                                  <span>Customer</span>
+                                  <ArrowUpDown size={12} />
+                                </div>
+                              </th>
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Contact</th>
+                              <th className="py-3 px-4 text-left whitespace-nowrap">Loan ID &amp; Scheme</th>
+                              <th
+                                className="py-3 px-4 text-left cursor-pointer hover:text-[#0B1F3A] whitespace-nowrap"
+                                onClick={() => toggleSort('dueDate')}
+                              >
+                                <div className="flex items-center gap-1">
+                                  <span>Due Date &amp; Delay</span>
+                                  <ArrowUpDown size={12} />
+                                </div>
+                              </th>
+                              <th className="py-3 px-4 text-right whitespace-nowrap">Due (₹)</th>
+                              <th className="py-3 px-4 text-right whitespace-nowrap">Collected (₹)</th>
+                              <th
+                                className="py-3 px-4 text-right cursor-pointer hover:text-[#0B1F3A] whitespace-nowrap"
+                                onClick={() => toggleSort('pendingAmount')}
+                              >
+                                <div className="flex items-center justify-end gap-1">
+                                  <span>Pending (₹)</span>
+                                  <ArrowUpDown size={12} />
+                                </div>
+                              </th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100">
+                            {grp.members.map((r) => (
+                              <tr key={r.id} className="hover:bg-red-50/30 transition-colors group">
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <div className="flex items-center gap-2.5">
+                                    <Avatar name={r.customerName} size="sm" />
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-sm text-[#0B1F3A] whitespace-nowrap">{r.customerName}</div>
+                                      <div className="text-[11px] text-[#64748B] font-mono font-semibold">{r.customerId}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <a
+                                    href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1.5 font-mono text-xs text-[#0B1F3A] hover:text-blue-600 hover:underline"
+                                  >
+                                    <Phone size={12} className="text-[#94A3B8] shrink-0" />
+                                    <span>{r.customerPhone}</span>
+                                  </a>
+                                </td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <span className="font-mono text-xs font-semibold text-[#0B1F3A] bg-gray-100 px-2.5 py-0.5 rounded border border-gray-200 inline-block">
+                                    {r.loanId}
+                                  </span>
+                                  <div className="text-[11px] font-mono text-blue-600 font-semibold mt-1">{r.installment}</div>
+                                </td>
+                                <td className="py-3.5 px-4 whitespace-nowrap">
+                                  <div className="font-semibold text-[#0B1F3A]">{r.dueDate}</div>
+                                  {r.isDelayed ? (
+                                    <div className="inline-flex items-center gap-1 px-2 py-0.5 mt-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                      <AlertTriangle size={10} className="shrink-0" />
+                                      <span>{r.delayDays}d Delayed</span>
+                                    </div>
+                                  ) : (
+                                    <div className="text-[10px] text-gray-400 mt-0.5">On Schedule</div>
+                                  )}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-semibold text-gray-700 tabular-nums">
+                                  ₹{r.dueAmount.toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-medium text-[#16A37A] tabular-nums">
+                                  ₹{r.collectedAmount.toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-black text-sm text-[#DC2626] tabular-nums">
+                                  ₹{r.pendingAmount.toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  <span
+                                    className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                                      r.status === 'Delayed'
+                                        ? 'bg-[#FFF1F2] text-[#E11D48] border-[#FECDD3]'
+                                        : r.status === 'Pending (NC)'
+                                        ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
+                                        : r.status === 'Partial'
+                                        ? 'bg-[#EFF6FF] text-[#2563EB] border-[#BFDBFE]'
+                                        : 'bg-[#FFFBEB] text-[#D99A19] border-[#FDE68A]'
+                                    }`}
+                                  >
+                                    {r.status}
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  <div className="inline-flex items-center justify-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePreviewReceipt(r)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-xs border border-blue-200 cursor-pointer"
+                                    >
+                                      <Eye size={12} className="text-blue-700" />
+                                      <span>Slip</span>
+                                    </button>
+                                    {!isAdminRole && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenCollectModal(r)}
+                                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[34px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer"
+                                      >
+                                        <DollarSign size={13} className="text-blue-400" />
+                                        <span>Collect</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Mobile member cards for THIS group */}
+                      <div className="md:hidden divide-y divide-gray-200">
+                        {grp.members.map((r) => (
+                          <div key={r.id} className="p-4 space-y-3 hover:bg-[#F8FAFC]">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <Avatar name={r.customerName} size="sm" />
+                                <div>
+                                  <h4 className="text-sm font-bold text-[#0B1F3A]">{r.customerName}</h4>
+                                  <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] mt-0.5">
+                                    <span className="font-mono font-semibold">{r.customerId}</span>
+                                    <span>•</span>
+                                    <a
+                                      href={`tel:${r.customerPhone.replace(/[^0-9+]/g, '')}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center gap-1 font-mono text-[#64748B] hover:text-blue-600 hover:underline"
+                                    >
+                                      <Phone size={10} className="text-[#94A3B8]" />
+                                      <span>{r.customerPhone}</span>
+                                    </a>
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                                {r.status}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8F9FA] p-2.5 rounded-xl border border-[#E2E8F0]">
+                              <div>
+                                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Loan &amp; Installment</span>
+                                <span className="font-mono font-bold text-blue-600 block">{r.loanId}</span>
+                                <span className="text-[11px] text-[#0B1F3A] block">{r.installment}</span>
+                              </div>
+                              <div>
+                                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Remaining Pending</span>
+                                <span className="font-black text-sm text-[#DC2626] block">₹{r.pendingAmount.toLocaleString('en-IN')}</span>
+                                <span className="text-[10px] text-gray-500 block">Due ₹{r.dueAmount} • {r.dueDate}</span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewReceipt(r)}
+                                className="flex-1 inline-flex items-center justify-center gap-1 py-2.5 min-h-[44px] bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs rounded-xl"
+                              >
+                                <Eye size={13} />
+                                <span>View Slip</span>
+                              </button>
+                              {!isAdminRole && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenCollectModal(r)}
+                                  className="flex-2 flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] bg-[#0B1F3A] hover:bg-[#162D4A] text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer"
+                                >
+                                  <DollarSign size={14} className="text-blue-400" />
+                                  <span>Collect (₹{r.pendingAmount.toLocaleString('en-IN')})</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          </>
+              );
+            })}
+          </div>
         )}
       </div>
 

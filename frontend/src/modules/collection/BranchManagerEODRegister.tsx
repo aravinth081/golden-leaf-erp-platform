@@ -54,9 +54,13 @@ import {
 import { formatAttendanceDateDisplay } from '../../services/reportsDataService';
 import {
   buildBalancedDenominations,
+  checkNextBusinessDaySheetStatus,
   computeArrearAmount,
   computeBmEodCashTally,
   computeBmEodLiveSnapshot,
+  computeMultiTierInsuranceTotal,
+  createDefaultBusinessInsuranceTiers,
+  createDefaultGroupInsuranceTiers,
   EMPTY_BM_DENOMINATIONS,
   getAdminConsolidatedEodBoard,
   getPendingBranchCheckoutsForDate,
@@ -65,6 +69,7 @@ import {
   syncBmEodRegistersFromSupabase,
   type AdminConsolidatedEodBoard,
   type BMEodAttendanceSummary,
+  type BMEodInsuranceTierRow,
   type BMEodRegisterRecord,
 } from '../../services/bmEodRegisterService';
 import {
@@ -213,12 +218,18 @@ export const BranchManagerEODRegister: React.FC = () => {
   const [bmId, setBmId] = useState<string>(userEmpId);
   const [bmManagerName, setBmManagerName] = useState<string>(userDisplayName);
 
-  // Step 2: Group Loans & Insurance/Doc Fees
+  // Step 2: Group Loans & Insurance/Doc Fees (with Multi-Tier 5 Group + 3 Business slots)
   const [disbursedLoansCount, setDisbursedLoansCount] = useState<number>(0);
   const [membersLoanCount, setMembersLoanCount] = useState<number>(0);
   const [loanAmountDistributed, setLoanAmountDistributed] = useState<number>(0);
   const [insuranceDocFeePerMember, setInsuranceDocFeePerMember] = useState<number>(250);
   const [insuranceDocFeesTotal, setInsuranceDocFeesTotal] = useState<number>(0);
+  const [groupInsuranceTiers, setGroupInsuranceTiers] = useState<BMEodInsuranceTierRow[]>(() =>
+    createDefaultGroupInsuranceTiers()
+  );
+  const [businessInsuranceTiers, setBusinessInsuranceTiers] = useState<BMEodInsuranceTierRow[]>(() =>
+    createDefaultBusinessInsuranceTiers()
+  );
 
   // Step 3: Collection & Arrears
   const [expectedCollectionAmount, setExpectedCollectionAmount] = useState<number>(0);
@@ -288,6 +299,16 @@ export const BranchManagerEODRegister: React.FC = () => {
         setLoanAmountDistributed(existing.loanAmountDistributed);
         setInsuranceDocFeePerMember(existing.insuranceDocFeePerMember);
         setInsuranceDocFeesTotal(existing.insuranceDocFeesTotal);
+        setGroupInsuranceTiers(
+          existing.groupInsuranceTiers?.length === 5
+            ? existing.groupInsuranceTiers
+            : createDefaultGroupInsuranceTiers()
+        );
+        setBusinessInsuranceTiers(
+          existing.businessInsuranceTiers?.length === 3
+            ? existing.businessInsuranceTiers
+            : createDefaultBusinessInsuranceTiers()
+        );
         setExpectedCollectionAmount(existing.expectedCollectionAmount);
         setCollectedAmount(existing.collectedAmount);
         setArrearAmountOverride(existing.arrearAmount);
@@ -331,7 +352,20 @@ export const BranchManagerEODRegister: React.FC = () => {
       setMembersLoanCount(snapshot.membersLoanCount);
       setLoanAmountDistributed(snapshot.loanAmountDistributed);
       setInsuranceDocFeePerMember(snapshot.suggestedFeePerMember);
-      setInsuranceDocFeesTotal(snapshot.insuranceDocFeesTotal);
+      const nextGroupTiers =
+        existing?.groupInsuranceTiers?.length === 5
+          ? existing.groupInsuranceTiers
+          : createDefaultGroupInsuranceTiers();
+      const nextBizTiers =
+        existing?.businessInsuranceTiers?.length === 3
+          ? existing.businessInsuranceTiers
+          : createDefaultBusinessInsuranceTiers();
+      setGroupInsuranceTiers(nextGroupTiers);
+      setBusinessInsuranceTiers(nextBizTiers);
+      const tierCalc = computeMultiTierInsuranceTotal(nextGroupTiers, nextBizTiers);
+      setInsuranceDocFeesTotal(
+        tierCalc.totalInsurance > 0 ? tierCalc.totalInsurance : snapshot.insuranceDocFeesTotal
+      );
       setExpectedCollectionAmount(snapshot.expectedCollectionAmount);
       setCollectedAmount(snapshot.collectedAmount);
       setArrearAmountOverride(null);
@@ -525,6 +559,8 @@ export const BranchManagerEODRegister: React.FC = () => {
       loanAmountDistributed: Math.max(0, Math.round(loanAmountDistributed)),
       insuranceDocFeePerMember: Math.max(0, Math.round(insuranceDocFeePerMember)),
       insuranceDocFeesTotal: Math.max(0, Math.round(insuranceDocFeesTotal)),
+      groupInsuranceTiers,
+      businessInsuranceTiers,
       expectedCollectionAmount: Math.max(0, Math.round(expectedCollectionAmount)),
       collectedAmount: Math.max(0, Math.round(collectedAmount)),
       arrearAmount: computedArrear,
@@ -556,11 +592,47 @@ export const BranchManagerEODRegister: React.FC = () => {
   };
 
   const canCompleteEod =
+    !isAdminView &&
     eodStarted &&
     Boolean(bmName.trim()) &&
     Boolean(bmId.trim()) &&
     denominationConfirmed &&
     (!attendanceSummary.hasPendingCheckouts || attendanceFollowUpAcknowledged);
+
+  const multiTierTotals = useMemo(
+    () => computeMultiTierInsuranceTotal(groupInsuranceTiers, businessInsuranceTiers),
+    [groupInsuranceTiers, businessInsuranceTiers]
+  );
+
+  const nextDaySheetStatus = useMemo(
+    () => checkNextBusinessDaySheetStatus(selectedBranch?.id || selectedBranchId, eodDate),
+    [selectedBranch?.id, selectedBranchId, eodDate, registerStatus, closedAt]
+  );
+
+  const handleUpdateInsuranceTier = (
+    loanType: 'group' | 'business',
+    id: string,
+    field: 'memberCount' | 'perMemberAmount',
+    rawValue: string
+  ) => {
+    const cleanVal = Math.max(0, Math.round(Number(rawValue) || 0));
+    const nextGroup =
+      loanType === 'group'
+        ? groupInsuranceTiers.map((row) => (row.id === id ? { ...row, [field]: cleanVal } : row))
+        : groupInsuranceTiers;
+    const nextBiz =
+      loanType === 'business'
+        ? businessInsuranceTiers.map((row) => (row.id === id ? { ...row, [field]: cleanVal } : row))
+        : businessInsuranceTiers;
+    if (loanType === 'group') setGroupInsuranceTiers(nextGroup);
+    else setBusinessInsuranceTiers(nextBiz);
+
+    const calc = computeMultiTierInsuranceTotal(nextGroup, nextBiz);
+    setInsuranceDocFeesTotal(calc.totalInsurance);
+    if (calc.totalMembers > 0) {
+      setMembersLoanCount(calc.totalMembers);
+    }
+  };
 
   const handleCompleteEod = () => {
     if (!eodStarted) {
@@ -1480,18 +1552,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                       <div>
                         <div className="flex items-center justify-between mb-1">
                           <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                            Insurance &amp; Doc Fees Total (Manual ₹)
+                            Insurance &amp; Doc Fees Total (EOD Auto-Sum ₹)
                           </label>
                           <button
                             type="button"
-                            onClick={() =>
-                              setInsuranceDocFeesTotal(
-                                Math.max(0, Math.round(membersLoanCount * insuranceDocFeePerMember))
-                              )
-                            }
-                            className="text-[11px] font-bold text-[#0B1F3A] hover:underline cursor-pointer"
+                            disabled={isAdminView}
+                            onClick={() => setInsuranceDocFeesTotal(multiTierTotals.totalInsurance)}
+                            className="text-[11px] font-bold text-[#0B1F3A] hover:underline cursor-pointer disabled:opacity-50"
                           >
-                            Auto ({membersLoanCount} &times; ₹{insuranceDocFeePerMember})
+                            Sync Tier Sum ({fmtINR(multiTierTotals.totalInsurance)})
                           </button>
                         </div>
                         <div className="relative">
@@ -1499,6 +1568,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                           <input
                             type="number"
                             min={0}
+                            disabled={isAdminView}
                             value={insuranceDocFeesTotal}
                             onChange={(e) =>
                               setInsuranceDocFeesTotal(
@@ -1507,6 +1577,118 @@ export const BranchManagerEODRegister: React.FC = () => {
                             }
                             className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-emerald-200 text-sm font-bold text-emerald-800 tabular-nums bg-emerald-50/40"
                           />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Multi-Tier Insurance Slots (5 Group Loans + 3 Business Loans) */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold uppercase tracking-wider text-[#0B1F3A]">
+                            Multi-Tier Insurance / Doc Fee Slots
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Enter Members &amp; Per-Member Insurance per loan tier (defaults to 0 if none disbursed)
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold tabular-nums">
+                          Combined Total: {fmtINR(multiTierTotals.totalInsurance)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                        {/* Group Loans (5 slots) */}
+                        <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+                          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A] border-b border-slate-100 pb-1.5">
+                            <span>Group Loans (5 Slots)</span>
+                            <span className="text-emerald-700 tabular-nums">
+                              {fmtINR(multiTierTotals.groupTotal)}
+                            </span>
+                          </div>
+                          {groupInsuranceTiers.map((tier) => {
+                            const sub = tier.memberCount * tier.perMemberAmount;
+                            return (
+                              <div key={tier.id} className="grid grid-cols-12 items-center gap-2 text-xs">
+                                <span className="col-span-4 font-bold text-[#0B1F3A]">{tier.label}</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  disabled={isAdminView}
+                                  aria-label={`${tier.label} members`}
+                                  placeholder="Members"
+                                  value={tier.memberCount}
+                                  onChange={(e) =>
+                                    handleUpdateInsuranceTier('group', tier.id, 'memberCount', e.target.value)
+                                  }
+                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  disabled={isAdminView}
+                                  aria-label={`${tier.label} fee per member`}
+                                  placeholder="Fee ₹"
+                                  value={tier.perMemberAmount}
+                                  onChange={(e) =>
+                                    handleUpdateInsuranceTier('group', tier.id, 'perMemberAmount', e.target.value)
+                                  }
+                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                />
+                                <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
+                                  {fmtINR(sub)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Business Loans (3 slots) */}
+                        <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+                          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A] border-b border-slate-100 pb-1.5">
+                            <span>Business Loans (3 Slots)</span>
+                            <span className="text-emerald-700 tabular-nums">
+                              {fmtINR(multiTierTotals.businessTotal)}
+                            </span>
+                          </div>
+                          {businessInsuranceTiers.map((tier) => {
+                            const sub = tier.memberCount * tier.perMemberAmount;
+                            return (
+                              <div key={tier.id} className="grid grid-cols-12 items-center gap-2 text-xs">
+                                <span className="col-span-4 font-bold text-[#0B1F3A]">{tier.label}</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  disabled={isAdminView}
+                                  aria-label={`${tier.label} members`}
+                                  placeholder="Members"
+                                  value={tier.memberCount}
+                                  onChange={(e) =>
+                                    handleUpdateInsuranceTier('business', tier.id, 'memberCount', e.target.value)
+                                  }
+                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  disabled={isAdminView}
+                                  aria-label={`${tier.label} fee per member`}
+                                  placeholder="Fee ₹"
+                                  value={tier.perMemberAmount}
+                                  onChange={(e) =>
+                                    handleUpdateInsuranceTier('business', tier.id, 'perMemberAmount', e.target.value)
+                                  }
+                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                />
+                                <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
+                                  {fmtINR(sub)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                          <div className="pt-2 text-[10px] text-slate-500">
+                            Columns: <strong className="text-[#0B1F3A]">Slot | Members | Fee / Member (₹) | Subtotal</strong>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2018,6 +2200,29 @@ export const BranchManagerEODRegister: React.FC = () => {
                   </div>
                 )}
 
+                {/* Next Business Day Collection Sheet Opening Check (visible after EOD closure) */}
+                {isCompleted && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-emerald-900">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                        <span className="text-xs sm:text-sm font-extrabold">
+                          Next-Day Collection Sheet Status: OPEN ({nextDaySheetStatus.nextBusinessWeekday}, {nextDaySheetStatus.nextBusinessDateDisplay})
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider">
+                        Verified Ready
+                      </span>
+                    </div>
+                    <p className="text-xs text-emerald-900/90 font-medium">{nextDaySheetStatus.message}</p>
+                    {nextDaySheetStatus.scheduledGroupNames.length > 0 && (
+                      <div className="text-[11px] font-semibold text-emerald-800">
+                        Scheduled Groups: {nextDaySheetStatus.scheduledGroupNames.join(', ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Remarks & Complete EOD Action Footer */}
                 <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pt-2">
                   <div className="flex-1">
@@ -2026,36 +2231,44 @@ export const BranchManagerEODRegister: React.FC = () => {
                     </label>
                     <input
                       type="text"
+                      disabled={isAdminView}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="e.g. Tallied branch safe cash & reviewed pending group arrears"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#0B1F3A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-[#0B1F3A] disabled:bg-slate-50"
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleSaveDraft}
-                      className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-[#0B1F3A] cursor-pointer"
-                    >
-                      Save EOD Draft
-                    </button>
+                  {isAdminView ? (
+                    <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-xs font-bold text-[#0B1F3A] shrink-0">
+                      <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
+                      <span>Admin Verification View (Read-Only — BM Closes EOD)</span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleSaveDraft}
+                        className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-[#0B1F3A] cursor-pointer"
+                      >
+                        Save EOD Draft
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={handleCompleteEod}
-                      disabled={!canCompleteEod}
-                      className={`px-6 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition-all ${
-                        canCompleteEod
-                          ? 'bg-[#0B1F3A] hover:bg-[#16345C] text-[#D4AF37] shadow-md cursor-pointer'
-                          : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                      }`}
-                    >
-                      <Lock className="w-4 h-4" />
-                      {isCompleted ? 'Update Closed EOD' : 'Complete & Close EOD'}
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={handleCompleteEod}
+                        disabled={!canCompleteEod}
+                        className={`px-6 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition-all ${
+                          canCompleteEod
+                            ? 'bg-[#0B1F3A] hover:bg-[#16345C] text-[#D4AF37] shadow-md cursor-pointer'
+                            : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                        }`}
+                      >
+                        <Lock className="w-4 h-4" />
+                        {isCompleted ? 'Update Closed EOD' : 'Complete & Close EOD'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </>

@@ -2444,9 +2444,15 @@ export interface PendingReportRow {
 export function getPendingReport(branchId?: string | null): PendingReportRow[] {
   const branches = getStoredBranches();
   const allCollections = getMonitoredCollections(null, 'all');
+  const nowDt = new Date();
+  const todayYmd = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
   return allCollections
     .filter((col) => {
       if (!col || !matchesCollectionBranch(branchId, col.branchId, col.branchName, branches)) {
+        return false;
+      }
+      const colDateYmd = col.date ? normalizeCollectionDateToYmd(col.date) : '';
+      if (colDateYmd && colDateYmd > todayYmd) {
         return false;
       }
       const st = (col.status || '').toLowerCase();
