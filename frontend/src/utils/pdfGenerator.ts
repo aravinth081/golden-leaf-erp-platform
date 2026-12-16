@@ -66,6 +66,10 @@ export interface PDFBillOptions {
   address?: string;
   aadhaarMasked?: string;
   advanceAmount?: number;
+  isStandaloneAdvance?: boolean;
+  remainingWeeks?: number;
+  totalWeeks?: number;
+  expectedEndDate?: string;
   centerLeader?: string;
   loanProduct?: string;
 }
@@ -807,11 +811,17 @@ export function buildBillPDFDoc(options: PDFBillOptions, logoBase64?: string): j
 
   const demand = options.demandAmount || 2500;
   const collected = options.collectedAmount || 0;
-  const isAdvance = options.status.toLowerCase().includes('advance') || collected > demand;
-  const isPartial = options.status.toLowerCase().includes('partial') || (collected > 0 && collected < demand);
-  const advanceAmount = isAdvance ? Math.max(0, collected - demand) : (options.advanceAmount || 0);
-  const currentDueCleared = Math.min(collected, demand);
-  const remainingDue = Math.max(0, demand - collected);
+  const isStandaloneAdvance = Boolean(options.isStandaloneAdvance);
+  const isAdvance = isStandaloneAdvance || options.status.toLowerCase().includes('advance') || collected > demand;
+  const isPartial = !isStandaloneAdvance && (options.status.toLowerCase().includes('partial') || (collected > 0 && collected < demand));
+  const advanceAmount = isStandaloneAdvance
+    ? collected
+    : options.advanceAmount !== undefined
+    ? options.advanceAmount
+    : isAdvance
+    ? Math.max(0, collected - demand)
+    : 0;
+  const remainingDue = isStandaloneAdvance ? 0 : Math.max(0, demand - collected);
 
   // Outstanding balance calculation
   const outstanding =
@@ -1046,7 +1056,15 @@ export function buildBillPDFDoc(options: PDFBillOptions, logoBase64?: string): j
     ? `Weekly EMI Demand (${cleanInst})`
     : `Weekly EMI Installment (${cleanInst})`;
 
-  if (isAdvance) {
+  if (isStandaloneAdvance) {
+    tableRows.push([
+      `Advance Collection Payment (${cleanInst})`,
+      'Rs. 0',
+      fmt(collected),
+      cleanModeShort,
+      'ADVANCE',
+    ]);
+  } else if (isAdvance) {
     tableRows.push([
       `Weekly EMI Installment (${cleanInst})`,
       fmt(demand),
@@ -1054,13 +1072,15 @@ export function buildBillPDFDoc(options: PDFBillOptions, logoBase64?: string): j
       cleanModeShort,
       'SUCCESS',
     ]);
-    tableRows.push([
-      `Advance Prepayment (Next Week Credit)`,
-      'Rs. 0',
-      fmt(advanceAmount),
-      cleanModeShort,
-      'ADVANCE',
-    ]);
+    if (advanceAmount > 0) {
+      tableRows.push([
+        `Advance Prepayment (Future Credit)`,
+        'Rs. 0',
+        fmt(advanceAmount),
+        cleanModeShort,
+        'ADVANCE',
+      ]);
+    }
   } else if (isPartial) {
     tableRows.push([
       `Weekly EMI Installment (${cleanInst})`,
@@ -1166,7 +1186,13 @@ export function buildBillPDFDoc(options: PDFBillOptions, logoBase64?: string): j
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
   doc.setTextColor(148, 163, 184);
-  doc.text(`Net Outstanding Balance: ${fmt(outstanding)}`, pageWidth - 20, currentY + 13, { align: 'right' });
+  const tenureFooterSuffix =
+    options.remainingWeeks !== undefined && options.expectedEndDate
+      ? `  |  ${options.remainingWeeks} Wks Left (Ends: ${options.expectedEndDate})`
+      : options.remainingWeeks !== undefined
+      ? `  |  ${options.remainingWeeks} Wks Left`
+      : '';
+  doc.text(`Net Outstanding Balance: ${fmt(outstanding)}${tenureFooterSuffix}`, pageWidth - 20, currentY + 13, { align: 'right' });
 
 
   // 10. PAGE FOOTER (Strictly Pinned at pageHeight - 9)

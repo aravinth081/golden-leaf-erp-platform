@@ -28,6 +28,7 @@ import {
   PDF_ROLE_LABELS,
 } from '../utils/employeeDirectoryMerge';
 import { parsePunchHourMinute } from '../utils/attendanceRules';
+import { computeCollectionSplit } from '../utils/collectionLedgerRules';
 import {
   getMonitoredCustomers,
   getMonitoredLoans,
@@ -3025,19 +3026,15 @@ export function getAdvanceCollectionReport(
     if (!col || !matchesCollectionBranch(options.branchId, col.branchId, col.branchName, branches)) {
       continue;
     }
-    const isExplicitAdvance =
-      col.status === 'advance' ||
-      /advance/i.test(col.installment || '') ||
-      /advance/i.test(col.paymentMode || '');
+    const split = computeCollectionSplit(col);
     const dueNum = Number(col.dueAmount ?? col.expectedAmount) || 0;
     const collectedNum = Number(col.collectedAmount) || 0;
-    const hasOverpayment = dueNum > 0 && collectedNum > dueNum;
 
-    if (!isExplicitAdvance && !hasOverpayment) continue;
+    if (!split.isAdvanceRecord && split.advanceAmount <= 0) continue;
 
     const cust = col.customerId ? customerMap.get(col.customerId.trim().toLowerCase()) : undefined;
     const loan = col.loanId ? loanMap.get(col.loanId.trim().toLowerCase()) : undefined;
-    const advAmt = isExplicitAdvance ? collectedNum : Math.max(0, collectedNum - dueNum);
+    const advAmt = split.advanceAmount > 0 ? split.advanceAmount : collectedNum;
     if (advAmt <= 0) continue;
 
     const rawDate = normalizeCollectionDateToYmd(col.date);

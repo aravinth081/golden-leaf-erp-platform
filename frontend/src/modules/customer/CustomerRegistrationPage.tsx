@@ -21,8 +21,10 @@ import { getCenters } from '../../services/centerService';
 import { getStoredBranches } from '../../services/branchService';
 import {
   getBranchCollectionGroups,
+  refreshMonitoringDataFromCloud,
   type BranchCollectionGroup,
 } from '../../services/monitoringDataService';
+import { filterGroupsForActor } from '../../utils/croAccessScope';
 import { GroupEnrollmentHub } from './components/GroupEnrollmentHub';
 import {
   buildEnrollmentFormPatchFromMember,
@@ -33,7 +35,12 @@ import { uploadCustomerPhoto, uploadKYCDocument, uploadImage } from '../../servi
 import { DobInput, Modal } from '../../components/ui';
 import { calculateAge, parseDobToDate } from '../../utils/dateUtils';
 import { calculateGroupLoanFees, getGroupLoanSlabForWeeks } from '../../services/groupLoanSlabService';
-import { normalizeLoanCycle, type LoanCollectionCycle } from '../../utils/loanCycleRules';
+import {
+  getCyclePerInstallmentSuffix,
+  getCycleUnitLabel,
+  normalizeLoanCycle,
+  type LoanCollectionCycle,
+} from '../../utils/loanCycleRules';
 import { checkKycDuplicates, type DuplicateCheckResult } from '../../services/kycDuplicateCheckService';
 import {
   getPincodeDetailsSync,
@@ -201,6 +208,7 @@ const CustomerRegistrationPage: React.FC = () => {
     weeklyEMI: number;
     tenorWeeks: number;
     repaymentFrequency: string;
+    isBmGroupPlan?: boolean;
   }
 
   const [enrolledSuccessData, setEnrolledSuccessData] = useState<EnrolledSuccessDetails | null>(null);
@@ -260,7 +268,7 @@ const CustomerRegistrationPage: React.FC = () => {
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+  return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   // Active branch context for group enrollment & persistence
@@ -308,29 +316,25 @@ const CustomerRegistrationPage: React.FC = () => {
     const params = new URLSearchParams(location.search);
     const groupIdParam = params.get('groupId');
     if (!groupIdParam) return;
-    const branchGroups = getBranchCollectionGroups(activeBranchId || null);
-    const matched = branchGroups.find(
+    const rawGroups = getBranchCollectionGroups(activeBranchId || null);
+    const allGroups = isCRE ? filterGroupsForActor(rawGroups, currentUser) : rawGroups;
+    const matched = allGroups.find(
       (g) => g.id.toLowerCase() === groupIdParam.trim().toLowerCase()
     );
     if (matched) {
       setSelectedEnrollmentGroup(matched);
+      if (matched.tenorWeeks && !TENOR_PRESETS.some((t) => t.value === String(matched.tenorWeeks))) {
+        setIsCustomTenor(true);
+      }
       setFormData((prev) => ({
         ...prev,
         branchId: matched.branchId || activeBranchId,
         centerName: `${matched.id} - ${matched.name}`,
         groupId: `${matched.id} (${matched.name})`,
-        ...(matched.loanAmount && !prev.requestedAmount
-          ? { requestedAmount: String(matched.loanAmount) }
-          : {}),
-        ...(matched.tenorWeeks && !prev.tenorWeeks
-          ? { tenorWeeks: String(matched.tenorWeeks) }
-          : {}),
-        ...(matched.collectionFrequency && !prev.repaymentFrequency
-          ? { repaymentFrequency: matched.collectionFrequency }
-          : {}),
-        ...(matched.interestRateAnnual && !prev.interestRateAnnual
-          ? { interestRateAnnual: String(matched.interestRateAnnual) }
-          : {}),
+        ...(matched.loanAmount ? { requestedAmount: String(matched.loanAmount) } : {}),
+        ...(matched.tenorWeeks ? { tenorWeeks: String(matched.tenorWeeks) } : {}),
+        ...(matched.collectionFrequency ? { repaymentFrequency: matched.collectionFrequency } : {}),
+        ...(matched.interestRateAnnual ? { interestRateAnnual: String(matched.interestRateAnnual) } : {}),
       }));
     }
   }, [location.search, activeBranchId]);
@@ -345,12 +349,18 @@ const CustomerRegistrationPage: React.FC = () => {
     }
   };
 
-  // Dynamically loaded collection groups (synced live on group creation)
+  // Dynamically loaded collection groups (CROs only see groups assigned to them)
+  const [branchGroups, setBranchGroups] = useState<BranchCollectionGroup[]>(() => {
+    const raw = getBranchCollectionGroups(activeBranchId || null);
+    return isCRE ? filterGroupsForActor(raw, currentUser) : raw;
+  });
   const [groupOptions, setGroupOptions] = useState<Array<{ value: string; label: string }>>([]);
 
   useEffect(() => {
     const syncCentersAndGroups = () => {
-      const groups = getBranchCollectionGroups(activeBranchId || null);
+      const rawGroups = getBranchCollectionGroups(activeBranchId || null);
+      const groups = isCRE ? filterGroupsForActor(rawGroups, currentUser) : rawGroups;
+      setBranchGroups(Array.isArray(groups) ? groups : []);
       if (Array.isArray(groups) && groups.length > 0) {
         setGroupOptions(
           groups.map((g) => ({
@@ -364,13 +374,19 @@ const CustomerRegistrationPage: React.FC = () => {
     };
 
     syncCentersAndGroups();
+    void refreshMonitoringDataFromCloud(false);
+    const handleFocus = () => {
+      void refreshMonitoringDataFromCloud(false);
+    };
     window.addEventListener('glf-collection-groups-updated', syncCentersAndGroups);
     window.addEventListener('storage', syncCentersAndGroups);
-    return () => {
+    window.addEventListener('focus', handleFocus);
+  return () => {
       window.removeEventListener('glf-collection-groups-updated', syncCentersAndGroups);
       window.removeEventListener('storage', syncCentersAndGroups);
+      window.removeEventListener('focus', handleFocus);
     };
-  }, [activeBranchId]);
+  }, [activeBranchId, hubRefreshRev]);
 
   // Auto-generate client ID
   const [generatedClientId] = useState(() => `GLF-C-${Math.floor(10000 + Math.random() * 90000)}`);
@@ -663,7 +679,7 @@ const CustomerRegistrationPage: React.FC = () => {
         setLastDraftSavedAt(snap.savedAt);
       }
     }, 300);
-    return () => window.clearTimeout(timer);
+  return () => window.clearTimeout(timer);
   }, [
     draftUserKey,
     isRegisteredCompleted,
@@ -701,7 +717,7 @@ const CustomerRegistrationPage: React.FC = () => {
     };
     window.addEventListener('beforeunload', flushNow);
     window.addEventListener('pagehide', flushNow);
-    return () => {
+  return () => {
       window.removeEventListener('beforeunload', flushNow);
       window.removeEventListener('pagehide', flushNow);
       flushNow();
@@ -833,7 +849,7 @@ const CustomerRegistrationPage: React.FC = () => {
         });
       }, 250);
 
-      return () => {
+  return () => {
         clearTimeout(timer);
         locAbortRef.current?.abort();
       };
@@ -1011,6 +1027,24 @@ const CustomerRegistrationPage: React.FC = () => {
     }
 
     setFormData(prev => ({ ...prev, [name]: val }));
+
+    if (name === 'groupId' && typeof val === 'string') {
+      const clean = val.trim().toLowerCase();
+      const matched = clean
+        ? branchGroups.find(
+            (g) =>
+              g.id.toLowerCase() === clean ||
+              g.name.toLowerCase() === clean ||
+              `${g.id} (${g.name})`.toLowerCase() === clean ||
+              `${g.id} - ${g.name}`.toLowerCase() === clean
+          ) || null
+        : null;
+      if (matched) {
+        handleSelectEnrollmentGroup(matched);
+      } else if (!clean) {
+        setSelectedEnrollmentGroup(null);
+      }
+    }
 
     if (
       errors[name] ||
@@ -1302,22 +1336,148 @@ const CustomerRegistrationPage: React.FC = () => {
     }
   };
 
-  // Dynamic Loan, EMI & Fee Slabs Calculation (Unified with Business Loan cycle math)
+  // Resolve active BranchCollectionGroup across hub selection, Step 1 input, or restored draft
+  const resolvedEnrollmentGroup = useMemo(() => {
+    const rawAllGroups = getBranchCollectionGroups(null);
+    const fallbackPool = isCRE ? filterGroupsForActor(rawAllGroups, currentUser) : rawAllGroups;
+    const allGroupsPool = branchGroups.length > 0 ? branchGroups : fallbackPool;
+    const matchToken = (token: string, pool: BranchCollectionGroup[]) => {
+      const clean = (token || '').trim().toLowerCase();
+      if (!clean) return null;
+      const codeMatch = /\b(GRP-[A-Z0-9]+|CTR-[A-Z0-9]+)\b/i.exec(clean);
+      const codeToken = codeMatch ? codeMatch[1].toLowerCase() : '';
+      return (
+        pool.find(
+          (g) =>
+            g.id.toLowerCase() === clean ||
+            (codeToken && g.id.toLowerCase() === codeToken) ||
+            g.name.toLowerCase() === clean ||
+            `${g.id} (${g.name})`.toLowerCase() === clean ||
+            `${g.id} - ${g.name}`.toLowerCase() === clean
+        ) || null
+      );
+    };
+
+    if (formData.groupId) {
+      const matched =
+        matchToken(formData.groupId, allGroupsPool) ||
+        matchToken(formData.groupId, fallbackPool);
+      if (matched) return matched;
+    }
+    if (formData.centerName) {
+      const matched =
+        matchToken(formData.centerName, allGroupsPool) ||
+        matchToken(formData.centerName, fallbackPool);
+      if (matched) return matched;
+    }
+    return selectedEnrollmentGroup;
+  }, [formData.groupId, formData.centerName, branchGroups, selectedEnrollmentGroup]);
+
+  const hasBmGroupLoanPlan = Boolean(
+    resolvedEnrollmentGroup &&
+      ((Number(resolvedEnrollmentGroup.installmentAmount) || 0) > 0 ||
+        ((Number(resolvedEnrollmentGroup.loanAmount) || 0) > 0 &&
+          (Number(resolvedEnrollmentGroup.tenorWeeks) || 0) > 0))
+  );
+
+  // Lock CRO loan terms when BM has already configured a group loan plan on the selected group
+  const isLockedToBmGroup = Boolean(isCRE && hasBmGroupLoanPlan);
+
+  // Keep Step 4 loan terms synchronized whenever a BM-configured group is active for CRO (or missing loan fields)
+  useEffect(() => {
+    if (!resolvedEnrollmentGroup || !hasBmGroupLoanPlan || editingMember) return;
+    const gAmt = resolvedEnrollmentGroup.loanAmount ? String(resolvedEnrollmentGroup.loanAmount) : '';
+    const gTenor = resolvedEnrollmentGroup.tenorWeeks ? String(resolvedEnrollmentGroup.tenorWeeks) : '';
+    const gFreq = resolvedEnrollmentGroup.collectionFrequency || '';
+    const gRate = resolvedEnrollmentGroup.interestRateAnnual
+      ? String(resolvedEnrollmentGroup.interestRateAnnual)
+      : '';
+    const gCenter = `${resolvedEnrollmentGroup.id} - ${resolvedEnrollmentGroup.name}`;
+
+    if (gTenor && !TENOR_PRESETS.some((t) => t.value === gTenor)) {
+      setIsCustomTenor(true);
+    }
+
+    setFormData((prev) => {
+      const nextAmount =
+        isCRE && gAmt ? gAmt : !prev.requestedAmount && gAmt ? gAmt : prev.requestedAmount;
+      const nextTenor =
+        isCRE && gTenor ? gTenor : !prev.tenorWeeks && gTenor ? gTenor : prev.tenorWeeks;
+      const nextFreq =
+        isCRE && gFreq ? gFreq : !prev.repaymentFrequency && gFreq ? gFreq : prev.repaymentFrequency;
+      const nextRate =
+        isCRE && gRate ? gRate : !prev.interestRateAnnual && gRate ? gRate : prev.interestRateAnnual;
+      const nextCenter = prev.centerName || gCenter;
+
+      if (
+        nextAmount === prev.requestedAmount &&
+        nextTenor === prev.tenorWeeks &&
+        nextFreq === prev.repaymentFrequency &&
+        nextRate === prev.interestRateAnnual &&
+        nextCenter === prev.centerName
+      ) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        branchId: resolvedEnrollmentGroup.branchId || prev.branchId,
+        centerName: nextCenter,
+        requestedAmount: nextAmount,
+        tenorWeeks: nextTenor,
+        repaymentFrequency: nextFreq,
+        interestRateAnnual: nextRate,
+      };
+    });
+  }, [resolvedEnrollmentGroup, hasBmGroupLoanPlan, isCRE, editingMember]);
+
+  // Dynamic Loan, EMI & Fee Slabs Calculation (Honors BM's configured Group Installment EMI verbatim)
   const loanCalculations = useMemo(() => {
-    const P = Number(formData.requestedAmount) || 0;
-    const weeks = Number(formData.tenorWeeks) || 0;
+    const P = Number(formData.requestedAmount) || Number(resolvedEnrollmentGroup?.loanAmount) || 0;
+    const weeks = Number(formData.tenorWeeks) || Number(resolvedEnrollmentGroup?.tenorWeeks) || 0;
     const cycle: LoanCollectionCycle = formData.repaymentFrequency
       ? normalizeLoanCycle(formData.repaymentFrequency)
-      : 'Weekly';
+      : resolvedEnrollmentGroup?.collectionFrequency
+        ? normalizeLoanCycle(resolvedEnrollmentGroup.collectionFrequency)
+        : 'Weekly';
     // For CRE: interest rate is strictly derived from policy slab (cannot override)
     // For Admin/BM/CM: allow custom rate override if entered in formData.interestRateAnnual
     const customRate = isCRE ? undefined : formData.interestRateAnnual;
-    return calculateGroupLoanFees(P, weeks, customRate, cycle);
+    const baseCalc = calculateGroupLoanFees(P, weeks, customRate, cycle);
+
+    const bmInstallment = Number(resolvedEnrollmentGroup?.installmentAmount || 0);
+    const matchesGroupPrincipal =
+      !resolvedEnrollmentGroup?.loanAmount || Number(resolvedEnrollmentGroup.loanAmount) === P;
+    const matchesGroupTenor =
+      !resolvedEnrollmentGroup?.tenorWeeks || Number(resolvedEnrollmentGroup.tenorWeeks) === weeks;
+
+    if (bmInstallment > 0 && matchesGroupPrincipal && matchesGroupTenor) {
+      const weeklyEMI = Math.round(bmInstallment);
+      const bmTotalPayable = Number(resolvedEnrollmentGroup?.totalPayable || 0);
+      const totalPayable =
+        bmTotalPayable > 0 && matchesGroupTenor
+          ? Math.round(bmTotalPayable)
+          : weeklyEMI * Math.max(1, weeks);
+      const totalInterest = Math.max(0, totalPayable - P);
+      return {
+        ...baseCalc,
+        weeklyEMI,
+        totalPayable,
+        totalInterest,
+        isBmGroupPlan: true,
+      };
+    }
+
+    return {
+      ...baseCalc,
+      isBmGroupPlan: false,
+    };
   }, [
     formData.requestedAmount,
     formData.tenorWeeks,
     formData.repaymentFrequency,
     formData.interestRateAnnual,
+    resolvedEnrollmentGroup,
     isCRE,
   ]);
 
@@ -1350,7 +1510,7 @@ const CustomerRegistrationPage: React.FC = () => {
       }
     };
     window.addEventListener('glf-group-loan-slabs-updated', handleSlabsUpdated);
-    return () => window.removeEventListener('glf-group-loan-slabs-updated', handleSlabsUpdated);
+  return () => window.removeEventListener('glf-group-loan-slabs-updated', handleSlabsUpdated);
   }, [formData.tenorWeeks, isCRE]);
 
   const coreSupportingDocsCount = [
@@ -1359,6 +1519,14 @@ const CustomerRegistrationPage: React.FC = () => {
     Boolean(smartCardPreview || smartCardDocName),
     Boolean(passbookPreview || passbookDocName),
   ].filter(Boolean).length;
+
+  const hasNomineePhotoUploaded = Boolean(nomineePhotoPreview);
+  const hasNomineeAadhaarUploaded = Boolean(nomineeAadhaarPreview || nomineeAadhaarDocName);
+  const hasNomineeVoterOrPanUploaded = Boolean(
+    nomineeVoterPreview || nomineeVoterDocName || nomineePanPreview || nomineePanDocName
+  );
+  const hasAllRequiredNomineeDocs =
+    hasNomineePhotoUploaded && hasNomineeAadhaarUploaded && hasNomineeVoterOrPanUploaded;
 
   useEffect(() => {
     if (coreSupportingDocsCount >= 2 && errors.kycDocs) {
@@ -1369,6 +1537,16 @@ const CustomerRegistrationPage: React.FC = () => {
       });
     }
   }, [coreSupportingDocsCount, errors.kycDocs]);
+
+  useEffect(() => {
+    if (hasAllRequiredNomineeDocs && errors.nomineeDocs) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.nomineeDocs;
+        return next;
+      });
+    }
+  }, [hasAllRequiredNomineeDocs, errors.nomineeDocs]);
 
   // Step Validation Logic
   const validateStep = (stepIdx: number): boolean => {
@@ -1465,6 +1643,13 @@ const CustomerRegistrationPage: React.FC = () => {
       if (coreSupportingDocsCount < 2) {
         newErrors.kycDocs = `Upload at least 2 documents from PAN Card, Voter ID, Smart Card, or Bank Passbook (${coreSupportingDocsCount}/2 uploaded)`;
       }
+      if (!hasNomineePhotoUploaded) {
+        newErrors.nomineeDocs = 'Upload Nominee Passport Photo to proceed to the next step';
+      } else if (!hasNomineeAadhaarUploaded) {
+        newErrors.nomineeDocs = 'Upload Nominee Aadhaar Card Scan to proceed to the next step';
+      } else if (!hasNomineeVoterOrPanUploaded) {
+        newErrors.nomineeDocs = 'Upload Nominee Voter ID or Nominee PAN Card (at least 1 of the 2 required) to proceed';
+      }
     }
 
     // ── STEP 3: NOMINEE DETAILS VALIDATION ──
@@ -1487,6 +1672,13 @@ const CustomerRegistrationPage: React.FC = () => {
       const cleanNomVoter = formData.nomineeVoterId.trim();
       if (cleanNomVoter && cleanNomVoter.length !== 10) {
         newErrors.nomineeVoterId = 'Nominee Voter ID must be 10 alphanumeric characters';
+      }
+      if (!hasNomineePhotoUploaded) {
+        newErrors.nomineeDocs = 'Upload Nominee Passport Photo to proceed';
+      } else if (!hasNomineeAadhaarUploaded) {
+        newErrors.nomineeDocs = 'Upload Nominee Aadhaar Card Scan to proceed';
+      } else if (!hasNomineeVoterOrPanUploaded) {
+        newErrors.nomineeDocs = 'Upload Nominee Voter ID or Nominee PAN Card (at least 1 of the 2 required)';
       }
     }
 
@@ -1686,7 +1878,12 @@ const CustomerRegistrationPage: React.FC = () => {
     setNomineeVoterDocName(null);
     setNomineeVoterPreview(null);
     setErrors({});
-    setIsCustomTenor(false);
+    setIsCustomTenor(
+      Boolean(
+        grp?.tenorWeeks &&
+          !TENOR_PRESETS.some((t) => t.value === String(grp.tenorWeeks))
+      )
+    );
     setMaxCompletedStep(-1);
     setCurrentStep(0);
     setEnrolledSuccessData(null);
@@ -1711,28 +1908,25 @@ const CustomerRegistrationPage: React.FC = () => {
     setSelectedEnrollmentGroup(group);
     setEditingMember(null);
     if (group) {
+      if (group.tenorWeeks && !TENOR_PRESETS.some((t) => t.value === String(group.tenorWeeks))) {
+        setIsCustomTenor(true);
+      }
       setFormData((prev) => ({
         ...prev,
         branchId: group.branchId || activeBranchId,
         centerName: `${group.id} - ${group.name}`,
         groupId: `${group.id} (${group.name})`,
-        ...(group.loanAmount && !prev.requestedAmount
-          ? { requestedAmount: String(group.loanAmount) }
-          : {}),
-        ...(group.tenorWeeks && !prev.tenorWeeks
-          ? { tenorWeeks: String(group.tenorWeeks) }
-          : {}),
-        ...(group.collectionFrequency && !prev.repaymentFrequency
-          ? { repaymentFrequency: group.collectionFrequency }
-          : {}),
-        ...(group.interestRateAnnual && !prev.interestRateAnnual
-          ? { interestRateAnnual: String(group.interestRateAnnual) }
-          : {}),
+        ...(group.loanAmount ? { requestedAmount: String(group.loanAmount) } : {}),
+        ...(group.tenorWeeks ? { tenorWeeks: String(group.tenorWeeks) } : {}),
+        ...(group.collectionFrequency ? { repaymentFrequency: group.collectionFrequency } : {}),
+        ...(group.interestRateAnnual ? { interestRateAnnual: String(group.interestRateAnnual) } : {}),
       }));
       setErrors((prev) => {
         const next = { ...prev };
         delete next.centerName;
         delete next.groupId;
+        delete next.requestedAmount;
+        delete next.tenorWeeks;
         return next;
       });
     }
@@ -1861,11 +2055,18 @@ const CustomerRegistrationPage: React.FC = () => {
         nomineeVoterUrl: cloudNomineeVoterUrl,
       };
 
+      const resolvedCenterLabel =
+        formData.centerName ||
+        (resolvedEnrollmentGroup
+          ? `${resolvedEnrollmentGroup.id} - ${resolvedEnrollmentGroup.name}`
+          : 'Assigned Center');
+
       await createClientEnrollment(kycData, {
         ...formData,
-        branchId: formData.branchId || activeBranchId,
+        centerName: resolvedCenterLabel,
+        branchId: formData.branchId || resolvedEnrollmentGroup?.branchId || activeBranchId,
         branchName: activeBranchName,
-        groupCode: selectedEnrollmentGroup?.id || '',
+        groupCode: resolvedEnrollmentGroup?.id || '',
         interestRateAnnual: loanCalculations.interestRate,
         insuranceFee: loanCalculations.insuranceFee,
         documentFee: loanCalculations.documentFee,
@@ -1886,8 +2087,8 @@ const CustomerRegistrationPage: React.FC = () => {
         alternatePhone: formData.alternatePhone,
         address: formData.addressLine2 ? `${formData.address}, ${formData.addressLine2}` : (formData.address || 'Chennai'),
         city: formData.city,
-        branchId: formData.branchId || activeBranchId,
-        centerName: formData.centerName,
+        branchId: formData.branchId || resolvedEnrollmentGroup?.branchId || activeBranchId,
+        centerName: resolvedCenterLabel,
         groupName: formData.groupId,
         occupation: formData.occupation,
         monthlyIncome: Number(formData.monthlyIncome) || 25000,
@@ -1947,12 +2148,13 @@ const CustomerRegistrationPage: React.FC = () => {
       const enrolledInfo: EnrolledSuccessDetails = {
         clientId: formData.clientId,
         fullName: formData.fullName,
-        centerName: formData.centerName || 'Assigned Center',
+        centerName: resolvedCenterLabel,
         groupId: formData.groupId || 'Group',
         loanAmount: loanCalculations.principal,
         weeklyEMI: loanCalculations.weeklyEMI,
         tenorWeeks: Number(formData.tenorWeeks) || 0,
         repaymentFrequency: formData.repaymentFrequency || 'Weekly',
+        isBmGroupPlan: loanCalculations.isBmGroupPlan,
       };
 
       clearCustomerRegistrationDraft(draftUserKey);
@@ -1983,6 +2185,206 @@ const CustomerRegistrationPage: React.FC = () => {
       setIsSubmitting(false);
     }
   };
+
+  const renderNomineeUploadSection = (sectionHeading: string) => (
+    <div className="pt-6 border-t border-gray-100">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+        <div>
+          <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
+            <UploadCloud size={14} className="text-[#D4AF37]" /> {sectionHeading}
+          </h4>
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            Upload Nominee Photo, Nominee Aadhaar Card, and at least 1 of Nominee Voter ID or Nominee PAN Card to move to the next step
+          </p>
+        </div>
+        <span
+          className={`text-[10px] font-bold px-2.5 py-1 rounded-full border self-start sm:self-auto ${
+            hasAllRequiredNomineeDocs
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              : 'bg-amber-50 text-amber-800 border-amber-200'
+          }`}
+        >
+          {hasAllRequiredNomineeDocs
+            ? 'Nominee Proofs Uploaded ✓'
+            : 'Required: Photo + Aadhaar + (Voter ID or PAN)'}
+        </span>
+      </div>
+
+      {errors.nomineeDocs && (
+        <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center gap-2">
+          <AlertCircle size={15} className="shrink-0 text-red-600" />
+          <span>{errors.nomineeDocs}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* 1. Nominee Passport Photo */}
+        <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+          <div className="flex flex-col items-center w-full">
+            {nomineePhotoPreview ? (
+              <div className="relative mb-2">
+                <img src={nomineePhotoPreview} alt="Nominee" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                <button
+                  type="button"
+                  onClick={() => setNomineePhotoPreview(null)}
+                  className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                  title="Remove nominee photo"
+                >
+                  <Trash2 size={11} />
+                </button>
+                <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                  <Check size={10} />
+                </span>
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-[#D4AF37] mb-2 border border-amber-200/60 shadow-inner">
+                <UploadCloud size={24} />
+              </div>
+            )}
+            <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">1. Nominee Passport Photo</p>
+            <p className="text-[10px] text-gray-400 mt-0.5">JPEG / PNG under 5MB • Face Portrait</p>
+          </div>
+          <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineePhoto ? 'opacity-70 pointer-events-none' : ''}`}>
+            {isUploadingNomineePhoto ? (
+              <>
+                <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                <span>Uploading...</span>
+              </>
+            ) : (
+              <span>{nomineePhotoPreview ? 'Change Nominee Photo' : 'Upload Nominee Photo'}</span>
+            )}
+            <input type="file" accept="image/*" onChange={handleNomineePhotoUpload} className="hidden" disabled={isUploadingNomineePhoto} />
+          </label>
+        </div>
+
+        {/* 2. Nominee Aadhaar Scan */}
+        <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+          <div className="flex flex-col items-center w-full">
+            {nomineeAadhaarPreview ? (
+              <div className="relative mb-2">
+                <img src={nomineeAadhaarPreview} alt="Nominee Aadhaar" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNomineeAadhaarPreview(null);
+                    setNomineeAadhaarDocName(null);
+                  }}
+                  className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                  title="Remove nominee Aadhaar"
+                >
+                  <Trash2 size={11} />
+                </button>
+                <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                  <Check size={10} />
+                </span>
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#0B1F3A] mb-2 border border-blue-200/60 shadow-inner">
+                <FileText size={24} />
+              </div>
+            )}
+            <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">2. Nominee Aadhaar Scan</p>
+            <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineeAadhaarDocName || '12-digit UID • PDF or Image'}</p>
+          </div>
+          <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineeAadhaar ? 'opacity-70 pointer-events-none' : ''}`}>
+            {isUploadingNomineeAadhaar ? (
+              <>
+                <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                <span>Uploading...</span>
+              </>
+            ) : (
+              <span>{nomineeAadhaarPreview || nomineeAadhaarDocName ? 'Change Nominee Aadhaar' : 'Upload Nominee Aadhaar'}</span>
+            )}
+            <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_aadhaar', e)} className="hidden" disabled={isUploadingNomineeAadhaar} />
+          </label>
+        </div>
+
+        {/* 3. Nominee Voter ID Scan (Or PAN Card) */}
+        <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+          <div className="flex flex-col items-center w-full">
+            {nomineeVoterPreview ? (
+              <div className="relative mb-2">
+                <img src={nomineeVoterPreview} alt="Nominee Voter ID" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNomineeVoterPreview(null);
+                    setNomineeVoterDocName(null);
+                  }}
+                  className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                  title="Remove nominee Voter ID"
+                >
+                  <Trash2 size={11} />
+                </button>
+                <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                  <Check size={10} />
+                </span>
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-700 mb-2 border border-emerald-200/60 shadow-inner">
+                <Shield size={24} />
+              </div>
+            )}
+            <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">3. Nominee Voter ID Scan</p>
+            <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineeVoterDocName || 'EPIC Card (or upload PAN below)'}</p>
+          </div>
+          <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineeVoter ? 'opacity-70 pointer-events-none' : ''}`}>
+            {isUploadingNomineeVoter ? (
+              <>
+                <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                <span>Uploading...</span>
+              </>
+            ) : (
+              <span>{nomineeVoterPreview || nomineeVoterDocName ? 'Change Nominee Voter ID' : 'Upload Nominee Voter ID'}</span>
+            )}
+            <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_voter', e)} className="hidden" disabled={isUploadingNomineeVoter} />
+          </label>
+        </div>
+
+        {/* 4. Nominee PAN Card Scan (Or Voter ID) */}
+        <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+          <div className="flex flex-col items-center w-full">
+            {nomineePanPreview ? (
+              <div className="relative mb-2">
+                <img src={nomineePanPreview} alt="Nominee PAN" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNomineePanPreview(null);
+                    setNomineePanDocName(null);
+                  }}
+                  className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                  title="Remove nominee PAN"
+                >
+                  <Trash2 size={11} />
+                </button>
+                <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                  <Check size={10} />
+                </span>
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-700 mb-2 border border-indigo-200/60 shadow-inner">
+                <CreditCard size={24} />
+              </div>
+            )}
+            <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">4. Nominee PAN Card Scan</p>
+            <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineePanDocName || '10-char PAN (or upload Voter ID)'}</p>
+          </div>
+          <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineePan ? 'opacity-70 pointer-events-none' : ''}`}>
+            {isUploadingNomineePan ? (
+              <>
+                <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                <span>Uploading...</span>
+              </>
+            ) : (
+              <span>{nomineePanPreview || nomineePanDocName ? 'Change Nominee PAN' : 'Upload Nominee PAN'}</span>
+            )}
+            <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_pan', e)} className="hidden" disabled={isUploadingNomineePan} />
+          </label>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <motion.div
@@ -2149,7 +2551,7 @@ const CustomerRegistrationPage: React.FC = () => {
               const isPast = index < currentStep || index <= maxCompletedStep;
               const isLocked = index > currentStep && index > maxCompletedStep + 1;
 
-              return (
+  return (
                 <button
                   key={step.id}
                   type="button"
@@ -2603,7 +3005,7 @@ const CustomerRegistrationPage: React.FC = () => {
                             <div className="p-1 space-y-0.5">
                               {OCCUPATION_OPTIONS.map((opt) => {
                                 const isSelected = formData.occupation?.trim().toLowerCase() === opt.value.toLowerCase();
-                                return (
+  return (
                                   <button
                                     key={opt.value}
                                     type="button"
@@ -2729,7 +3131,7 @@ const CustomerRegistrationPage: React.FC = () => {
                             <div className="p-1 space-y-0.5">
                               {HOUSE_OWNERSHIP_OPTIONS.map((opt) => {
                                 const isSelected = formData.houseOwnership?.trim().toLowerCase() === opt.value.toLowerCase();
-                                return (
+  return (
                                   <button
                                     key={opt.value}
                                     type="button"
@@ -2920,12 +3322,23 @@ const CustomerRegistrationPage: React.FC = () => {
                               ) : (
                                 groupOptions.map((opt) => {
                                   const isSelected = formData.groupId?.trim().toLowerCase() === opt.value.toLowerCase();
-                                  return (
+  return (
                                     <button
                                       key={opt.value}
                                       type="button"
                                       onClick={() => {
-                                        setFormData(prev => ({ ...prev, groupId: opt.value }));
+                                        const cleanOpt = opt.value.trim().toLowerCase();
+                                        const matched =
+                                          branchGroups.find(
+                                            (g) =>
+                                              `${g.id} (${g.name})`.toLowerCase() === cleanOpt ||
+                                              g.id.toLowerCase() === cleanOpt
+                                          ) || null;
+                                        if (matched) {
+                                          handleSelectEnrollmentGroup(matched);
+                                        } else {
+                                          setFormData(prev => ({ ...prev, groupId: opt.value }));
+                                        }
                                         setIsGroupOpen(false);
                                         if (errors.groupId) {
                                           setErrors(prev => {
@@ -3056,7 +3469,7 @@ const CustomerRegistrationPage: React.FC = () => {
 
                                 return list.map((opt) => {
                                   const isSelected = formData.bankName?.trim().toLowerCase() === opt.value.toLowerCase();
-                                  return (
+  return (
                                     <button
                                       key={opt.value}
                                       type="button"
@@ -3533,6 +3946,9 @@ const CustomerRegistrationPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
+
+                  {/* Sub-section C: Nominee Photo, Aadhaar & Voter ID / PAN Card Upload Grid */}
+                  {renderNomineeUploadSection('C. Nominee Photo & KYC Proofs (Required to Proceed)')}
                 </div>
               </motion.div>
             )}
@@ -3645,7 +4061,7 @@ const CustomerRegistrationPage: React.FC = () => {
                             <div className="p-1 space-y-0.5">
                               {NOMINEE_RELATION_OPTIONS.map((opt) => {
                                 const isSelected = formData.nomineeRelation?.trim().toLowerCase() === opt.value.toLowerCase();
-                                return (
+  return (
                                   <button
                                     key={opt.value}
                                     type="button"
@@ -3818,186 +4234,8 @@ const CustomerRegistrationPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Sub-section B: Nominee Photo & KYC Document Uploads */}
-                <div className="pt-4 border-t border-gray-100">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-                    <div>
-                      <h4 className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider flex items-center gap-2">
-                        <UploadCloud size={14} className="text-[#D4AF37]" /> B. Nominee Photo &amp; KYC Documents
-                      </h4>
-                      <p className="text-[11px] text-gray-500 mt-0.5">
-                        Upload Nominee Passport Photo, Nominee Aadhaar, and Nominee PAN Card or Voter ID (synced to Credit Manager)
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    {/* Nominee Photo Card */}
-                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
-                      <div className="flex flex-col items-center w-full">
-                        {nomineePhotoPreview ? (
-                          <div className="relative mb-2">
-                            <img src={nomineePhotoPreview} alt="Nominee" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
-                            <button
-                              type="button"
-                              onClick={() => setNomineePhotoPreview(null)}
-                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
-                              title="Remove nominee photo"
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
-                              <Check size={10} />
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-[#D4AF37] mb-2 border border-amber-200/60 shadow-inner">
-                            <UploadCloud size={24} />
-                          </div>
-                        )}
-                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">1. Nominee Passport Photo</p>
-                        <p className="text-[10px] text-gray-400 mt-0.5">JPEG / PNG under 5MB • Face Portrait</p>
-                      </div>
-                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineePhoto ? 'opacity-70 pointer-events-none' : ''}`}>
-                        {isUploadingNomineePhoto ? (
-                          <>
-                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
-                            <span>Uploading...</span>
-                          </>
-                        ) : (
-                          <span>{nomineePhotoPreview ? 'Change Nominee Photo' : 'Upload Nominee Photo'}</span>
-                        )}
-                        <input type="file" accept="image/*" onChange={handleNomineePhotoUpload} className="hidden" disabled={isUploadingNomineePhoto} />
-                      </label>
-                    </div>
-
-                    {/* Nominee Aadhaar Scan */}
-                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
-                      <div className="flex flex-col items-center w-full">
-                        {nomineeAadhaarPreview ? (
-                          <div className="relative mb-2">
-                            <img src={nomineeAadhaarPreview} alt="Nominee Aadhaar" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setNomineeAadhaarPreview(null);
-                                setNomineeAadhaarDocName(null);
-                              }}
-                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
-                              title="Remove nominee Aadhaar"
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
-                              <Check size={10} />
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#0B1F3A] mb-2 border border-blue-200/60 shadow-inner">
-                            <FileText size={24} />
-                          </div>
-                        )}
-                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">2. Nominee Aadhaar Scan</p>
-                        <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineeAadhaarDocName || '12-digit UID • PDF or Image'}</p>
-                      </div>
-                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineeAadhaar ? 'opacity-70 pointer-events-none' : ''}`}>
-                        {isUploadingNomineeAadhaar ? (
-                          <>
-                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
-                            <span>Uploading...</span>
-                          </>
-                        ) : (
-                          <span>{nomineeAadhaarPreview || nomineeAadhaarDocName ? 'Change Nominee Aadhaar' : 'Upload Nominee Aadhaar'}</span>
-                        )}
-                        <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_aadhaar', e)} className="hidden" disabled={isUploadingNomineeAadhaar} />
-                      </label>
-                    </div>
-
-                    {/* Nominee PAN Card Scan */}
-                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
-                      <div className="flex flex-col items-center w-full">
-                        {nomineePanPreview ? (
-                          <div className="relative mb-2">
-                            <img src={nomineePanPreview} alt="Nominee PAN" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setNomineePanPreview(null);
-                                setNomineePanDocName(null);
-                              }}
-                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
-                              title="Remove nominee PAN"
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
-                              <Check size={10} />
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-700 mb-2 border border-indigo-200/60 shadow-inner">
-                            <CreditCard size={24} />
-                          </div>
-                        )}
-                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">3. Nominee PAN Card Scan</p>
-                        <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineePanDocName || '10-char PAN ID • PDF or Image'}</p>
-                      </div>
-                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineePan ? 'opacity-70 pointer-events-none' : ''}`}>
-                        {isUploadingNomineePan ? (
-                          <>
-                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
-                            <span>Uploading...</span>
-                          </>
-                        ) : (
-                          <span>{nomineePanPreview || nomineePanDocName ? 'Change Nominee PAN' : 'Upload Nominee PAN'}</span>
-                        )}
-                        <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_pan', e)} className="hidden" disabled={isUploadingNomineePan} />
-                      </label>
-                    </div>
-
-                    {/* Nominee Voter ID Scan */}
-                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
-                      <div className="flex flex-col items-center w-full">
-                        {nomineeVoterPreview ? (
-                          <div className="relative mb-2">
-                            <img src={nomineeVoterPreview} alt="Nominee Voter ID" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setNomineeVoterPreview(null);
-                                setNomineeVoterDocName(null);
-                              }}
-                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
-                              title="Remove nominee Voter ID"
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
-                              <Check size={10} />
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-700 mb-2 border border-emerald-200/60 shadow-inner">
-                            <Shield size={24} />
-                          </div>
-                        )}
-                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">4. Nominee Voter ID Scan</p>
-                        <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineeVoterDocName || 'Election Commission EPIC • PDF or Image'}</p>
-                      </div>
-                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineeVoter ? 'opacity-70 pointer-events-none' : ''}`}>
-                        {isUploadingNomineeVoter ? (
-                          <>
-                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
-                            <span>Uploading...</span>
-                          </>
-                        ) : (
-                          <span>{nomineeVoterPreview || nomineeVoterDocName ? 'Change Nominee Voter ID' : 'Upload Nominee Voter ID'}</span>
-                        )}
-                        <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_voter', e)} className="hidden" disabled={isUploadingNomineeVoter} />
-                      </label>
-                    </div>
-                  </div>
-                </div>
+                {/* Sub-section B: Nominee Photo & KYC Document Uploads (Synced with Step 2) */}
+                {renderNomineeUploadSection('B. Nominee Photo & KYC Documents')}
               </motion.div>
             )}
 
@@ -4028,6 +4266,48 @@ const CustomerRegistrationPage: React.FC = () => {
 
                 {/* Loan Configuration Inputs — Balanced 2-Column Executive Grid */}
                 <div className="bg-[#FAFBFD]/70 p-5 sm:p-6 rounded-2xl border border-slate-200/80 space-y-6">
+                  {hasBmGroupLoanPlan && resolvedEnrollmentGroup && (
+                    <div className="p-4 rounded-xl bg-[#0B1F3A] text-white border border-[#D4AF37]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded bg-[#D4AF37] text-[#0B1F3A]">
+                            BM Group Plan{isLockedToBmGroup ? ' • Locked' : ''}
+                          </span>
+                          <span className="text-xs font-bold text-[#F5D061]">
+                            {resolvedEnrollmentGroup.id} — {resolvedEnrollmentGroup.name}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300">
+                          Synced directly from the Branch Manager&apos;s group configuration (no CRO recalculation).
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-4 shrink-0 text-right font-manrope tabular-nums">
+                        <div>
+                          <span className="block text-[9.5px] uppercase tracking-wider text-slate-400">Principal</span>
+                          <span className="text-sm font-bold text-white">₹{loanCalculations.principal.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[9.5px] uppercase tracking-wider text-slate-400">Duration</span>
+                          <span className="text-sm font-bold text-white">
+                            {formData.tenorWeeks || resolvedEnrollmentGroup.tenorWeeks || 0}{' '}
+                            {getCycleUnitLabel((formData.repaymentFrequency || resolvedEnrollmentGroup.collectionFrequency || 'Weekly') as LoanCollectionCycle)}
+                          </span>
+                        </div>
+                        <div className="pl-3 border-l border-white/15">
+                          <span className="block text-[9.5px] uppercase tracking-wider text-[#F5D061]">
+                            Installment EMI
+                          </span>
+                          <span className="text-base font-black text-[#D4AF37]">
+                            ₹{loanCalculations.weeklyEMI.toLocaleString('en-IN')}{' '}
+                            <span className="text-[10px] font-semibold text-slate-300">
+                              {getCyclePerInstallmentSuffix((formData.repaymentFrequency || resolvedEnrollmentGroup.collectionFrequency || 'Weekly') as LoanCollectionCycle)}
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Row 1: Loan Product Scheme & Repayment Cycle */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                     {/* Loan Product */}
@@ -4089,7 +4369,7 @@ const CustomerRegistrationPage: React.FC = () => {
                             <div className="p-1 space-y-0.5">
                               {LOAN_PRODUCT_OPTIONS.map((opt) => {
                                 const isSelected = formData.loanProduct?.trim().toLowerCase() === opt.value.toLowerCase();
-                                return (
+  return (
                                   <button
                                     key={opt.value}
                                     type="button"
@@ -4136,7 +4416,12 @@ const CustomerRegistrationPage: React.FC = () => {
                         name="repaymentFrequency"
                         value={formData.repaymentFrequency}
                         onChange={handleChange}
-                        className="w-full h-[46px] px-4 rounded-xl bg-white border border-gray-200 hover:border-gray-300 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm transition-colors"
+                        disabled={isLockedToBmGroup}
+                        className={`w-full h-[46px] px-4 rounded-xl border text-sm font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm transition-colors ${
+                          isLockedToBmGroup
+                            ? 'bg-slate-100 border-slate-200 text-slate-700 font-bold cursor-not-allowed'
+                            : 'bg-white border-gray-200 hover:border-gray-300 text-[#0B1F3A]'
+                        }`}
                       >
                         <option value="">-- Select Repayment Cycle --</option>
                         <option value="Daily">Daily Field Collection</option>
@@ -4163,11 +4448,15 @@ const CustomerRegistrationPage: React.FC = () => {
                           name="requestedAmount"
                           value={formData.requestedAmount}
                           onChange={handleChange}
+                          readOnly={isLockedToBmGroup}
+                          disabled={isLockedToBmGroup}
                           placeholder="e.g. 25000"
-                          className={`w-full h-[46px] pl-8 pr-4 rounded-xl bg-white border text-base font-bold text-[#0B1F3A] font-manrope tabular-nums focus:outline-none focus:ring-1 shadow-sm ${
-                            errors.requestedAmount
-                              ? 'border-red-400 focus:ring-red-200 bg-red-50/20'
-                              : 'border-gray-200 hover:border-gray-300 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                          className={`w-full h-[46px] pl-8 pr-4 rounded-xl border text-base font-bold text-[#0B1F3A] font-manrope tabular-nums focus:outline-none focus:ring-1 shadow-sm ${
+                            isLockedToBmGroup
+                              ? 'bg-slate-100 border-slate-200 text-slate-700 cursor-not-allowed'
+                              : errors.requestedAmount
+                                ? 'bg-white border-red-400 focus:ring-red-200 bg-red-50/20'
+                                : 'bg-white border-gray-200 hover:border-gray-300 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
                           }`}
                         />
                       </div>
@@ -4177,39 +4466,43 @@ const CustomerRegistrationPage: React.FC = () => {
                         </span>
                       )}
 
-                      {/* Quick Amount Chips */}
-                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                        <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wide mr-0.5">Quick:</span>
-                        {QUICK_AMOUNTS.map((amt) => (
-                          <button
-                            key={amt}
-                            type="button"
-                            onClick={() => setFormData(prev => ({ ...prev, requestedAmount: String(amt) }))}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-manrope tabular-nums transition-all cursor-pointer ${
-                              Number(formData.requestedAmount) === amt
-                                ? 'bg-[#0B1F3A] text-white shadow-xs'
-                                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            ₹{amt / 1000}k
-                          </button>
-                        ))}
-                      </div>
+                      {/* Quick Amount Chips (hidden when locked to BM Group plan) */}
+                      {!isLockedToBmGroup && (
+                        <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                          <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wide mr-0.5">Quick:</span>
+                          {QUICK_AMOUNTS.map((amt) => (
+                            <button
+                              key={amt}
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, requestedAmount: String(amt) }))}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-manrope tabular-nums transition-all cursor-pointer ${
+                                Number(formData.requestedAmount) === amt
+                                  ? 'bg-[#0B1F3A] text-white shadow-xs'
+                                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              ₹{amt / 1000}k
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Tenor in Weeks */}
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center justify-between">
                         <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                          Loan Tenor (Weeks) *
+                          Loan Tenor ({getCycleUnitLabel((formData.repaymentFrequency || 'Weekly') as LoanCollectionCycle)}) *
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => setIsCustomTenor(prev => !prev)}
-                          className="text-[11px] font-bold text-[#9A7209] hover:text-[#0B1F3A] transition-colors flex items-center gap-1 cursor-pointer"
-                        >
-                          {isCustomTenor ? 'Presets' : 'Manual Entry'}
-                        </button>
+                        {!isLockedToBmGroup && (
+                          <button
+                            type="button"
+                            onClick={() => setIsCustomTenor(prev => !prev)}
+                            className="text-[11px] font-bold text-[#9A7209] hover:text-[#0B1F3A] transition-colors flex items-center gap-1 cursor-pointer"
+                          >
+                            {isCustomTenor ? 'Presets' : 'Manual Entry'}
+                          </button>
+                        )}
                       </div>
 
                       {isCustomTenor ? (
@@ -4221,24 +4514,31 @@ const CustomerRegistrationPage: React.FC = () => {
                             name="tenorWeeks"
                             value={formData.tenorWeeks}
                             onChange={handleChange}
+                            readOnly={isLockedToBmGroup}
+                            disabled={isLockedToBmGroup}
                             placeholder="Enter weeks (e.g. 18, 28)"
-                            className={`w-full h-[46px] px-4 rounded-xl bg-white border text-sm font-bold text-[#0B1F3A] font-manrope tabular-nums focus:outline-none focus:ring-1 shadow-sm ${
-                              errors.tenorWeeks ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                            className={`w-full h-[46px] px-4 rounded-xl border text-sm font-bold text-[#0B1F3A] font-manrope tabular-nums focus:outline-none focus:ring-1 shadow-sm ${
+                              isLockedToBmGroup
+                                ? 'bg-slate-100 border-slate-200 text-slate-700 cursor-not-allowed'
+                                : errors.tenorWeeks ? 'bg-white border-red-400 focus:ring-red-200 bg-red-50/20' : 'bg-white border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
                             }`}
                           />
-                          <button
-                            type="button"
-                            onClick={() => setIsCustomTenor(false)}
-                            className="h-[46px] px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-bold text-[#0B1F3A] whitespace-nowrap transition-colors cursor-pointer"
-                            title="Switch back to preset list"
-                          >
-                            List ▾
-                          </button>
+                          {!isLockedToBmGroup && (
+                            <button
+                              type="button"
+                              onClick={() => setIsCustomTenor(false)}
+                              className="h-[46px] px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-bold text-[#0B1F3A] whitespace-nowrap transition-colors cursor-pointer"
+                              title="Switch back to preset list"
+                            >
+                              List ▾
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <select
                           name="tenorWeeks"
                           value={formData.tenorWeeks}
+                          disabled={isLockedToBmGroup}
                           onChange={(e) => {
                             if (e.target.value === 'custom') {
                               setIsCustomTenor(true);
@@ -4246,8 +4546,10 @@ const CustomerRegistrationPage: React.FC = () => {
                               handleChange(e);
                             }
                           }}
-                          className={`w-full h-[46px] px-4 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
-                            errors.tenorWeeks ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 hover:border-gray-300 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                          className={`w-full h-[46px] px-4 rounded-xl border text-sm font-body focus:outline-none focus:ring-1 shadow-sm ${
+                            isLockedToBmGroup
+                              ? 'bg-slate-100 border-slate-200 text-slate-700 font-bold cursor-not-allowed'
+                              : errors.tenorWeeks ? 'bg-white border-red-400 focus:ring-red-200 bg-red-50/20' : 'bg-white border-gray-200 hover:border-gray-300 text-[#0B1F3A] focus:border-[#D4AF37] focus:ring-[#D4AF37]'
                           }`}
                         >
                           <option value="">-- Select Loan Tenor --</option>
@@ -4265,38 +4567,40 @@ const CustomerRegistrationPage: React.FC = () => {
                         </span>
                       )}
 
-                      {/* Quick Tenor Chips */}
-                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                        <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wide mr-0.5">Quick:</span>
-                        {TENOR_PRESETS.map((t) => (
+                      {/* Quick Tenor Chips (hidden when locked to BM Group plan) */}
+                      {!isLockedToBmGroup && (
+                        <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                          <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wide mr-0.5">Quick:</span>
+                          {TENOR_PRESETS.map((t) => (
+                            <button
+                              key={t.value}
+                              type="button"
+                              onClick={() => {
+                                setFormData(prev => ({ ...prev, tenorWeeks: t.value }));
+                                setIsCustomTenor(false);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-manrope tabular-nums transition-all cursor-pointer ${
+                                formData.tenorWeeks === t.value && !isCustomTenor
+                                  ? 'bg-[#0B1F3A] text-white shadow-xs'
+                                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {t.value}w
+                            </button>
+                          ))}
                           <button
-                            key={t.value}
                             type="button"
-                            onClick={() => {
-                              setFormData(prev => ({ ...prev, tenorWeeks: t.value }));
-                              setIsCustomTenor(false);
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold font-manrope tabular-nums transition-all cursor-pointer ${
-                              formData.tenorWeeks === t.value && !isCustomTenor
-                                ? 'bg-[#0B1F3A] text-white shadow-xs'
-                                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                            onClick={() => setIsCustomTenor(true)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                              isCustomTenor
+                                ? 'bg-[#D4AF37] text-[#0B1F3A] shadow-xs'
+                                : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
                             }`}
                           >
-                            {t.value}w
+                            + Custom
                           </button>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => setIsCustomTenor(true)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                            isCustomTenor
-                              ? 'bg-[#D4AF37] text-[#0B1F3A] shadow-xs'
-                              : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
-                          }`}
-                        >
-                          + Custom
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -4357,7 +4661,7 @@ const CustomerRegistrationPage: React.FC = () => {
                             <div className="p-1 space-y-0.5">
                               {LOAN_PURPOSE_OPTIONS.map((opt) => {
                                 const isSelected = formData.loanPurpose?.trim().toLowerCase() === opt.value.toLowerCase();
-                                return (
+  return (
                                   <button
                                     key={opt.value}
                                     type="button"
@@ -4768,7 +5072,7 @@ const CustomerRegistrationPage: React.FC = () => {
       <GroupEnrollmentHub
         branchId={activeBranchId}
         branchName={activeBranchName}
-        selectedGroupId={selectedEnrollmentGroup?.id || formData.groupId}
+        selectedGroupId={resolvedEnrollmentGroup?.id || formData.groupId}
         editingClientId={editingMember?.clientId || null}
         onSelectGroup={handleSelectEnrollmentGroup}
         onModifyMember={handleModifyGroupMember}
@@ -4822,10 +5126,15 @@ const CustomerRegistrationPage: React.FC = () => {
                 <span className="font-bold text-[#0B1F3A]">₹{enrolledSuccessData.loanAmount.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between items-center pt-2 border-t border-gray-100">
-                <span className="text-gray-700 font-bold">Calculated Weekly EMI:</span>
+                <span className="text-gray-700 font-bold">
+                  {enrolledSuccessData.isBmGroupPlan ? 'Group Installment EMI (BM Plan):' : 'Installment EMI:'}
+                </span>
                 <span className="font-black text-[#D4AF37] text-sm">
                   ₹{enrolledSuccessData.weeklyEMI.toLocaleString('en-IN')}
-                  <span className="text-[11px] text-gray-500 font-normal"> ({enrolledSuccessData.tenorWeeks} wks)</span>
+                  <span className="text-[11px] text-gray-500 font-normal">
+                    {' '}({enrolledSuccessData.tenorWeeks}{' '}
+                    {getCycleUnitLabel((enrolledSuccessData.repaymentFrequency || 'Weekly') as LoanCollectionCycle).toLowerCase()})
+                  </span>
                 </span>
               </div>
             </div>

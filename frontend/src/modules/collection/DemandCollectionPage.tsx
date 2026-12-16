@@ -49,12 +49,18 @@ import { getStoredBranches, type DetailedBranch } from '../../services/branchSer
 import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 import {
   getMonitoredCollections,
+  getMonitoredCustomers,
   getBranchCollectionGroups,
   getBranchAgents,
   type MonitoredCollection,
   type MonitoredCollectionCategory,
   type BranchCollectionGroup,
 } from '../../services/monitoringDataService';
+import {
+  filterCollectionsForActor,
+  filterCustomersForActor,
+  filterGroupsForActor,
+} from '../../utils/croAccessScope';
 import { generateCollectionSheetPDF } from '../../utils/pdfLazy';
 
 const getTodayDateStr = (): string => {
@@ -358,15 +364,29 @@ const DemandCollectionPage: React.FC = () => {
   // ── 3. BRANCH-ISOLATED DATA FETCHING ──
   const activeBranchId = currentBranch?.id || selectedBranchId || 'BR-01';
 
-  // Branch Groups
-  const branchGroups = useMemo<BranchCollectionGroup[]>(() => {
+  // Branch Groups (CROs only see groups assigned to them)
+  const rawBranchGroups = useMemo<BranchCollectionGroup[]>(() => {
     return getBranchCollectionGroups(activeBranchId);
   }, [activeBranchId, dataVersion]);
 
-  // All collections for this branch
+  const branchGroups = useMemo<BranchCollectionGroup[]>(() => {
+    return filterGroupsForActor(rawBranchGroups, user);
+  }, [rawBranchGroups, user]);
+
+  // All collections for this branch (CROs only see collections in their assigned centers/groups)
   const allBranchCollections = useMemo<MonitoredCollection[]>(() => {
-    return getMonitoredCollections(activeBranchId, 'all');
-  }, [activeBranchId, dataVersion]);
+    const scopedCusts = filterCustomersForActor(
+      getMonitoredCustomers(activeBranchId),
+      rawBranchGroups,
+      user
+    );
+    return filterCollectionsForActor(
+      getMonitoredCollections(activeBranchId, 'all'),
+      rawBranchGroups,
+      user,
+      scopedCusts
+    );
+  }, [activeBranchId, dataVersion, rawBranchGroups, user]);
 
   // Extract distinct agents for the current branch (Collections + Employee Master + Branch Service)
   const branchAgents = useMemo<string[]>(() => {

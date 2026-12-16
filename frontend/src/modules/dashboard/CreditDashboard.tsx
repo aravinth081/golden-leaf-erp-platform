@@ -15,7 +15,7 @@ import {
   Users, ShieldCheck, FileCheck, TrendingUp, CheckCircle2,
   Clock, Search, ArrowRight, X, AlertCircle, Eye, Download,
   Building, Phone, MapPin, DollarSign, Calendar,
-  FileText, Check, AlertTriangle, ChevronRight, UserCheck,
+  FileText, Check, AlertTriangle, ChevronRight, ChevronDown, UserCheck,
   RefreshCw, Image as ImageIcon, CheckCircle,
   ZoomIn, ZoomOut, RotateCw, ExternalLink
 } from 'lucide-react';
@@ -26,6 +26,7 @@ import {
   type CreditApplicant,
   type VerificationDocument
 } from '../../services/creditManagerService';
+import { refreshMonitoringDataFromCloud } from '../../services/monitoringDataService';
 import { useUIStore, useAuthStore } from '../../store';
 import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
 import { Avatar } from '../../components/ui/Avatar';
@@ -59,6 +60,7 @@ export const CreditDashboard: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStage, setFilterStage] = useState<FilterStage>('all');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [selectedApplicant, setSelectedApplicant] = useState<CreditApplicant | null>(null);
   const [detailsApplicant, setDetailsApplicant] = useState<CreditApplicant | null>(null);
 
@@ -98,11 +100,12 @@ export const CreditDashboard: React.FC = () => {
 
   useEffect(() => {
     loadData(true);
+    void refreshMonitoringDataFromCloud(false);
     const unsubscribe = creditManagerService.subscribe(() => {
       loadData(true);
     });
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'glf_credit_manager_applicants_v5') {
+      if (e.key === 'glf_credit_manager_applicants_v5' || e.key === 'glf_collection_groups_master') {
         creditManagerService.reloadFromStorage();
         loadData(true);
       }
@@ -112,10 +115,12 @@ export const CreditDashboard: React.FC = () => {
     };
     window.addEventListener('storage', handleStorage);
     window.addEventListener('glf_credit_manager_updated', handleCustomUpdate);
+    window.addEventListener('glf-collection-groups-updated', handleCustomUpdate);
     return () => {
       unsubscribe();
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('glf_credit_manager_updated', handleCustomUpdate);
+      window.removeEventListener('glf-collection-groups-updated', handleCustomUpdate);
     };
   }, [loadData]);
 
@@ -199,7 +204,9 @@ export const CreditDashboard: React.FC = () => {
         !q ||
         app.customerName.toLowerCase().includes(q) ||
         app.customerId.toLowerCase().includes(q) ||
-        app.id.toLowerCase().includes(q);
+        app.id.toLowerCase().includes(q) ||
+        (app.groupName || '').toLowerCase().includes(q) ||
+        (app.centerName || '').toLowerCase().includes(q);
 
       if (!matchesSearch) return false;
 
@@ -214,6 +221,106 @@ export const CreditDashboard: React.FC = () => {
       return true;
     });
   }, [applicants, searchQuery, filterStage]);
+
+  // Bucket filtered applicants by Collection Group (collapsed by default; open on click)
+  const groupedApplicants = useMemo(() => {
+    const IGNORED_GROUP_LABELS = new Set([
+      '',
+      '-',
+      '—',
+      'assigned center',
+      'direct division',
+      'unassigned',
+      'unassigned group',
+      'group',
+    ]);
+
+    const resolveGroupMeta = (app: CreditApplicant) => {
+      const candidates = [app.groupName, app.centerName]
+        .map((v) => String(v || '').trim())
+        .filter((v) => !IGNORED_GROUP_LABELS.has(v.toLowerCase()));
+
+      let code = '';
+      let displayName = '';
+
+      for (const raw of candidates) {
+        const codeMatch = /\b(GRP-[A-Z0-9]+|CTR-[A-Z0-9]+)\b/i.exec(raw);
+        if (codeMatch && !code) {
+          code = codeMatch[1].toUpperCase();
+        }
+        const stripped = raw
+          .replace(/\b(GRP-[A-Z0-9]+|CTR-[A-Z0-9]+)\b/i, '')
+          .replace(/^[\s\-—:(]+/, '')
+          .replace(/[\s)]+$/, '')
+          .trim();
+        if (stripped && !IGNORED_GROUP_LABELS.has(stripped.toLowerCase()) && !displayName) {
+          displayName = stripped.toUpperCase();
+        }
+      }
+
+      if (!displayName && code) {
+        displayName = code;
+      }
+      if (!displayName) {
+        displayName = 'INDIVIDUAL / UNASSIGNED GROUP';
+      }
+
+      const key = code || displayName.toLowerCase();
+      return { key, code, displayName };
+    };
+
+    const buckets = new Map<
+      string,
+      {
+        key: string;
+        code: string;
+        displayName: string;
+        members: CreditApplicant[];
+        totalLoanAmount: number;
+        pendingCmCount: number;
+      }
+    >();
+
+    for (const app of filteredApplicants) {
+      const meta = resolveGroupMeta(app);
+      const existing = buckets.get(meta.key);
+      const needsCmAction =
+        app.customerVerificationStatus === 'Pending' ||
+        app.kycStatus === 'Pending' ||
+        app.documentStatus === 'Pending' ||
+        app.documentStatus === 'Incomplete' ||
+        app.recommendationStatus === 'Pending' ||
+        app.finalApprovalStatus === 'Pending';
+
+      if (existing) {
+        existing.members.push(app);
+        existing.totalLoanAmount += Number(app.loanAmount || 0);
+        if (needsCmAction) existing.pendingCmCount += 1;
+        if (!existing.code && meta.code) existing.code = meta.code;
+        if (existing.displayName === existing.code && meta.displayName !== meta.code) {
+          existing.displayName = meta.displayName;
+        }
+      } else {
+        buckets.set(meta.key, {
+          key: meta.key,
+          code: meta.code,
+          displayName: meta.displayName,
+          members: [app],
+          totalLoanAmount: Number(app.loanAmount || 0),
+          pendingCmCount: needsCmAction ? 1 : 0,
+        });
+      }
+    }
+
+    return Array.from(buckets.values());
+  }, [filteredApplicants]);
+
+  const toggleGroupExpanded = (groupKey: string) => {
+    setExpandedGroups((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
+  };
 
   // Helper to determine the applicant's current active workflow stage
   const getActiveStage = (app: CreditApplicant) => {
@@ -719,7 +826,7 @@ export const CreditDashboard: React.FC = () => {
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search customer name, ID, loan ID..."
+              placeholder="Search group, customer name, ID, loan ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50/70 border border-slate-200/90 text-xs font-medium text-[#0B1F3A] placeholder:text-slate-400 focus:outline-none focus:border-[#0B1F3A]/40 focus:ring-2 focus:ring-[#0B1F3A]/5 focus:bg-white transition-all"
@@ -776,9 +883,11 @@ export const CreditDashboard: React.FC = () => {
           </div>
 
           <span className="font-manrope tabular-nums text-xs text-slate-500 font-medium hidden sm:inline">
-            Showing <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong> of{' '}
+            Showing <strong className="text-[#0B1F3A] font-bold">{groupedApplicants.length}</strong>{' '}
+            {groupedApplicants.length === 1 ? 'group' : 'groups'} (
+            <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong> of{' '}
             <strong className="text-[#0B1F3A] font-bold">{applicants.length}</strong>{' '}
-            {applicants.length === 1 ? 'applicant' : 'applicants'}
+            {applicants.length === 1 ? 'applicant' : 'applicants'})
           </span>
         </div>
 
@@ -809,10 +918,10 @@ export const CreditDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* Queue Table */}
+        {/* Grouped Queue List (Shows ONLY Group Names initially; expands members on group tap) */}
         {!isLoading && !loadError && (
-          <div className="overflow-x-auto custom-scrollbar">
-            {filteredApplicants.length === 0 ? (
+          <div>
+            {groupedApplicants.length === 0 ? (
               <div className="py-14 text-center text-xs text-slate-500 space-y-2.5">
                 <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
                   <FileText size={20} />
@@ -825,195 +934,269 @@ export const CreditDashboard: React.FC = () => {
                 </p>
               </div>
             ) : (
-              <table className="w-full text-left text-xs font-body border-collapse min-w-[980px]">
-                <thead className="bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] whitespace-nowrap">
-                  <tr>
-                    <th className="py-3.5 px-5 text-left">Applicant &amp; Center</th>
-                    <th className="py-3.5 px-4 text-left">Loan Summary</th>
-                    <th className="py-3.5 px-4 text-left">Customer &amp; KYC</th>
-                    <th className="py-3.5 px-4 text-left">Documents</th>
-                    <th className="py-3.5 px-4 text-left">Current Stage</th>
-                    <th className="py-3.5 px-5 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredApplicants.map((app) => {
-                    const activeInfo = getActiveStage(app);
-                    const verifiedDocs = app.documents.filter((d) => d.status === 'verified').length;
-                    const initials = (app.customerName || 'AP')
-                      .trim()
-                      .split(/\s+/)
-                      .slice(0, 2)
-                      .map((part) => part[0]?.toUpperCase() || '')
-                      .join('') || 'AP';
-
-                    return (
-                      <tr
-                        key={app.id}
-                        onClick={() => setDetailsApplicant(app)}
-                        className="bg-white hover:bg-[#FAF8F3]/80 transition-colors group cursor-pointer"
+              <div className="divide-y divide-slate-200/80">
+                {groupedApplicants.map((grp) => {
+                  const isExpanded = Boolean(expandedGroups[grp.key]);
+                  return (
+                    <div key={grp.key} className="bg-white">
+                      {/* Clickable Group Summary Row */}
+                      <button
+                        type="button"
+                        onClick={() => toggleGroupExpanded(grp.key)}
+                        aria-expanded={isExpanded}
+                        className={`w-full px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                          isExpanded
+                            ? 'bg-[#FAF8F3] border-b border-amber-200/60'
+                            : 'hover:bg-slate-50/90'
+                        }`}
                       >
-                        {/* 1. Applicant & Center */}
-                        <td className="py-4 px-5 align-middle whitespace-nowrap">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-xl bg-[#0B1F3A]/8 border border-[#0B1F3A]/15 text-[#0B1F3A] font-display font-extrabold text-xs flex items-center justify-center shrink-0 tracking-wide">
-                              {initials}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-display font-bold text-[13px] text-[#0B1F3A] group-hover:text-[#9A7209] transition-colors capitalize truncate max-w-[165px]">
-                                  {app.customerName}
-                                </span>
-                                <span className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-mono tabular-nums font-semibold text-[10px] border border-slate-200/80 shrink-0">
-                                  {app.customerId}
-                                </span>
-                              </div>
-                              <div
-                                className="text-[11px] text-slate-500 font-manrope tabular-nums truncate max-w-[240px] mt-0.5"
-                                title={`${app.centerName}${app.groupName ? ` · ${app.groupName}` : ''}`}
-                              >
-                                {app.centerName} · {app.appliedDate}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* 2. Loan Summary */}
-                        <td className="py-4 px-4 align-middle whitespace-nowrap">
-                          <div className="flex items-center gap-2">
-                            <span className="font-manrope font-extrabold text-[13.5px] text-[#0B1F3A] tabular-nums">
-                              ₹{app.loanAmount.toLocaleString('en-IN')}
-                            </span>
-                            <span className="text-[10px] font-mono tabular-nums text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200/70">
-                              {app.id}
-                            </span>
-                          </div>
-                          <div
-                            className="text-[11px] text-slate-500 mt-0.5 font-manrope tabular-nums max-w-[260px] truncate"
-                            title={`${app.loanProduct}${app.proposedEmi ? ` · ₹${app.proposedEmi.toLocaleString('en-IN')}/wk` : ''}`}
-                          >
-                            {app.loanProduct}
-                            {app.proposedEmi ? ` · ₹${app.proposedEmi.toLocaleString('en-IN')}/wk` : ''}
-                          </div>
-                        </td>
-
-                        {/* 3. Customer & KYC */}
-                        <td className="py-4 px-4 align-middle whitespace-nowrap">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
-                                app.customerVerificationStatus === 'Verified'
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : app.customerVerificationStatus === 'Rejected'
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-amber-50 text-amber-800 border-amber-200'
-                              }`}
-                            >
-                              {app.customerVerificationStatus === 'Verified' ? (
-                                <Check size={10} className="stroke-[2.5]" />
-                              ) : app.customerVerificationStatus === 'Rejected' ? (
-                                <X size={10} className="stroke-[2.5]" />
-                              ) : (
-                                <Clock size={10} className="stroke-[2.5]" />
-                              )}
-                              <span>{app.customerVerificationStatus}</span>
-                            </span>
-                            {app.customerVerificationStatus === 'Verified' && app.customerVerifiedBy && (
-                              <span className="text-[11px] text-slate-500 font-medium">
-                                by {app.customerVerifiedBy.split(' ')[0]}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-manrope tabular-nums text-slate-500 mt-1 flex items-center gap-1.5">
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                app.kycStatus === 'Verified'
-                                  ? 'bg-emerald-500'
-                                  : app.kycStatus === 'Rejected'
-                                  ? 'bg-rose-500'
-                                  : 'bg-amber-500'
-                              }`}
-                            />
-                            <span>
-                              KYC: <strong className="font-semibold text-slate-700">{app.kycStatus}</strong> · {formatAadhaar(app.aadhaarNumber)}
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* 4. Documents */}
-                        <td className="py-4 px-4 align-middle whitespace-nowrap">
+                        <div className="flex items-center gap-3 min-w-0">
                           <span
-                            className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
-                              app.documentStatus === 'Verified'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : app.documentStatus === 'Rejected'
-                                ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
+                              isExpanded
+                                ? 'bg-[#0B1F3A] text-[#D4AF37] border-[#0B1F3A]'
+                                : 'bg-slate-100 text-[#0B1F3A] border-slate-200'
                             }`}
                           >
-                            <FileText size={10} className="stroke-[2.2]" />
-                            <span>{app.documentStatus}</span>
+                            {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                           </span>
-                          <div className="text-[11px] text-slate-500 font-manrope tabular-nums mt-1">
-                            {verifiedDocs} of {app.documents.length} Docs
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {grp.code && grp.code !== grp.displayName && (
+                                <span className="px-2 py-0.5 rounded-md bg-[#0B1F3A] text-[#D4AF37] font-mono text-[10.5px] font-bold tracking-wide shrink-0">
+                                  {grp.code}
+                                </span>
+                              )}
+                              <span className="font-display font-bold text-sm text-[#0B1F3A] tracking-tight truncate">
+                                {grp.displayName}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {isExpanded ? 'Tap to collapse group members' : 'Tap group to view enrolled members'}
+                            </p>
                           </div>
-                        </td>
+                        </div>
 
-                        {/* 5. Current Workflow Stage */}
-                        <td className="py-4 px-4 align-middle whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border whitespace-nowrap ${activeInfo.bgBadge}`}
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
-                            <span>{activeInfo.stage}</span>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span className="px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-[#0B1F3A] text-[11px] font-bold font-manrope tabular-nums inline-flex items-center gap-1.5">
+                            <Users size={12} className="text-[#9A7209]" />
+                            {grp.members.length} {grp.members.length === 1 ? 'Member' : 'Members'}
                           </span>
-                        </td>
+                          <span className="px-2.5 py-1 rounded-full bg-[#FAF8F3] border border-[#E6D5A7] text-[#0B1F3A] text-[11px] font-bold font-manrope tabular-nums">
+                            ₹{grp.totalLoanAmount.toLocaleString('en-IN')}
+                          </span>
+                          {grp.pendingCmCount > 0 ? (
+                            <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold font-manrope tabular-nums">
+                              {grp.pendingCmCount} Pending
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
+                              All CM Verified
+                            </span>
+                          )}
+                        </div>
+                      </button>
 
-                        {/* 6. Context-Specific Action */}
-                        <td className="py-4 px-5 text-right align-middle whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (activeInfo.route) {
-                                  navigate(`${activeInfo.route}?search=${encodeURIComponent(app.customerName)}`);
-                                } else {
-                                  openApplicantDrawer(app, 'view');
-                                }
-                              }}
-                              className={`h-8 min-w-[164px] px-3.5 rounded-xl text-[11.5px] font-bold inline-flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-2xs ${
-                                activeInfo.route
-                                  ? 'bg-[#0B1F3A] hover:bg-[#15345E] text-white'
-                                  : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200'
-                              }`}
-                              title={
-                                activeInfo.route
-                                  ? `Go to ${activeInfo.stage} for ${app.customerName}`
-                                  : `View details for ${app.customerName}`
-                              }
-                            >
-                              <span>{activeInfo.actionLabel}</span>
-                              <ArrowRight size={12} className="text-[#D4AF37] shrink-0" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDetailsApplicant(app);
-                              }}
-                              className="h-8 w-8 rounded-xl bg-white hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200 transition-colors inline-flex items-center justify-center cursor-pointer shrink-0 shadow-2xs"
-                              title={`View ${app.customerName}'s Full Details`}
-                            >
-                              <Eye size={14} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                      {/* Expanded Group Members Table (Only rendered when this group is opened) */}
+                      {isExpanded && (
+                        <div className="overflow-x-auto custom-scrollbar bg-slate-50/40 border-t border-slate-100">
+                          <table className="w-full text-left text-xs font-body border-collapse min-w-[980px]">
+                            <thead className="bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.07em] whitespace-nowrap">
+                              <tr>
+                                <th className="py-3 px-5 text-left">Applicant &amp; Center</th>
+                                <th className="py-3 px-4 text-left">Loan Summary</th>
+                                <th className="py-3 px-4 text-left">Customer &amp; KYC</th>
+                                <th className="py-3 px-4 text-left">Documents</th>
+                                <th className="py-3 px-4 text-left">Current Stage</th>
+                                <th className="py-3 px-5 text-right">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {grp.members.map((app) => {
+                                const activeInfo = getActiveStage(app);
+                                const verifiedDocs = app.documents.filter((d) => d.status === 'verified').length;
+                                const initials =
+                                  (app.customerName || 'AP')
+                                    .trim()
+                                    .split(/\s+/)
+                                    .slice(0, 2)
+                                    .map((part) => part[0]?.toUpperCase() || '')
+                                    .join('') || 'AP';
+
+                                return (
+                                  <tr
+                                    key={app.id}
+                                    onClick={() => setDetailsApplicant(app)}
+                                    className="bg-white hover:bg-[#FAF8F3]/80 transition-colors group cursor-pointer"
+                                  >
+                                    {/* 1. Applicant & Center */}
+                                    <td className="py-4 px-5 align-middle whitespace-nowrap">
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        <div className="w-9 h-9 rounded-xl bg-[#0B1F3A]/8 border border-[#0B1F3A]/15 text-[#0B1F3A] font-display font-extrabold text-xs flex items-center justify-center shrink-0 tracking-wide">
+                                          {initials}
+                                        </div>
+                                        <div className="min-w-0">
+                                          <div className="flex items-center gap-2">
+                                            <span className="font-display font-bold text-[13px] text-[#0B1F3A] group-hover:text-[#9A7209] transition-colors capitalize truncate max-w-[165px]">
+                                              {app.customerName}
+                                            </span>
+                                            <span className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-mono tabular-nums font-semibold text-[10px] border border-slate-200/80 shrink-0">
+                                              {app.customerId}
+                                            </span>
+                                          </div>
+                                          <div
+                                            className="text-[11px] text-slate-500 font-manrope tabular-nums truncate max-w-[240px] mt-0.5"
+                                            title={`${app.centerName}${app.groupName ? ` · ${app.groupName}` : ''}`}
+                                          >
+                                            {app.centerName} · {app.appliedDate}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+
+                                    {/* 2. Loan Summary */}
+                                    <td className="py-4 px-4 align-middle whitespace-nowrap">
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-manrope font-extrabold text-[13.5px] text-[#0B1F3A] tabular-nums">
+                                          ₹{app.loanAmount.toLocaleString('en-IN')}
+                                        </span>
+                                        <span className="text-[10px] font-mono tabular-nums text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200/70">
+                                          {app.id}
+                                        </span>
+                                      </div>
+                                      <div
+                                        className="text-[11px] text-slate-500 mt-0.5 font-manrope tabular-nums max-w-[260px] truncate"
+                                        title={`${app.loanProduct}${app.proposedEmi ? ` · ₹${app.proposedEmi.toLocaleString('en-IN')}/wk` : ''}`}
+                                      >
+                                        {app.loanProduct}
+                                        {app.proposedEmi ? ` · ₹${app.proposedEmi.toLocaleString('en-IN')}/wk` : ''}
+                                      </div>
+                                    </td>
+
+                                    {/* 3. Customer & KYC */}
+                                    <td className="py-4 px-4 align-middle whitespace-nowrap">
+                                      <div className="flex items-center gap-2">
+                                        <span
+                                          className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                            app.customerVerificationStatus === 'Verified'
+                                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                              : app.customerVerificationStatus === 'Rejected'
+                                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                                          }`}
+                                        >
+                                          {app.customerVerificationStatus === 'Verified' ? (
+                                            <Check size={10} className="stroke-[2.5]" />
+                                          ) : app.customerVerificationStatus === 'Rejected' ? (
+                                            <X size={10} className="stroke-[2.5]" />
+                                          ) : (
+                                            <Clock size={10} className="stroke-[2.5]" />
+                                          )}
+                                          <span>{app.customerVerificationStatus}</span>
+                                        </span>
+                                        {app.customerVerificationStatus === 'Verified' && app.customerVerifiedBy && (
+                                          <span className="text-[11px] text-slate-500 font-medium">
+                                            by {app.customerVerifiedBy.split(' ')[0]}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] font-manrope tabular-nums text-slate-500 mt-1 flex items-center gap-1.5">
+                                        <span
+                                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                            app.kycStatus === 'Verified'
+                                              ? 'bg-emerald-500'
+                                              : app.kycStatus === 'Rejected'
+                                              ? 'bg-rose-500'
+                                              : 'bg-amber-500'
+                                          }`}
+                                        />
+                                        <span>
+                                          KYC: <strong className="font-semibold text-slate-700">{app.kycStatus}</strong> ·{' '}
+                                          {formatAadhaar(app.aadhaarNumber)}
+                                        </span>
+                                      </div>
+                                    </td>
+
+                                    {/* 4. Documents */}
+                                    <td className="py-4 px-4 align-middle whitespace-nowrap">
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                          app.documentStatus === 'Verified'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : app.documentStatus === 'Rejected'
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        }`}
+                                      >
+                                        <FileText size={10} className="stroke-[2.2]" />
+                                        <span>{app.documentStatus}</span>
+                                      </span>
+                                      <div className="text-[11px] text-slate-500 font-manrope tabular-nums mt-1">
+                                        {verifiedDocs} of {app.documents.length} Docs
+                                      </div>
+                                    </td>
+
+                                    {/* 5. Current Workflow Stage */}
+                                    <td className="py-4 px-4 align-middle whitespace-nowrap">
+                                      <span
+                                        className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border whitespace-nowrap ${activeInfo.bgBadge}`}
+                                      >
+                                        <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
+                                        <span>{activeInfo.stage}</span>
+                                      </span>
+                                    </td>
+
+                                    {/* 6. Context-Specific Action */}
+                                    <td className="py-4 px-5 text-right align-middle whitespace-nowrap">
+                                      <div className="flex items-center justify-end gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (activeInfo.route) {
+                                              navigate(`${activeInfo.route}?search=${encodeURIComponent(app.customerName)}`);
+                                            } else {
+                                              openApplicantDrawer(app, 'view');
+                                            }
+                                          }}
+                                          className={`h-8 min-w-[164px] px-3.5 rounded-xl text-[11.5px] font-bold inline-flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-2xs ${
+                                            activeInfo.route
+                                              ? 'bg-[#0B1F3A] hover:bg-[#15345E] text-white'
+                                              : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200'
+                                          }`}
+                                          title={
+                                            activeInfo.route
+                                              ? `Go to ${activeInfo.stage} for ${app.customerName}`
+                                              : `View details for ${app.customerName}`
+                                          }
+                                        >
+                                          <span>{activeInfo.actionLabel}</span>
+                                          <ArrowRight size={12} className="text-[#D4AF37] shrink-0" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setDetailsApplicant(app);
+                                          }}
+                                          className="h-8 w-8 rounded-xl bg-white hover:bg-slate-100 text-slate-600 hover:text-[#0B1F3A] border border-slate-200 transition-colors inline-flex items-center justify-center cursor-pointer shrink-0 shadow-2xs"
+                                          title={`View ${app.customerName}'s Full Details`}
+                                        >
+                                          <Eye size={14} />
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}

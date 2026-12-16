@@ -32,6 +32,8 @@ import {
   SearchX,
   RefreshCw,
   Phone,
+  History,
+  Unlock,
 } from 'lucide-react';
 import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore, useUIStore } from '../../store';
@@ -39,8 +41,11 @@ import {
   getMonitoredCustomers,
   saveMonitoredCustomers,
   getMonitoredLoans,
+  saveMonitoredLoans,
   getMonitoredCollections,
   saveMonitoredCollections,
+  getBranchCollectionGroups,
+  refreshMonitoringDataFromCloud,
   type MonitoredCustomer,
   type MonitoredLoan,
   type MonitoredCollection,
@@ -53,9 +58,26 @@ import {
   generateReportPDF,
   type PDFBillOptions,
 } from '../../utils/pdfLazy';
+import {
+  computeCollectionSplit,
+  computeLoanTimelineSummary,
+} from '../../utils/collectionLedgerRules';
+import {
+  filterByBranchIfScoped,
+  filterCollectionsForActor,
+  filterCustomersForActor,
+  filterLoansForActor,
+  getActorBranchClaim,
+  getActorRole,
+} from '../../utils/croAccessScope';
+import { canSwitchAllBranches } from '../../types';
+import BalanceHistoryModal, {
+  type BalanceHistoryModalTarget,
+} from './components/BalanceHistoryModal';
 
 export interface AdvanceRecordItem {
   id: string;
+  collectionId: string;
   customerId: string;
   customerName: string;
   customerPhone: string;
@@ -66,20 +88,58 @@ export interface AdvanceRecordItem {
   branchName: string;
   weeklyDemand: number;
   advanceAmount: number;
+  totalCollectedAmount: number;
+  isStandaloneAdvance: boolean;
+  remainingWeeks: number;
+  totalTenor: number;
+  nextDueDate: string;
+  expectedEndDate: string;
+  allocationStatus: 'Pending Allocation' | 'Allocated';
+  allocatedWeek?: number;
+  allocatedDate?: string;
   paymentMode: 'Cash' | 'UPI' | 'Bank Transfer';
   collectionDate: string;
   collectionTime?: string;
   collectedBy: string;
   receiptNumber: string;
-  status: 'Advance Recorded';
+  status: 'Advance Recorded' | 'Allocated';
   remarks?: string;
 }
 
-function buildAdvanceItems(currentUser: any): AdvanceRecordItem[] {
+function getScopedAdvanceSources(currentUser: any, activeBranchId?: string | null) {
+  const role = getActorRole(currentUser);
+  const branchScope =
+    !canSwitchAllBranches(role) || (activeBranchId && activeBranchId !== 'all')
+      ? activeBranchId || getActorBranchClaim(currentUser, activeBranchId)
+      : null;
+
+  const allGroups = filterByBranchIfScoped(getBranchCollectionGroups(null), branchScope);
+  const allCusts = filterCustomersForActor(
+    filterByBranchIfScoped(getMonitoredCustomers(null), branchScope),
+    allGroups,
+    currentUser
+  );
+  const allLoans = filterLoansForActor(
+    filterByBranchIfScoped(getMonitoredLoans(null), branchScope),
+    allCusts,
+    allGroups,
+    currentUser
+  );
+  const allCollections = filterCollectionsForActor(
+    filterByBranchIfScoped(getMonitoredCollections(null), branchScope),
+    allGroups,
+    currentUser,
+    allCusts
+  );
+  return { allGroups, allCusts, allLoans, allCollections };
+}
+
+function buildAdvanceItems(currentUser: any, activeBranchId?: string | null): AdvanceRecordItem[] {
   try {
-    const allCusts = getMonitoredCustomers(null);
-    const allLoans = getMonitoredLoans(null);
-    const allCollections = getMonitoredCollections(null);
+    const { allCusts, allLoans, allCollections, allGroups } = getScopedAdvanceSources(
+      currentUser,
+      activeBranchId
+    );
 
     const customerMap = new Map<string, MonitoredCustomer>();
     for (const c of allCusts) {
@@ -94,24 +154,28 @@ function buildAdvanceItems(currentUser: any): AdvanceRecordItem[] {
       }
     }
 
+    const groupByKey = new Map<string, (typeof allGroups)[number]>();
+    for (const g of allGroups) {
+      if (g.id) groupByKey.set(g.id.trim().toLowerCase(), g);
+      if (g.name) groupByKey.set(g.name.trim().toLowerCase(), g);
+    }
+
     const advanceItems: AdvanceRecordItem[] = [];
 
     for (const col of allCollections) {
-      const isAdvance =
-        col.status === 'advance' ||
-        (col.dueAmount !== undefined && col.collectedAmount > col.dueAmount);
-
-      if (!isAdvance) continue;
+      const split = computeCollectionSplit(col);
+      if (!split.isAdvanceRecord || split.advanceAmount <= 0) continue;
 
       const cust = customerMap.get(col.customerId);
       const loan = loanMap.get(col.loanId) || (cust ? loanMap.get(cust.id) : undefined);
+      const grp =
+        (col.groupId ? groupByKey.get(col.groupId.trim().toLowerCase()) : undefined) ||
+        (cust?.groupId ? groupByKey.get(cust.groupId.trim().toLowerCase()) : undefined) ||
+        (col.groupName ? groupByKey.get(col.groupName.trim().toLowerCase()) : undefined);
 
-      const advAmt =
-        col.status === 'advance'
-          ? col.collectedAmount
-          : col.dueAmount !== undefined && col.collectedAmount > col.dueAmount
-          ? col.collectedAmount - col.dueAmount
-          : col.collectedAmount;
+      const timeline = computeLoanTimelineSummary(loan, cust, grp);
+      const isAllocated =
+        col.allocationStatus === 'Allocated' || Boolean(loan?.advanceAllocatedForReentry && loan?.lastCollectionReceipt !== col.receiptNumber);
 
       const pMode: 'Cash' | 'UPI' | 'Bank Transfer' = col.paymentMode?.toLowerCase().includes('upi')
         ? 'UPI'
@@ -121,6 +185,7 @@ function buildAdvanceItems(currentUser: any): AdvanceRecordItem[] {
 
       advanceItems.push({
         id: col.id.startsWith('COL-') ? col.id.replace('COL-', 'ADV-') : col.id,
+        collectionId: col.id,
         customerId: col.customerId,
         customerName: col.customerName || cust?.name || 'Registered Customer',
         customerPhone: col.customerPhone || cust?.phone || '',
@@ -129,14 +194,23 @@ function buildAdvanceItems(currentUser: any): AdvanceRecordItem[] {
         groupName: col.groupName || cust?.groupName || 'General Group',
         branchId: col.branchId || 'BR-01',
         branchName: col.branchName || 'Main Branch',
-        weeklyDemand: col.dueAmount || loan?.weeklyAmount || 0,
-        advanceAmount: advAmt > 0 ? advAmt : col.collectedAmount,
+        weeklyDemand: col.dueAmount || loan?.weeklyAmount || grp?.installmentAmount || 0,
+        advanceAmount: split.advanceAmount,
+        totalCollectedAmount: col.collectedAmount,
+        isStandaloneAdvance: split.isStandaloneAdvance,
+        remainingWeeks: timeline.remainingWeeks,
+        totalTenor: timeline.totalTenor,
+        nextDueDate: timeline.nextDueDateDisplay,
+        expectedEndDate: timeline.expectedEndDateDisplay,
+        allocationStatus: col.allocationStatus === 'Allocated' ? 'Allocated' : 'Pending Allocation',
+        allocatedWeek: col.allocatedWeek,
+        allocatedDate: col.allocatedDate,
         paymentMode: pMode,
         collectionDate: col.date === 'Today' ? new Date().toISOString().slice(0, 10) : col.date,
         collectionTime: col.time || '',
         collectedBy: col.agentName || currentUser?.displayName || 'Collection Officer',
         receiptNumber: col.receiptNumber && col.receiptNumber !== 'Pending' ? col.receiptNumber : `RCP-ADV-${col.id.slice(-4)}`,
-        status: 'Advance Recorded',
+        status: col.allocationStatus === 'Allocated' || isAllocated ? 'Allocated' : 'Advance Recorded',
         remarks: col.ncRemarks,
       });
     }
@@ -149,20 +223,23 @@ function buildAdvanceItems(currentUser: any): AdvanceRecordItem[] {
 
 export const AdvanceCollectionPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId } = useUIStore();
+  const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
 
   // Core Data States
-  const [records, setRecords] = useState<AdvanceRecordItem[]>(() => buildAdvanceItems(currentUser));
+  const [records, setRecords] = useState<AdvanceRecordItem[]>(() =>
+    buildAdvanceItems(currentUser, activeBranchId)
+  );
   const [customersList, setCustomersList] = useState<MonitoredCustomer[]>(() => {
     try {
-      return getMonitoredCustomers(null);
+      return getScopedAdvanceSources(currentUser, activeBranchId).allCusts;
     } catch {
       return [];
     }
   });
   const [loansList, setLoansList] = useState<MonitoredLoan[]>(() => {
     try {
-      return getMonitoredLoans(null);
+      return getScopedAdvanceSources(currentUser, activeBranchId).allLoans;
     } catch {
       return [];
     }
@@ -187,10 +264,11 @@ export const AdvanceCollectionPage: React.FC = () => {
   const [transactionRemarks, setTransactionRemarks] = useState('');
   const [formValidationError, setFormValidationError] = useState('');
 
-  // PDF Preview States
+  // PDF Preview & Balance History States
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState('');
+  const [historyTarget, setHistoryTarget] = useState<BalanceHistoryModalTarget | null>(null);
 
   const customerDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -216,80 +294,10 @@ export const AdvanceCollectionPage: React.FC = () => {
     try {
       if (!silent) setIsLoading(true);
       setDataError(false);
-
-      const allCusts = getMonitoredCustomers(null);
-      const allLoans = getMonitoredLoans(null);
-      const allCollections = getMonitoredCollections(null);
-
+      const { allCusts, allLoans } = getScopedAdvanceSources(currentUser, activeBranchId);
       setCustomersList(allCusts);
       setLoansList(allLoans);
-
-      // Build customer map
-      const customerMap = new Map<string, MonitoredCustomer>();
-      for (const c of allCusts) {
-        if (c.id) customerMap.set(c.id, c);
-      }
-
-      // Build loan map
-      const loanMap = new Map<string, MonitoredLoan>();
-      for (const l of allLoans) {
-        if (l.id) loanMap.set(l.id, l);
-        if (l.customerId && !loanMap.has(l.customerId)) {
-          loanMap.set(l.customerId, l);
-        }
-      }
-
-      // Filter collections that are classified as advance
-      // (status === 'advance' or collectedAmount > dueAmount)
-      const advanceItems: AdvanceRecordItem[] = [];
-
-      for (const col of allCollections) {
-        const isAdvance =
-          col.status === 'advance' ||
-          (col.dueAmount !== undefined && col.collectedAmount > col.dueAmount);
-
-        if (!isAdvance) continue;
-
-        const cust = customerMap.get(col.customerId);
-        const loan = loanMap.get(col.loanId) || (cust ? loanMap.get(cust.id) : undefined);
-
-        // Advance amount: if status === 'advance', the collectedAmount is the recorded advance
-        const advAmt =
-          col.status === 'advance'
-            ? col.collectedAmount
-            : col.dueAmount !== undefined && col.collectedAmount > col.dueAmount
-            ? col.collectedAmount - col.dueAmount
-            : col.collectedAmount;
-
-        const pMode: 'Cash' | 'UPI' | 'Bank Transfer' = col.paymentMode?.toLowerCase().includes('upi')
-          ? 'UPI'
-          : col.paymentMode?.toLowerCase().includes('bank')
-          ? 'Bank Transfer'
-          : 'Cash';
-
-        advanceItems.push({
-          id: col.id.startsWith('COL-') ? col.id.replace('COL-', 'ADV-') : col.id,
-          customerId: col.customerId,
-          customerName: col.customerName || cust?.name || 'Registered Customer',
-          customerPhone: col.customerPhone || cust?.phone || '',
-          loanId: col.loanId || (loan ? loan.id : ''),
-          centerName: col.area || cust?.centerName || 'Center',
-          groupName: col.groupName || cust?.groupName || 'General Group',
-          branchId: col.branchId || 'BR-01',
-          branchName: col.branchName || 'Main Branch',
-          weeklyDemand: col.dueAmount || loan?.weeklyAmount || 0,
-          advanceAmount: advAmt > 0 ? advAmt : col.collectedAmount,
-          paymentMode: pMode,
-          collectionDate: col.date === 'Today' ? new Date().toISOString().slice(0, 10) : col.date,
-          collectionTime: col.time || '',
-          collectedBy: col.agentName || currentUser?.displayName || 'Collection Officer',
-          receiptNumber: col.receiptNumber && col.receiptNumber !== 'Pending' ? col.receiptNumber : `RCP-ADV-${col.id.slice(-4)}`,
-          status: 'Advance Recorded',
-          remarks: col.ncRemarks,
-        });
-      }
-
-      setRecords(advanceItems);
+      setRecords(buildAdvanceItems(currentUser, activeBranchId));
     } catch (err) {
       console.error('Failed to load advance collections:', err);
       setDataError(true);
@@ -300,15 +308,22 @@ export const AdvanceCollectionPage: React.FC = () => {
 
   useEffect(() => {
     loadAdvanceData(true);
+    void refreshMonitoringDataFromCloud(false);
 
     const handleCollectionsUpdated = () => {
       loadAdvanceData(true);
     };
     window.addEventListener('glf-collections-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-loans-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-customers-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
     return () => {
       window.removeEventListener('glf-collections-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-loans-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-customers-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
     };
-  }, []);
+  }, [currentUser?.uid, selectedBranchId]);
 
   // Close customer dropdown when clicking outside
   useEffect(() => {
@@ -428,7 +443,7 @@ export const AdvanceCollectionPage: React.FC = () => {
     }
   };
 
-  // ── 5. RECORD ADVANCE TRANSACTION (Section 5, 8, 11, 29: Double Submission Protected) ──
+  // ── 5. RECORD ADVANCE TRANSACTION (Duplicate Protected, Loan Balance & Advance Updated) ──
   const handleRecordAdvance = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -454,17 +469,32 @@ export const AdvanceCollectionPage: React.FC = () => {
       return;
     }
 
+    const todayISO = getTodayStr();
+    const allCollections = getMonitoredCollections(null);
+    const hasUnallocatedSameDayAdvance = allCollections.some(
+      (c) =>
+        c.customerId === selectedCustomer.id &&
+        c.loanId === activeLoanForCustomer.id &&
+        (c.date === todayISO || c.date === 'Today') &&
+        computeCollectionSplit(c).isStandaloneAdvance &&
+        c.allocationStatus !== 'Allocated'
+    );
+    if (hasUnallocatedSameDayAdvance) {
+      setFormValidationError(
+        'An unallocated advance entry already exists today for this borrower. Allocate it first before posting another advance entry.'
+      );
+      return;
+    }
+
     setFormValidationError('');
     setIsSubmitting(true);
 
     try {
       const generatedReceipt = `RCP-ADV-${Date.now().toString().slice(-4)}`;
       const generatedAdvId = `ADV-${Date.now().toString().slice(-4)}`;
-      const todayISO = getTodayStr();
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 
-      // 1. Create MonitoredCollection record in central repository
-      const allCollections = getMonitoredCollections(null);
+      // 1. Create MonitoredCollection record in central repository (standalone advance, regular=0)
       const newCollectionRecord: MonitoredCollection = {
         id: `COL-${todayISO}-${generatedAdvId}`,
         customerId: selectedCustomer.id,
@@ -478,10 +508,14 @@ export const AdvanceCollectionPage: React.FC = () => {
         groupName: selectedCustomer.groupName || 'General Group',
         loanId: activeLoanForCustomer.id,
         installment: 'Advance Collection',
-        expectedAmount: activeLoanForCustomer.weeklyAmount || 2500,
-        dueAmount: activeLoanForCustomer.weeklyAmount || 2500,
+        expectedAmount: 0,
+        dueAmount: activeLoanForCustomer.weeklyAmount || 0,
         collectedAmount: amtNum,
         pendingAmount: 0,
+        regularCollectedAmount: 0,
+        advanceAmount: amtNum,
+        isStandaloneAdvance: true,
+        allocationStatus: 'Pending Allocation',
         agentName: currentUser?.displayName || 'Customer Relationship Officer (CRO)',
         agentId: currentUser?.employeeId || currentUser?.uid || 'EMP-004',
         date: todayISO,
@@ -498,7 +532,25 @@ export const AdvanceCollectionPage: React.FC = () => {
         saveDailyBranchEODSnapshot(todayISO);
       } catch {}
 
-      // 2. Add to Customer History (Section 12, 31)
+      // 2. Update Loan balance & advance balance cleanly so Balance History & Statements reflect it
+      const allLoans = getMonitoredLoans(null);
+      const lIdx = allLoans.findIndex((l) => l.id === activeLoanForCustomer.id);
+      if (lIdx >= 0) {
+        const l = allLoans[lIdx];
+        allLoans[lIdx] = {
+          ...l,
+          paidAmount: (l.paidAmount || 0) + amtNum,
+          outstandingAmount: Math.max(0, (l.outstandingAmount || 0) - amtNum),
+          advanceBalance: (l.advanceBalance || 0) + amtNum,
+          lastCollectionDate: todayISO,
+          lastCollectionReceipt: generatedReceipt,
+        };
+        try {
+          saveMonitoredLoans(allLoans);
+        } catch {}
+      }
+
+      // 3. Add to Customer History & update outstandingBalance
       const allCustomers = getMonitoredCustomers(null);
       const custIdx = allCustomers.findIndex((c) => c.id === selectedCustomer.id);
       if (custIdx >= 0) {
@@ -511,6 +563,7 @@ export const AdvanceCollectionPage: React.FC = () => {
         allCustomers[custIdx] = {
           ...c,
           history: [historyEntry, ...(c.history || [])],
+          outstandingBalance: Math.max(0, (c.outstandingBalance || 0) - amtNum),
         };
         try {
           saveMonitoredCustomers(allCustomers);
@@ -549,9 +602,12 @@ export const AdvanceCollectionPage: React.FC = () => {
         console.warn('Applicant history sync skipped:', e);
       }
 
-      // 3. Update Local Records List
+      // 3. Reload records & open receipt
+      loadAdvanceData(true);
+      const timeline = computeLoanTimelineSummary(activeLoanForCustomer, selectedCustomer);
       const newRecordItem: AdvanceRecordItem = {
         id: generatedAdvId,
+        collectionId: `COL-${todayISO}-${generatedAdvId}`,
         customerId: selectedCustomer.id,
         customerName: selectedCustomer.name,
         customerPhone: selectedCustomer.phone,
@@ -560,8 +616,15 @@ export const AdvanceCollectionPage: React.FC = () => {
         groupName: selectedCustomer.groupName,
         branchId: selectedCustomer.branchId || 'BR-01',
         branchName: selectedCustomer.branchName || 'Main Branch - Anna Nagar',
-        weeklyDemand: activeLoanForCustomer.weeklyAmount || 2500,
+        weeklyDemand: activeLoanForCustomer.weeklyAmount || 0,
         advanceAmount: amtNum,
+        totalCollectedAmount: amtNum,
+        isStandaloneAdvance: true,
+        remainingWeeks: timeline.remainingWeeks,
+        totalTenor: timeline.totalTenor,
+        nextDueDate: timeline.nextDueDateDisplay,
+        expectedEndDate: timeline.expectedEndDateDisplay,
+        allocationStatus: 'Pending Allocation',
         paymentMode: selectedPaymentMode,
         collectionDate: todayISO,
         collectionTime: nowTime,
@@ -570,8 +633,6 @@ export const AdvanceCollectionPage: React.FC = () => {
         status: 'Advance Recorded',
         remarks: transactionRemarks,
       };
-
-      setRecords((prev) => [newRecordItem, ...prev]);
       setIsModalOpen(false);
 
       // Reset form
@@ -600,6 +661,77 @@ export const AdvanceCollectionPage: React.FC = () => {
     }
   };
 
+  // ── 5B. ALLOCATE ADVANCE -> UNLOCKS NEXT ENTRY IN WEEKLY COLLECTION ──
+  const handleAllocateNextEntry = (r: AdvanceRecordItem) => {
+    const todayISO = getTodayStr();
+    const actorName = currentUser?.displayName || 'Collection Officer';
+    const allLoans = getMonitoredLoans(null);
+    const loanIdx = allLoans.findIndex(
+      (l) => l.id === r.loanId || (r.customerId && l.customerId === r.customerId && l.status === 'Active')
+    );
+
+    if (loanIdx < 0) {
+      addToast({
+        type: 'warning',
+        title: 'Loan Not Found',
+        message: `No active loan found for ${r.customerName} to allocate next installment entry.`,
+      });
+      return;
+    }
+
+    const loan = allLoans[loanIdx];
+    const tenor = Math.max(1, loan.tenorWeeks || r.totalTenor || 18);
+    const nextWeek = Math.min(tenor, (loan.weeksCompleted || 0) + 1);
+
+    allLoans[loanIdx] = {
+      ...loan,
+      advanceAllocatedForReentry: true,
+      advanceAllocatedWeek: nextWeek,
+      advanceAllocatedDate: todayISO,
+      advanceAllocatedBy: actorName,
+    };
+    saveMonitoredLoans(allLoans);
+
+    const allCols = getMonitoredCollections(null);
+    const updatedCols = allCols.map((c) =>
+      c.id === r.collectionId
+        ? {
+            ...c,
+            allocationStatus: 'Allocated' as const,
+            allocatedWeek: nextWeek,
+            allocatedDate: todayISO,
+            allocatedBy: actorName,
+          }
+        : c
+    );
+    saveMonitoredCollections(updatedCols);
+
+    const allCusts = getMonitoredCustomers(null);
+    const custIdx = allCusts.findIndex((c) => c.id === r.customerId);
+    if (custIdx >= 0) {
+      const cust = allCusts[custIdx];
+      allCusts[custIdx] = {
+        ...cust,
+        history: [
+          {
+            date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+            event: `Advance Allocated for Week ${String(nextWeek).padStart(2, '0')} / ${tenor}`,
+            remarks: `Unlocked next Weekly Collection entry by ${actorName} (Adv ₹${r.advanceAmount.toLocaleString('en-IN')})`,
+          },
+          ...(cust.history || []),
+        ],
+      };
+      saveMonitoredCustomers(allCusts);
+    }
+
+    loadAdvanceData(true);
+    addToast({
+      type: 'success',
+      title: 'Allocated for Collection Entry',
+      message: `${r.customerName} unlocked for Week ${String(nextWeek).padStart(2, '0')} / ${tenor} in Weekly Collection.`,
+    });
+  };
+
   // ── 6. RECEIPT BILL PREVIEW & DOWNLOAD (Section 28) ──
   const getAdvanceBillOptions = (r: AdvanceRecordItem): PDFBillOptions => {
     const cust = getMonitoredCustomers(null).find((c) => c.id === r.customerId);
@@ -607,7 +739,7 @@ export const AdvanceCollectionPage: React.FC = () => {
 
     return {
       receiptNo: r.receiptNumber,
-      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      date: r.collectionDate || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
       time: r.collectionTime || '11:00 AM',
       customerName: r.customerName,
       customerId: r.customerId,
@@ -616,11 +748,17 @@ export const AdvanceCollectionPage: React.FC = () => {
       groupName: r.groupName || cust?.groupName || '—',
       centerName: r.centerName || cust?.centerName || '—',
       loanId: r.loanId,
-      installmentNo: 'Advance Collection',
-      demandAmount: r.weeklyDemand,
-      collectedAmount: r.advanceAmount,
+      installmentNo: r.isStandaloneAdvance ? 'Advance Collection' : `Week ${String(Math.max(1, r.totalTenor - r.remainingWeeks)).padStart(2, '0')} / ${r.totalTenor}`,
+      demandAmount: r.isStandaloneAdvance ? 0 : r.weeklyDemand,
+      collectedAmount: r.isStandaloneAdvance ? r.advanceAmount : r.totalCollectedAmount,
+      advanceAmount: r.advanceAmount,
+      isStandaloneAdvance: r.isStandaloneAdvance,
+      remainingWeeks: r.remainingWeeks,
+      totalWeeks: r.totalTenor,
+      expectedEndDate: r.expectedEndDate,
+      nextDueDate: r.nextDueDate,
       paymentMode: r.paymentMode,
-      status: 'Advance Received',
+      status: r.isStandaloneAdvance ? 'Advance Received' : 'Advance',
       agentName: r.collectedBy,
       branchName: r.branchName || 'Main Branch - Anna Nagar',
       fileName: `Advance_Receipt_${r.customerId}_${r.id}.pdf`,
@@ -949,12 +1087,12 @@ export const AdvanceCollectionPage: React.FC = () => {
                     <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[200px]">Customer</th>
                     <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[170px]">Contact</th>
                     <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[190px]">Group / Center</th>
-                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[130px]">Loan ID</th>
+                    <th className="py-3.5 px-4 text-left whitespace-nowrap min-w-[130px]">Loan ID &amp; Tenor</th>
                     <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[130px]">Advance Amount</th>
                     <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Payment Mode</th>
                     <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[130px]">Collection Date</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[140px]">Status</th>
-                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[140px]">Receipt Bill</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[150px]">Allocation</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[190px]">Receipt &amp; Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -1005,16 +1143,26 @@ export const AdvanceCollectionPage: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Loan ID */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[130px]">
-                        <span className="font-mono text-xs font-semibold text-[#0B1F3A] bg-gray-100 hover:text-blue-600 hover:border-blue-300 px-2.5 py-1 rounded border border-gray-200 whitespace-nowrap inline-block transition-colors">
+                      {/* Loan ID & Remaining Weeks */}
+                      <td className="py-4 px-4 whitespace-nowrap min-w-[160px]">
+                        <span className="font-mono text-xs font-semibold text-[#0B1F3A] bg-gray-100 hover:text-blue-600 hover:border-blue-300 px-2.5 py-0.5 rounded border border-gray-200 whitespace-nowrap inline-block transition-colors">
                           {r.loanId}
                         </span>
+                        <div className="text-[10px] font-semibold text-[#64748B] mt-1">
+                          {r.remainingWeeks} / {r.totalTenor} Wks Left • Ends {r.expectedEndDate}
+                        </div>
                       </td>
 
-                      {/* Advance Amount (Right-aligned currency) */}
-                      <td className="py-4 px-4 text-right font-bold text-sm text-[#16A37A] whitespace-nowrap tabular-nums min-w-[130px]">
-                        ₹{r.advanceAmount.toLocaleString('en-IN')}
+                      {/* Advance Amount (Strict split from Regular EMI) */}
+                      <td className="py-4 px-4 text-right whitespace-nowrap tabular-nums min-w-[140px]">
+                        <div className="font-bold text-sm text-[#16A37A]">
+                          ₹{r.advanceAmount.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[10px] text-[#64748B]">
+                          {r.isStandaloneAdvance
+                            ? `EMI: ₹${r.weeklyDemand.toLocaleString('en-IN')} (Standalone)`
+                            : `Total Paid: ₹${r.totalCollectedAmount.toLocaleString('en-IN')}`}
+                        </div>
                       </td>
 
                       {/* Payment Mode */}
@@ -1037,15 +1185,30 @@ export const AdvanceCollectionPage: React.FC = () => {
                         <p className="text-[10px] text-gray-400 mt-0.5">By {r.collectedBy}</p>
                       </td>
 
-                      {/* Status Badge (Section 38) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[140px]">
-                        <span className="inline-flex items-center justify-center px-3 py-1 rounded-full text-[11px] font-bold bg-[#EFF6FF] text-[#2563EB] border border-[#93C5FD]/40">
-                          {r.status}
-                        </span>
+                      {/* Allocation Status */}
+                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[150px]">
+                        {r.allocationStatus === 'Allocated' ? (
+                          <span className="inline-flex items-center justify-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold bg-[#ECFDF5] text-[#059669] border border-[#10B981]/30">
+                            <CheckCircle2 size={11} />
+                            <span>
+                              Allocated{r.allocatedWeek ? ` (W${r.allocatedWeek})` : ''}
+                            </span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleAllocateNextEntry(r)}
+                            className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-[11px] shadow-xs transition-all cursor-pointer"
+                            title="Allocate to unlock next Weekly Collection entry for this account"
+                          >
+                            <Unlock size={12} />
+                            <span>Allocate Next Entry</span>
+                          </button>
+                        )}
                       </td>
 
-                      {/* Receipt Bill Actions (Section 28) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[140px]">
+                      {/* Receipt Bill & Balance History Actions */}
+                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[190px]">
                         <div className="inline-flex items-center justify-center gap-1.5">
                           <button
                             type="button"
@@ -1059,10 +1222,26 @@ export const AdvanceCollectionPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleDownloadBill(r)}
-                            className="p-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 transition-colors cursor-pointer"
                             title="Download Bill PDF"
                           >
                             <Download size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHistoryTarget({
+                                customerId: r.customerId,
+                                customerName: r.customerName,
+                                loanId: r.loanId,
+                                groupName: r.groupName,
+                                centerName: r.centerName,
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-[#F8F9FA] hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-gray-200 transition-colors cursor-pointer"
+                            title="View Balance History & Remaining Weeks"
+                          >
+                            <History size={13} />
                           </button>
                         </div>
                       </td>
@@ -1117,28 +1296,53 @@ export const AdvanceCollectionPage: React.FC = () => {
                       <span className="text-[#64748B] text-[11px] truncate block">{r.centerName}</span>
                     </div>
                     <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Payment Mode & Date</span>
-                      <span className="font-semibold text-[#0B1F3A] block">{r.paymentMode}</span>
-                      <span className="text-gray-400 text-[11px] block">{r.collectionDate}</span>
+                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Payment Mode &amp; Timeline</span>
+                      <span className="font-semibold text-[#0B1F3A] block">{r.paymentMode} • {r.collectionDate}</span>
+                      <span className="text-gray-500 text-[11px] block">{r.remainingWeeks} Wks Left • Ends {r.expectedEndDate}</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-2 pt-1 flex-wrap">
+                    {r.allocationStatus !== 'Allocated' && (
+                      <button
+                        type="button"
+                        onClick={() => handleAllocateNextEntry(r)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs transition-colors"
+                      >
+                        <Unlock size={13} />
+                        <span>Allocate Next Weekly Entry</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handlePreviewBill(r)}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs hover:bg-blue-100 transition-colors"
                     >
                       <Eye size={13} />
-                      <span>Preview Receipt</span>
+                      <span>Preview</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHistoryTarget({
+                          customerId: r.customerId,
+                          customerName: r.customerName,
+                          loanId: r.loanId,
+                          groupName: r.groupName,
+                          centerName: r.centerName,
+                        })
+                      }
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#F8F9FA] border border-gray-200 text-[#0B1F3A] font-semibold text-xs"
+                    >
+                      <History size={13} />
+                      <span>History</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDownloadBill(r)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-blue-600 text-white font-semibold text-xs hover:bg-blue-700 transition-colors shadow-xs"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold text-xs hover:bg-blue-700 transition-colors shadow-xs"
                     >
                       <Download size={13} />
-                      <span>Download PDF</span>
                     </button>
                   </div>
                 </div>
@@ -1494,6 +1698,10 @@ export const AdvanceCollectionPage: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+      <BalanceHistoryModal
+        target={historyTarget}
+        onClose={() => setHistoryTarget(null)}
+      />
     </div>
   );
 };

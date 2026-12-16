@@ -408,5 +408,65 @@ assert(
   'Admin Business Loan UTR release records Business Loan transaction in unified ledger'
 );
 
+// [5/5] BM Manual Group Payable EMI (e.g. ₹700 for 18 wks on ₹10,000) propagates verbatim across CM -> BM -> Admin -> Loan Schedule
+addBranchCollectionGroup({
+  id: 'GRP-008',
+  name: 'POONGODI HOUSE',
+  branchId: 'BR-6805',
+  branchName: 'GOBI MAIN BRANCH',
+  assignedEmployeeId: 'GLF-GOB-01',
+  assignedEmployeeName: 'Saravanan',
+  collectionFrequency: 'Weekly',
+  collectionDay: 'Wednesday',
+  loanAmount: 10000,
+  tenorWeeks: 18,
+  installmentAmount: 700,
+  totalPayable: 12600,
+  totalInterest: 2600,
+});
+
+const poongodiApp = creditManagerService.addApplicant({
+  customerId: 'GLF-C-24060',
+  customerName: 'POONGODI',
+  phone: '9876524060',
+  aadhaarNumber: '240601234567',
+  branchId: 'BR-6805',
+  centerName: 'Assigned Center',
+  groupName: 'GRP-008 (POONGODI HOUSE)',
+  loanAmount: 10000,
+  tenorWeeks: 18,
+  repaymentFrequency: 'Weekly',
+  proposedEmi: 602, // stale client-calculated EMI must be overridden by BM group plan (₹700)
+});
+
+assert(
+  poongodiApp.proposedEmi === 700 && poongodiApp.totalPayable === 12600,
+  'creditManagerService overrides stale ₹602 with BM group ₹700 EMI and ₹12,600 total payable'
+);
+
+creditManagerService.updateCustomerVerification(poongodiApp.id, 'Verified', 'OK', 'CM Kumar');
+creditManagerService.updateKycVerification(poongodiApp.id, 'Verified', 'OK', 'CM Kumar');
+for (const doc of poongodiApp.documents) {
+  creditManagerService.updateDocumentStatus(poongodiApp.id, doc.id, 'verified', 'OK', 'CM Kumar');
+}
+const recPoongodi = creditManagerService.updateLoanRecommendation(poongodiApp.id, 'Approved', 'Matches BM group plan', 10000, 18, 'CM Kumar');
+assert(
+  recPoongodi.proposedEmi === 700,
+  'Loan Recommendation preserves BM group ₹700/week EMI instead of reverting to ₹602'
+);
+creditManagerService.finalizeCustomerApproval(poongodiApp.id, 'Approved', 'OK', 'CM Kumar');
+creditManagerService.branchManagerApprove(poongodiApp.id, 'Sanctioned', 'BM Murugan', 'BR-6805');
+creditManagerService.adminFinalApproveAndDisburse(poongodiApp.id, {
+  utrNumber: 'UTR-GRP-POONGODI-700',
+  disbursementMode: 'NEFT',
+  adminName: 'Super Admin',
+});
+
+const poongodiLoan = getMonitoredLoans('BR-6805').find((l) => l.customerId === 'GLF-C-24060');
+assert(
+  poongodiLoan?.weeklyAmount === 700 && poongodiLoan?.outstandingAmount === 12600,
+  'Disbursed MonitoredLoan activates with ₹700 weekly installment & ₹12,600 balance for Field Collection'
+);
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
 if (failed > 0) process.exit(1);

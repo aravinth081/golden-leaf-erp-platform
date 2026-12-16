@@ -48,6 +48,10 @@ import {
   type LoanCollectionCycle,
 } from '../../../utils/loanCycleRules';
 import { getClients, type ClientData } from '../../../services/clientService';
+import {
+  filterCustomersForActor,
+  filterGroupsForActor,
+} from '../../../utils/croAccessScope';
 import { creditManagerService, type CreditApplicant } from '../../../services/creditManagerService';
 import { getStoredBranches } from '../../../services/branchService';
 import { getStoredStaffProfiles, fetchStaffUsersFromSupabase } from '../../../services/staffService';
@@ -96,6 +100,14 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
 }) => {
   const currentUser = useAuthStore((s) => s.user);
   const addToast = useUIStore((s) => s.addToast);
+  const rawRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || 'cro')
+    .toString()
+    .toLowerCase();
+  const isCroRole =
+    rawRole === 'cro' ||
+    rawRole === 'collection_agent' ||
+    rawRole === 'agent' ||
+    rawRole === 'field_officer';
 
   const [groups, setGroups] = useState<BranchCollectionGroup[]>([]);
   const [clients, setClients] = useState<ClientData[]>([]);
@@ -144,8 +156,12 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
 
   const loadSources = useCallback(async () => {
     const branchGroups = getBranchCollectionGroups(branchId || null);
-    setGroups(branchGroups);
-    setCustomers(getMonitoredCustomers(branchId || null));
+    const visibleGroups = isCroRole ? filterGroupsForActor(branchGroups, currentUser) : branchGroups;
+    setGroups(visibleGroups);
+    const branchCustomers = getMonitoredCustomers(branchId || null);
+    setCustomers(
+      isCroRole ? filterCustomersForActor(branchCustomers, branchGroups, currentUser) : branchCustomers
+    );
     setApplicants(creditManagerService.getApplicants());
     try {
       const loadedClients = await getClients();
@@ -153,7 +169,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
     } catch {
       setClients([]);
     }
-  }, [branchId]);
+  }, [branchId, isCroRole, currentUser]);
 
   useEffect(() => {
     void loadSources();
@@ -440,14 +456,20 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenNewGroup}
-              className="h-[44px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#C6A02E] active:scale-[0.98] text-[#0B1F3A] font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
-            >
-              <Plus size={15} className="stroke-[2.5]" />
-              <span>New Group Create</span>
-            </button>
+            {!isCroRole ? (
+              <button
+                type="button"
+                onClick={handleOpenNewGroup}
+                className="h-[44px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#C6A02E] active:scale-[0.98] text-[#0B1F3A] font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+              >
+                <Plus size={15} className="stroke-[2.5]" />
+                <span>New Group Create</span>
+              </button>
+            ) : (
+              <span className="h-[44px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 font-semibold text-[11px] flex items-center">
+                Groups &amp; EMI managed by BM
+              </span>
+            )}
 
             {selectedGroup && (
               <button

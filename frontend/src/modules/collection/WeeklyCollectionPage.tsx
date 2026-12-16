@@ -34,6 +34,8 @@ import {
   RefreshCw,
   SearchX,
   FileText,
+  History,
+  Lock,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { Avatar } from '../../components/ui/Avatar';
@@ -45,6 +47,9 @@ import {
   saveMonitoredLoans,
   getMonitoredCollections,
   saveMonitoredCollections,
+  getBranchCollectionGroups,
+  refreshMonitoringDataFromCloud,
+  type BranchCollectionGroup,
   type MonitoredCustomer,
   type MonitoredLoan,
   type MonitoredCollection,
@@ -59,6 +64,24 @@ import {
   generateReportPDFBlobUrl,
   type PDFReportOptions,
 } from '../../utils/pdfLazy';
+import {
+  computeCollectionSplit,
+  computeLoanTimelineSummary,
+  isWeeklyCollectionEntryLocked,
+} from '../../utils/collectionLedgerRules';
+import {
+  filterByBranchIfScoped,
+  filterCollectionsForActor,
+  filterCustomersForActor,
+  filterGroupsForActor,
+  filterLoansForActor,
+  getActorBranchClaim,
+  getActorRole,
+} from '../../utils/croAccessScope';
+import { canSwitchAllBranches } from '../../types';
+import BalanceHistoryModal, {
+  type BalanceHistoryModalTarget,
+} from './components/BalanceHistoryModal';
 
 export interface WeeklyBorrowerRecord {
   id: string;
@@ -68,17 +91,23 @@ export interface WeeklyBorrowerRecord {
   branchId: string;
   branchName: string;
   centerName: string;
+  groupId?: string;
   groupName: string;
   loanId: string;
   installmentNo: string;
   weekNumber: number;
   tenorWeeks: number;
+  remainingWeeks: number;
+  nextDueDate: string;
+  expectedEndDate: string;
   dueAmount: number;
   collectedAmount: number;
   pendingAmount: number;
   advanceAmount: number;
   paymentMode?: 'Cash' | 'UPI' | 'Bank Transfer';
   status: 'Collected' | 'Pending' | 'Partial' | 'Advance';
+  isEntryLocked: boolean;
+  advanceAllocated?: boolean;
   collectionDate?: string;
   collectionTime?: string;
   receiptNumber?: string;
@@ -87,23 +116,62 @@ export interface WeeklyBorrowerRecord {
   totalOutstanding?: number;
 }
 
-function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
+function buildWeeklyBorrowersList(
+  agentName: string,
+  currentUser: any,
+  activeBranchId?: string | null
+): WeeklyBorrowerRecord[] {
   try {
-    const customers = getMonitoredCustomers(null);
-    const loans = getMonitoredLoans(null);
-    const collections = getMonitoredCollections(null);
+    const role = getActorRole(currentUser);
+    const branchScope =
+      !canSwitchAllBranches(role) || (activeBranchId && activeBranchId !== 'all')
+        ? activeBranchId || getActorBranchClaim(currentUser, activeBranchId)
+        : null;
+
+    const allGroups = filterByBranchIfScoped(getBranchCollectionGroups(null), branchScope);
+    const groups = filterGroupsForActor(allGroups, currentUser);
+    const customers = filterCustomersForActor(
+      filterByBranchIfScoped(getMonitoredCustomers(null), branchScope),
+      allGroups,
+      currentUser
+    );
+    const loans = filterLoansForActor(
+      filterByBranchIfScoped(getMonitoredLoans(null), branchScope),
+      customers,
+      allGroups,
+      currentUser
+    );
+    const collections = filterCollectionsForActor(
+      filterByBranchIfScoped(getMonitoredCollections(null), branchScope),
+      allGroups,
+      currentUser,
+      customers
+    );
+
+    const groupByKey = new Map<string, BranchCollectionGroup>();
+    for (const g of groups) {
+      if (g.id) groupByKey.set(g.id.trim().toLowerCase(), g);
+      if (g.name) groupByKey.set(g.name.trim().toLowerCase(), g);
+    }
+    const resolveGroupPlan = (groupId?: string, groupName?: string) =>
+      (groupId ? groupByKey.get(groupId.trim().toLowerCase()) : undefined) ||
+      (groupName ? groupByKey.get(groupName.trim().toLowerCase()) : undefined);
 
     const customerMap = new Map<string, MonitoredCustomer>();
     for (const c of customers) {
       if (c.id) customerMap.set(c.id, c);
     }
 
-    const collectionMap = new Map<string, MonitoredCollection>();
+    const regularCollectionsByLoan = new Map<string, MonitoredCollection[]>();
     for (const col of collections) {
-      if (col.loanId) collectionMap.set(col.loanId, col);
-      if (col.customerId && !collectionMap.has(col.customerId)) {
-        collectionMap.set(col.customerId, col);
-      }
+      if (!col) continue;
+      const split = computeCollectionSplit(col);
+      if (split.isStandaloneAdvance) continue;
+      const key = col.loanId || col.customerId;
+      if (!key) continue;
+      const list = regularCollectionsByLoan.get(key) || [];
+      list.push(col);
+      regularCollectionsByLoan.set(key, list);
     }
 
     const items: WeeklyBorrowerRecord[] = [];
@@ -114,12 +182,32 @@ function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
       processedLoanIds.add(loan.id);
 
       const customer = customerMap.get(loan.customerId);
-      const existingCol = collectionMap.get(loan.id) || (customer ? collectionMap.get(customer.id) : undefined);
+      const loanCols = [
+        ...(regularCollectionsByLoan.get(loan.id) || []),
+        ...(customer ? regularCollectionsByLoan.get(customer.id) || [] : []),
+      ];
+      const matchedGroup = resolveGroupPlan(
+        customer?.groupId || loanCols[0]?.groupId,
+        customer?.groupName || loanCols[0]?.groupName
+      );
 
-      const tenor = loan.tenorWeeks || 20;
-      const week = Math.min(tenor, (loan.weeksCompleted || 0) + 1);
+      const timeline = computeLoanTimelineSummary(loan, customer, matchedGroup);
+      const tenor = timeline.totalTenor;
+      const isAllocatedReentry = Boolean(loan.advanceAllocatedForReentry);
+      const week = isAllocatedReentry
+        ? Math.min(tenor, Math.max(1, loan.advanceAllocatedWeek || (loan.weeksCompleted || 0) + 1))
+        : Math.min(tenor, (loan.weeksCompleted || 0) + 1);
       const installmentStr = `${String(week).padStart(2, '0')} / ${tenor}`;
-      const dueAmt = loan.weeklyAmount || 2500;
+      const dueAmt = loan.weeklyAmount || matchedGroup?.installmentAmount || loanCols[0]?.dueAmount || 2500;
+
+      // Match regular collection for this installment slot
+      const weekToken = String(week).padStart(2, '0');
+      const existingCol = isAllocatedReentry
+        ? loanCols.find((c) => {
+            const inst = (c.installment || '').trim();
+            return inst.startsWith(`${weekToken} `) || inst.startsWith(`${weekToken}/`) || inst === `Week ${weekToken} / ${tenor}`;
+          })
+        : loanCols[0];
 
       let colAmt = 0;
       let pMode: 'Cash' | 'UPI' | 'Bank Transfer' | undefined = undefined;
@@ -155,6 +243,13 @@ function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
         calcStatus = 'Advance';
       }
 
+      const locked = isWeeklyCollectionEntryLocked({
+        pendingAmount: pendAmt,
+        collectedAmount: colAmt,
+        status: calcStatus,
+        advanceAllocatedForReentry: isAllocatedReentry && colAmt === 0,
+      });
+
       items.push({
         id: existingCol?.id || `COL-W-${loan.id.replace(/\D/g, '')}-${week}`,
         customerId: loan.customerId,
@@ -162,18 +257,24 @@ function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
         customerPhone: customer?.phone || '',
         branchId: loan.branchId || 'BR-01',
         branchName: loan.branchName || customer?.branchName || 'Main Branch',
-        centerName: customer?.centerName || 'Center 01',
-        groupName: customer?.groupName || 'General Group',
+        centerName: customer?.centerName || matchedGroup?.name || 'Center 01',
+        groupId: customer?.groupId || matchedGroup?.id,
+        groupName: customer?.groupName || matchedGroup?.name || 'General Group',
         loanId: loan.id,
         installmentNo: installmentStr,
         weekNumber: week,
         tenorWeeks: tenor,
+        remainingWeeks: timeline.remainingWeeks,
+        nextDueDate: timeline.nextDueDateDisplay,
+        expectedEndDate: timeline.expectedEndDateDisplay,
         dueAmount: dueAmt,
         collectedAmount: colAmt,
         pendingAmount: pendAmt,
         advanceAmount: advAmt,
         paymentMode: colAmt > 0 ? pMode : undefined,
         status: calcStatus,
+        isEntryLocked: locked,
+        advanceAllocated: isAllocatedReentry && colAmt === 0,
         collectionDate: colDate,
         collectionTime: colTime,
         receiptNumber: rcptNo,
@@ -185,10 +286,13 @@ function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
 
     for (const col of collections) {
       if (processedLoanIds.has(col.loanId)) continue;
+      if (computeCollectionSplit(col).isStandaloneAdvance) continue;
       processedLoanIds.add(col.loanId);
 
       const customer = customerMap.get(col.customerId);
-      const dueAmt = col.dueAmount || col.expectedAmount || 2500;
+      const matchedGroup = resolveGroupPlan(col.groupId || customer?.groupId, col.groupName || customer?.groupName);
+      const timeline = computeLoanTimelineSummary(null, customer, matchedGroup);
+      const dueAmt = col.dueAmount || col.expectedAmount || matchedGroup?.installmentAmount || 2500;
       const colAmt = col.collectedAmount || 0;
       const pendAmt = Math.max(0, dueAmt - colAmt);
       const advAmt = Math.max(0, colAmt - dueAmt);
@@ -210,6 +314,13 @@ function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
         ? 'Bank Transfer'
         : 'Cash';
 
+      const locked = isWeeklyCollectionEntryLocked({
+        pendingAmount: pendAmt,
+        collectedAmount: colAmt,
+        status: calcStatus,
+        advanceAllocatedForReentry: false,
+      });
+
       items.push({
         id: col.id,
         customerId: col.customerId,
@@ -217,18 +328,24 @@ function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
         customerPhone: col.customerPhone || customer?.phone || '',
         branchId: col.branchId || 'BR-01',
         branchName: col.branchName || 'Main Branch',
-        centerName: col.area || customer?.centerName || 'Center 01',
-        groupName: col.groupName || customer?.groupName || 'General Group',
+        centerName: col.area || customer?.centerName || matchedGroup?.name || 'Center 01',
+        groupId: col.groupId || customer?.groupId || matchedGroup?.id,
+        groupName: col.groupName || customer?.groupName || matchedGroup?.name || 'General Group',
         loanId: col.loanId,
-        installmentNo: col.installment || '01 / 20',
+        installmentNo: col.installment || `01 / ${matchedGroup?.tenorWeeks || 20}`,
         weekNumber: 1,
-        tenorWeeks: 20,
+        tenorWeeks: matchedGroup?.tenorWeeks || 20,
+        remainingWeeks: timeline.remainingWeeks,
+        nextDueDate: timeline.nextDueDateDisplay,
+        expectedEndDate: timeline.expectedEndDateDisplay,
         dueAmount: dueAmt,
         collectedAmount: colAmt,
         pendingAmount: pendAmt,
         advanceAmount: advAmt,
         paymentMode: colAmt > 0 ? pMode : undefined,
         status: calcStatus,
+        isEntryLocked: locked,
+        advanceAllocated: false,
         collectionDate: col.date,
         collectionTime: col.time,
         receiptNumber: col.receiptNumber && col.receiptNumber !== 'Pending' ? col.receiptNumber : undefined,
@@ -246,11 +363,12 @@ function getInitialWeeklyBorrowers(agentName: string): WeeklyBorrowerRecord[] {
 
 export const WeeklyCollectionPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
-  const addToast = useUIStore((s) => s.addToast);
+  const { addToast, selectedBranchId } = useUIStore();
+  const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
 
   // Core Data States
   const [borrowers, setBorrowers] = useState<WeeklyBorrowerRecord[]>(() =>
-    getInitialWeeklyBorrowers(currentUser?.displayName || 'Collection Officer')
+    buildWeeklyBorrowersList(currentUser?.displayName || 'Collection Officer', currentUser, activeBranchId)
   );
   const [isLoading, setIsLoading] = useState(false);
   const [dataError, setDataError] = useState(false);
@@ -262,6 +380,7 @@ export const WeeklyCollectionPage: React.FC = () => {
 
   // Collection Action Modal States
   const [selectedBorrower, setSelectedBorrower] = useState<WeeklyBorrowerRecord | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<BalanceHistoryModalTarget | null>(null);
   const [collectAmount, setCollectAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Bank Transfer'>('Cash');
   const [remarks, setRemarks] = useState('');
@@ -292,162 +411,13 @@ export const WeeklyCollectionPage: React.FC = () => {
     try {
       if (!silent) setIsLoading(true);
       setDataError(false);
-
-      const customers = getMonitoredCustomers(null);
-      const loans = getMonitoredLoans(null);
-      const collections = getMonitoredCollections(null);
-
-      // Index customers by id
-      const customerMap = new Map<string, MonitoredCustomer>();
-      for (const c of customers) {
-        if (c.id) customerMap.set(c.id, c);
-      }
-
-      // Index collections by loanId and customerId
-      const collectionMap = new Map<string, MonitoredCollection>();
-      for (const col of collections) {
-        if (col.loanId) collectionMap.set(col.loanId, col);
-        if (col.customerId && !collectionMap.has(col.customerId)) {
-          collectionMap.set(col.customerId, col);
-        }
-      }
-
-      const items: WeeklyBorrowerRecord[] = [];
-      const processedLoanIds = new Set<string>();
-
-      // 1. Process from Active Loans (Scheduled Weekly Demand)
-      for (const loan of loans) {
-        if (loan.status !== 'Active') continue;
-        processedLoanIds.add(loan.id);
-
-        const customer = customerMap.get(loan.customerId);
-        const existingCol = collectionMap.get(loan.id) || (customer ? collectionMap.get(customer.id) : undefined);
-
-        const tenor = loan.tenorWeeks || 20;
-        const week = Math.min(tenor, (loan.weeksCompleted || 0) + 1);
-        const installmentStr = `${String(week).padStart(2, '0')} / ${tenor}`;
-        const dueAmt = loan.weeklyAmount || 2500;
-
-        let colAmt = 0;
-        let pMode: 'Cash' | 'UPI' | 'Bank Transfer' | undefined = undefined;
-        let rcptNo: string | undefined = undefined;
-        let colDate: string | undefined = undefined;
-        let colTime: string | undefined = undefined;
-        let rems: string | undefined = undefined;
-
-        if (existingCol) {
-          colAmt = existingCol.collectedAmount || 0;
-          pMode = existingCol.paymentMode?.toLowerCase().includes('upi')
-            ? 'UPI'
-            : existingCol.paymentMode?.toLowerCase().includes('bank')
-            ? 'Bank Transfer'
-            : 'Cash';
-          rcptNo = existingCol.receiptNumber && existingCol.receiptNumber !== 'Pending' ? existingCol.receiptNumber : undefined;
-          colDate = existingCol.date;
-          colTime = existingCol.time;
-          rems = existingCol.ncRemarks;
-        }
-
-        // Section 8, 9, 10, 11: Pending & Status Logic
-        const pendAmt = Math.max(0, dueAmt - colAmt);
-        const advAmt = Math.max(0, colAmt - dueAmt);
-
-        let calcStatus: WeeklyBorrowerRecord['status'] = 'Pending';
-        if (colAmt === 0) {
-          calcStatus = 'Pending';
-        } else if (colAmt < dueAmt) {
-          calcStatus = 'Partial';
-        } else if (colAmt === dueAmt) {
-          calcStatus = 'Collected';
-        } else {
-          calcStatus = 'Advance';
-        }
-
-        items.push({
-          id: existingCol?.id || `COL-W-${loan.id.replace(/\D/g, '')}-${week}`,
-          customerId: loan.customerId,
-          customerName: loan.customerName || customer?.name || 'Registered Customer',
-          customerPhone: customer?.phone || '',
-          branchId: loan.branchId || 'BR-01',
-          branchName: loan.branchName || customer?.branchName || 'Main Branch',
-          centerName: customer?.centerName || 'Center 01',
-          groupName: customer?.groupName || 'General Group',
-          loanId: loan.id,
-          installmentNo: installmentStr,
-          weekNumber: week,
-          tenorWeeks: tenor,
-          dueAmount: dueAmt,
-          collectedAmount: colAmt,
-          pendingAmount: pendAmt,
-          advanceAmount: advAmt,
-          paymentMode: colAmt > 0 ? pMode : undefined,
-          status: calcStatus,
-          collectionDate: colDate,
-          collectionTime: colTime,
-          receiptNumber: rcptNo,
-          remarks: rems,
-          agentName: existingCol?.agentName || currentUser?.displayName || 'Collection Officer',
-          totalOutstanding: loan.outstandingAmount || 0,
-        });
-      }
-
-      // 2. Include any additional collection records not yet in loans
-      for (const col of collections) {
-        if (processedLoanIds.has(col.loanId)) continue;
-        processedLoanIds.add(col.loanId);
-
-        const customer = customerMap.get(col.customerId);
-        const dueAmt = col.dueAmount || col.expectedAmount || 2500;
-        const colAmt = col.collectedAmount || 0;
-        const pendAmt = Math.max(0, dueAmt - colAmt);
-        const advAmt = Math.max(0, colAmt - dueAmt);
-
-        let calcStatus: WeeklyBorrowerRecord['status'] = 'Pending';
-        if (colAmt === 0) {
-          calcStatus = 'Pending';
-        } else if (colAmt < dueAmt) {
-          calcStatus = 'Partial';
-        } else if (colAmt === dueAmt) {
-          calcStatus = 'Collected';
-        } else {
-          calcStatus = 'Advance';
-        }
-
-        const pMode: 'Cash' | 'UPI' | 'Bank Transfer' = col.paymentMode?.toLowerCase().includes('upi')
-          ? 'UPI'
-          : col.paymentMode?.toLowerCase().includes('bank')
-          ? 'Bank Transfer'
-          : 'Cash';
-
-        items.push({
-          id: col.id,
-          customerId: col.customerId,
-          customerName: col.customerName,
-          customerPhone: col.customerPhone || customer?.phone || '',
-          branchId: col.branchId || 'BR-01',
-          branchName: col.branchName || 'Main Branch',
-          centerName: col.area || customer?.centerName || 'Center 01',
-          groupName: col.groupName || customer?.groupName || 'General Group',
-          loanId: col.loanId,
-          installmentNo: col.installment || '01 / 20',
-          weekNumber: 1,
-          tenorWeeks: 20,
-          dueAmount: dueAmt,
-          collectedAmount: colAmt,
-          pendingAmount: pendAmt,
-          advanceAmount: advAmt,
-          paymentMode: colAmt > 0 ? pMode : undefined,
-          status: calcStatus,
-          collectionDate: col.date,
-          collectionTime: col.time,
-          receiptNumber: col.receiptNumber && col.receiptNumber !== 'Pending' ? col.receiptNumber : undefined,
-          remarks: col.ncRemarks,
-          agentName: col.agentName || currentUser?.displayName || 'Authorized CRO',
-          totalOutstanding: customer?.outstandingBalance || 0,
-        });
-      }
-
-      setBorrowers(items);
+      setBorrowers(
+        buildWeeklyBorrowersList(
+          currentUser?.displayName || 'Collection Officer',
+          currentUser,
+          activeBranchId
+        )
+      );
     } catch (err) {
       console.error('Failed to load weekly collections:', err);
       setDataError(true);
@@ -458,15 +428,22 @@ export const WeeklyCollectionPage: React.FC = () => {
 
   useEffect(() => {
     loadWeeklyCollections(true);
+    void refreshMonitoringDataFromCloud(false);
 
     const handleCollectionsUpdated = () => {
       loadWeeklyCollections(true);
     };
     window.addEventListener('glf-collections-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-loans-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-customers-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
     return () => {
       window.removeEventListener('glf-collections-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-loans-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-customers-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
     };
-  }, []);
+  }, [currentUser?.uid, selectedBranchId]);
 
   // ── 2. DYNAMIC KPI COMPUTATIONS (Real Production Data) ──
   const totalDemand = useMemo(() => borrowers.reduce((s, b) => s + b.dueAmount, 0), [borrowers]);
@@ -532,8 +509,15 @@ export const WeeklyCollectionPage: React.FC = () => {
 
   // ── 4. COLLECTION MODAL HANDLERS ──
   const handleOpenCollect = (b: WeeklyBorrowerRecord) => {
+    if (b.isEntryLocked) {
+      addToast({
+        type: 'warning',
+        title: 'Entry Locked — Duplicate Prevented',
+        message: `${b.customerName} (${b.installmentNo}) is already collected with ₹0 pending. Go to Advance Collection and click Allocate to unlock the next entry.`,
+      });
+      return;
+    }
     setSelectedBorrower(b);
-    // Pre-fill with remaining pending amount if positive, else scheduled due
     const suggestedAmt = b.pendingAmount > 0 ? b.pendingAmount : b.dueAmount;
     setCollectAmount(String(suggestedAmt));
     setPaymentMode('Cash');
@@ -543,6 +527,13 @@ export const WeeklyCollectionPage: React.FC = () => {
 
   const handleSaveCollection = async () => {
     if (!selectedBorrower) return;
+
+    if (selectedBorrower.isEntryLocked) {
+      setCollectError(
+        'Duplicate entry blocked: this installment already has ₹0 pending. Allocate from Advance Collection to enter the next installment.'
+      );
+      return;
+    }
 
     const enteredAmt = parseFloat(collectAmount);
     if (isNaN(enteredAmt) || enteredAmt <= 0) {
@@ -568,15 +559,18 @@ export const WeeklyCollectionPage: React.FC = () => {
       const nowDate = getTodayStr();
       const generatedReceipt = `RCP-2026-${Date.now().toString().slice(-4)}`;
 
-      // 1. Update/Add same-day entry in glf_monitored_collections_master without overwriting prior days
+      // 1. Update same-week partial collection or create fresh entry for newly allocated installment
       const allCollections = getMonitoredCollections(null);
       const updatedColList = [...allCollections];
-      const existingIndex = updatedColList.findIndex(
-        (c) =>
-          (c.id === selectedBorrower.id ||
-            (c.customerId === selectedBorrower.customerId && c.loanId === selectedBorrower.loanId)) &&
-          (c.date === nowDate || c.date === 'Today')
-      );
+      const existingIndex = selectedBorrower.advanceAllocated
+        ? -1
+        : updatedColList.findIndex(
+            (c) =>
+              !computeCollectionSplit(c).isStandaloneAdvance &&
+              (c.id === selectedBorrower.id ||
+                (c.customerId === selectedBorrower.customerId && c.loanId === selectedBorrower.loanId)) &&
+              (c.date === nowDate || c.date === 'Today' || c.installment === selectedBorrower.installmentNo)
+          );
       const recordId =
         existingIndex >= 0
           ? updatedColList[existingIndex].id
@@ -591,7 +585,7 @@ export const WeeklyCollectionPage: React.FC = () => {
         branchName: selectedBorrower.branchName,
         areaRoute: selectedBorrower.centerName,
         area: selectedBorrower.centerName,
-        groupId: 'GRP-001',
+        groupId: selectedBorrower.groupId || 'GRP-001',
         groupName: selectedBorrower.groupName || 'General Group',
         loanId: selectedBorrower.loanId,
         installment: selectedBorrower.installmentNo,
@@ -599,6 +593,10 @@ export const WeeklyCollectionPage: React.FC = () => {
         dueAmount: dueAmt,
         collectedAmount: newTotalCol,
         pendingAmount: newPending,
+        regularCollectedAmount: Math.min(newTotalCol, dueAmt),
+        advanceAmount: newAdvance,
+        isStandaloneAdvance: false,
+        allocationStatus: newAdvance > 0 ? 'Pending Allocation' : undefined,
         agentName: currentUser?.displayName || selectedBorrower.agentName || 'Authorized CRO',
         agentId: currentUser?.employeeId || currentUser?.uid || 'EMP-004',
         date: nowDate,
@@ -619,15 +617,35 @@ export const WeeklyCollectionPage: React.FC = () => {
         saveDailyBranchEODSnapshot(nowDate);
       } catch {}
 
-      // 2. Update Loan record
+      // 2. Update Loan record & immediately clear any Advance Allocation lock once satisfied
       const allLoans = getMonitoredLoans(null);
       const loanIndex = allLoans.findIndex((l) => l.id === selectedBorrower.loanId);
       if (loanIndex >= 0) {
         const l = allLoans[loanIndex];
+        const completedThisCycle = newPending === 0 && prevCol < dueAmt;
+        const nextWeeksCompleted = completedThisCycle
+          ? Math.min(l.tenorWeeks || selectedBorrower.tenorWeeks, Math.max(l.weeksCompleted || 0, selectedBorrower.weekNumber))
+          : l.weeksCompleted || 0;
+
+        const nextSchedule = Array.isArray(l.schedule)
+          ? l.schedule.map((item) =>
+              item.week === selectedBorrower.weekNumber && newPending === 0
+                ? { ...item, status: 'Paid' as const }
+                : item
+            )
+          : l.schedule;
+
         allLoans[loanIndex] = {
           ...l,
           paidAmount: (l.paidAmount || 0) + enteredAmt,
           outstandingAmount: Math.max(0, (l.outstandingAmount || 0) - enteredAmt),
+          weeksCompleted: nextWeeksCompleted,
+          advanceBalance: Math.max(0, (l.advanceBalance || 0) + Math.max(0, newAdvance - (selectedBorrower.advanceAmount || 0))),
+          advanceAllocatedForReentry: newPending === 0 ? false : l.advanceAllocatedForReentry,
+          advanceAllocatedWeek: newPending === 0 ? undefined : l.advanceAllocatedWeek,
+          lastCollectionDate: nowDate,
+          lastCollectionReceipt: generatedReceipt,
+          schedule: nextSchedule,
         };
         try {
           saveMonitoredLoans(allLoans);
@@ -639,9 +657,10 @@ export const WeeklyCollectionPage: React.FC = () => {
       const custIndex = allCustomers.findIndex((c) => c.id === selectedBorrower.customerId);
       if (custIndex >= 0) {
         const cust = allCustomers[custIndex];
+        const advSuffix = newAdvance > 0 ? ` (incl. ₹${newAdvance.toLocaleString('en-IN')} advance)` : '';
         const historyEntry = {
           date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-          event: `Weekly Collection — ₹${enteredAmt.toLocaleString('en-IN')}`,
+          event: `Weekly Collection (${selectedBorrower.installmentNo}) — ₹${enteredAmt.toLocaleString('en-IN')}${advSuffix}`,
           remarks: `Collected via ${paymentMode}${remarks ? ' (' + remarks + ')' : ''} [${generatedReceipt}]`,
         };
         allCustomers[custIndex] = {
@@ -654,23 +673,30 @@ export const WeeklyCollectionPage: React.FC = () => {
         } catch {}
       }
 
-      // 4. Update local state
+      // 4. Reload cleanly so remaining weeks, dates, and lock status are exact
+      setBorrowers(
+        buildWeeklyBorrowersList(
+          currentUser?.displayName || 'Collection Officer',
+          currentUser,
+          activeBranchId
+        )
+      );
+
       const updatedRecord: WeeklyBorrowerRecord = {
         ...selectedBorrower,
+        id: recordId,
         collectedAmount: newTotalCol,
         pendingAmount: newPending,
         advanceAmount: newAdvance,
         status: newStatus,
+        isEntryLocked: newPending === 0,
+        advanceAllocated: false,
         paymentMode,
         receiptNumber: generatedReceipt,
         collectionDate: nowDate,
         collectionTime: nowTime,
         remarks,
       };
-
-      setBorrowers((prev) =>
-        prev.map((b) => (b.id === selectedBorrower.id || b.loanId === selectedBorrower.loanId ? updatedRecord : b))
-      );
 
       addToast({
         type: 'success',
@@ -713,6 +739,11 @@ export const WeeklyCollectionPage: React.FC = () => {
       installmentNo: b.installmentNo,
       demandAmount: b.dueAmount,
       collectedAmount: b.collectedAmount > 0 ? b.collectedAmount : b.dueAmount,
+      advanceAmount: b.advanceAmount,
+      remainingWeeks: b.remainingWeeks,
+      totalWeeks: b.tenorWeeks,
+      expectedEndDate: b.expectedEndDate,
+      nextDueDate: b.nextDueDate,
       paymentMode: b.paymentMode || 'Cash at Center',
       status: b.status === 'Pending' ? 'Pending' : 'Success',
       agentName: b.agentName || currentUser?.displayName || 'Customer Relationship Officer (CRO)',
@@ -1272,13 +1303,21 @@ export const WeeklyCollectionPage: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Installment / Loan */}
-                      <td className="py-4 px-4 whitespace-nowrap min-w-[130px]">
-                        <div className="font-semibold text-[#0B1F3A]">
-                          Week {b.installmentNo}
+                      {/* Installment / Loan / Remaining Weeks */}
+                      <td className="py-4 px-4 whitespace-nowrap min-w-[165px]">
+                        <div className="font-semibold text-[#0B1F3A] flex items-center gap-1.5">
+                          <span>Week {b.installmentNo}</span>
+                          {b.advanceAllocated && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-bold uppercase">
+                              Allocated
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] font-mono text-blue-600 font-semibold mt-0.5">
                           {b.loanId}
+                        </div>
+                        <div className="text-[10px] font-semibold text-[#64748B] mt-0.5">
+                          {b.remainingWeeks} Wks Left • Ends {b.expectedEndDate}
                         </div>
                       </td>
 
@@ -1367,15 +1406,43 @@ export const WeeklyCollectionPage: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Collection Action Button (Section 16) */}
-                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[160px]">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCollect(b)}
-                          className="inline-flex items-center justify-center gap-1 px-3.5 py-1.5 min-h-[36px] w-full max-w-[150px] rounded-[8px] bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs hover:shadow-sm transition-all cursor-pointer"
-                        >
-                          <span>{b.status === 'Collected' ? 'Re-collect / Advance' : 'Collect EMI'}</span>
-                        </button>
+                      {/* Collection Action Button (Duplicate Entry Blocked unless Advance Allocated) */}
+                      <td className="py-4 px-4 text-center whitespace-nowrap min-w-[195px]">
+                        <div className="inline-flex items-center justify-center gap-1.5">
+                          {b.isEntryLocked ? (
+                            <span
+                              title="Entry locked to prevent duplicate collection. Allocate from Advance Collection to unlock next week."
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs cursor-not-allowed select-none"
+                            >
+                              <Lock size={12} />
+                              <span>{b.status === 'Advance' ? 'Advance Locked' : 'Entry Locked'}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCollect(b)}
+                              className="inline-flex items-center justify-center gap-1 px-3.5 py-1.5 min-h-[36px] rounded-[8px] bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs hover:shadow-sm transition-all cursor-pointer"
+                            >
+                              <span>{b.advanceAllocated ? 'Collect Allocated' : b.pendingAmount > 0 && b.collectedAmount > 0 ? 'Collect Pending' : 'Collect EMI'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHistoryTarget({
+                                customerId: b.customerId,
+                                customerName: b.customerName,
+                                loanId: b.loanId,
+                                groupName: b.groupName,
+                                centerName: b.centerName,
+                              })
+                            }
+                            className="p-2 min-h-[36px] rounded-[8px] bg-[#F8F9FA] hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-[#E5E7EB] transition-colors cursor-pointer"
+                            title="View Balance History, Remaining Weeks & Dates"
+                          >
+                            <History size={14} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1429,8 +1496,9 @@ export const WeeklyCollectionPage: React.FC = () => {
                       <span className="font-medium text-[#0B1F3A] truncate block">{b.groupName}</span>
                     </div>
                     <div>
-                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Installment</span>
+                      <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Installment &amp; Timeline</span>
                       <span className="font-medium text-[#0B1F3A] block">Week {b.installmentNo}</span>
+                      <span className="text-[10px] text-[#64748B] block">{b.remainingWeeks} Wks Left • Ends {b.expectedEndDate}</span>
                     </div>
                     <div>
                       <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Due Demand</span>
@@ -1461,11 +1529,34 @@ export const WeeklyCollectionPage: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      onClick={() => handleOpenCollect(b)}
-                      className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs transition-colors"
+                      onClick={() =>
+                        setHistoryTarget({
+                          customerId: b.customerId,
+                          customerName: b.customerName,
+                          loanId: b.loanId,
+                          groupName: b.groupName,
+                          centerName: b.centerName,
+                        })
+                      }
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#F8F9FA] border border-[#E5E7EB] text-[#0B1F3A] font-semibold text-xs hover:bg-gray-100 transition-colors"
                     >
-                      <span>{b.status === 'Collected' ? 'Collect / Advance' : 'Collect EMI'}</span>
+                      <History size={13} />
+                      <span>History</span>
                     </button>
+                    {b.isEntryLocked ? (
+                      <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-xs cursor-not-allowed">
+                        <Lock size={12} />
+                        <span>Entry Locked</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCollect(b)}
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-white font-bold text-xs shadow-xs transition-colors"
+                      >
+                        <span>{b.advanceAllocated ? 'Collect Allocated' : 'Collect EMI'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1543,6 +1634,10 @@ export const WeeklyCollectionPage: React.FC = () => {
                     <strong className="font-bold text-sm text-[#DC2626]">
                       ₹{selectedBorrower.pendingAmount.toLocaleString('en-IN')}
                     </strong>
+                  </div>
+                  <div className="flex justify-between items-center text-[11px] pt-1 border-t border-gray-200 text-[#64748B]">
+                    <span>Installment {selectedBorrower.installmentNo} ({selectedBorrower.remainingWeeks} Wks Left)</span>
+                    <span className="font-semibold text-[#0B1F3A]">Ends: {selectedBorrower.expectedEndDate}</span>
                   </div>
                 </div>
 
@@ -1770,6 +1865,10 @@ export const WeeklyCollectionPage: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+      <BalanceHistoryModal
+        target={historyTarget}
+        onClose={() => setHistoryTarget(null)}
+      />
     </motion.div>
   );
 };

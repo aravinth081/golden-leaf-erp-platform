@@ -25,6 +25,7 @@ import {
   matchBranchId,
 } from '../../services/creditManagerService';
 import { businessLoanService } from '../../services/businessLoanService';
+import { refreshMonitoringDataFromCloud } from '../../services/monitoringDataService';
 import { getStoredBranches } from '../../services/branchService';
 import { useUIStore, useAuthStore } from '../../store';
 import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
@@ -214,6 +215,11 @@ export const CreditVerificationPage: React.FC = () => {
         const updated = list.find(a => a.id === selectedApplicant.id);
         if (updated) setSelectedApplicant(updated);
       }
+      setActionModal(prev => {
+        if (!prev.isOpen || !prev.applicant) return prev;
+        const updatedModalApp = list.find(a => a.id === prev.applicant!.id);
+        return updatedModalApp ? { ...prev, applicant: updatedModalApp } : prev;
+      });
     } catch (err) {
       setHasError(true);
     } finally {
@@ -224,6 +230,7 @@ export const CreditVerificationPage: React.FC = () => {
   useEffect(() => {
     refreshList();
     void creditManagerService.syncFromSupabase();
+    void refreshMonitoringDataFromCloud(false);
 
     const unsubscribe = creditManagerService.subscribe(() => {
       refreshList();
@@ -232,18 +239,20 @@ export const CreditVerificationPage: React.FC = () => {
       refreshList();
     };
     const handleStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.includes('glf_credit_manager') || e.key.includes('business_loan')) {
+      if (!e.key || e.key.includes('glf_credit_manager') || e.key.includes('business_loan') || e.key.includes('collection_groups')) {
         creditManagerService.reloadFromStorage();
       }
     };
     const handleFocus = () => {
       creditManagerService.reloadFromStorage();
       void creditManagerService.syncFromSupabase();
+      void refreshMonitoringDataFromCloud(false);
     };
 
     window.addEventListener('glf_credit_manager_updated', handleUpdated);
     window.addEventListener('glf-business-loan-updated', handleUpdated);
     window.addEventListener('glf-customers-updated', handleUpdated);
+    window.addEventListener('glf-collection-groups-updated', handleUpdated);
     window.addEventListener('storage', handleStorage);
     window.addEventListener('focus', handleFocus);
     return () => {
@@ -251,6 +260,7 @@ export const CreditVerificationPage: React.FC = () => {
       window.removeEventListener('glf_credit_manager_updated', handleUpdated);
       window.removeEventListener('glf-business-loan-updated', handleUpdated);
       window.removeEventListener('glf-customers-updated', handleUpdated);
+      window.removeEventListener('glf-collection-groups-updated', handleUpdated);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('focus', handleFocus);
     };

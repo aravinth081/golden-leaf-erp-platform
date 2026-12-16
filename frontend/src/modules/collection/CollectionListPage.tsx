@@ -49,6 +49,20 @@ import {
   generateReportPDF,
   type PDFBillOptions,
 } from '../../utils/pdfLazy';
+import {
+  computeCollectionSplit,
+  computeLoanTimelineSummary,
+} from '../../utils/collectionLedgerRules';
+import {
+  filterByBranchIfScoped,
+  filterCollectionsForActor,
+  filterCustomersForActor,
+  filterLoansForActor,
+  getActorBranchClaim,
+  getActorRole,
+} from '../../utils/croAccessScope';
+import { getBranchCollectionGroups } from '../../services/monitoringDataService';
+import { canSwitchAllBranches } from '../../types';
 
 export interface HistoryRecordItem {
   id: string; // e.g. 'COL-9011' or 'ADV-1001'
@@ -78,7 +92,8 @@ type SortOrder = 'asc' | 'desc';
 
 export const CollectionListPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId } = useUIStore();
+  const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
 
   // Core Data States
   const [records, setRecords] = useState<HistoryRecordItem[]>([]);
@@ -119,9 +134,30 @@ export const CollectionListPage: React.FC = () => {
       setIsLoading(true);
       setDataError(false);
 
-      const allCusts = getMonitoredCustomers(null);
-      const allLoans = getMonitoredLoans(null);
-      const allCollections = getMonitoredCollections(null);
+      const role = getActorRole(currentUser);
+      const branchScope =
+        !canSwitchAllBranches(role) || (activeBranchId && activeBranchId !== 'all')
+          ? activeBranchId || getActorBranchClaim(currentUser, activeBranchId)
+          : null;
+
+      const allGroups = filterByBranchIfScoped(getBranchCollectionGroups(null), branchScope);
+      const allCusts = filterCustomersForActor(
+        filterByBranchIfScoped(getMonitoredCustomers(null), branchScope),
+        allGroups,
+        currentUser
+      );
+      const allLoans = filterLoansForActor(
+        filterByBranchIfScoped(getMonitoredLoans(null), branchScope),
+        allCusts,
+        allGroups,
+        currentUser
+      );
+      const allCollections = filterCollectionsForActor(
+        filterByBranchIfScoped(getMonitoredCollections(null), branchScope),
+        allGroups,
+        currentUser,
+        allCusts
+      );
 
       // Customer Map
       const custMap = new Map<string, MonitoredCustomer>();
@@ -331,6 +367,8 @@ export const CollectionListPage: React.FC = () => {
   const getReceiptOptions = (r: HistoryRecordItem): PDFBillOptions => {
     const cust = getMonitoredCustomers(null).find((c) => c.id === r.customerId);
     const loan = getMonitoredLoans(null).find((l) => l.id === r.loanId);
+    const split = computeCollectionSplit(r.rawCollection);
+    const timeline = computeLoanTimelineSummary(loan, cust);
 
     const outstanding =
       loan?.outstandingAmount ??
@@ -339,7 +377,7 @@ export const CollectionListPage: React.FC = () => {
 
     return {
       receiptNo: r.receiptNumber,
-      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      date: r.collectionDate || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
       time: r.collectionTime || '10:45 AM',
       customerName: r.customerName,
       customerId: r.customerId,
@@ -351,6 +389,12 @@ export const CollectionListPage: React.FC = () => {
       installmentNo: r.rawCollection?.installment || '04 / 20',
       demandAmount: r.expectedAmount,
       collectedAmount: r.collectedAmount,
+      advanceAmount: split.advanceAmount,
+      isStandaloneAdvance: split.isStandaloneAdvance,
+      remainingWeeks: timeline.remainingWeeks,
+      totalWeeks: timeline.totalTenor,
+      expectedEndDate: timeline.expectedEndDateDisplay,
+      nextDueDate: timeline.nextDueDateDisplay,
       paymentMode: r.paymentMode,
       status: r.status === 'collected' ? 'Collected' : r.status === 'advance' ? 'Advance' : 'Partial',
       agentName: r.agentName,

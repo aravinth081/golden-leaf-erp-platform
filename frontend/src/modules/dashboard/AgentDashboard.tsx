@@ -17,12 +17,22 @@ import { getTodayCheckInRecord } from '../../services/attendanceGateService';
 import {
   getMonitoredCollections,
   getBranchCollectionGroups,
+  getMonitoredCustomers,
+  getMonitoredLoans,
+  refreshMonitoringDataFromCloud,
   type BranchCollectionGroup,
 } from '../../services/monitoringDataService';
 import {
   getCyclePerInstallmentSuffix,
   getCycleUnitLabel,
 } from '../../utils/loanCycleRules';
+import {
+  filterCollectionsForActor,
+  filterCustomersForActor,
+  filterGroupsForActor,
+  filterLoansForActor,
+  isCroFieldOfficerRole,
+} from '../../utils/croAccessScope';
 import { Avatar } from '../../components/ui/Avatar';
 
 interface FieldStop {
@@ -41,9 +51,17 @@ interface FieldStop {
 const initialStops: FieldStop[] = [];
 
 export const AgentDashboard: React.FC = () => {
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
-  const userBranchClaim = currentUser?.customClaims?.branchId || 'BR-01';
+  const userBranchClaim =
+    (selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : '') ||
+    currentUser?.customClaims?.branchId ||
+    (currentUser as any)?.branchId ||
+    currentUser?.customClaims?.branchName ||
+    (currentUser as any)?.branchName ||
+    'BR-01';
+  const ownEmployeeId = ((currentUser as any)?.employeeId || currentUser?.uid || '').trim().toLowerCase();
+  const ownDisplayName = (currentUser?.displayName || '').trim().toLowerCase();
 
   const [stops, setStops] = useState<FieldStop[]>(initialStops);
   const [branchGroups, setBranchGroups] = useState<BranchCollectionGroup[]>([]);
@@ -54,10 +72,38 @@ export const AgentDashboard: React.FC = () => {
   // Load genuine field stops & BM-created Collection Groups from live sync
   useEffect(() => {
     const syncFieldState = () => {
-      setBranchGroups(getBranchCollectionGroups(userBranchClaim));
-      const todayCols = getMonitoredCollections(userBranchClaim, 'today');
-      if (todayCols && todayCols.length > 0) {
-        const mappedStops: FieldStop[] = todayCols.map((c) => ({
+      const allBranchGroups = getBranchCollectionGroups(userBranchClaim);
+      const visibleGroups = isCroFieldOfficerRole(currentUser)
+        ? filterGroupsForActor(allBranchGroups, currentUser)
+        : allBranchGroups;
+      const sortedGroups = [...visibleGroups].sort((a, b) => {
+        const aMine =
+          (ownEmployeeId && (a.assignedEmployeeId || '').trim().toLowerCase() === ownEmployeeId) ||
+          (ownDisplayName && (a.assignedEmployeeName || '').trim().toLowerCase() === ownDisplayName);
+        const bMine =
+          (ownEmployeeId && (b.assignedEmployeeId || '').trim().toLowerCase() === ownEmployeeId) ||
+          (ownDisplayName && (b.assignedEmployeeName || '').trim().toLowerCase() === ownDisplayName);
+        if (aMine !== bMine) return aMine ? -1 : 1;
+        return String(b.id || '').localeCompare(String(a.id || ''));
+      });
+      setBranchGroups(sortedGroups);
+
+      const groupByKey = new Map<string, BranchCollectionGroup>();
+      for (const g of sortedGroups) {
+        if (g.id) groupByKey.set(g.id.trim().toLowerCase(), g);
+        if (g.name) groupByKey.set(g.name.trim().toLowerCase(), g);
+      }
+      const findGroupPlan = (groupId?: string, groupName?: string) =>
+        (groupId ? groupByKey.get(groupId.trim().toLowerCase()) : undefined) ||
+        (groupName ? groupByKey.get(groupName.trim().toLowerCase()) : undefined);
+
+      const rawBranchCustomers = getMonitoredCustomers(userBranchClaim);
+      const branchCustomers = filterCustomersForActor(rawBranchCustomers, allBranchGroups, currentUser);
+      const rawTodayCols = getMonitoredCollections(userBranchClaim, 'today');
+      const todayCols = filterCollectionsForActor(rawTodayCols, allBranchGroups, currentUser, branchCustomers);
+      const mappedStops: FieldStop[] = (todayCols || []).map((c) => {
+        const matchedGroup = findGroupPlan(c.groupId, c.groupName);
+        return {
           id: c.id,
           customer: c.customerName,
           phone: c.customerPhone || '—',
@@ -65,26 +111,84 @@ export const AgentDashboard: React.FC = () => {
           center: c.areaRoute || 'Center Route',
           group: c.groupName || 'Group',
           address: c.geoLocation || `${c.branchName}`,
-          amount: c.expectedAmount || c.dueAmount || c.collectedAmount || 0,
+          amount: c.expectedAmount || c.dueAmount || c.collectedAmount || matchedGroup?.installmentAmount || 0,
           installmentNo: c.installment || 'Installment',
           status: c.status === 'collected' ? 'collected' : 'pending',
-        }));
-        setStops(mappedStops);
-      } else {
-        setStops([]);
+        };
+      });
+
+      const coveredCustomerIds = new Set(
+        (todayCols || []).map((c) => (c.customerId || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const coveredLoanIds = new Set(
+        (todayCols || []).map((c) => (c.loanId || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const todayWeekday = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+        new Date().getDay()
+      ];
+      const branchLoans = filterLoansForActor(
+        getMonitoredLoans(userBranchClaim),
+        branchCustomers,
+        allBranchGroups,
+        currentUser
+      );
+      const loanByCustomer = new Map(branchLoans.map((l) => [l.customerId, l]));
+
+      for (const cust of branchCustomers) {
+        if (!cust || !cust.id) continue;
+        const custIdKey = cust.id.trim().toLowerCase();
+        const loan = loanByCustomer.get(cust.id);
+        const loanIdKey = (loan?.id || cust.activeLoanId || '').trim().toLowerCase();
+        if (coveredCustomerIds.has(custIdKey) || (loanIdKey && coveredLoanIds.has(loanIdKey))) continue;
+        if (loan?.status === 'Closed') continue;
+
+        const matchedGroup = findGroupPlan(cust.groupId, cust.groupName);
+        const isGroupDueToday =
+          matchedGroup?.collectionDay && matchedGroup.collectionDay.toLowerCase() === todayWeekday.toLowerCase();
+        const dueAmount = Number(loan?.weeklyAmount || matchedGroup?.installmentAmount || 0);
+        const hasScheduledExposure = Boolean(loan?.status === 'Active' || (cust.activeLoanAmount || 0) > 0);
+        if (!isGroupDueToday || !hasScheduledExposure || dueAmount <= 0) continue;
+
+        const nextWeek = (loan?.weeksCompleted || 0) + 1;
+        const tenor = loan?.tenorWeeks || matchedGroup?.tenorWeeks || 18;
+        mappedStops.push({
+          id: `SCH-${cust.id}`,
+          customer: cust.name,
+          phone: cust.phone || '—',
+          loanId: loan?.id || cust.activeLoanId || 'Pending Disbursal',
+          center: cust.centerName || matchedGroup?.name || 'Center Route',
+          group: cust.groupName || matchedGroup?.name || 'Group',
+          address: cust.address || cust.branchName || userBranchClaim,
+          amount: dueAmount,
+          installmentNo: `${String(nextWeek).padStart(2, '0')} / ${tenor}`,
+          status: 'pending',
+        });
       }
+
+      setStops(mappedStops);
+    };
+
+    const handleFocus = () => {
+      void refreshMonitoringDataFromCloud(false);
     };
 
     syncFieldState();
+    void refreshMonitoringDataFromCloud(false);
     window.addEventListener('glf-collection-groups-updated', syncFieldState);
     window.addEventListener('glf-collections-updated', syncFieldState);
+    window.addEventListener('glf-loans-updated', syncFieldState);
+    window.addEventListener('glf-customers-updated', syncFieldState);
     window.addEventListener('storage', syncFieldState);
+    window.addEventListener('focus', handleFocus);
     return () => {
       window.removeEventListener('glf-collection-groups-updated', syncFieldState);
       window.removeEventListener('glf-collections-updated', syncFieldState);
+      window.removeEventListener('glf-loans-updated', syncFieldState);
+      window.removeEventListener('glf-customers-updated', syncFieldState);
       window.removeEventListener('storage', syncFieldState);
+      window.removeEventListener('focus', handleFocus);
     };
-  }, [userBranchClaim]);
+  }, [userBranchClaim, ownEmployeeId, ownDisplayName]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -303,7 +407,7 @@ export const AgentDashboard: React.FC = () => {
           <div>
             <span className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider font-body flex items-center gap-1.5">
               <Users size={14} className="text-[#D4AF37]" />
-              <span>Branch Collection Groups (Assigned by BM)</span>
+              <span>{isCroFieldOfficerRole(currentUser) ? 'My Assigned Collection Groups' : 'Branch Collection Groups (Assigned by BM)'}</span>
             </span>
             <p className="text-[11px] text-slate-500 mt-0.5">
               Groups created in Branch Manager appear here with loan amount, cycle, phone &amp; payable schedule.
@@ -330,7 +434,7 @@ export const AgentDashboard: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {branchGroups.slice(0, 6).map((grp) => {
+            {branchGroups.map((grp) => {
               const freq = grp.collectionFrequency || 'Weekly';
               return (
                 <div
@@ -360,12 +464,13 @@ export const AgentDashboard: React.FC = () => {
                     </div>
                   </div>
 
-                  {grp.loanAmount ? (
+                  {(grp.loanAmount || grp.installmentAmount) ? (
                     <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-2 flex items-center justify-between text-[11px] font-manrope tabular-nums">
                       <div>
                         <span className="text-[9.5px] text-slate-400 font-bold uppercase block">Loan &amp; Tenure</span>
                         <span className="font-extrabold text-[#0B1F3A]">
-                          ₹{grp.loanAmount.toLocaleString('en-IN')} • {grp.tenorWeeks || 0} {getCycleUnitLabel(freq)}
+                          {grp.loanAmount ? `₹${grp.loanAmount.toLocaleString('en-IN')} • ` : ''}
+                          {grp.tenorWeeks || 0} {getCycleUnitLabel(freq)}
                         </span>
                       </div>
                       <div className="text-right">

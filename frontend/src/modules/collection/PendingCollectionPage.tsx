@@ -43,10 +43,20 @@ import {
   saveMonitoredLoans,
   getMonitoredCollections,
   saveMonitoredCollections,
+  getBranchCollectionGroups,
   type MonitoredCustomer,
   type MonitoredLoan,
   type MonitoredCollection,
 } from '../../services/monitoringDataService';
+import {
+  filterByBranchIfScoped,
+  filterCollectionsForActor,
+  filterCustomersForActor,
+  filterLoansForActor,
+  getActorBranchClaim,
+  getActorRole,
+} from '../../utils/croAccessScope';
+import { canSwitchAllBranches } from '../../types';
 import { getTodayStr } from '../../services/gpsAttendanceService';
 import { saveDailyBranchEODSnapshot } from '../../services/dailyBranchEodService';
 import {
@@ -83,11 +93,32 @@ export interface PendingRecordItem {
 type SortField = 'customer' | 'dueDate' | 'pendingAmount';
 type SortOrder = 'asc' | 'desc';
 
-function buildPendingItems(): PendingRecordItem[] {
+function buildPendingItems(currentUser?: any, activeBranchId?: string | null): PendingRecordItem[] {
   try {
-    const allCusts = getMonitoredCustomers(null);
-    const allLoans = getMonitoredLoans(null);
-    const allCollections = getMonitoredCollections(null);
+    const role = getActorRole(currentUser);
+    const branchScope =
+      !canSwitchAllBranches(role) || (activeBranchId && activeBranchId !== 'all')
+        ? activeBranchId || getActorBranchClaim(currentUser, activeBranchId)
+        : null;
+
+    const allGroups = filterByBranchIfScoped(getBranchCollectionGroups(null), branchScope);
+    const allCusts = filterCustomersForActor(
+      filterByBranchIfScoped(getMonitoredCustomers(null), branchScope),
+      allGroups,
+      currentUser
+    );
+    const allLoans = filterLoansForActor(
+      filterByBranchIfScoped(getMonitoredLoans(null), branchScope),
+      allCusts,
+      allGroups,
+      currentUser
+    );
+    const allCollections = filterCollectionsForActor(
+      filterByBranchIfScoped(getMonitoredCollections(null), branchScope),
+      allGroups,
+      currentUser,
+      allCusts
+    );
 
     const custMap = new Map<string, MonitoredCustomer>();
     allCusts.forEach((c) => {
@@ -191,10 +222,13 @@ function buildPendingItems(): PendingRecordItem[] {
 
 export const PendingCollectionPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId } = useUIStore();
+  const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
 
   // Core Data States
-  const [records, setRecords] = useState<PendingRecordItem[]>(() => buildPendingItems());
+  const [records, setRecords] = useState<PendingRecordItem[]>(() =>
+    buildPendingItems(currentUser, activeBranchId)
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [dataError, setDataError] = useState(false);
 
@@ -236,7 +270,7 @@ export const PendingCollectionPage: React.FC = () => {
     try {
       if (!silent) setIsLoading(true);
       setDataError(false);
-      const pendingItems = buildPendingItems();
+      const pendingItems = buildPendingItems(currentUser, activeBranchId);
       setRecords(pendingItems);
     } catch (err) {
       console.error('Failed to load pending collections:', err);
@@ -253,10 +287,12 @@ export const PendingCollectionPage: React.FC = () => {
       loadPendingData(true);
     };
     window.addEventListener('glf-collections-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
     return () => {
       window.removeEventListener('glf-collections-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
     };
-  }, []);
+  }, [currentUser?.uid, selectedBranchId]);
 
   // ── 2. DYNAMIC SUMMARY COMPUTATIONS (Section 28, 29, 30, 33: Backed by Actual Data) ──
   const totalPendingAmount = useMemo(

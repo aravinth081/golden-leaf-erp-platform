@@ -18,7 +18,10 @@ import { useUIStore, useAuthStore } from '../../store';
 import { canSwitchAllBranches } from '../../types';
 import { creditManagerService, normalizeBranchId, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../services/branchService';
-import { getBranchCollectionGroups } from '../../services/monitoringDataService';
+import {
+  getBranchCollectionGroups,
+  refreshMonitoringDataFromCloud,
+} from '../../services/monitoringDataService';
 import { BranchCollectionGroupsPanel } from '../collection/components/BranchCollectionGroupsPanel';
 import { SanctionLetterModal } from '../loan/components/SanctionLetterModal';
 import { type SanctionLetterRecord } from '../../types/sanctionLetter.types';
@@ -254,14 +257,17 @@ export const ApprovalQueuePage: React.FC = () => {
 
   useEffect(() => {
     const syncQueue = () => setRefreshKey((k) => k + 1);
+    void refreshMonitoringDataFromCloud(false);
     window.addEventListener('glf_credit_manager_updated', syncQueue);
     window.addEventListener('glf-clients-updated', syncQueue);
     window.addEventListener('glf-customers-updated', syncQueue);
+    window.addEventListener('glf-collection-groups-updated', syncQueue);
     window.addEventListener('storage', syncQueue);
     return () => {
       window.removeEventListener('glf_credit_manager_updated', syncQueue);
       window.removeEventListener('glf-clients-updated', syncQueue);
       window.removeEventListener('glf-customers-updated', syncQueue);
+      window.removeEventListener('glf-collection-groups-updated', syncQueue);
       window.removeEventListener('storage', syncQueue);
     };
   }, []);

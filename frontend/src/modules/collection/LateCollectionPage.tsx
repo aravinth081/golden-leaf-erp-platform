@@ -12,8 +12,21 @@ import {
 import { DataTable, Badge } from '../../components/ui';
 import type { Column } from '../../components/ui';
 import { generateReportPDF } from '../../utils/pdfLazy';
-import { useUIStore } from '../../store';
-import { getMonitoredCollections, type MonitoredCollection } from '../../services/monitoringDataService';
+import { useAuthStore, useUIStore } from '../../store';
+import {
+  getBranchCollectionGroups,
+  getMonitoredCollections,
+  getMonitoredCustomers,
+  type MonitoredCollection,
+} from '../../services/monitoringDataService';
+import {
+  filterByBranchIfScoped,
+  filterCollectionsForActor,
+  filterCustomersForActor,
+  getActorBranchClaim,
+  getActorRole,
+} from '../../utils/croAccessScope';
+import { canSwitchAllBranches } from '../../types';
 
 interface LateRecord {
   id: string;
@@ -33,7 +46,9 @@ interface LateRecord {
 }
 
 const LateCollectionPage: React.FC = () => {
+  const currentUser = useAuthStore((s) => s.user);
   const { addToast, selectedBranchId } = useUIStore();
+  const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBucket, setSelectedBucket] = useState('all');
   const [selectedRisk, setSelectedRisk] = useState('all');
@@ -43,7 +58,24 @@ const LateCollectionPage: React.FC = () => {
   const [paidAmount, setPaidAmount] = useState('');
 
   useEffect(() => {
-    const delayedCollections = getMonitoredCollections(selectedBranchId, 'delay_tracking');
+    const role = getActorRole(currentUser);
+    const branchScope =
+      !canSwitchAllBranches(role) || (activeBranchId && activeBranchId !== 'all')
+        ? activeBranchId
+        : null;
+    const allGroups = filterByBranchIfScoped(getBranchCollectionGroups(null), branchScope);
+    const scopedCusts = filterCustomersForActor(
+      filterByBranchIfScoped(getMonitoredCustomers(null), branchScope),
+      allGroups,
+      currentUser
+    );
+    const rawDelayed = getMonitoredCollections(branchScope, 'delay_tracking');
+    const delayedCollections = filterCollectionsForActor(
+      rawDelayed,
+      allGroups,
+      currentUser,
+      scopedCusts
+    );
     const mapped: LateRecord[] = delayedCollections.map((c, i) => {
       const delayedDays = c.delayedDays || 7;
       const agingBucket: '1-15 Days' | '16-30 Days' | '31-60 Days' | '60+ Days' =

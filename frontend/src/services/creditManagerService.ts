@@ -7,10 +7,12 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { getStoredBranches } from './branchService';
 import { calculateGroupLoanFees } from './groupLoanSlabService';
 import {
+  getBranchCollectionGroups,
   recordLoanDisbursementTransaction,
   upsertDisbursedMonitoredLoan,
   getMonitoredCustomers,
   saveMonitoredCustomers,
+  type BranchCollectionGroup,
 } from './monitoringDataService';
 import { normalizeLoanCycle, type LoanCollectionCycle } from '../utils/loanCycleRules';
 
@@ -634,6 +636,11 @@ class CreditManagerService {
   }
 
   private loadState() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('glf-collection-groups-updated', () => {
+        this.notifyListeners();
+      });
+    }
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (data) {
@@ -741,12 +748,97 @@ class CreditManagerService {
     }
   }
 
+  private resolveApplicantWithBmGroupPlan(
+    app: CreditApplicant,
+    cachedGroups?: BranchCollectionGroup[]
+  ): CreditApplicant {
+    try {
+      const groups = cachedGroups ?? getBranchCollectionGroups(app.branchId || null);
+      if (!Array.isArray(groups) || groups.length === 0) return app;
+
+      const candidates = [app.groupName, app.centerName]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      if (candidates.length === 0) return app;
+
+      const extractedCodes = candidates
+        .map((c) => {
+          const m = /\b(GRP-[A-Z0-9]+|CTR-[A-Z0-9]+)\b/i.exec(c);
+          return m ? m[1].toLowerCase() : '';
+        })
+        .filter(Boolean);
+
+      const strippedNames = candidates
+        .map((c) =>
+          c
+            .replace(/\b(GRP-[A-Z0-9]+|CTR-[A-Z0-9]+)\b/i, '')
+            .replace(/^[\s\-—:(]+/, '')
+            .replace(/[\s)]+$/, '')
+            .trim()
+            .toLowerCase()
+        )
+        .filter(Boolean);
+
+      const matchedGroup = groups.find((g) => {
+        if (!g || !g.id) return false;
+        if (g.branchId && app.branchId && !matchBranchId(app.branchId, g.branchId)) {
+          return false;
+        }
+        const gId = g.id.trim().toLowerCase();
+        const gName = (g.name || '').trim().toLowerCase();
+        if (extractedCodes.includes(gId)) return true;
+        return candidates.some((c) => {
+          const cl = c.toLowerCase();
+          return cl === gId || cl === gName || cl === `${gId} (${gName})` || cl === `${gId} - ${gName}`;
+        }) || (gName && strippedNames.includes(gName));
+      });
+
+      if (!matchedGroup) return app;
+
+      const bmInstallment = Number(matchedGroup.installmentAmount || 0);
+      if (bmInstallment <= 0) return app;
+
+      const activeAmount = Number(app.recommendedAmount || app.loanAmount || 0);
+      const activeTenor = Number(app.recommendedTenor || app.tenorWeeks || 0);
+
+      const matchesGroupPrincipal =
+        !matchedGroup.loanAmount ||
+        activeAmount === 0 ||
+        Number(matchedGroup.loanAmount) === activeAmount;
+      const matchesGroupTenor =
+        !matchedGroup.tenorWeeks ||
+        activeTenor === 0 ||
+        Number(matchedGroup.tenorWeeks) === activeTenor;
+
+      if (!matchesGroupPrincipal || !matchesGroupTenor) return app;
+
+      const syncedEmi = Math.round(bmInstallment);
+      const bmTotal = Number(matchedGroup.totalPayable || 0);
+      const syncedTotalPayable =
+        bmTotal > 0 && matchesGroupTenor
+          ? Math.round(bmTotal)
+          : syncedEmi * Math.max(1, activeTenor || Number(matchedGroup.tenorWeeks) || 25);
+
+      return {
+        ...app,
+        proposedEmi: syncedEmi,
+        totalPayable: syncedTotalPayable,
+      };
+    } catch {
+      return app;
+    }
+  }
+
   public getApplicants(): CreditApplicant[] {
-    return this.deduplicateApplicants([...this.applicants]);
+    const groups = getBranchCollectionGroups(null);
+    return this.deduplicateApplicants([...this.applicants]).map((app) =>
+      this.resolveApplicantWithBmGroupPlan(app, groups)
+    );
   }
 
   public getApplicantById(id: string): CreditApplicant | undefined {
-    return this.applicants.find(a => a.id === id || a.customerId === id);
+    const found = this.applicants.find(a => a.id === id || a.customerId === id);
+    return found ? this.resolveApplicantWithBmGroupPlan(found) : undefined;
   }
 
   // 1. Update Customer Verification
@@ -911,16 +1003,35 @@ class CreditManagerService {
         };
         const existingHistory = app.history || [];
 
-        return {
+        const recAmt = recommendedAmount || app.loanAmount;
+        const recTenor = recommendedTenor || app.tenorWeeks;
+        const cycle = normalizeLoanCycle(app.repaymentFrequency || 'Weekly');
+        const draftUpdated: CreditApplicant = {
           ...app,
           recommendationStatus: status,
           recommendationNotes: notes,
-          recommendedAmount: recommendedAmount || app.loanAmount,
-          recommendedTenor: recommendedTenor || app.tenorWeeks,
+          recommendedAmount: recAmt,
+          recommendedTenor: recTenor,
           recommendedBy: managerName,
           recommendedAt: new Date().toLocaleString(),
           history: [historyEntry, ...existingHistory],
         };
+        const synced = this.resolveApplicantWithBmGroupPlan(draftUpdated);
+        if (synced.proposedEmi !== draftUpdated.proposedEmi) {
+          return synced;
+        }
+        const changedTerms =
+          (recommendedAmount && recommendedAmount !== app.loanAmount) ||
+          (recommendedTenor && recommendedTenor !== app.tenorWeeks);
+        if (changedTerms) {
+          const calc = calculateGroupLoanFees(recAmt, recTenor, app.interestRateAnnual, cycle);
+          return {
+            ...draftUpdated,
+            proposedEmi: calc.weeklyEMI,
+            totalPayable: calc.totalPayable,
+          };
+        }
+        return draftUpdated;
       }
       return app;
     });
@@ -1166,10 +1277,11 @@ class CreditManagerService {
           ],
     };
 
-    this.applicants.unshift(newApplicant);
+    const syncedApplicant = this.resolveApplicantWithBmGroupPlan(newApplicant);
+    this.applicants.unshift(syncedApplicant);
     this.applicants = this.deduplicateApplicants(this.applicants);
     this.saveState();
-    return newApplicant;
+    return syncedApplicant;
   }
 
   // KPIs
@@ -1368,6 +1480,12 @@ class CreditManagerService {
     const tenor = existing.recommendedTenor || existing.tenorWeeks || 25;
     const feeBreakdown = calculateGroupLoanFees(principal, tenor, existing.interestRateAnnual, cycle);
     const installmentAmount = existing.proposedEmi || feeBreakdown.weeklyEMI;
+    const resolvedTotalPayable =
+      existing.totalPayable && existing.totalPayable > 0
+        ? Math.round(existing.totalPayable)
+        : existing.proposedEmi
+          ? Math.round(existing.proposedEmi * tenor)
+          : feeBreakdown.totalPayable;
     const disbursedAtIso = new Date().toISOString();
     const branches = getStoredBranches();
     const matchedBranch = branches.find((b) => matchBranchId(b.id, existing.branchId));
@@ -1408,7 +1526,7 @@ class CreditManagerService {
       branchName: resolvedBranchName,
       planName: `${existing.loanProduct || 'Group Loan'} (${cycle})`,
       principalAmount: principal,
-      totalPayable: feeBreakdown.totalPayable,
+      totalPayable: resolvedTotalPayable,
       installmentAmount,
       tenorUnits: tenor,
       repaymentFrequency: cycle,
@@ -1428,7 +1546,7 @@ class CreditManagerService {
           ...c,
           activeLoanId: loanId,
           activeLoanAmount: principal,
-          outstandingBalance: feeBreakdown.totalPayable,
+          outstandingBalance: resolvedTotalPayable,
           history: [
             {
               date: disbursedAtIso.slice(0, 10),

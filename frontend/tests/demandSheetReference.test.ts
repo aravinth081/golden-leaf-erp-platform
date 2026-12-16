@@ -224,6 +224,66 @@ function main() {
     'Client row captures Curr=8, Coll=7, Arrear=600, TotalDemand=1200, DD/MM/YYYY disbDate, and 2-line mobile numbers'
   );
 
+  // 2b. Newly enrolled customer in BM Group with installmentAmount=700 (before collection/loan row exists)
+  const bmPlanGroups: BranchCollectionGroup[] = [
+    {
+      id: 'GRP-008',
+      name: 'POONGODI HOUSE',
+      branchId: 'GL-BR-004',
+      branchName: 'KARUR BRANCH',
+      assignedEmployeeId: 'GLF011',
+      assignedEmployeeName: 'ASMA',
+      collectionDay: 'Wednesday',
+      collectionFrequency: 'Weekly',
+      loanAmount: 10000,
+      tenorWeeks: 18,
+      installmentAmount: 700,
+    },
+  ];
+  const wedRes = buildDemandSheetCenters({
+    demandDate: '2026-12-16',
+    selectedRo: 'GLF011',
+    onlyMatchingDay: true,
+    groups: bmPlanGroups,
+    customers: [
+      makeCustomer({
+        id: 'GLF-C-24060',
+        name: 'POONGODI',
+        nomineeName: 'BALASUBRAMANI',
+        groupId: 'GRP-008',
+        groupName: 'POONGODI HOUSE',
+        centerName: 'POONGODI HOUSE',
+        registrationDate: '15 Dec 2026',
+        activeLoanAmount: 10000,
+        outstandingBalance: 10000,
+      }),
+      makeCustomer({
+        id: 'GLF-C-24061',
+        name: 'ZERO DEMAND MEMBER',
+        nomineeName: 'KUMAR',
+        groupId: 'GRP-008',
+        groupName: 'POONGODI HOUSE',
+        centerName: 'POONGODI HOUSE',
+        registrationDate: '15 Dec 2026',
+        activeLoanAmount: 0,
+        outstandingBalance: 0,
+      }),
+    ],
+    loans: [],
+    collections: [],
+  });
+  const poongodiRow = wedRes.centers[0]?.clients.find((c) => c.customerId === 'GLF-C-24060');
+  const zeroRow = wedRes.centers[0]?.clients.find((c) => c.customerId === 'GLF-C-24061');
+  assert(
+    Boolean(poongodiRow) &&
+      poongodiRow!.currentDueNo === 1 &&
+      poongodiRow!.collectedDuesNo === 0 &&
+      poongodiRow!.currentDemand === 700 &&
+      poongodiRow!.totalDemand === 700 &&
+      zeroRow?.currentDemand === 0,
+    'BM group installmentAmount=700 populates Curr=1 & Current/Total Demand=700 for enrolled active client while keeping 0-loan member at 0'
+  );
+
   // 3. PDF Generation (Client-wise & Center-wise A4 Landscape)
   const clientPdf = buildDemandSheetPDFDoc({
     demandType: 'CLIENTWISE',

@@ -120,6 +120,63 @@ export interface BranchCollectionGroup {
 export const SEED_COLLECTION_GROUPS: BranchCollectionGroup[] = [];
 
 let isMonitoringCloudSynced = false;
+let lastMonitoringCloudSyncAt = 0;
+let activeCloudSyncPromise: Promise<void> | null = null;
+
+export async function refreshMonitoringDataFromCloud(force = false): Promise<void> {
+  if (!isSupabaseConfigured() || !supabase) return;
+  const now = Date.now();
+  if (!force && isMonitoringCloudSynced && now - lastMonitoringCloudSyncAt < 10000) {
+    return;
+  }
+  if (activeCloudSyncPromise) return activeCloudSyncPromise;
+
+  isMonitoringCloudSynced = true;
+  activeCloudSyncPromise = (async () => {
+    try {
+      // One bounded query per collection, run one after another. A single combined query was
+      // silently truncated at 1000 rows total and held every collection in memory at once.
+      const syncOne = async (
+        collectionName: string,
+        storageKey: string,
+        maxRows: number,
+        eventName?: string
+      ) => {
+        const { data: rows, error } = await supabase!
+          .from('documents')
+          .select('data')
+          .eq('collection', collectionName)
+          .eq('is_deleted', false)
+          .order('updated_at', { ascending: false })
+          .limit(maxRows);
+        if (error || !Array.isArray(rows)) return;
+        const items = rows.map((r: any) => r.data).filter(Boolean);
+        if (items.length === 0) return;
+        try {
+          const serialized = JSON.stringify(items);
+          const prev = localStorage.getItem(storageKey);
+          localStorage.setItem(storageKey, serialized);
+          if (eventName && prev !== serialized && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(eventName));
+          }
+        } catch (quotaErr) {
+          console.warn(`[Monitoring] Skipped local cache for ${collectionName} (storage full):`, quotaErr);
+        }
+      };
+      await syncOne('collection_groups', GROUPS_STORAGE_KEY, 500, 'glf-collection-groups-updated');
+      await syncOne('customers', CUSTOMER_STORAGE_KEY, 1000, 'glf-customers-updated');
+      await syncOne('loans', LOAN_STORAGE_KEY, 1000, 'glf-loans-updated');
+      await syncOne('collections', COLLECTION_STORAGE_KEY, 1000, 'glf-collections-updated');
+      lastMonitoringCloudSyncAt = Date.now();
+    } catch (e: unknown) {
+      console.warn('[Supabase] Monitoring cloud sync error:', e);
+    } finally {
+      activeCloudSyncPromise = null;
+    }
+  })();
+
+  return activeCloudSyncPromise;
+}
 
 // Parsed lists, keyed by the stored string so a write from anywhere invalidates the entry.
 const parsedCache = new Map<string, { raw: string; list: any[] }>();
@@ -145,46 +202,7 @@ export function getBranchCollectionGroups(branchId?: string | null): BranchColle
   }
 
   if (!isMonitoringCloudSynced && isSupabaseConfigured() && supabase) {
-    isMonitoringCloudSynced = true;
-    void (async () => {
-      try {
-        // One bounded query per collection, run one after another. A single combined query was
-        // silently truncated at 1000 rows total and held every collection in memory at once.
-        const syncOne = async (
-          collectionName: string,
-          storageKey: string,
-          maxRows: number,
-          eventName?: string
-        ) => {
-          const { data: rows, error } = await supabase!
-            .from('documents')
-            .select('data')
-            .eq('collection', collectionName)
-            .eq('is_deleted', false)
-            .order('updated_at', { ascending: false })
-            .limit(maxRows);
-          if (error || !Array.isArray(rows)) return;
-          const items = rows.map((r: any) => r.data).filter(Boolean);
-          if (items.length === 0) return;
-          try {
-            const serialized = JSON.stringify(items);
-            const prev = localStorage.getItem(storageKey);
-            localStorage.setItem(storageKey, serialized);
-            if (eventName && prev !== serialized && typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent(eventName));
-            }
-          } catch (quotaErr) {
-            console.warn(`[Monitoring] Skipped local cache for ${collectionName} (storage full):`, quotaErr);
-          }
-        };
-        await syncOne('collection_groups', GROUPS_STORAGE_KEY, 500, 'glf-collection-groups-updated');
-        await syncOne('customers', CUSTOMER_STORAGE_KEY, 1000, 'glf-customers-updated');
-        await syncOne('loans', LOAN_STORAGE_KEY, 1000, 'glf-loans-updated');
-        await syncOne('collections', COLLECTION_STORAGE_KEY, 1000, 'glf-collections-updated');
-      } catch (e: unknown) {
-        console.warn('[Supabase] Monitoring cloud sync error:', e);
-      }
-    })();
+    void refreshMonitoringDataFromCloud(false);
   }
 
   if (!branchId || branchId === 'all') return list.filter(Boolean);
@@ -757,6 +775,13 @@ export interface MonitoredLoan {
   weeksCompleted: number;
   startDate: string;
   status: 'Active' | 'Closed' | 'Pending Approval' | 'Disbursed';
+  advanceBalance?: number;
+  advanceAllocatedForReentry?: boolean;
+  advanceAllocatedWeek?: number;
+  advanceAllocatedDate?: string;
+  advanceAllocatedBy?: string;
+  lastCollectionDate?: string;
+  lastCollectionReceipt?: string;
   disbursementTransactionId?: string;
   disbursementUtr?: string;
   disbursementMode?: string;
@@ -943,6 +968,13 @@ export interface MonitoredCollection {
   dueAmount?: number;
   collectedAmount: number;
   pendingAmount: number;
+  regularCollectedAmount?: number;
+  advanceAmount?: number;
+  allocationStatus?: 'Pending Allocation' | 'Allocated';
+  allocatedDate?: string;
+  allocatedBy?: string;
+  allocatedWeek?: number;
+  isStandaloneAdvance?: boolean;
   agentName: string;
   agentId?: string;
   date: string; // 'Today' | 'Tomorrow' | YYYY-MM-DD
@@ -1289,6 +1321,24 @@ export function subscribeToLiveCollectionUpdates(onUpdate: () => void): () => vo
   }
 }
 
+function normalizeCollectionDateStr(rawDate?: string | null): string {
+  if (!rawDate) return '';
+  const clean = String(rawDate).trim();
+  if (!clean || clean === 'Today' || clean === 'Tomorrow') return '';
+
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(clean);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+
+  const dmyMatch = /^(\d{2})[/-](\d{2})[/-](\d{4})/.exec(clean);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+
+  const parsed = new Date(clean);
+  if (!Number.isNaN(parsed.getTime())) {
+    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+  }
+  return '';
+}
+
 export function getMonitoredCollections(
   branchId?: string | null,
   category: MonitoredCollectionCategory = 'all',
@@ -1310,26 +1360,29 @@ export function getMonitoredCollections(
 
   const todayStr = getTodayStr();
   const tomorrowStr = getLocalTomorrowStr();
+  const matchesIsoOrRaw = (c: MonitoredCollection, targetIso: string) =>
+    c.date === targetIso || normalizeCollectionDateStr(c.date) === targetIso;
 
   // If a specific targetDate is provided (e.g. YYYY-MM-DD)
   if (targetDate) {
+    const targetIso = normalizeCollectionDateStr(targetDate) || targetDate;
     list = list.filter((c) => {
-      if (targetDate === todayStr) {
-        return c.date === 'Today' || c.date === todayStr;
+      if (targetIso === todayStr) {
+        return c.date === 'Today' || matchesIsoOrRaw(c, todayStr);
       }
-      if (targetDate === tomorrowStr) {
-        return c.date === 'Tomorrow' || c.date === tomorrowStr;
+      if (targetIso === tomorrowStr) {
+        return c.date === 'Tomorrow' || matchesIsoOrRaw(c, tomorrowStr);
       }
-      return c.date === targetDate;
+      return matchesIsoOrRaw(c, targetIso);
     });
   }
 
   // Filter by category
   switch (category) {
     case 'today':
-      return list.filter((c) => c.date === 'Today' || c.date === todayStr);
+      return list.filter((c) => c.date === 'Today' || matchesIsoOrRaw(c, todayStr));
     case 'tomorrow':
-      return list.filter((c) => c.date === 'Tomorrow' || c.date === tomorrowStr);
+      return list.filter((c) => c.date === 'Tomorrow' || matchesIsoOrRaw(c, tomorrowStr));
     case 'advance':
       return list.filter((c) => c.status === 'advance');
     case 'pending_nc':
@@ -1341,8 +1394,8 @@ export function getMonitoredCollections(
         (c) =>
           c.date !== 'Tomorrow' &&
           c.date !== 'Today' &&
-          c.date !== todayStr &&
-          c.date !== tomorrowStr
+          !matchesIsoOrRaw(c, todayStr) &&
+          !matchesIsoOrRaw(c, tomorrowStr)
       );
     case 'area_route':
       return list; // All route-indexed items
