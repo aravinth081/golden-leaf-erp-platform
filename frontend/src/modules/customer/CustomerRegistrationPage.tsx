@@ -1960,7 +1960,7 @@ const CustomerRegistrationPage: React.FC = () => {
         branchId: '', centerName: '', groupId: '',
         aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
         accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
-        nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '', nomineeRationCard: '', nomineeRationCard: '',
+        nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '', nomineeRationCard: '',
         nomineeSameAddress: false, nomineeAddress: '', guarantorName: '', guarantorRelation: '',
         guarantorPhone: '', guarantorAadhaar: '', guarantorIncome: '', groupGuaranteeConsent: false,
         loanProduct: '', requestedAmount: '', tenorWeeks: '', repaymentFrequency: '',
