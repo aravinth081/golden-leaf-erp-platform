@@ -41,7 +41,7 @@ import {
   normalizeLoanCycle,
   type LoanCollectionCycle,
 } from '../../utils/loanCycleRules';
-import { checkKycDuplicates, type DuplicateCheckResult } from '../../services/kycDuplicateCheckService';
+import { checkAllKycDuplicates, type DuplicateCheckResult } from '../../services/kycDuplicateCheckService';
 import {
   getPincodeDetailsSync,
   fetchPincodeDetails,
@@ -215,6 +215,7 @@ const CustomerRegistrationPage: React.FC = () => {
 
   const [enrolledSuccessData, setEnrolledSuccessData] = useState<EnrolledSuccessDetails | null>(null);
   const [duplicateKycMatch, setDuplicateKycMatch] = useState<DuplicateCheckResult | null>(null);
+  const [duplicateNomineeMatch, setDuplicateNomineeMatch] = useState<DuplicateCheckResult | null>(null);
   const [currentStep, setCurrentStep] = useState(0);
   const [maxCompletedStep, setMaxCompletedStep] = useState(-1);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -487,6 +488,7 @@ const CustomerRegistrationPage: React.FC = () => {
     nomineeAge: '',
     nomineePanNumber: '',
     nomineeVoterId: '',
+    nomineeRationCard: '',
     nomineeSameAddress: false,
     nomineeAddress: '',
     guarantorName: '',
@@ -997,75 +999,124 @@ const CustomerRegistrationPage: React.FC = () => {
     setFormData(prev => ({ ...prev, nomineeAge: ageVal, nomineeDob: newDob }));
   };
 
+  const CUSTOMER_UNIQUE_FIELDS = new Set([
+    'aadhaarNumber',
+    'panNumber',
+    'voterId',
+    'rationCard',
+    'phone',
+  ]);
+  const NOMINEE_UNIQUE_FIELDS = new Set([
+    'nomineeAadhaar',
+    'nomineePanNumber',
+    'nomineeVoterId',
+    'nomineeRationCard',
+    'nomineePhone',
+  ]);
+
+  const runLiveDuplicateChecks = (nextForm: typeof formData): {
+    customerDup: DuplicateCheckResult | null;
+    nomineeDup: DuplicateCheckResult | null;
+    fieldErrors: Record<string, string>;
+  } => {
+    const allMatches = checkAllKycDuplicates({
+      aadhaarNumber: nextForm.aadhaarNumber,
+      panNumber: nextForm.panNumber,
+      voterId: nextForm.voterId,
+      rationCard: nextForm.rationCard,
+      phone: nextForm.phone,
+      nomineeAadhaar: nextForm.nomineeAadhaar,
+      nomineePanNumber: nextForm.nomineePanNumber,
+      nomineeVoterId: nextForm.nomineeVoterId,
+      nomineeRationCard: nextForm.nomineeRationCard,
+      nomineePhone: nextForm.nomineePhone,
+      currentClientId: nextForm.clientId,
+    });
+
+    const fieldErrors: Record<string, string> = {};
+    let customerDup: DuplicateCheckResult | null = null;
+    let nomineeDup: DuplicateCheckResult | null = null;
+
+    for (const match of allMatches) {
+      if (match.matchedField) {
+        fieldErrors[match.matchedField] = match.message || 'Already exists data! Duplicate entry is not allowed.';
+        if (CUSTOMER_UNIQUE_FIELDS.has(match.matchedField) && !customerDup) {
+          customerDup = match;
+        }
+        if (NOMINEE_UNIQUE_FIELDS.has(match.matchedField) && !nomineeDup) {
+          nomineeDup = match;
+        }
+      }
+    }
+
+    return { customerDup, nomineeDup, fieldErrors };
+  };
+
+  const renderDuplicateAlertBanner = (match: DuplicateCheckResult | null, colSpanClass: string) => {
+    if (!match || !match.isDuplicate) return null;
+    return (
+      <div className={`${colSpanClass} p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-950 shadow-sm space-y-3 mt-2`}>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-red-700">
+            <AlertCircle size={18} className="text-red-600 shrink-0" />
+            Already Exists Data — Duplicate ID / Phone Not Allowed
+          </span>
+          <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-red-200 text-red-900 border border-red-300">
+            Next Step Blocked
+          </span>
+        </div>
+        <p className="text-xs text-red-800 font-semibold">
+          {match.message}
+        </p>
+        {match.existingRecord && (
+          <div className="bg-white p-3.5 rounded-xl border border-red-200 text-xs flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div>
+              <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">
+                {match.matchedAgainstRole === 'nominee' ? 'Linked Existing Registration (Nominee)' : 'Existing Borrower'}
+              </span>
+              <strong className="text-[#0B1F3A] font-bold text-sm">
+                {match.existingRecord.customerName}
+              </strong>
+              <span className="ml-2 font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                {match.existingRecord.customerId}
+              </span>
+            </div>
+            <div>
+              <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Center / Group</span>
+              <span className="font-semibold text-gray-800">
+                {match.existingRecord.centerName} ({match.existingRecord.groupName})
+              </span>
+            </div>
+            <div>
+              <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Status</span>
+              <span className="font-bold text-emerald-700">
+                {match.existingRecord.status || 'Active'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate(`/customers/${match.existingRecord?.customerId}`)}
+              className="px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5 active:scale-95"
+            >
+              <span>View / Edit Existing Record →</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
     let val: any = type === 'checkbox' ? (e.target as HTMLInputElement).checked : value;
 
     if (typeof val === 'string') {
-      if (name === 'aadhaarNumber') {
+      if (name === 'aadhaarNumber' || name === 'nomineeAadhaar') {
         val = val.replace(/\D/g, '').slice(0, 12);
-        if (val.length === 12) {
-          const dup = checkKycDuplicates({ aadhaarNumber: val, currentClientId: formData.clientId });
-          if (dup.isDuplicate) {
-            setDuplicateKycMatch(dup);
-            setErrors(prev => ({ ...prev, aadhaarNumber: dup.message || 'Aadhaar UID is already registered!' }));
-          } else {
-            setDuplicateKycMatch(null);
-          }
-        } else {
-          setDuplicateKycMatch(null);
-        }
-      } else if (name === 'panNumber') {
+      } else if (name === 'panNumber' || name === 'nomineePanNumber' || name === 'voterId' || name === 'nomineeVoterId') {
         val = val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
-        if (val.length === 10) {
-          const dup = checkKycDuplicates({ panNumber: val, currentClientId: formData.clientId });
-          if (dup.isDuplicate) {
-            setDuplicateKycMatch(dup);
-            setErrors(prev => ({ ...prev, panNumber: dup.message || 'PAN Card is already registered!' }));
-          } else {
-            setDuplicateKycMatch(null);
-          }
-        } else {
-          setDuplicateKycMatch(null);
-        }
-      } else if (name === 'voterId' || name === 'nomineeVoterId') {
-        val = val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
-      } else if (name === 'nomineePanNumber') {
-        val = val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
-      } else if (name === 'nomineeAadhaar') {
-        val = val.replace(/\D/g, '').slice(0, 12);
-      } else if (name === 'rationCard') {
+      } else if (name === 'rationCard' || name === 'nomineeRationCard') {
         val = val.toUpperCase().replace(/[^A-Z0-9/]/g, '').slice(0, 12);
-      } else if (name === 'phone') {
-        const cleanPhone = val.replace(/\D/g, '').slice(0, 10);
-        if (cleanPhone.length === 10 && !editingMember && formData.groupId) {
-          const targetGroupCode = extractGroupCode(formData.groupId).toLowerCase();
-          const existingCust = getMonitoredCustomers(activeBranchId || null).find((c) => {
-            if (!c || c.id === formData.clientId) return false;
-            const cGroupCode = extractGroupCode(c.groupId || c.groupName || '').toLowerCase();
-            const cPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
-            return targetGroupCode && cGroupCode === targetGroupCode && cPhone === cleanPhone;
-          });
-          if (existingCust) {
-            setDuplicateKycMatch({
-              isDuplicate: true,
-              matchedField: 'aadhaar',
-              message: `Already exists! Member ${existingCust.name} (${existingCust.id}) with phone ${cleanPhone} is already registered in this group.`,
-              existingRecord: {
-                customerId: existingCust.id,
-                customerName: existingCust.name,
-                phone: existingCust.phone || cleanPhone,
-                centerName: existingCust.centerName || 'Assigned Center',
-                groupName: existingCust.groupName || formData.groupId,
-                status: existingCust.status || 'Active',
-              },
-            });
-            setErrors((prev) => ({
-              ...prev,
-              phone: `Already exists in this group! Linked to ${existingCust.name} (${existingCust.id}).`,
-            }));
-          }
-        }
       } else if (name === 'phone' || name === 'nomineePhone' || name === 'guarantorPhone') {
         val = val.replace(/\D/g, '').slice(0, 10);
       } else if (name === 'pincode') {
@@ -1076,7 +1127,41 @@ const CustomerRegistrationPage: React.FC = () => {
       }
     }
 
-    setFormData(prev => ({ ...prev, [name]: val }));
+    const nextForm = { ...formData, [name]: val };
+    setFormData(nextForm);
+
+    if (CUSTOMER_UNIQUE_FIELDS.has(name) || NOMINEE_UNIQUE_FIELDS.has(name)) {
+      const { customerDup, nomineeDup, fieldErrors } = runLiveDuplicateChecks(nextForm);
+      setDuplicateKycMatch(customerDup);
+      setDuplicateNomineeMatch(nomineeDup);
+
+      setErrors(prev => {
+        const next = { ...prev };
+        for (const f of [...CUSTOMER_UNIQUE_FIELDS, ...NOMINEE_UNIQUE_FIELDS]) {
+          if (fieldErrors[f]) {
+            next[f] = fieldErrors[f];
+          } else if (next[f]?.toLowerCase().includes('already exists') || next[f]?.toLowerCase().includes('already registered')) {
+            delete next[f];
+          }
+        }
+        if (
+          (name === 'panNumber' || name === 'voterId' || name === 'rationCard') &&
+          next.aadhaarNumber?.includes('Enter Aadhaar / PAN')
+        ) {
+          delete next.aadhaarNumber;
+        }
+        if (name in next && !fieldErrors[name] && !next[name]?.toLowerCase().includes('already')) {
+          delete next[name];
+        }
+        return next;
+      });
+    } else if (errors[name]) {
+      setErrors(prev => {
+        const n = { ...prev };
+        delete n[name];
+        return n;
+      });
+    }
 
     if (name === 'groupId' && typeof val === 'string') {
       const clean = val.trim().toLowerCase();
@@ -1094,24 +1179,6 @@ const CustomerRegistrationPage: React.FC = () => {
       } else if (!clean) {
         setSelectedEnrollmentGroup(null);
       }
-    }
-
-    if (
-      errors[name] ||
-      ((name === 'panNumber' || name === 'voterId' || name === 'rationCard') &&
-        errors.aadhaarNumber?.includes('Enter Aadhaar / PAN'))
-    ) {
-      setErrors(prev => {
-        const n = { ...prev };
-        delete n[name];
-        if (
-          (name === 'panNumber' || name === 'voterId' || name === 'rationCard') &&
-          n.aadhaarNumber?.includes('Enter Aadhaar / PAN')
-        ) {
-          delete n.aadhaarNumber;
-        }
-        return n;
-      });
     }
   };
 
@@ -1706,54 +1773,12 @@ const CustomerRegistrationPage: React.FC = () => {
         newErrors.rationCard = 'Smart Card / Ration Card must be 10–12 characters (max 12)';
       }
 
-      // Strict Group Member Duplicate Check (same phone or same name+phone in the same group)
-      if (!editingMember && formData.groupId) {
-        const cleanPhone = formData.phone.replace(/\D/g, '').slice(-10);
-        const cleanName = formData.fullName.trim().toLowerCase();
-        const targetGroupCode = extractGroupCode(formData.groupId).toLowerCase();
-        if (targetGroupCode && (cleanPhone.length === 10 || cleanName)) {
-          const existingCust = getMonitoredCustomers(activeBranchId || null).find((c) => {
-            if (!c || c.id === formData.clientId) return false;
-            const cGroupCode = extractGroupCode(c.groupId || c.groupName || '').toLowerCase();
-            if (cGroupCode !== targetGroupCode) return false;
-            const cPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
-            const cName = String(c.name || '').trim().toLowerCase();
-            return (cleanPhone.length === 10 && cPhone === cleanPhone) || (cleanName && cName === cleanName && cPhone === cleanPhone);
-          });
-          if (existingCust) {
-            setDuplicateKycMatch({
-              isDuplicate: true,
-              matchedField: 'aadhaar',
-              message: `Already exists! Member ${existingCust.name} (${existingCust.id}) is already registered in this group.`,
-              existingRecord: {
-                customerId: existingCust.id,
-                customerName: existingCust.name,
-                phone: existingCust.phone || cleanPhone,
-                centerName: existingCust.centerName || 'Assigned Center',
-                groupName: existingCust.groupName || formData.groupId,
-                status: existingCust.status || 'Active',
-              },
-            });
-            newErrors.phone = `Already exists in this group! Linked to ${existingCust.name} (${existingCust.id}).`;
-          }
-        }
-      }
-
-      // Strict KYC Duplicate Check when Aadhaar or PAN is provided
-      if (cleanAadhaar || cleanPan) {
-        const dupCheck = checkKycDuplicates({
-          aadhaarNumber: formData.aadhaarNumber,
-          panNumber: formData.panNumber,
-          currentClientId: formData.clientId,
-        });
-
-        if (dupCheck.isDuplicate) {
-          setDuplicateKycMatch(dupCheck);
-          if (dupCheck.matchedField === 'aadhaar') {
-            newErrors.aadhaarNumber = `Already registered! Linked to ${dupCheck.existingRecord?.customerName} (${dupCheck.existingRecord?.customerId}).`;
-          } else if (dupCheck.matchedField === 'pan') {
-            newErrors.panNumber = `Already registered! Linked to ${dupCheck.existingRecord?.customerName} (${dupCheck.existingRecord?.customerId}).`;
-          }
+      // Strict 1-time uniqueness check across Aadhaar, PAN, Voter ID, Smart Card & Phone (against all registered customers & nominees)
+      const { customerDup, fieldErrors: dupFieldErrors } = runLiveDuplicateChecks(formData);
+      setDuplicateKycMatch(customerDup);
+      for (const f of CUSTOMER_UNIQUE_FIELDS) {
+        if (dupFieldErrors[f]) {
+          newErrors[f] = dupFieldErrors[f];
         }
       }
     }
@@ -1808,6 +1833,20 @@ const CustomerRegistrationPage: React.FC = () => {
       if (cleanNomVoter && cleanNomVoter.length !== 10) {
         newErrors.nomineeVoterId = 'Nominee Voter ID must be 10 alphanumeric characters';
       }
+      const cleanNomRation = (formData.nomineeRationCard || '').trim();
+      if (cleanNomRation && (cleanNomRation.length < 10 || cleanNomRation.length > 12)) {
+        newErrors.nomineeRationCard = 'Nominee Smart Card / Ration Card must be 10–12 characters (max 12)';
+      }
+
+      // Strict 1-time uniqueness check across Nominee Aadhaar, PAN, Voter ID, Smart Card & Phone
+      const { nomineeDup, fieldErrors: nomDupErrors } = runLiveDuplicateChecks(formData);
+      setDuplicateNomineeMatch(nomineeDup);
+      for (const f of NOMINEE_UNIQUE_FIELDS) {
+        if (nomDupErrors[f]) {
+          newErrors[f] = nomDupErrors[f];
+        }
+      }
+
       if (!hasNomineePhotoUploaded) {
         newErrors.nomineeDocs = 'Upload Nominee Passport Photo to proceed';
       } else if (!hasNomineeAadhaarUploaded) {
@@ -1842,9 +1881,12 @@ const CustomerRegistrationPage: React.FC = () => {
     if (Object.keys(newErrors).length > 0) {
       const firstKey = Object.keys(newErrors)[0];
       const firstError = Object.values(newErrors)[0];
+      const isDuplicateBlock = Object.values(newErrors).some((msg) =>
+        msg.toLowerCase().includes('already exists') || msg.toLowerCase().includes('already registered')
+      );
       addToast({
-        type: 'warning',
-        title: `${steps[stepIdx].label} Incomplete`,
+        type: isDuplicateBlock ? 'error' : 'warning',
+        title: isDuplicateBlock ? 'Already Exists Data — Cannot Proceed' : `${steps[stepIdx].label} Incomplete`,
         message: firstError,
       });
       setTimeout(() => {
@@ -1918,7 +1960,7 @@ const CustomerRegistrationPage: React.FC = () => {
         branchId: '', centerName: '', groupId: '',
         aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
         accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
-        nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '',
+        nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '', nomineeRationCard: '', nomineeRationCard: '',
         nomineeSameAddress: false, nomineeAddress: '', guarantorName: '', guarantorRelation: '',
         guarantorPhone: '', guarantorAadhaar: '', guarantorIncome: '', groupGuaranteeConsent: false,
         loanProduct: '', requestedAmount: '', tenorWeeks: '', repaymentFrequency: '',
@@ -1952,6 +1994,7 @@ const CustomerRegistrationPage: React.FC = () => {
       setMaxCompletedStep(-1);
       setCurrentStep(0);
       setDuplicateKycMatch(null);
+      setDuplicateNomineeMatch(null);
       setIsRegisteredCompleted(false);
       lastLocEditRef.current = 'init';
       setPincodeAutoStatus('idle');
@@ -1987,7 +2030,7 @@ const CustomerRegistrationPage: React.FC = () => {
       groupId: grp ? `${grp.id} (${grp.name})` : '',
       aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
       accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
-      nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '',
+      nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '', nomineeRationCard: '',
       nomineeSameAddress: false, nomineeAddress: '', guarantorName: '', guarantorRelation: '',
       guarantorPhone: '', guarantorAadhaar: '', guarantorIncome: '', groupGuaranteeConsent: false,
       loanProduct: '',
@@ -2031,6 +2074,7 @@ const CustomerRegistrationPage: React.FC = () => {
     setCurrentStep(0);
     setEnrolledSuccessData(null);
     setDuplicateKycMatch(null);
+    setDuplicateNomineeMatch(null);
     setIsRegisteredCompleted(false);
     setEditingMember(null);
     lastLocEditRef.current = 'init';
@@ -2108,6 +2152,7 @@ const CustomerRegistrationPage: React.FC = () => {
     setNomineeVoterPreview(member.kycData?.nomineeVoterUrl || member.creditApplicant?.nomineeVoterUrl || null);
     setErrors({});
     setDuplicateKycMatch(null);
+    setDuplicateNomineeMatch(null);
     setIsRegisteredCompleted(false);
     setEnrolledSuccessData(null);
     submitLockRef.current = false;
@@ -2138,20 +2183,22 @@ const CustomerRegistrationPage: React.FC = () => {
       return;
     }
 
-    // Strict KYC duplicate validation: prevent duplicate customer entries
-    const dupCheck = checkKycDuplicates({
-      aadhaarNumber: formData.aadhaarNumber,
-      panNumber: formData.panNumber,
-      currentClientId: formData.clientId,
-    });
-
-    if (dupCheck.isDuplicate) {
+    // Strict KYC & Phone duplicate validation across both Customer and Nominee
+    const { customerDup, nomineeDup, fieldErrors: submitDupErrors } = runLiveDuplicateChecks(formData);
+    if (Object.keys(submitDupErrors).length > 0) {
       submitLockRef.current = false;
-      setDuplicateKycMatch(dupCheck);
+      setDuplicateKycMatch(customerDup);
+      setDuplicateNomineeMatch(nomineeDup);
+      setErrors((prev) => ({ ...prev, ...submitDupErrors }));
+      if (customerDup) {
+        setCurrentStep(0);
+      } else if (nomineeDup) {
+        setCurrentStep(2);
+      }
       addToast({
         type: 'error',
-        title: 'Customer Already Registered!',
-        message: dupCheck.message || 'This customer KYC is already registered. Duplicate entries are blocked.',
+        title: 'Already Exists Data — Registration Blocked',
+        message: (customerDup || nomineeDup)?.message || 'This ID or phone number is already registered. Duplicate entries are blocked.',
       });
       return;
     }
@@ -2271,6 +2318,7 @@ const CustomerRegistrationPage: React.FC = () => {
         nomineeAge: formData.nomineeAge,
         nomineePanNumber: formData.nomineePanNumber,
         nomineeVoterId: formData.nomineeVoterId,
+        nomineeRationCard: formData.nomineeRationCard,
         registeredBy: currentUser?.displayName || 'Field Officer',
         aadhaarNumber: formData.aadhaarNumber,
         panNumber: formData.panNumber,
@@ -3082,52 +3130,7 @@ const CustomerRegistrationPage: React.FC = () => {
                     </div>
 
                     {/* Duplicate KYC Record Warning Banner */}
-                    {duplicateKycMatch && duplicateKycMatch.isDuplicate && (
-                      <div className="md:col-span-2 p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-950 shadow-sm space-y-3 mt-2">
-                        <div className="flex items-center justify-between">
-                          <span className="flex items-center gap-2 font-black text-xs uppercase tracking-wider text-red-700">
-                            <AlertCircle size={18} className="text-red-600 shrink-0" />
-                            KYC Record Already Registered in System
-                          </span>
-                          <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-red-200 text-red-900 border border-red-300">
-                            Duplicate Blocked
-                          </span>
-                        </div>
-                        <p className="text-xs text-red-800 font-semibold">
-                          {duplicateKycMatch.message}
-                        </p>
-                        <div className="bg-white p-3.5 rounded-xl border border-red-200 text-xs flex flex-wrap items-center justify-between gap-3 shadow-xs">
-                          <div>
-                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Existing Borrower</span>
-                            <strong className="text-[#0B1F3A] font-bold text-sm">
-                              {duplicateKycMatch.existingRecord?.customerName}
-                            </strong>
-                            <span className="ml-2 font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                              {duplicateKycMatch.existingRecord?.customerId}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Center / Group</span>
-                            <span className="font-semibold text-gray-800">
-                              {duplicateKycMatch.existingRecord?.centerName} ({duplicateKycMatch.existingRecord?.groupName})
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-gray-400 block text-[10px] font-bold uppercase tracking-wider">Status</span>
-                            <span className="font-bold text-emerald-700">
-                              {duplicateKycMatch.existingRecord?.status || 'Active'}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/customers/${duplicateKycMatch.existingRecord?.customerId}`)}
-                            className="px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#162D4A] text-white text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5 active:scale-95"
-                          >
-                            <span>View / Edit Existing Record →</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                    {renderDuplicateAlertBanner(duplicateKycMatch, 'md:col-span-2')}
                   </div>
                 </div>
 
@@ -4477,6 +4480,33 @@ const CustomerRegistrationPage: React.FC = () => {
                       {errors.nomineeVoterId && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.nomineeVoterId}</span>}
                     </div>
 
+                    {/* Nominee Smart Card / Ration Card Number */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                          Nominee Smart / Ration Card
+                        </label>
+                        <span className={`text-[10px] font-mono ${(formData.nomineeRationCard?.length || 0) >= 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
+                          {formData.nomineeRationCard?.length || 0}/12
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        name="nomineeRationCard"
+                        value={formData.nomineeRationCard}
+                        onChange={handleChange}
+                        placeholder="e.g. 333761284758"
+                        maxLength={12}
+                        className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body uppercase focus:outline-none focus:ring-1 shadow-sm ${
+                          errors.nomineeRationCard ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                        }`}
+                      />
+                      {errors.nomineeRationCard && <span className="text-[11px] text-red-500 font-semibold flex items-center gap-1"><AlertCircle size={12} /> {errors.nomineeRationCard}</span>}
+                    </div>
+
+                    {/* Duplicate Nominee KYC / Phone Record Warning Banner */}
+                    {renderDuplicateAlertBanner(duplicateNomineeMatch, 'md:col-span-3')}
+
                     {/* Address Checkbox */}
                     <div className="flex items-center gap-2 pt-2 md:col-span-3">
                       <input
@@ -5062,6 +5092,9 @@ const CustomerRegistrationPage: React.FC = () => {
                     </div>
                     <div className="space-y-2 text-xs">
                       <div><span className="text-gray-400 block text-[10px]">NOMINEE</span><span className="font-bold text-[#0B1F3A]">{formData.nomineeName} ({formData.nomineeRelation})</span></div>
+                      {formData.nomineeRationCard && (
+                        <div><span className="text-gray-400 block text-[10px]">NOMINEE SMART CARD</span><span className="font-mono font-semibold text-gray-800">{formData.nomineeRationCard}</span></div>
+                      )}
                       {formData.guarantorName && (
                         <div><span className="text-gray-400 block text-[10px]">GUARANTOR</span><span className="font-semibold text-gray-800">{formData.guarantorName}{formData.guarantorRelation ? ` (${formData.guarantorRelation})` : ''}</span></div>
                       )}

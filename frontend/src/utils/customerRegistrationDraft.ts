@@ -80,6 +80,7 @@ const MEANINGFUL_TEXT_FIELDS = [
   'nomineeAge',
   'nomineePanNumber',
   'nomineeVoterId',
+  'nomineeRationCard',
   'nomineeAddress',
   'guarantorName',
   'guarantorRelation',

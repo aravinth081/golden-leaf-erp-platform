@@ -281,6 +281,7 @@ export function buildEnrollmentFormPatchFromMember(
     nomineeAge: f.nomineeAge ? String(f.nomineeAge) : a?.nomineeAge ? String(a.nomineeAge) : '',
     nomineePanNumber: f.nomineePanNumber || a?.nomineePanNumber || '',
     nomineeVoterId: f.nomineeVoterId || a?.nomineeVoterId || '',
+    nomineeRationCard: f.nomineeRationCard || a?.nomineeRationCard || '',
     nomineeSameAddress: Boolean(f.nomineeSameAddress),
     nomineeAddress: f.nomineeAddress || '',
     guarantorName: f.guarantorName || '',

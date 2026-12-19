@@ -57,6 +57,7 @@ export interface MonitoredCustomer {
   aadhaarBackUrl?: string;
   panNumber: string;
   voterId: string;
+  rationCard?: string;
   customerPhotoAvailable: boolean;
   customerPhotoUrl?: string;
   nomineePhotoAvailable: boolean;
@@ -64,6 +65,10 @@ export interface MonitoredCustomer {
   nomineeName: string;
   nomineeRelation: string;
   nomineePhone: string;
+  nomineeAadhaar?: string;
+  nomineePanNumber?: string;
+  nomineeVoterId?: string;
+  nomineeRationCard?: string;
   kycStatus: 'Verified' | 'Pending' | 'Incomplete' | 'Rejected';
   // Customer Status
   status: 'Active' | 'Inactive';
@@ -181,11 +186,16 @@ function mergeCustomerEnrichmentFromCloud(
       aadhaarBackAvailable: Boolean(prev?.aadhaarBackAvailable || kyc.aadhaarBackUrl),
       panNumber: pickStr(prev?.panNumber, f.panNumber, kyc.panNumber),
       voterId: pickStr(prev?.voterId, f.voterId, kyc.voterId),
+      rationCard: pickStr(prev?.rationCard, f.rationCard, kyc.rationCard),
       customerPhotoAvailable: Boolean(prev?.customerPhotoAvailable || kyc.photoUrl),
       nomineePhotoAvailable: Boolean(prev?.nomineePhotoAvailable || kyc.nomineePhotoUrl),
       nomineeName: pickStr(prev?.nomineeName, f.nomineeName),
       nomineeRelation: pickStr(prev?.nomineeRelation, f.nomineeRelation),
       nomineePhone: pickStr(prev?.nomineePhone, f.nomineePhone),
+      nomineeAadhaar: pickStr(prev?.nomineeAadhaar, f.nomineeAadhaar),
+      nomineePanNumber: pickStr(prev?.nomineePanNumber, f.nomineePanNumber),
+      nomineeVoterId: pickStr(prev?.nomineeVoterId, f.nomineeVoterId),
+      nomineeRationCard: pickStr(prev?.nomineeRationCard, f.nomineeRationCard),
       kycStatus: prev?.kycStatus || 'Verified',
       status: prev?.status || 'Active',
       registrationDate: pickStr(prev?.registrationDate, f.enrolledDate, doc.createdAt),
@@ -225,11 +235,16 @@ function mergeCustomerEnrichmentFromCloud(
       aadhaarBackAvailable: Boolean(prev?.aadhaarBackAvailable || app.aadhaarBackUrl),
       panNumber: pickStr(prev?.panNumber, app.panNumber),
       voterId: pickStr(prev?.voterId, app.voterId),
+      rationCard: pickStr(prev?.rationCard, app.rationCard),
       customerPhotoAvailable: Boolean(prev?.customerPhotoAvailable || app.customerPhotoUrl),
       nomineePhotoAvailable: Boolean(prev?.nomineePhotoAvailable || app.nomineePhotoUrl),
       nomineeName: pickStr(prev?.nomineeName, app.nomineeName),
       nomineeRelation: pickStr(prev?.nomineeRelation, app.nomineeRelation),
       nomineePhone: pickStr(prev?.nomineePhone, app.nomineePhone),
+      nomineeAadhaar: pickStr(prev?.nomineeAadhaar, app.nomineeAadhaar),
+      nomineePanNumber: pickStr(prev?.nomineePanNumber, app.nomineePanNumber),
+      nomineeVoterId: pickStr(prev?.nomineeVoterId, app.nomineeVoterId),
+      nomineeRationCard: pickStr(prev?.nomineeRationCard, app.nomineeRationCard),
       kycStatus: prev?.kycStatus || 'Verified',
       status: prev?.status || 'Active',
       registrationDate: pickStr(prev?.registrationDate, app.submittedAt),

@@ -80,6 +80,7 @@ export interface CreditApplicant {
   nomineeAge?: string;
   nomineePanNumber?: string;
   nomineeVoterId?: string;
+  nomineeRationCard?: string;
   registeredBy?: string;
 
   // Stage 1: Customer Profile Verification
@@ -1147,6 +1148,7 @@ class CreditManagerService {
         nomineeAadhaar: applicantData.nomineeAadhaar || existing.nomineeAadhaar,
         nomineePanNumber: applicantData.nomineePanNumber || existing.nomineePanNumber,
         nomineeVoterId: applicantData.nomineeVoterId || existing.nomineeVoterId,
+        nomineeRationCard: applicantData.nomineeRationCard || existing.nomineeRationCard,
         documents:
           applicantData.documents && applicantData.documents.length > 0
             ? applicantData.documents
@@ -1240,6 +1242,7 @@ class CreditManagerService {
       nomineeAge: applicantData.nomineeAge,
       nomineePanNumber: applicantData.nomineePanNumber,
       nomineeVoterId: applicantData.nomineeVoterId,
+      nomineeRationCard: applicantData.nomineeRationCard,
       registeredBy: applicantData.registeredBy,
       customerVerificationStatus: applicantData.customerVerificationStatus || 'Pending',
       customerVerificationRemarks: applicantData.customerVerificationRemarks,

@@ -13,6 +13,7 @@ import { Modal, Input, Select, Button } from '../ui';
 import { useUIStore } from '../../store';
 import { getCenters, type Center } from '../../services/centerService';
 import { createClientEnrollment } from '../../services/clientService';
+import { checkAllKycDuplicates } from '../../services/kycDuplicateCheckService';
 
 export interface QuickCustomerRegistrationModalProps {
   isOpen: boolean;
@@ -94,6 +95,21 @@ export const QuickCustomerRegistrationModal: React.FC<QuickCustomerRegistrationM
     }
     if (!formData.address.trim()) {
       errs.address = 'Address is required';
+    }
+    const dupMatches = checkAllKycDuplicates({
+      phone: formData.mobile,
+      voterId: formData.voterId,
+      panNumber: formData.pan,
+      currentClientId: formData.clientId,
+    });
+    for (const dup of dupMatches) {
+      if (dup.matchedField === 'phone') {
+        errs.mobile = dup.message || 'Already exists data! Phone number already registered.';
+      } else if (dup.matchedField === 'voterId') {
+        errs.voterId = dup.message || 'Already exists data! Voter ID already registered.';
+      } else if (dup.matchedField === 'panNumber') {
+        errs.pan = dup.message || 'Already exists data! PAN Card already registered.';
+      }
     }
     setErrors(errs);
     return Object.keys(errs).length === 0;
@@ -322,6 +338,7 @@ export const QuickCustomerRegistrationModal: React.FC<QuickCustomerRegistrationM
               placeholder="ABC1234567"
               value={formData.voterId}
               onChange={handleChange}
+              error={errors.voterId}
             />
           </div>
 
