@@ -1064,6 +1064,103 @@ const DemandCollectionPage: React.FC = () => {
           </div>
         </div>
 
+        {/* TODAY COLLECTION */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Today Collection
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-emerald-700 tabular-nums">
+              {fmtCurrency(
+                filteredRecords
+                  .filter((r) => {
+                    const d = new Date((r as any).collectionDate || (r as any).dueDate || (r as any).date || '');
+                    const now = new Date();
+                    return !Number.isNaN(d.getTime()) && d.toDateString() === now.toDateString();
+                  })
+                  .reduce((s, r) => s + Number(r.collectedAmount || 0), 0)
+              )}
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
+            Collected today
+          </div>
+        </div>
+
+        {/* TODAY PENDING AMOUNT */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Today Pending Amount
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-amber-700 tabular-nums">
+              {fmtCurrency(
+                filteredRecords
+                  .filter((r) => {
+                    const d = new Date((r as any).dueDate || (r as any).collectionDate || (r as any).date || '');
+                    const now = new Date();
+                    return !Number.isNaN(d.getTime()) && d.toDateString() === now.toDateString();
+                  })
+                  .reduce((s, r) => s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)), 0)
+              )}
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
+            Due today remaining
+          </div>
+        </div>
+
+        {/* NC ARREAR AMOUNT */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              NC Arrear Amount
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-rose-700 tabular-nums">
+              {fmtCurrency(
+                filteredRecords
+                  .filter((r) => String(r.status || '').toLowerCase().includes('nc'))
+                  .reduce((s, r) => s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)), 0)
+              )}
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
+            Non-collected arrears
+          </div>
+        </div>
+
+        {/* YESTERDAY PENDING AMOUNT */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
+          <div className="h-8 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 truncate">
+              Yesterday Pending Amount
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
+              {fmtCurrency(
+                filteredRecords
+                  .filter((r) => {
+                    const d = new Date((r as any).dueDate || (r as any).collectionDate || (r as any).date || '');
+                    const yest = new Date();
+                    yest.setDate(yest.getDate() - 1);
+                    return !Number.isNaN(d.getTime()) && d.toDateString() === yest.toDateString();
+                  })
+                  .reduce((s, r) => s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)), 0)
+              )}
+            </span>
+          </div>
+          <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
+            Pending from yesterday
+          </div>
+        </div>
+
         {/* ADVANCE COLLECTION */}
         <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
           <div className="h-8 flex items-center justify-between gap-2">

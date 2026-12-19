@@ -510,6 +510,8 @@ export function getPendingBranchCheckoutsForDate(
   const allStaffStatuses: BMEodStaffCheckoutStatus[] = [];
 
   for (const emp of branchStaff) {
+    const empRole = String((emp as any).role || '').trim().toLowerCase();
+    if (empRole === 'credit_manager' || empRole === 'credit manager') continue;
     const primaryId = emp.employeeDocId || emp.id || emp.staffProfileId || emp.name;
     const empKey = (primaryId || '').trim().toLowerCase();
     if (!empKey || seenKeys.has(empKey)) continue;

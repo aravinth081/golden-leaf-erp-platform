@@ -95,6 +95,25 @@ export interface PendingRecordItem {
 type SortField = 'customer' | 'dueDate' | 'pendingAmount';
 type SortOrder = 'asc' | 'desc';
 
+function isPendingItemDueToday(item: PendingRecordItem): boolean {
+  const rawOriginal = (item.rawCollection?.date || '').trim();
+  if (rawOriginal === 'Today') return true;
+  const now = new Date();
+  const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayUtc = now.toISOString().slice(0, 10);
+  const rawDate = (item.dueDate || rawOriginal || '').trim();
+  if (!rawDate) return false;
+  if (rawDate.slice(0, 10) === todayLocal || rawDate.slice(0, 10) === todayUtc) {
+    return true;
+  }
+  const parsed = new Date(rawDate);
+  if (!Number.isNaN(parsed.getTime())) {
+    const pLocal = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+    return pLocal === todayLocal;
+  }
+  return false;
+}
+
 function buildPendingItems(currentUser?: any, activeBranchId?: string | null): PendingRecordItem[] {
   try {
     const role = getActorRole(currentUser);
@@ -212,7 +231,7 @@ function buildPendingItems(currentUser?: any, activeBranchId?: string | null): P
         branchId: col.branchId || 'BR-01',
         branchName: col.branchName || 'Main Branch',
         installment: col.installment || 'Weekly Installment',
-        dueDate: col.date === 'Today' ? new Date().toISOString().slice(0, 10) : col.date,
+        dueDate: col.date === 'Today' ? todayIso : col.date,
         dueAmount: due,
         collectedAmount: collected,
         pendingAmount: pending,
@@ -249,6 +268,7 @@ export const PendingCollectionPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCenter, setSelectedCenter] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState<'all' | 'Pending' | 'Partial' | 'Pending (NC)' | 'Delayed'>('all');
+  const [todayOnly, setTodayOnly] = useState<boolean>(false);
   const [sortField, setSortField] = useState<SortField>('pendingAmount');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
@@ -302,9 +322,15 @@ export const PendingCollectionPage: React.FC = () => {
     };
     window.addEventListener('glf-collections-updated', handleCollectionsUpdated);
     window.addEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-customers-updated', handleCollectionsUpdated);
+    window.addEventListener('glf-loans-updated', handleCollectionsUpdated);
+    window.addEventListener('storage', handleCollectionsUpdated);
     return () => {
       window.removeEventListener('glf-collections-updated', handleCollectionsUpdated);
       window.removeEventListener('glf-collection-groups-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-customers-updated', handleCollectionsUpdated);
+      window.removeEventListener('glf-loans-updated', handleCollectionsUpdated);
+      window.removeEventListener('storage', handleCollectionsUpdated);
     };
   }, [currentUser?.uid, selectedBranchId]);
 
@@ -317,6 +343,18 @@ export const PendingCollectionPage: React.FC = () => {
   const delayedCasesCount = useMemo(
     () => records.filter((r) => r.isDelayed || r.status === 'Delayed').length,
     [records]
+  );
+  const todayPendingItems = useMemo(
+    () => records.filter((r) => isPendingItemDueToday(r)),
+    [records]
+  );
+  const todayPendingAmount = useMemo(
+    () => todayPendingItems.reduce((acc, r) => acc + r.pendingAmount, 0),
+    [todayPendingItems]
+  );
+  const todayPendingCount = useMemo(
+    () => todayPendingItems.length,
+    [todayPendingItems]
   );
 
   // Dynamic Center list for filter (Section 25)
@@ -334,6 +372,11 @@ export const PendingCollectionPage: React.FC = () => {
     const queryDigits = searchQuery.replace(/\D/g, '');
 
     const filtered = records.filter((r) => {
+      // Today Pending Collection Filter
+      if (todayOnly && !isPendingItemDueToday(r)) {
+        return false;
+      }
+
       // Center Filter
       if (selectedCenter !== 'all' && r.centerName !== selectedCenter) {
         return false;
@@ -374,7 +417,7 @@ export const PendingCollectionPage: React.FC = () => {
       }
       return sortOrder === 'asc' ? comparison : -comparison;
     });
-  }, [records, searchQuery, selectedCenter, selectedStatus, sortField, sortOrder]);
+  }, [records, searchQuery, selectedCenter, selectedStatus, todayOnly, sortField, sortOrder]);
 
   const groupedPendingRecords = useMemo(() => {
     const map = new Map<
@@ -771,8 +814,8 @@ export const PendingCollectionPage: React.FC = () => {
         </div>
       </div>
 
-      {/* ── TOP 3 SUMMARY METRIC CARDS (Section 28, 29, 30, 33: PDF-First, Backed by Actual Data) ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* ── TOP 4 SUMMARY METRIC CARDS (Section 28, 29, 30, 33: PDF-First, Backed by Actual Data) ── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Total Pending Collection */}
         <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2 mb-2">
@@ -832,6 +875,51 @@ export const PendingCollectionPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Card 4: Today Pending (Real-time, Click to Filter) */}
+        <button
+          type="button"
+          onClick={() => setTodayOnly((prev) => !prev)}
+          className={`text-left rounded-2xl border p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between transition-all cursor-pointer ${
+            todayOnly
+              ? 'bg-[#0B1F3A] border-[#D4AF37] ring-2 ring-[#D4AF37]/40'
+              : 'bg-white border-amber-200 hover:border-[#D4AF37] hover:shadow-md'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span
+              className={`text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 ${
+                todayOnly ? 'text-[#D4AF37]' : 'text-[#64748B]'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
+              TODAY PENDING
+            </span>
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                todayOnly ? 'bg-white/10 text-[#D4AF37]' : 'bg-amber-50 text-amber-600'
+              }`}
+            >
+              <Calendar size={18} />
+            </div>
+          </div>
+          <div>
+            <div
+              className={`text-2xl font-black font-body tracking-tight ${
+                todayOnly ? 'text-white' : 'text-[#B45309]'
+              }`}
+            >
+              ₹{todayPendingAmount.toLocaleString('en-IN')}
+            </div>
+            <div
+              className={`text-[11px] font-semibold mt-1.5 ${
+                todayOnly ? 'text-slate-300' : 'text-[#64748B]'
+              }`}
+            >
+              {todayPendingCount} due today • {todayOnly ? 'Showing today only' : 'Click to filter'}
+            </div>
+          </div>
+        </button>
       </div>
 
       {/* ── SEARCH & FILTER BAR (Section 24, 25, 26) ── */}
@@ -886,13 +974,27 @@ export const PendingCollectionPage: React.FC = () => {
             <option value="Delayed">Delayed</option>
           </select>
 
-          {(searchQuery || selectedCenter !== 'all' || selectedStatus !== 'all') && (
+          {/* Today Pending Collection Toggle */}
+          <button
+            type="button"
+            onClick={() => setTodayOnly((prev) => !prev)}
+            className={`px-3 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+              todayOnly
+                ? 'bg-[#0B1F3A] text-[#D4AF37] border-[#0B1F3A] shadow-sm'
+                : 'bg-gray-50 text-[#0B1F3A] border-gray-200 hover:bg-amber-50/70 hover:border-[#D4AF37]/60'
+            }`}
+          >
+            Today Pending Collection
+          </button>
+
+          {(searchQuery || selectedCenter !== 'all' || selectedStatus !== 'all' || todayOnly) && (
             <button
               type="button"
               onClick={() => {
                 setSearchQuery('');
                 setSelectedCenter('all');
                 setSelectedStatus('all');
+                setTodayOnly(false);
               }}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#DC2626] hover:bg-red-50 transition-colors cursor-pointer"
             >

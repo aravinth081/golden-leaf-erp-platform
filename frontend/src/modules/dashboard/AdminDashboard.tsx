@@ -46,6 +46,9 @@ import {
   type EmployeeAttendanceRow,
   type EmployeeStatusCounts,
 } from '../../services/dashboardService';
+import { getMonitoredCollections } from '../../services/monitoringDataService';
+import { useUIStore } from '../../store';
+import { filterByBranchIfScoped } from '../../utils/croAccessScope';
 
 const RADIAN = Math.PI / 180;
 
@@ -111,6 +114,8 @@ function useTableScrollChaining() {
 
 export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
+  const selectedBranchId = useUIStore((s) => s.selectedBranchId);
+  const branchScope = selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : null;
   const branchTableWrapperRef = useTableScrollChaining();
   const attendanceTableWrapperRef = useTableScrollChaining();
 
@@ -137,19 +142,98 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // ─── Synchronous Initial State (0ms loading freeze) ───
-  const [stats, setStats] = useState<DashboardStats>(() => getInitialDashboardStats());
-  const [collectionToday, setCollectionToday] = useState<TodayCollectionStats>(() => getInitialTodayCollectionStats());
+  const [stats, setStats] = useState<DashboardStats>(() => getInitialDashboardStats(branchScope));
+  const [collectionToday, setCollectionToday] = useState<TodayCollectionStats>(() => getInitialTodayCollectionStats(branchScope));
   const [trendDays, setTrendDays] = useState<number>(7);
   const [activeCollectionMetric, setActiveCollectionMetric] = useState<CollectionMetricType>('today');
-  const [trendData, setTrendData] = useState<CollectionTrendPoint[]>(() => getInitialCollectionTrend(7, 'today'));
-  const [loanPortfolio, setLoanPortfolio] = useState<LoanPortfolioItem[]>(() => getInitialLoanPortfolio());
-  const [branchPerformance, setBranchPerformance] = useState<BranchPerformanceRow[]>(() => getBranchPerformanceData());
+  const [trendData, setTrendData] = useState<CollectionTrendPoint[]>(() => getInitialCollectionTrend(7, 'today', branchScope));
+  const [loanPortfolio, setLoanPortfolio] = useState<LoanPortfolioItem[]>(() => getInitialLoanPortfolio(branchScope));
+  const [branchPerformance, setBranchPerformance] = useState<BranchPerformanceRow[]>(() => getBranchPerformanceData(branchScope));
   const [attendanceData, setAttendanceData] = useState<{
     rows: EmployeeAttendanceRow[];
     counts: EmployeeStatusCounts;
   }>(() => getInitialEmployeeAttendance());
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [dataRevision, setDataRevision] = useState(0);
+  const [showNcDrilldown, setShowNcDrilldown] = useState(false);
+  const [ncSelectedBranch, setNcSelectedBranch] = useState<string | null>(null);
+  const [ncSelectedGroup, setNcSelectedGroup] = useState<string | null>(null);
+
+  const ncArrearSummary = useMemo(() => {
+    const allCols = filterByBranchIfScoped(getMonitoredCollections(null, 'all'), branchScope);
+    const ncRecords = allCols.filter((c) => {
+      const due = Number((c as any).dueAmount ?? (c as any).expectedAmount ?? 0);
+      const paid = Number(c.collectedAmount ?? 0);
+      const statusLower = String(c.status || '').toLowerCase();
+      const isNc = statusLower.includes('nc') || statusLower === 'pending' || statusLower === 'partial';
+      return isNc && due > paid;
+    });
+
+    const branchesMap = new Map<
+      string,
+      {
+        branchName: string;
+        totalArrear: number;
+        groups: Map<
+          string,
+          {
+            groupName: string;
+            totalArrear: number;
+            members: Array<{
+              id: string;
+              customerId: string;
+              customerName: string;
+              phone: string;
+              due: number;
+              paid: number;
+              arrear: number;
+              status: string;
+            }>;
+          }
+        >;
+      }
+    >();
+
+    let grandTotal = 0;
+    for (const r of ncRecords) {
+      const due = Number((r as any).dueAmount ?? (r as any).expectedAmount ?? 0);
+      const paid = Number(r.collectedAmount ?? 0);
+      const arrear = Math.max(0, due - paid);
+      if (arrear <= 0) continue;
+      grandTotal += arrear;
+
+      const bName = r.branchName || r.branchId || 'Main Branch';
+      const gName = r.groupName || r.area || 'Unassigned Group';
+
+      if (!branchesMap.has(bName)) {
+        branchesMap.set(bName, { branchName: bName, totalArrear: 0, groups: new Map() });
+      }
+      const bEntry = branchesMap.get(bName)!;
+      bEntry.totalArrear += arrear;
+
+      if (!bEntry.groups.has(gName)) {
+        bEntry.groups.set(gName, { groupName: gName, totalArrear: 0, members: [] });
+      }
+      const gEntry = bEntry.groups.get(gName)!;
+      gEntry.totalArrear += arrear;
+      gEntry.members.push({
+        id: r.id,
+        customerId: r.customerId || r.id,
+        customerName: r.customerName || 'Customer',
+        phone: r.customerPhone || (r as any).phone || '—',
+        due,
+        paid,
+        arrear,
+        status: r.status || 'Pending',
+      });
+    }
+
+    return {
+      grandTotal,
+      branches: Array.from(branchesMap.values()),
+    };
+  }, [branchScope, isRefreshing, dataRevision]);
 
   // Animated Numbers
   const animCustomers = useAnimatedCounter(stats.totalCustomers);
@@ -427,12 +511,12 @@ export const AdminDashboard: React.FC = () => {
         branchRes,
         attendanceRes,
       ] = await Promise.all([
-        getDashboardStats(),
-        getTodayCollectionStats(),
-        getCollectionTrend(trendDays, activeCollectionMetric),
-        getLoanPortfolioBreakdown(),
-        Promise.resolve(getBranchPerformanceData()),
-        getEmployeeAttendanceToday(),
+        getDashboardStats(branchScope),
+        getTodayCollectionStats(branchScope),
+        getCollectionTrend(trendDays, activeCollectionMetric, branchScope),
+        getLoanPortfolioBreakdown(branchScope),
+        Promise.resolve(getBranchPerformanceData(branchScope)),
+        getEmployeeAttendanceToday(branchScope),
       ]);
 
       setStats(statsRes);
@@ -446,36 +530,60 @@ export const AdminDashboard: React.FC = () => {
     } finally {
       setIsRefreshing(false);
     }
-  }, [trendDays, activeCollectionMetric]);
+  }, [trendDays, activeCollectionMetric, branchScope]);
 
   const handleMetricChange = (metric: CollectionMetricType) => {
     setActiveCollectionMetric(metric);
-    setTrendData(getInitialCollectionTrend(trendDays, metric));
+    setTrendData(getInitialCollectionTrend(trendDays, metric, branchScope));
     setPinnedTrend(null);
   };
 
   const handleTimeframeChange = (days: number) => {
     setTrendDays(days);
-    setTrendData(getInitialCollectionTrend(days, activeCollectionMetric));
+    setTrendData(getInitialCollectionTrend(days, activeCollectionMetric, branchScope));
     setPinnedTrend(null);
   };
 
   // In-memory data refresh without full page reload
   const handleFullRefresh = () => {
+    setDataRevision((n) => n + 1);
     loadDashboardData(true);
   };
 
   useEffect(() => {
     loadDashboardData(false);
+    const handleLiveSync = () => {
+      setDataRevision((n) => n + 1);
+      loadDashboardData(false);
+    };
+    window.addEventListener('glf-customers-updated', handleLiveSync);
+    window.addEventListener('glf-loans-updated', handleLiveSync);
+    window.addEventListener('glf-collections-updated', handleLiveSync);
+    window.addEventListener('glf-collection-groups-updated', handleLiveSync);
+    window.addEventListener('glf-branches-updated', handleLiveSync);
+    window.addEventListener('glf-branch-switched', handleLiveSync);
+    window.addEventListener('storage', handleLiveSync);
     const interval = setInterval(() => loadDashboardData(false), 60000);
-    return () => clearInterval(interval);
+    return () => {
+      window.removeEventListener('glf-customers-updated', handleLiveSync);
+      window.removeEventListener('glf-loans-updated', handleLiveSync);
+      window.removeEventListener('glf-collections-updated', handleLiveSync);
+      window.removeEventListener('glf-collection-groups-updated', handleLiveSync);
+      window.removeEventListener('glf-branches-updated', handleLiveSync);
+      window.removeEventListener('glf-branch-switched', handleLiveSync);
+      window.removeEventListener('storage', handleLiveSync);
+      clearInterval(interval);
+    };
   }, [loadDashboardData]);
 
   useEffect(() => {
     const unsubscribe = listenToTodayCollections((liveCollections) => {
       if (!Array.isArray(liveCollections) || liveCollections.length === 0) return;
 
-      const liveCollected = liveCollections
+      const scopedLive = filterByBranchIfScoped(liveCollections as any[], branchScope);
+      if (scopedLive.length === 0) return;
+
+      const liveCollected = scopedLive
         .filter((c) => c.status !== 'nc')
         .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
 
@@ -488,14 +596,14 @@ export const AdminDashboard: React.FC = () => {
             collectedAmount: liveCollected,
             pendingAmount: pending,
             collectionPercent: target > 0 ? Math.round((liveCollected / target) * 1000) / 10 : prev.collectionPercent,
-            totalEntries: liveCollections.length,
+            totalEntries: scopedLive.length,
           };
         });
       }
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [branchScope]);
 
   const periodTotal = trendData.reduce((sum, d) => sum + (d.amount || 0), 0);
   const periodAvg = trendData.length > 0 ? Math.round(periodTotal / trendData.length) : 0;
@@ -605,8 +713,8 @@ export const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* ── 2. DASHBOARD KPI CARDS (Executive Swiss Banking Precision) ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 font-sans">
+      {/* ── 2. DASHBOARD KPI CARDS (Executive Swiss Banking Precision — Clean 3x2 Grid) ── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 font-sans">
 
         {/* CARD 1: TOTAL CUSTOMERS */}
         <div
@@ -735,7 +843,7 @@ export const AdminDashboard: React.FC = () => {
         {/* CARD 5: TOTAL OUTSTANDING */}
         <div
           onClick={() => navigate('/admin/loans')}
-          className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group sm:col-span-2 lg:col-span-1"
+          className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group"
         >
           <div>
             <div className="flex items-center justify-between gap-2">
@@ -761,7 +869,165 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
 
+        {/* CARD 6: NC ARREAR */}
+        <div
+          onClick={() => {
+            setNcSelectedBranch(null);
+            setNcSelectedGroup(null);
+            setShowNcDrilldown(true);
+          }}
+          className="bg-white rounded-2xl border border-rose-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-h-[142px] cursor-pointer group"
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-rose-600 uppercase tracking-wider font-sans whitespace-nowrap">
+                NC Arrear
+              </span>
+              <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-700 border border-rose-200/80 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <AlertCircle size={15} strokeWidth={1.85} />
+              </div>
+            </div>
+
+            <div className="my-2.5">
+              <span className="text-2xl sm:text-[26px] font-extrabold text-rose-700 font-manrope tracking-tight tabular-nums block truncate">
+                {formatINR(ncArrearSummary.grandTotal)}
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium truncate">
+            <span>{ncArrearSummary.branches.length} Branches</span>
+            <span className="text-slate-300">•</span>
+            <span className="text-rose-600 font-semibold">Click for Branch → Group → Member</span>
+          </div>
+        </div>
+
       </div>
+
+      {/* ── NC ARREAR DRILL-DOWN MODAL ── */}
+      {showNcDrilldown && (
+        <div
+          onClick={() => setShowNcDrilldown(false)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-[#0B1F3A] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold uppercase tracking-wider">
+                  NC Arrear Drill-Down — {formatINR(ncArrearSummary.grandTotal)}
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  {ncSelectedGroup
+                    ? `${ncSelectedBranch} → ${ncSelectedGroup} (Members)`
+                    : ncSelectedBranch
+                    ? `${ncSelectedBranch} (Select Group)`
+                    : 'Select Branch to view Groups & Members'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNcDrilldown(false)}
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-3">
+              {!ncSelectedBranch ? (
+                ncArrearSummary.branches.length === 0 ? (
+                  <p className="text-sm text-slate-500 text-center py-6">No NC arrears found.</p>
+                ) : (
+                  ncArrearSummary.branches.map((b) => (
+                    <button
+                      key={b.branchName}
+                      type="button"
+                      onClick={() => setNcSelectedBranch(b.branchName)}
+                      className="w-full p-4 rounded-xl border border-slate-200 hover:border-[#D4AF37] bg-slate-50/70 hover:bg-amber-50/40 flex items-center justify-between cursor-pointer text-left"
+                    >
+                      <div>
+                        <p className="font-bold text-[#0B1F3A] text-sm">{b.branchName}</p>
+                        <p className="text-xs text-slate-500">{b.groups.size} Group(s) with NC Arrear</p>
+                      </div>
+                      <span className="text-sm font-extrabold text-rose-700">{formatINR(b.totalArrear)}</span>
+                    </button>
+                  ))
+                )
+              ) : !ncSelectedGroup ? (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setNcSelectedBranch(null)}
+                    className="text-xs font-bold text-[#0B1F3A] hover:underline cursor-pointer"
+                  >
+                    ← Back to Branches
+                  </button>
+                  {Array.from(
+                    ncArrearSummary.branches.find((b) => b.branchName === ncSelectedBranch)?.groups.values() || []
+                  ).map((g) => (
+                    <button
+                      key={g.groupName}
+                      type="button"
+                      onClick={() => setNcSelectedGroup(g.groupName)}
+                      className="w-full p-4 rounded-xl border border-slate-200 hover:border-[#D4AF37] bg-slate-50/70 hover:bg-amber-50/40 flex items-center justify-between cursor-pointer text-left"
+                    >
+                      <div>
+                        <p className="font-bold text-[#0B1F3A] text-sm">{g.groupName}</p>
+                        <p className="text-xs text-slate-500">{g.members.length} Member(s)</p>
+                      </div>
+                      <span className="text-sm font-extrabold text-rose-700">{formatINR(g.totalArrear)}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setNcSelectedGroup(null)}
+                    className="text-xs font-bold text-[#0B1F3A] hover:underline cursor-pointer"
+                  >
+                    ← Back to Groups in {ncSelectedBranch}
+                  </button>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-600 font-bold uppercase text-[11px]">
+                          <th className="py-2.5 px-3">Member</th>
+                          <th className="py-2.5 px-3">Phone</th>
+                          <th className="py-2.5 px-3 text-right">Need to Pay</th>
+                          <th className="py-2.5 px-3 text-right">Paid</th>
+                          <th className="py-2.5 px-3 text-right">NC Arrear</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(
+                          ncArrearSummary.branches
+                            .find((b) => b.branchName === ncSelectedBranch)
+                            ?.groups.get(ncSelectedGroup)?.members || []
+                        ).map((m) => (
+                          <tr key={m.id}>
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-[#0B1F3A]">{m.customerName}</div>
+                              <div className="text-[11px] text-slate-400 font-mono">{m.customerId}</div>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-slate-600">{m.phone}</td>
+                            <td className="py-2.5 px-3 text-right font-semibold">{formatINR(m.due)}</td>
+                            <td className="py-2.5 px-3 text-right font-semibold text-emerald-700">{formatINR(m.paid)}</td>
+                            <td className="py-2.5 px-3 text-right font-extrabold text-rose-700">{formatINR(m.arrear)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── 3. ANALYTICS CHARTS (Sections 27 & 28) ── */}
       <div id="analytics-charts-section" className="grid grid-cols-1 lg:grid-cols-12 gap-6 scroll-mt-6">

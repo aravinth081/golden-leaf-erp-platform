@@ -3,11 +3,11 @@
 // Reusable active branch indicator & switcher for CM / BM / Admin pages
 // ──────────────────────────────────────────────────
 
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Building2 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
 import { getStoredBranches } from '../../services/branchService';
-import { matchBranchId } from '../../services/creditManagerService';
+import { creditManagerService, matchBranchId } from '../../services/creditManagerService';
 import { canSwitchAllBranches } from '../../types';
 
 interface BranchSwitchPillProps {
@@ -28,7 +28,48 @@ export const BranchSwitchPill: React.FC<BranchSwitchPillProps> = ({
   const role = user?.customClaims?.role;
   const isAdmin = role === 'admin' || role === 'area_manager';
   const canSwitch = canSwitchAllBranches(role);
-  const branches = React.useMemo(() => getStoredBranches(), [selectedBranchId]);
+  const branches = useMemo(() => getStoredBranches(), [selectedBranchId]);
+  const [alertRev, setAlertRev] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setAlertRev((n) => n + 1);
+    window.addEventListener('glf-customers-updated', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener('glf-customers-updated', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
+
+  const pendingByBranchId = useMemo(() => {
+    const map = new Map<string, number>();
+    const applicants = creditManagerService.getApplicants();
+    for (const app of applicants) {
+      if (!app) continue;
+      const isPending =
+        app.finalApprovalStatus === 'Pending' ||
+        app.branchManagerApprovalStatus === 'Pending' ||
+        app.kycStatus === 'Pending' ||
+        app.customerVerificationStatus === 'Pending';
+      if (!isPending) continue;
+      const appBranch = app.branchId || (app as any).branchName || '';
+      const target = branches.find(
+        (b) =>
+          matchBranchId(appBranch, b.id) ||
+          (b.code ? matchBranchId(appBranch, b.code) : false) ||
+          matchBranchId(appBranch, b.name)
+      );
+      if (target) {
+        map.set(target.id, (map.get(target.id) || 0) + 1);
+      }
+    }
+    return map;
+  }, [branches, alertRev]);
+
+  const totalPendingCount = useMemo(
+    () => Array.from(pendingByBranchId.values()).reduce((sum, n) => sum + n, 0),
+    [pendingByBranchId]
+  );
 
   const rawBranch =
     selectedBranchId ||
@@ -72,9 +113,15 @@ export const BranchSwitchPill: React.FC<BranchSwitchPillProps> = ({
 
   return (
     <div
-      className={`inline-flex items-center gap-1.5 h-9 pl-3 pr-2 rounded-xl bg-white border border-slate-200/90 hover:border-[#D4AF37]/60 shadow-2xs transition-colors ${className}`}
+      className={`relative inline-flex items-center gap-1.5 h-9 pl-3 pr-2 rounded-xl bg-white border border-slate-200/90 hover:border-[#D4AF37]/60 shadow-2xs transition-colors ${className}`}
     >
       <Building2 size={13.5} className="text-[#D4AF37] shrink-0" />
+      {totalPendingCount > 0 && (
+        <span
+          className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0"
+          title={`${totalPendingCount} pending CRO registration(s) awaiting Credit Manager action`}
+        />
+      )}
       <select
         value={selectValue}
         onChange={(e) => {
@@ -101,12 +148,19 @@ export const BranchSwitchPill: React.FC<BranchSwitchPillProps> = ({
         aria-label="Switch Active Branch"
         className="bg-transparent text-xs font-bold text-[#0B1F3A] focus:outline-none cursor-pointer pr-1"
       >
-        {allowAllForAdmin && isAdmin && <option value="all">All Branches</option>}
-        {branches.map((b) => (
-          <option key={b.id} value={b.id}>
-            {b.name} ({b.code})
+        {allowAllForAdmin && isAdmin && (
+          <option value="all">
+            {totalPendingCount > 0 ? `🔴 All Branches (${totalPendingCount} Pending)` : 'All Branches'}
           </option>
-        ))}
+        )}
+        {branches.map((b) => {
+          const pending = pendingByBranchId.get(b.id) || 0;
+          return (
+            <option key={b.id} value={b.id}>
+              {pending > 0 ? `🔴 ${b.name} (${b.code}) — ${pending} Pending` : `${b.name} (${b.code})`}
+            </option>
+          );
+        })}
       </select>
     </div>
   );

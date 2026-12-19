@@ -166,6 +166,16 @@ export function filterGroupsForActor(
   return groups.filter((g) => Boolean(g) && isGroupAssignedToCro(g, tokens));
 }
 
+function extractGroupCodeNorm(raw?: string | null): string {
+  const clean = norm(raw);
+  if (!clean) return '';
+  const parenMatch = /^([a-z0-9_-]+)\s*\(/i.exec(clean);
+  if (parenMatch) return parenMatch[1].trim();
+  const dashMatch = /^([a-z0-9_-]+)\s*[-—]\s*/i.exec(clean);
+  if (dashMatch) return dashMatch[1].trim();
+  return clean;
+}
+
 export function filterCustomersForActor(
   customers: MonitoredCustomer[],
   allGroups: BranchCollectionGroup[],
@@ -177,13 +187,15 @@ export function filterCustomersForActor(
   return customers.filter((cust) => {
     if (!cust) return false;
     const gId = norm(cust.groupId);
+    const gCode = extractGroupCodeNorm(cust.groupId) || extractGroupCodeNorm(cust.groupName);
     const gName = norm(cust.groupName);
-    if (gId && idx.allowedGroupIds.has(gId)) return true;
+    if ((gId && idx.allowedGroupIds.has(gId)) || (gCode && idx.allowedGroupIds.has(gCode))) return true;
     if (gName && idx.allowedGroupNames.has(gName)) return true;
 
     // If customer belongs to a registered group assigned to ANOTHER CRO, block access
     if (
       (gId && idx.registeredGroupIds.has(gId)) ||
+      (gCode && idx.registeredGroupIds.has(gCode)) ||
       (gName && idx.registeredGroupNames.has(gName))
     ) {
       return false;

@@ -48,6 +48,8 @@ import {
   resolvePincodeByLocationSync,
   fetchPincodeByLocation,
 } from '../../services/pincodeService';
+import { extractGroupCode } from '../../utils/groupEnrollmentHelpers';
+import { getMonitoredCustomers } from '../../services/monitoringDataService';
 import {
   type CustomerRegistrationDraft,
   type CustomerRegistrationDraftDocs,
@@ -395,6 +397,9 @@ const CustomerRegistrationPage: React.FC = () => {
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [aadhaarDocName, setAadhaarDocName] = useState<string | null>(null);
   const [aadhaarPreview, setAadhaarPreview] = useState<string | null>(null);
+  const [aadhaarBackDocName, setAadhaarBackDocName] = useState<string | null>(null);
+  const [aadhaarBackPreview, setAadhaarBackPreview] = useState<string | null>(null);
+  const [isUploadingAadhaarBack, setIsUploadingAadhaarBack] = useState(false);
   const [panDocName, setPanDocName] = useState<string | null>(null);
   const [panPreview, setPanPreview] = useState<string | null>(null);
   const [voterDocName, setVoterDocName] = useState<string | null>(null);
@@ -411,6 +416,9 @@ const CustomerRegistrationPage: React.FC = () => {
   const [nomineePhotoPreview, setNomineePhotoPreview] = useState<string | null>(null);
   const [nomineeAadhaarDocName, setNomineeAadhaarDocName] = useState<string | null>(null);
   const [nomineeAadhaarPreview, setNomineeAadhaarPreview] = useState<string | null>(null);
+  const [nomineeAadhaarBackDocName, setNomineeAadhaarBackDocName] = useState<string | null>(null);
+  const [nomineeAadhaarBackPreview, setNomineeAadhaarBackPreview] = useState<string | null>(null);
+  const [isUploadingNomineeAadhaarBack, setIsUploadingNomineeAadhaarBack] = useState(false);
   const [nomineePanDocName, setNomineePanDocName] = useState<string | null>(null);
   const [nomineePanPreview, setNomineePanPreview] = useState<string | null>(null);
   const [nomineeVoterDocName, setNomineeVoterDocName] = useState<string | null>(null);
@@ -450,6 +458,7 @@ const CustomerRegistrationPage: React.FC = () => {
     address: '',
     addressLine2: '',
     landmark: '',
+    village: '',
     city: '',
     district: '',
     state: '',
@@ -774,6 +783,7 @@ const CustomerRegistrationPage: React.FC = () => {
   const latestStateRef = useRef(formData.state);
   latestStateRef.current = formData.state;
   const [pincodeAutoStatus, setPincodeAutoStatus] = useState<'idle' | 'loading' | 'verified'>('idle');
+  const [villageOptions, setVillageOptions] = useState<string[]>([]);
 
   // Bidirectional City <-> Pincode auto-fill
   useEffect(() => {
@@ -865,8 +875,13 @@ const CustomerRegistrationPage: React.FC = () => {
       const local = getPincodeDetailsSync(cleanPin);
       if (local) {
         lastLocEditRef.current = 'auto';
+        const localVillage = local.postOfficeName || local.options?.[0] || '';
+        if (local.options && local.options.length > 0) {
+          setVillageOptions(local.options);
+        }
         setFormData(prev => ({
           ...prev,
+          village: localVillage || prev.village,
           city: local.city || prev.city,
           district: local.district || local.city || prev.district,
           state: local.state || prev.state,
@@ -887,8 +902,13 @@ const CustomerRegistrationPage: React.FC = () => {
         if (reqId !== locRequestIdRef.current) return;
         if (details) {
           lastLocEditRef.current = 'auto';
+          const apiVillage = details.postOfficeName || details.options?.[0] || '';
+          if (details.options && details.options.length > 0) {
+            setVillageOptions(details.options);
+          }
           setFormData(prev => ({
             ...prev,
+            village: apiVillage || prev.village,
             city: details.city || prev.city,
             district: details.district || details.city || prev.district,
             state: details.state || prev.state,
@@ -1016,6 +1036,36 @@ const CustomerRegistrationPage: React.FC = () => {
         val = val.replace(/\D/g, '').slice(0, 12);
       } else if (name === 'rationCard') {
         val = val.toUpperCase().replace(/[^A-Z0-9/]/g, '').slice(0, 12);
+      } else if (name === 'phone') {
+        const cleanPhone = val.replace(/\D/g, '').slice(0, 10);
+        if (cleanPhone.length === 10 && !editingMember && formData.groupId) {
+          const targetGroupCode = extractGroupCode(formData.groupId).toLowerCase();
+          const existingCust = getMonitoredCustomers(activeBranchId || null).find((c) => {
+            if (!c || c.id === formData.clientId) return false;
+            const cGroupCode = extractGroupCode(c.groupId || c.groupName || '').toLowerCase();
+            const cPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
+            return targetGroupCode && cGroupCode === targetGroupCode && cPhone === cleanPhone;
+          });
+          if (existingCust) {
+            setDuplicateKycMatch({
+              isDuplicate: true,
+              matchedField: 'aadhaar',
+              message: `Already exists! Member ${existingCust.name} (${existingCust.id}) with phone ${cleanPhone} is already registered in this group.`,
+              existingRecord: {
+                customerId: existingCust.id,
+                customerName: existingCust.name,
+                phone: existingCust.phone || cleanPhone,
+                centerName: existingCust.centerName || 'Assigned Center',
+                groupName: existingCust.groupName || formData.groupId,
+                status: existingCust.status || 'Active',
+              },
+            });
+            setErrors((prev) => ({
+              ...prev,
+              phone: `Already exists in this group! Linked to ${existingCust.name} (${existingCust.id}).`,
+            }));
+          }
+        }
       } else if (name === 'phone' || name === 'nomineePhone' || name === 'guarantorPhone') {
         val = val.replace(/\D/g, '').slice(0, 10);
       } else if (name === 'pincode') {
@@ -1096,13 +1146,65 @@ const CustomerRegistrationPage: React.FC = () => {
   };
 
   const handleDocUpload = async (
-    type: 'aadhaar' | 'pan' | 'voter' | 'smart_card' | 'passbook' | 'other',
+    type: 'aadhaar' | 'aadhaar_back' | 'pan' | 'voter' | 'smart_card' | 'passbook' | 'other' | 'nominee_aadhaar_back',
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const targetId = formData.clientId || generatedClientId;
+
+    if (type === 'aadhaar_back') {
+      setIsUploadingAadhaarBack(true);
+      setAadhaarBackDocName(file.name);
+      try {
+        const resUrl = await uploadKYCDocument(file, targetId, 'aadhaar_back');
+        if (resUrl) {
+          setAadhaarBackPreview(resUrl);
+          addToast({
+            type: 'success',
+            title: 'Aadhaar Back Uploaded',
+            message: `${file.name} uploaded and secured.`,
+          });
+        }
+      } catch (err: any) {
+        console.error('Aadhaar back upload error:', err);
+        addToast({
+          type: 'error',
+          title: 'Upload Failed',
+          message: err.message || 'Could not upload Aadhaar Back document.',
+        });
+      } finally {
+        setIsUploadingAadhaarBack(false);
+      }
+      return;
+    }
+
+    if (type === 'nominee_aadhaar_back') {
+      setIsUploadingNomineeAadhaarBack(true);
+      setNomineeAadhaarBackDocName(file.name);
+      try {
+        const resUrl = await uploadKYCDocument(file, targetId, 'aadhaar_back');
+        if (resUrl) {
+          setNomineeAadhaarBackPreview(resUrl);
+          addToast({
+            type: 'success',
+            title: 'Nominee Aadhaar Back Uploaded',
+            message: `${file.name} uploaded and secured.`,
+          });
+        }
+      } catch (err: any) {
+        console.error('Nominee Aadhaar back upload error:', err);
+        addToast({
+          type: 'error',
+          title: 'Upload Failed',
+          message: err.message || 'Could not upload Nominee Aadhaar Back document.',
+        });
+      } finally {
+        setIsUploadingNomineeAadhaarBack(false);
+      }
+      return;
+    }
 
     if (type === 'aadhaar') {
       setIsUploadingAadhaar(true);
@@ -1604,6 +1706,39 @@ const CustomerRegistrationPage: React.FC = () => {
         newErrors.rationCard = 'Smart Card / Ration Card must be 10–12 characters (max 12)';
       }
 
+      // Strict Group Member Duplicate Check (same phone or same name+phone in the same group)
+      if (!editingMember && formData.groupId) {
+        const cleanPhone = formData.phone.replace(/\D/g, '').slice(-10);
+        const cleanName = formData.fullName.trim().toLowerCase();
+        const targetGroupCode = extractGroupCode(formData.groupId).toLowerCase();
+        if (targetGroupCode && (cleanPhone.length === 10 || cleanName)) {
+          const existingCust = getMonitoredCustomers(activeBranchId || null).find((c) => {
+            if (!c || c.id === formData.clientId) return false;
+            const cGroupCode = extractGroupCode(c.groupId || c.groupName || '').toLowerCase();
+            if (cGroupCode !== targetGroupCode) return false;
+            const cPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
+            const cName = String(c.name || '').trim().toLowerCase();
+            return (cleanPhone.length === 10 && cPhone === cleanPhone) || (cleanName && cName === cleanName && cPhone === cleanPhone);
+          });
+          if (existingCust) {
+            setDuplicateKycMatch({
+              isDuplicate: true,
+              matchedField: 'aadhaar',
+              message: `Already exists! Member ${existingCust.name} (${existingCust.id}) is already registered in this group.`,
+              existingRecord: {
+                customerId: existingCust.id,
+                customerName: existingCust.name,
+                phone: existingCust.phone || cleanPhone,
+                centerName: existingCust.centerName || 'Assigned Center',
+                groupName: existingCust.groupName || formData.groupId,
+                status: existingCust.status || 'Active',
+              },
+            });
+            newErrors.phone = `Already exists in this group! Linked to ${existingCust.name} (${existingCust.id}).`;
+          }
+        }
+      }
+
       // Strict KYC Duplicate Check when Aadhaar or PAN is provided
       if (cleanAadhaar || cleanPan) {
         const dupCheck = checkKycDuplicates({
@@ -1705,12 +1840,20 @@ const CustomerRegistrationPage: React.FC = () => {
     setErrors(newErrors);
 
     if (Object.keys(newErrors).length > 0) {
+      const firstKey = Object.keys(newErrors)[0];
       const firstError = Object.values(newErrors)[0];
       addToast({
         type: 'warning',
         title: `${steps[stepIdx].label} Incomplete`,
         message: firstError,
       });
+      setTimeout(() => {
+        const el = document.querySelector(`[name="${firstKey}"]`) as HTMLElement | null;
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.focus?.();
+        }
+      }, 50);
       return false;
     }
 
@@ -1771,7 +1914,7 @@ const CustomerRegistrationPage: React.FC = () => {
         fullName: '', guardianName: '', phone: '', alternatePhone: '', email: '', dob: '', age: '',
         gender: '', maritalStatus: '', occupation: '', monthlyIncome: '',
         monthlyExpenses: '', houseOwnership: '', yearsInResidence: '', address: '', addressLine2: '',
-        landmark: '', city: '', district: '', state: '', pincode: '',
+        landmark: '', village: '', city: '', district: '', state: '', pincode: '',
         branchId: '', centerName: '', groupId: '',
         aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
         accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
@@ -1838,7 +1981,7 @@ const CustomerRegistrationPage: React.FC = () => {
       fullName: '', guardianName: '', phone: '', alternatePhone: '', email: '', dob: '', age: '',
       gender: '', maritalStatus: '', occupation: '', monthlyIncome: '',
       monthlyExpenses: '', houseOwnership: '', yearsInResidence: '', address: '', addressLine2: '',
-      landmark: '', city: '', district: '', state: '', pincode: '',
+      landmark: '', village: '', city: '', district: '', state: '', pincode: '',
       branchId: grp?.branchId || activeBranchId || '',
       centerName: grp ? `${grp.id} - ${grp.name}` : '',
       groupId: grp ? `${grp.id} (${grp.name})` : '',
@@ -2024,6 +2167,7 @@ const CustomerRegistrationPage: React.FC = () => {
 
       const cloudPhotoUrl = sanitizeCloudUrl(photoPreview);
       const cloudAadhaarUrl = sanitizeCloudUrl(aadhaarPreview);
+      const cloudAadhaarBackUrl = sanitizeCloudUrl(aadhaarBackPreview);
       const cloudPanUrl = sanitizeCloudUrl(panPreview);
       const cloudVoterUrl = sanitizeCloudUrl(voterPreview);
       const cloudSmartCardUrl = sanitizeCloudUrl(smartCardPreview);
@@ -2031,6 +2175,7 @@ const CustomerRegistrationPage: React.FC = () => {
       const cloudOtherUrl = sanitizeCloudUrl(otherPreview);
       const cloudNomineePhotoUrl = sanitizeCloudUrl(nomineePhotoPreview);
       const cloudNomineeAadhaarUrl = sanitizeCloudUrl(nomineeAadhaarPreview);
+      const cloudNomineeAadhaarBackUrl = sanitizeCloudUrl(nomineeAadhaarBackPreview);
       const cloudNomineePanUrl = sanitizeCloudUrl(nomineePanPreview);
       const cloudNomineeVoterUrl = sanitizeCloudUrl(nomineeVoterPreview);
 
@@ -2051,6 +2196,7 @@ const CustomerRegistrationPage: React.FC = () => {
         otherDocTitle: otherDocTitle || 'Supporting Document',
         nomineePhotoUrl: cloudNomineePhotoUrl,
         nomineeAadhaarUrl: cloudNomineeAadhaarUrl,
+        nomineeAadhaarBackUrl: cloudNomineeAadhaarBackUrl,
         nomineePanUrl: cloudNomineePanUrl,
         nomineeVoterUrl: cloudNomineeVoterUrl,
       };
@@ -2112,6 +2258,7 @@ const CustomerRegistrationPage: React.FC = () => {
         gender: formData.gender,
         maritalStatus: formData.maritalStatus,
         district: formData.district,
+        village: formData.village,
         state: formData.state,
         pincode: formData.pincode,
         bankName: formData.bankName,
@@ -2133,10 +2280,12 @@ const CustomerRegistrationPage: React.FC = () => {
         nomineeRelation: formData.nomineeRelation,
         nomineePhotoUrl: cloudNomineePhotoUrl,
         nomineeAadhaarUrl: cloudNomineeAadhaarUrl,
+        nomineeAadhaarBackUrl: cloudNomineeAadhaarBackUrl,
         nomineePanUrl: cloudNomineePanUrl,
         nomineeVoterUrl: cloudNomineeVoterUrl,
         customerPhotoUrl: cloudPhotoUrl,
         aadhaarFrontUrl: cloudAadhaarUrl,
+        aadhaarBackUrl: cloudAadhaarBackUrl,
         panCardUrl: cloudPanUrl,
         voterIdUrl: cloudVoterUrl,
         smartCardUrl: cloudSmartCardUrl,
@@ -2293,9 +2442,51 @@ const CustomerRegistrationPage: React.FC = () => {
                 <span>Uploading...</span>
               </>
             ) : (
-              <span>{nomineeAadhaarPreview || nomineeAadhaarDocName ? 'Change Nominee Aadhaar' : 'Upload Nominee Aadhaar'}</span>
+              <span>{nomineeAadhaarPreview || nomineeAadhaarDocName ? 'Change Nominee Aadhaar Front' : 'Upload Nominee Aadhaar Front'}</span>
             )}
             <input type="file" accept="image/*,.pdf" onChange={(e) => handleNomineeDocUpload('nominee_aadhaar', e)} className="hidden" disabled={isUploadingNomineeAadhaar} />
+          </label>
+        </div>
+
+        {/* 2b. Nominee Aadhaar Back Scan */}
+        <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[210px]">
+          <div className="flex flex-col items-center w-full">
+            {nomineeAadhaarBackPreview ? (
+              <div className="relative mb-2">
+                <img src={nomineeAadhaarBackPreview} alt="Nominee Aadhaar Back" className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNomineeAadhaarBackPreview(null);
+                    setNomineeAadhaarBackDocName(null);
+                  }}
+                  className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                  title="Remove Nominee Aadhaar Back"
+                >
+                  <Trash2 size={11} />
+                </button>
+                <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                  <Check size={10} />
+                </span>
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#0B1F3A] mb-2 border border-blue-200/60 shadow-inner">
+                <FileText size={24} />
+              </div>
+            )}
+            <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">Nominee Aadhaar (Back)</p>
+            <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{nomineeAadhaarBackDocName || 'Address side • PDF or Image'}</p>
+          </div>
+          <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingNomineeAadhaarBack ? 'opacity-70 pointer-events-none' : ''}`}>
+            {isUploadingNomineeAadhaarBack ? (
+              <>
+                <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                <span>Uploading...</span>
+              </>
+            ) : (
+              <span>{nomineeAadhaarBackPreview || nomineeAadhaarBackDocName ? 'Change Nominee Aadhaar Back' : 'Upload Nominee Aadhaar Back'}</span>
+            )}
+            <input type="file" accept="image/*,.pdf" onChange={(e) => handleDocUpload('nominee_aadhaar_back' as any, e)} className="hidden" disabled={isUploadingNomineeAadhaarBack} />
           </label>
         </div>
 
@@ -3198,17 +3389,40 @@ const CustomerRegistrationPage: React.FC = () => {
                       />
                     </div>
 
+                    {/* Village */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
+                        Village
+                      </label>
+                      <input
+                        type="text"
+                        name="village"
+                        list="village-pincode-options"
+                        value={formData.village}
+                        onChange={handleChange}
+                        placeholder="e.g. Aravakurichi"
+                        className="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 text-sm text-[#0B1F3A] font-body focus:outline-none focus:border-[#D4AF37] focus:ring-1 focus:ring-[#D4AF37] shadow-sm"
+                      />
+                      {villageOptions.length > 0 && (
+                        <datalist id="village-pincode-options">
+                          {villageOptions.map((v) => (
+                            <option key={v} value={v} />
+                          ))}
+                        </datalist>
+                      )}
+                    </div>
+
                     {/* City */}
                     <div className="flex flex-col gap-1.5">
                       <label className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
-                        City / Village *
+                        City *
                       </label>
                       <input
                         type="text"
                         name="city"
                         value={formData.city}
                         onChange={handleChange}
-                        placeholder="e.g. Chennai"
+                        placeholder="e.g. Karur"
                         className={`w-full px-4 py-3 rounded-xl bg-white border text-sm text-[#0B1F3A] font-body focus:outline-none focus:ring-1 shadow-sm ${
                           errors.city ? 'border-red-400 focus:ring-red-200 bg-red-50/20' : 'border-gray-200 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
                         }`}
@@ -3677,7 +3891,7 @@ const CustomerRegistrationPage: React.FC = () => {
                             <FileText size={24} />
                           </div>
                         )}
-                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">2. Aadhaar Card Scan (Front & Back)</p>
+                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">2. Aadhaar Card (Front)</p>
                         <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{aadhaarDocName || '12-digit UID • PDF or Image'}</p>
                       </div>
                       <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingAadhaar ? 'opacity-70 pointer-events-none' : ''}`}>
@@ -3687,9 +3901,55 @@ const CustomerRegistrationPage: React.FC = () => {
                             <span>Uploading to Cloudinary...</span>
                           </>
                         ) : (
-                          <span>{aadhaarPreview || aadhaarDocName ? 'Change Aadhaar' : 'Upload Aadhaar'}</span>
+                          <span>{aadhaarPreview || aadhaarDocName ? 'Change Aadhaar Front' : 'Upload Aadhaar Front'}</span>
                         )}
                         <input type="file" accept="image/*,.pdf" onChange={(e) => handleDocUpload('aadhaar', e)} className="hidden" disabled={isUploadingAadhaar} />
+                      </label>
+                    </div>
+
+                    {/* Card 2b: Aadhaar Back Scan Card */}
+                    <div className="border-2 border-dashed border-gray-200 hover:border-[#D4AF37] rounded-2xl p-5 text-center bg-[#FAFBFD] hover:bg-white transition-all flex flex-col items-center justify-between shadow-sm min-h-[220px]">
+                      <div className="flex flex-col items-center w-full">
+                        {aadhaarBackPreview ? (
+                          <div className="relative mb-2">
+                            <img
+                              src={aadhaarBackPreview}
+                              alt="Aadhaar Card Back"
+                              className="w-20 h-20 object-cover rounded-xl border-2 border-[#D4AF37] shadow-sm"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAadhaarBackPreview(null);
+                                setAadhaarBackDocName(null);
+                              }}
+                              className="absolute -top-1.5 -right-1.5 bg-red-500 text-white p-1 rounded-full text-[10px] hover:bg-red-600 transition-colors shadow-md"
+                              title="Remove Aadhaar Back"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                            <span className="absolute bottom-1 right-1 bg-emerald-600 text-white p-0.5 rounded-full shadow">
+                              <Check size={10} />
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#0B1F3A] mb-2 border border-blue-200/60 shadow-inner">
+                            <FileText size={24} />
+                          </div>
+                        )}
+                        <p className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wide">2b. Aadhaar Card (Back)</p>
+                        <p className="text-[10px] text-gray-400 mt-0.5 truncate max-w-[200px]">{aadhaarBackDocName || 'Address side • PDF or Image'}</p>
+                      </div>
+                      <label className={`mt-3 w-full max-w-[220px] px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white hover:bg-[#162D4A] text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-sm ${isUploadingAadhaarBack ? 'opacity-70 pointer-events-none' : ''}`}>
+                        {isUploadingAadhaarBack ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin text-[#D4AF37]" />
+                            <span>Uploading...</span>
+                          </>
+                        ) : (
+                          <span>{aadhaarBackPreview || aadhaarBackDocName ? 'Change Aadhaar Back' : 'Upload Aadhaar Back'}</span>
+                        )}
+                        <input type="file" accept="image/*,.pdf" onChange={(e) => handleDocUpload('aadhaar_back' as any, e)} className="hidden" disabled={isUploadingAadhaarBack} />
                       </label>
                     </div>
 
@@ -4768,7 +5028,7 @@ const CustomerRegistrationPage: React.FC = () => {
                       <div><span className="text-gray-400 block text-[10px]">FULL NAME</span><span className="font-bold text-[#0B1F3A] text-sm">{formData.fullName}</span></div>
                       <div><span className="text-gray-400 block text-[10px]">FATHER / HUSBAND</span><span className="font-semibold text-gray-800">{formData.guardianName}</span></div>
                       <div><span className="text-gray-400 block text-[10px]">MOBILE NUMBER</span><span className="font-semibold text-blue-600 font-mono">{formData.phone}</span></div>
-                      <div><span className="text-gray-400 block text-[10px]">RESIDENTIAL ADDRESS</span><span className="text-gray-700">{formData.address}{formData.addressLine2 ? `, ${formData.addressLine2}` : ''}, {formData.city} - {formData.pincode}</span></div>
+                      <div><span className="text-gray-400 block text-[10px]">RESIDENTIAL ADDRESS</span><span className="text-gray-700">{formData.address}{formData.addressLine2 ? `, ${formData.addressLine2}` : ''}{formData.village ? `, ${formData.village}` : ''}, {formData.city} - {formData.pincode}</span></div>
                       <div><span className="text-gray-400 block text-[10px]">CENTER & GROUP</span><span className="font-bold text-[#D4AF37]">{formData.centerName} ({formData.groupId})</span></div>
                     </div>
                   </div>

@@ -54,6 +54,7 @@ export const TopBar: React.FC = () => {
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const isMobile = useUIStore((s) => s.isMobile);
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
+  const setSelectedBranchId = useUIStore((s) => s.setSelectedBranchId);
   const addToast = useUIStore((s) => s.addToast);
   const navigate = useNavigate();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -269,7 +270,9 @@ export const TopBar: React.FC = () => {
               >
                 <Building2 size={13} className="text-[#D4AF37] shrink-0" />
                 <span className="truncate max-w-[115px] sm:max-w-[185px]">
-                  {activeMatchedBranch
+                  {selectedBranchId === 'all'
+                    ? 'All Branches'
+                    : activeMatchedBranch
                     ? `${activeMatchedBranch.name}${activeMatchedBranch.code ? ` (${activeMatchedBranch.code})` : ''}`
                     : branchLabel}
                 </span>
@@ -300,10 +303,43 @@ export const TopBar: React.FC = () => {
                   </div>
 
                   <div className="max-h-72 overflow-y-auto py-1 space-y-1">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selectedBranchId === 'all'}
+                      onClick={() => {
+                        setSelectedBranchId('all');
+                        setShowBranchMenu(false);
+                        setShowProfileMenu(false);
+                        addToast({
+                          type: 'info',
+                          title: 'All Branches View',
+                          message: 'Showing consolidated data across all branches.',
+                          duration: 2500,
+                        });
+                      }}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer border ${
+                        selectedBranchId === 'all'
+                          ? 'bg-amber-50/70 text-[#0B1F3A] border-[#D4AF37]'
+                          : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border-transparent'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Building2 size={14} className={selectedBranchId === 'all' ? 'text-[#B8860B]' : 'text-slate-400'} />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold truncate">All Branches</p>
+                          <p className="text-[10px] truncate text-slate-500">
+                            Consolidated view across all {branches.length} branches
+                          </p>
+                        </div>
+                      </div>
+                      {selectedBranchId === 'all' && <CheckCircle2 size={15} className="text-[#B8860B] shrink-0" />}
+                    </button>
                     {branches.map((branch) => {
                       const isActive =
-                        activeMatchedBranch?.id === branch.id ||
-                        (activeClaimBranchId ? matchBranchId(activeClaimBranchId, branch.id) : false);
+                        selectedBranchId !== 'all' &&
+                        (activeMatchedBranch?.id === branch.id ||
+                          (activeClaimBranchId ? matchBranchId(activeClaimBranchId, branch.id) : false));
                       const isHome = homeBranchId ? matchBranchId(homeBranchId, branch.id) : false;
 
                       return (
@@ -313,10 +349,10 @@ export const TopBar: React.FC = () => {
                           role="option"
                           aria-selected={isActive}
                           onClick={() => handleBranchSwitch(branch)}
-                          className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer border ${
                             isActive
-                              ? 'bg-[#0B1F3A] text-white'
-                              : 'hover:bg-slate-50 text-[#0B1F3A]'
+                              ? 'bg-amber-50/70 text-[#0B1F3A] border-[#D4AF37]'
+                              : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border-transparent'
                           }`}
                         >
                           <div className="min-w-0 flex-1">
@@ -326,7 +362,7 @@ export const TopBar: React.FC = () => {
                                 <span
                                   className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
                                     isActive
-                                      ? 'bg-[#D4AF37]/25 text-[#F5D061]'
+                                      ? 'bg-[#D4AF37]/25 text-[#8C6808]'
                                       : 'bg-slate-100 text-slate-600'
                                   }`}
                                 >
@@ -334,16 +370,12 @@ export const TopBar: React.FC = () => {
                                 </span>
                               )}
                             </div>
-                            <div
-                              className={`text-[10.5px] truncate ${
-                                isActive ? 'text-slate-300' : 'text-slate-500'
-                              }`}
-                            >
+                            <div className="text-[10.5px] truncate text-slate-500">
                               {branch.code} &bull; {branch.city || branch.state || 'Branch Office'}
                             </div>
                           </div>
                           {isActive && (
-                            <CheckCircle2 size={15} className="text-[#D4AF37] shrink-0" />
+                            <CheckCircle2 size={15} className="text-[#B8860B] shrink-0" />
                           )}
                         </button>
                       );

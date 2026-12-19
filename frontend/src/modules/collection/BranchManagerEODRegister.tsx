@@ -662,9 +662,17 @@ export const BranchManagerEODRegister: React.FC = () => {
     setSavedRegisters(getStoredBmEodRegisters(isAdminView ? adminBranchFilter : selectedBranchId));
     setRegisterStatus('COMPLETED');
     setClosedAt(completed.closedAt);
+
+    const nextDt = new Date(`${eodDate}T00:00:00`);
+    if (!Number.isNaN(nextDt.getTime())) {
+      nextDt.setDate(nextDt.getDate() + 1);
+      const nextYmd = `${nextDt.getFullYear()}-${String(nextDt.getMonth() + 1).padStart(2, '0')}-${String(nextDt.getDate()).padStart(2, '0')}`;
+      setEodDate(nextYmd);
+    }
+
     setFeedbackBanner({
       type: 'success',
-      text: `EOD Closure Completed for ${completed.dateDisplay} (${completed.dayOfWeek}) • Physical Vault: ${fmtINR(completed.physicalCashTotal)}`,
+      text: `EOD Closure Completed for ${completed.dateDisplay} (${completed.dayOfWeek}) • Next day's EOD is now ready.`,
     });
   };
 
@@ -1616,24 +1624,24 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   min={0}
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} members`}
-                                  placeholder="Members"
-                                  value={tier.memberCount}
+                                  placeholder="0"
+                                  value={tier.memberCount === 0 ? '' : tier.memberCount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('group', tier.id, 'memberCount', e.target.value)
                                   }
-                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <input
                                   type="number"
                                   min={0}
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} fee per member`}
-                                  placeholder="Fee ₹"
-                                  value={tier.perMemberAmount}
+                                  placeholder="0"
+                                  value={tier.perMemberAmount === 0 ? '' : tier.perMemberAmount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('group', tier.id, 'perMemberAmount', e.target.value)
                                   }
-                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
                                   {fmtINR(sub)}
@@ -1661,24 +1669,24 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   min={0}
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} members`}
-                                  placeholder="Members"
-                                  value={tier.memberCount}
+                                  placeholder="0"
+                                  value={tier.memberCount === 0 ? '' : tier.memberCount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('business', tier.id, 'memberCount', e.target.value)
                                   }
-                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <input
                                   type="number"
                                   min={0}
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} fee per member`}
-                                  placeholder="Fee ₹"
-                                  value={tier.perMemberAmount}
+                                  placeholder="0"
+                                  value={tier.perMemberAmount === 0 ? '' : tier.perMemberAmount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('business', tier.id, 'perMemberAmount', e.target.value)
                                   }
-                                  className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold text-[#0B1F3A] tabular-nums"
+                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
                                   {fmtINR(sub)}
@@ -2017,9 +2025,10 @@ export const BranchManagerEODRegister: React.FC = () => {
                             <input
                               type="number"
                               min={0}
-                              value={count}
-                              onChange={(e) => handleDenomChange(note.key, Number(e.target.value))}
-                              className="w-16 text-center py-1 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] tabular-nums"
+                              placeholder="0"
+                              value={count === 0 ? '' : count}
+                              onChange={(e) => handleDenomChange(note.key, e.target.value === '' ? 0 : Number(e.target.value))}
+                              className="w-20 text-center py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                             />
                             <button
                               type="button"
@@ -2043,14 +2052,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                       <span className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider">
                         Loose Coins Total (₹1 / ₹2 / ₹5 / ₹10)
                       </span>
-                      <div className="relative w-40">
-                        <IndianRupee className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                      <div className="relative w-44">
+                        <IndianRupee className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
                         <input
                           type="number"
                           min={0}
-                          value={denominations.coins || 0}
-                          onChange={(e) => handleDenomChange('coins', Number(e.target.value))}
-                          className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] text-right tabular-nums"
+                          placeholder="0"
+                          value={!denominations.coins ? '' : denominations.coins}
+                          onChange={(e) => handleDenomChange('coins', e.target.value === '' ? 0 : Number(e.target.value))}
+                          className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] text-right tabular-nums focus:outline-none focus:border-[#D4AF37]"
                         />
                       </div>
                     </div>

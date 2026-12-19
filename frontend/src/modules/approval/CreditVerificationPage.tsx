@@ -194,14 +194,13 @@ export const CreditVerificationPage: React.FC = () => {
   const userRole = currentUser?.customClaims?.role ?? (currentUser as any)?.role;
   const isCreditManager = !userRole || userRole === 'credit_manager' || userRole === 'admin' || userRole === 'branch_manager';
 
-  // Aadhaar Masking: Display securely e.g. XXXX-XXXX-1234
+  // Format full Aadhaar number for Credit Manager verification (e.g. 1234-5678-9012)
   const maskAadhaar = (aadhaar?: string): string => {
     if (!aadhaar) return 'Not Submitted';
     const digits = aadhaar.replace(/\D/g, '');
-    if (digits.length >= 4) {
-      return `XXXX-XXXX-${digits.slice(-4)}`;
+    if (digits.length === 12) {
+      return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8, 12)}`;
     }
-    if (aadhaar.startsWith('XXXX-XXXX-')) return aadhaar;
     return aadhaar;
   };
 
@@ -293,6 +292,14 @@ export const CreditVerificationPage: React.FC = () => {
   const handleTabChange = (tab: VerificationTab) => {
     setActiveTab(tab);
     navigate(`/verification/${tab}`);
+  };
+
+  const TAB_ORDER: VerificationTab[] = ['customer', 'kyc', 'docs', 'recommend', 'approval'];
+  const goToNextStep = () => {
+    const idx = TAB_ORDER.indexOf(activeTab);
+    if (idx >= 0 && idx < TAB_ORDER.length - 1) {
+      handleTabChange(TAB_ORDER[idx + 1]);
+    }
   };
 
   // Open Action Modal
@@ -1120,6 +1127,16 @@ export const CreditVerificationPage: React.FC = () => {
             <span className="font-manrope tabular-nums px-2.5 py-1 rounded-lg bg-[#FAF7EE] text-[#8C6808] border border-[#E6D5A7] text-[11px] font-bold">
               Step {activeTab === 'customer' ? 1 : activeTab === 'kyc' ? 2 : activeTab === 'docs' ? 3 : activeTab === 'recommend' ? 4 : 5} of 5
             </span>
+            {activeTab !== 'approval' && (
+              <button
+                type="button"
+                onClick={goToNextStep}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0B1F3A] hover:bg-[#15345E] text-white text-[11px] font-bold transition-colors cursor-pointer shadow-2xs"
+              >
+                <span>Next Step</span>
+                <ArrowRight size={12} className="text-[#E5C158]" />
+              </button>
+            )}
             <span className="text-xs text-slate-500 font-medium">
               Customer → KYC → Documents → Recommendation → Final Approval
             </span>

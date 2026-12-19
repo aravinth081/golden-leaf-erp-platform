@@ -68,6 +68,9 @@ const CustomerRegistrationPage = lazyWithRetry(() => import('../modules/customer
 const ClientManagementDashboard = lazyWithRetry(() => import('../modules/customer/ClientManagementDashboard'), 'client/management');
 const CollectionGroupsPage = lazyWithRetry(() => import('../modules/collection/CollectionGroupsPage'), 'collections/groups');
 const DailyClosingPage = lazyWithRetry(() => import('../modules/collection/DailyClosingPage'), 'collections/closing');
+const TotalGroupClosingPage = lazyWithRetry(() => import('../modules/collection/TotalGroupClosingPage'), 'collections/total-group-closing');
+const GroupSwitchingPage = lazyWithRetry(() => import('../modules/collection/GroupSwitchingPage'), 'collections/group-switching');
+const ProfitAnalyticsPage = lazyWithRetry(() => import('../modules/dashboard/ProfitAnalyticsPage'), 'dashboard/profit');
 const PrintingPage = lazyWithRetry(() => import('../modules/printing/PrintingPage'), 'printing');
 
 // Credit Manager Verification Module
@@ -623,6 +626,30 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'accountant', 'auditor']}>
             <SuspenseWrapper><DailyClosingPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/total-group-closing',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'accountant', 'auditor']}>
+            <SuspenseWrapper><TotalGroupClosingPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/group-switching',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager']}>
+            <SuspenseWrapper><GroupSwitchingPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/admin/profit',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'area_manager']}>
+            <SuspenseWrapper><ProfitAnalyticsPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
       },

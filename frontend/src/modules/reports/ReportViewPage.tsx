@@ -292,6 +292,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
   const [refreshTick, setRefreshTick] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [expandedCustomerGroups, setExpandedCustomerGroups] = useState<Record<string, boolean>>({});
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
 
@@ -3431,45 +3432,95 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F5F9]">
-                  {filteredCustomerRows.map((c, idx) => (
-                    <tr
-                      key={c.id}
-                      className={`hover:bg-blue-50/40 transition-colors group align-middle ${
-                        idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
-                      }`}
-                    >
-                      <td className="py-3.5 px-5 text-left whitespace-nowrap min-w-[240px]">
-                        <div className="flex items-center gap-3">
-                          <Avatar name={c.name} size="sm" className="shrink-0 ring-1 ring-slate-200/80 shadow-2xs" />
-                          <div>
-                            <div className="font-bold text-[#0B1F3A] text-xs">{c.name}</div>
-                            <div className="text-[11px] text-slate-400 font-mono mt-0.5">{c.id}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-left whitespace-nowrap min-w-[180px]">
-                        <div className="flex items-center gap-1.5 font-semibold text-[#0B1F3A]">
-                          <Briefcase size={12} className="text-slate-400" />
-                          <span>{c.groupName}</span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-left whitespace-nowrap min-w-[150px]">
-                        <div className="flex items-center gap-1 text-slate-600 font-mono text-xs">
-                          <Phone size={11} className="text-slate-400" />
-                          <span>{c.phone}</span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-left whitespace-nowrap min-w-[180px]">
-                        <span className="font-semibold text-slate-700">{c.branchName}</span>
-                      </td>
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                          <span>{c.status}</span>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {(() => {
+                    const groupsMap = new Map<string, typeof filteredCustomerRows>();
+                    for (const c of filteredCustomerRows) {
+                      const gKey = (c.groupName || 'Unassigned Group').trim();
+                      if (!groupsMap.has(gKey)) groupsMap.set(gKey, []);
+                      groupsMap.get(gKey)!.push(c);
+                    }
+                    return Array.from(groupsMap.entries()).map(([groupName, members]) => {
+                      const isExpanded = !!expandedCustomerGroups[groupName];
+                      return (
+                        <React.Fragment key={groupName}>
+                          <tr
+                            onClick={() =>
+                              setExpandedCustomerGroups((prev) => ({
+                                ...prev,
+                                [groupName]: !prev[groupName],
+                              }))
+                            }
+                            className="bg-slate-50/90 hover:bg-amber-50/60 cursor-pointer transition-colors border-b border-slate-200/80"
+                          >
+                            <td colSpan={3} className="py-3 px-5">
+                              <div className="flex items-center gap-2.5">
+                                <span className="w-6 h-6 rounded-lg bg-[#0B1F3A] text-[#D4AF37] flex items-center justify-center text-xs font-bold shrink-0">
+                                  {isExpanded ? '▾' : '▸'}
+                                </span>
+                                <Briefcase size={14} className="text-[#D4AF37] shrink-0" />
+                                <span className="font-bold text-[#0B1F3A] text-xs sm:text-sm">
+                                  {groupName}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
+                                  {members.length} {members.length === 1 ? 'Member' : 'Members'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-left whitespace-nowrap">
+                              <span className="font-semibold text-slate-700 text-xs">
+                                {members[0]?.branchName || '—'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-center whitespace-nowrap">
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                {isExpanded ? 'Hide Members' : 'Click to View Members'}
+                              </span>
+                            </td>
+                          </tr>
+                          {isExpanded &&
+                            members.map((c, idx) => (
+                              <tr
+                                key={c.id}
+                                className={`hover:bg-blue-50/40 transition-colors group align-middle ${
+                                  idx % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
+                                }`}
+                              >
+                                <td className="py-3.5 pl-12 pr-5 text-left whitespace-nowrap min-w-[240px]">
+                                  <div className="flex items-center gap-3">
+                                    <Avatar name={c.name} size="sm" className="shrink-0 ring-1 ring-slate-200/80 shadow-2xs" />
+                                    <div>
+                                      <div className="font-bold text-[#0B1F3A] text-xs">{c.name}</div>
+                                      <div className="text-[11px] text-slate-400 font-mono mt-0.5">{c.id}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-left whitespace-nowrap min-w-[180px]">
+                                  <div className="flex items-center gap-1.5 font-semibold text-[#0B1F3A]">
+                                    <Briefcase size={12} className="text-slate-400" />
+                                    <span>{c.groupName}</span>
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-left whitespace-nowrap min-w-[150px]">
+                                  <div className="flex items-center gap-1 text-slate-600 font-mono text-xs">
+                                    <Phone size={11} className="text-slate-400" />
+                                    <span>{c.phone}</span>
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-left whitespace-nowrap min-w-[180px]">
+                                  <span className="font-semibold text-slate-700">{c.branchName}</span>
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                                    <span>{c.status}</span>
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      );
+                    });
+                  })()}
                 </tbody>
               </table>
             )}

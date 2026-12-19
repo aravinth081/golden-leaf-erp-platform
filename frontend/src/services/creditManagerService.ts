@@ -67,6 +67,7 @@ export interface CreditApplicant {
   gender?: string;
   maritalStatus?: string;
   district?: string;
+  village?: string;
   state?: string;
   pincode?: string;
   bankName?: string;
@@ -101,6 +102,7 @@ export interface CreditApplicant {
   nomineeRelation?: string;
   nomineePhotoUrl?: string;
   nomineeAadhaarUrl?: string;
+  nomineeAadhaarBackUrl?: string;
   nomineePanUrl?: string;
   nomineeVoterUrl?: string;
   customerPhotoUrl?: string;
@@ -165,6 +167,7 @@ export function createPdfCompliantDocuments(app: {
   aadhaarBackUrl?: string;
   nomineePhotoUrl?: string;
   nomineeAadhaarUrl?: string;
+  nomineeAadhaarBackUrl?: string;
   nomineePanUrl?: string;
   nomineeVoterUrl?: string;
   panCardUrl?: string;

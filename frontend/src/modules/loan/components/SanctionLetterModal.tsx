@@ -2,10 +2,10 @@
 // Golden Leaf Finance — Sanction Letter Modal Dialog
 // ──────────────────────────────────────────────────
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, FileText } from 'lucide-react';
+import { X, FileText, Pencil, Check } from 'lucide-react';
 import { SanctionLetterViewer } from './SanctionLetterViewer';
 import { type SanctionLetterRecord } from '../../../types/sanctionLetter.types';
 
@@ -20,6 +20,7 @@ export const SanctionLetterModal: React.FC<SanctionLetterModalProps> = ({
   onClose,
   loanData,
 }) => {
+  const [isManualEditing, setIsManualEditing] = useState(false);
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -62,18 +63,38 @@ export const SanctionLetterModal: React.FC<SanctionLetterModalProps> = ({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0"
-              title="Close (Esc)"
-            >
-              <X size={18} />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsManualEditing((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  isManualEditing
+                    ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                    : 'bg-white/10 text-[#F5D061] border border-[#D4AF37]/40 hover:bg-white/20'
+                }`}
+              >
+                {isManualEditing ? <Check size={14} /> : <Pencil size={14} />}
+                <span>{isManualEditing ? 'Done Editing' : 'Edit Letter'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0"
+                title="Close (Esc)"
+              >
+                <X size={18} />
+              </button>
+            </div>
           </div>
 
           {/* Modal Body */}
-          <div className="p-4 sm:p-6 overflow-y-auto grow print:p-0 print:overflow-visible">
+          <div
+            className={`p-4 sm:p-6 overflow-y-auto grow print:p-0 print:overflow-visible ${
+              isManualEditing ? 'ring-2 ring-inset ring-[#D4AF37]/60 bg-amber-50/10' : ''
+            }`}
+            contentEditable={isManualEditing}
+            suppressContentEditableWarning
+          >
             <SanctionLetterViewer
               initialData={loanData}
               isModal={true}

@@ -190,7 +190,15 @@ export const CreditDashboard: React.FC = () => {
       creditManagerActive,
       branchManagerPending,
       readyForDisbursement,
-      total: applicants.length,
+      total: applicants.filter(
+        (a) =>
+          a.customerVerificationStatus === 'Pending' ||
+          a.kycStatus === 'Pending' ||
+          a.documentStatus === 'Pending' ||
+          a.documentStatus === 'Incomplete' ||
+          a.recommendationStatus === 'Pending' ||
+          (a.finalApprovalStatus === 'Pending' && a.recommendationStatus === 'Approved')
+      ).length,
     };
   }, [applicants]);
 
@@ -198,7 +206,30 @@ export const CreditDashboard: React.FC = () => {
   // QUEUE FILTERING & SEARCH
   // ──────────────────────────────────────────────────
   const filteredApplicants = useMemo(() => {
+    const todayStr = new Date().toISOString().slice(0, 10);
     return applicants.filter((app) => {
+      const rawDate = app.appliedDate || (app as any).appliedAt || (app as any).createdAt || (app as any).submittedAt || '';
+      if (rawDate) {
+        const parsed = new Date(rawDate);
+        if (!Number.isNaN(parsed.getTime())) {
+          const localYmd = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+          const now = new Date();
+          const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+          if (localYmd !== todayYmd && !String(rawDate).startsWith(todayStr)) {
+            return false;
+          }
+        }
+      }
+
+      const isStillPending =
+        app.customerVerificationStatus === 'Pending' ||
+        app.kycStatus === 'Pending' ||
+        app.documentStatus === 'Pending' ||
+        app.documentStatus === 'Incomplete' ||
+        app.recommendationStatus === 'Pending' ||
+        (app.finalApprovalStatus === 'Pending' && app.recommendationStatus === 'Approved');
+      if (!isStillPending) return false;
+
       const q = searchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
