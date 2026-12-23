@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../../store';
 import { canSwitchAllBranches } from '../../../types';
+import { isCreditManagerOnlyRole } from '../../../types/auth.types';
 import {
   getStoredBranches,
   fetchBranchesFromSupabase,
@@ -187,6 +188,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   const addToast = useUIStore((s) => s.addToast);
 
   const rawRole = (user?.customClaims?.role || (user as any)?.role || '').toString().toLowerCase();
+  const isCreditManagerRole = isCreditManagerOnlyRole(rawRole);
   const userBranchClaim = user?.customClaims?.branchId || (user as any)?.branchId;
   const userBranchNameClaim = user?.customClaims?.branchName || (user as any)?.branchName;
   const isBranchScoped =
@@ -765,6 +767,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
   };
 
   const handleOpenCreate = useCallback(() => {
+    if (isCreditManagerRole) return;
     const startBranch =
       activeBranchId !== 'all'
         ? activeBranchId
@@ -784,7 +787,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
     setCreateTenorUnits('25');
     setCreateManualPayable(null);
     setIsCreateModalOpen(true);
-  }, [activeBranchId, effectiveBranch, branches]);
+  }, [isCreditManagerRole, activeBranchId, effectiveBranch, branches]);
 
   // Listen to parent header CTA trigger (0 initial so mounting with trigger >= 1 opens create modal)
   const lastCreateTriggerRef = useRef<number>(0);
@@ -1095,15 +1098,17 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] active:bg-[#b08d24] text-[#0B1F3A] font-bold text-xs sm:text-sm shadow-md transition-all duration-200 cursor-pointer shrink-0 w-full sm:w-auto"
-            aria-label="Create Collection Group"
-          >
-            <Plus size={16} className="stroke-[3]" />
-            <span>Create Collection Group</span>
-          </button>
+          {!isCreditManagerRole && (
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] active:bg-[#b08d24] text-[#0B1F3A] font-bold text-xs sm:text-sm shadow-md transition-all duration-200 cursor-pointer shrink-0 w-full sm:w-auto"
+              aria-label="Create Collection Group"
+            >
+              <Plus size={16} className="stroke-[3]" />
+              <span>Create Collection Group</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1176,14 +1181,16 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-1.5 px-4 h-[42px] rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] active:bg-[#b08d24] text-[#0B1F3A] font-bold text-xs shadow-xs transition-all cursor-pointer shrink-0"
-          >
-            <Plus size={15} className="stroke-[2.5]" />
-            <span>Create Collection Group</span>
-          </button>
+          {!isCreditManagerRole && (
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-1.5 px-4 h-[42px] rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] active:bg-[#b08d24] text-[#0B1F3A] font-bold text-xs shadow-xs transition-all cursor-pointer shrink-0"
+            >
+              <Plus size={15} className="stroke-[2.5]" />
+              <span>Create Collection Group</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1231,7 +1238,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
             >
               Reset Filters
             </button>
-          ) : (
+          ) : !isCreditManagerRole ? (
             <button
               type="button"
               onClick={handleOpenCreate}
@@ -1240,7 +1247,7 @@ export const BranchCollectionGroupsPanel: React.FC<BranchCollectionGroupsPanelPr
               <Plus size={14} className="stroke-[2.5]" />
               <span>Create Collection Group</span>
             </button>
-          )}
+          ) : null}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
 import { canSwitchAllBranches } from '../../types';
+import { isCreditManagerOnlyRole } from '../../types/auth.types';
 import { creditManagerService, normalizeBranchId, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../services/branchService';
 import {
@@ -117,7 +118,9 @@ export const ApprovalQueuePage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const userBranchClaim = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
   const userBranchNameClaim = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
-  const userRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager').toString().toLowerCase();
+  const rawUserRole = (currentUser?.customClaims?.role || (currentUser as any)?.role || '').toString();
+  const userRole = (rawUserRole || 'branch_manager').toLowerCase();
+  const isCreditManagerRole = isCreditManagerOnlyRole(rawUserRole);
   const isBranchScoped = !canSwitchAllBranches(userRole);
 
   // Load all system branches from branchService (and keep synced with cloud updates)
@@ -272,9 +275,9 @@ export const ApprovalQueuePage: React.FC = () => {
     };
   }, []);
 
-  // Tab state (supports ?tab=groups URL parameter)
+  // Tab state (supports ?tab=groups URL parameter; disabled for Credit Manager)
   const [activeTab, setActiveTab] = useState<ApprovalTabKey>(() =>
-    searchParams.get('tab') === 'groups' ? 'Groups' : 'Pending'
+    !isCreditManagerRole && searchParams.get('tab') === 'groups' ? 'Groups' : 'Pending'
   );
   const [openCreateGroupTrigger, setOpenCreateGroupTrigger] = useState(0);
   const [groupsCount, setGroupsCount] = useState<number>(() =>
@@ -282,10 +285,14 @@ export const ApprovalQueuePage: React.FC = () => {
   );
 
   useEffect(() => {
+    if (isCreditManagerRole) {
+      if (activeTab === 'Groups') setActiveTab('Pending');
+      return;
+    }
     if (searchParams.get('tab') === 'groups') {
       setActiveTab('Groups');
     }
-  }, [searchParams]);
+  }, [searchParams, isCreditManagerRole, activeTab]);
 
   useEffect(() => {
     const syncGroupsCount = () => {
@@ -303,6 +310,7 @@ export const ApprovalQueuePage: React.FC = () => {
   }, [activeBranchId]);
 
   const handleTabChange = (nextTab: ApprovalTabKey) => {
+    if (isCreditManagerRole && nextTab === 'Groups') return;
     setActiveTab(nextTab);
     if (nextTab === 'Groups') {
       setSearchParams({ tab: 'groups' }, { replace: true });
@@ -611,7 +619,7 @@ export const ApprovalQueuePage: React.FC = () => {
     { key: 'Approved', icon: CheckCircle2, label: 'Approved' },
     { key: 'Rejected', icon: XCircle, label: 'Rejected' },
     { key: 'All', icon: FileText, label: 'All Applications' },
-    { key: 'Groups', icon: Users, label: 'Collection Groups' },
+    ...(isCreditManagerRole ? [] : [{ key: 'Groups' as ApprovalTabKey, icon: Users, label: 'Collection Groups' }]),
   ];
 
   return (
@@ -631,17 +639,19 @@ export const ApprovalQueuePage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                handleTabChange('Groups');
-                setOpenCreateGroupTrigger((n) => n + 1);
-              }}
-              className="px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] active:bg-[#b08d24] text-[#0B1F3A] font-bold text-[11px] uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer min-h-[38px]"
-            >
-              <Plus size={14} className="stroke-[2.5]" />
-              <span>Create Group</span>
-            </button>
+            {!isCreditManagerRole && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleTabChange('Groups');
+                  setOpenCreateGroupTrigger((n) => n + 1);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] active:bg-[#b08d24] text-[#0B1F3A] font-bold text-[11px] uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer min-h-[38px]"
+              >
+                <Plus size={14} className="stroke-[2.5]" />
+                <span>Create Group</span>
+              </button>
+            )}
             <span className="text-[11px] font-mono font-bold px-3 py-2 rounded-xl bg-[#D4AF37]/15 text-[#D4AF37] border border-[#D4AF37]/20">
               {counts.Pending} Pending Action
             </span>
@@ -809,7 +819,7 @@ export const ApprovalQueuePage: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === 'Groups' ? (
+      {activeTab === 'Groups' && !isCreditManagerRole ? (
         <BranchCollectionGroupsPanel
           embedded
           externalBranchId={activeBranchId}

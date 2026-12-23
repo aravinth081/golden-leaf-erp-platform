@@ -28,6 +28,7 @@ import { businessLoanService } from '../../services/businessLoanService';
 import { refreshMonitoringDataFromCloud } from '../../services/monitoringDataService';
 import { getStoredBranches } from '../../services/branchService';
 import { useUIStore, useAuthStore } from '../../store';
+import { isCreditManagerOnlyRole } from '../../types/auth.types';
 import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
 import { BranchCollectionGroupsPanel } from '../collection/components/BranchCollectionGroupsPanel';
 import { Avatar } from '../../components/ui/Avatar';
@@ -192,7 +193,17 @@ export const CreditVerificationPage: React.FC = () => {
   };
 
   const userRole = currentUser?.customClaims?.role ?? (currentUser as any)?.role;
+  const isCreditManagerOnly = isCreditManagerOnlyRole(userRole);
   const isCreditManager = !userRole || userRole === 'credit_manager' || userRole === 'admin' || userRole === 'branch_manager';
+  const effectiveWorkspaceSection: 'verification' | 'groups' = isCreditManagerOnly
+    ? 'verification'
+    : workspaceSection;
+
+  useEffect(() => {
+    if (isCreditManagerOnly && workspaceSection !== 'verification') {
+      setWorkspaceSection('verification');
+    }
+  }, [isCreditManagerOnly, workspaceSection]);
 
   // Format full Aadhaar number for Credit Manager verification (e.g. 1234-5678-9012)
   const maskAadhaar = (aadhaar?: string): string => {
@@ -926,7 +937,7 @@ export const CreditVerificationPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="font-display font-bold text-xl sm:text-2xl text-[#0B1F3A] tracking-tight">
-              {workspaceSection === 'groups'
+              {effectiveWorkspaceSection === 'groups'
                 ? 'Group Loans & Collection Groups'
                 : activeTab === 'customer'
                 ? 'Group Loan Verification — Customer'
@@ -944,7 +955,7 @@ export const CreditVerificationPage: React.FC = () => {
             <BranchSwitchPill allowAllForAdmin />
           </div>
           <p className="text-[13px] text-slate-500 mt-0.5">
-            {workspaceSection === 'groups'
+            {effectiveWorkspaceSection === 'groups'
               ? 'Unified Credit Manager workspace for branch collection groups, field officer allocation, and group loan plans'
               : activeTab === 'customer'
               ? 'Review and verify customer profiles before continuing the approval workflow'
@@ -964,24 +975,26 @@ export const CreditVerificationPage: React.FC = () => {
               type="button"
               onClick={() => setWorkspaceSection('verification')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                workspaceSection === 'verification'
+                effectiveWorkspaceSection === 'verification'
                   ? 'bg-[#0B1F3A] text-white shadow-xs'
                   : 'text-slate-600 hover:text-[#0B1F3A]'
               }`}
             >
               Verification &amp; Approvals
             </button>
-            <button
-              type="button"
-              onClick={() => setWorkspaceSection('groups')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                workspaceSection === 'groups'
-                  ? 'bg-[#0B1F3A] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#0B1F3A]'
-              }`}
-            >
-              Collection Groups
-            </button>
+            {!isCreditManagerOnly && (
+              <button
+                type="button"
+                onClick={() => setWorkspaceSection('groups')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  effectiveWorkspaceSection === 'groups'
+                    ? 'bg-[#0B1F3A] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-[#0B1F3A]'
+                }`}
+              >
+                Collection Groups
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -994,7 +1007,7 @@ export const CreditVerificationPage: React.FC = () => {
         </div>
       </div>
 
-      {workspaceSection === 'groups' ? (
+      {effectiveWorkspaceSection === 'groups' && !isCreditManagerOnly ? (
         <BranchCollectionGroupsPanel embedded externalBranchId={activeBranchId || 'all'} />
       ) : (
         <>

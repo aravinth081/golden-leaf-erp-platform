@@ -323,6 +323,15 @@ export function normalizeUserRole(role?: string | null): UserRole {
 }
 
 /**
+ * Returns true only when an explicit role resolves to Credit Manager (`credit_manager`).
+ * Admin, Branch Manager, Area Manager, and empty/unassigned role values return false.
+ */
+export function isCreditManagerOnlyRole(role?: UserRole | string | null): boolean {
+  if (!role || !role.toString().trim()) return false;
+  return normalizeUserRole(role) === 'credit_manager';
+}
+
+/**
  * Maps any role to its official authorized dashboard/landing route.
  */
 export function getRoleLandingPath(role?: string | null): string {
