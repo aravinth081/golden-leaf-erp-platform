@@ -539,6 +539,8 @@ const CustomerRegistrationPage: React.FC = () => {
       photoPreview,
       aadhaarDocName,
       aadhaarPreview,
+      aadhaarBackDocName,
+      aadhaarBackPreview,
       panDocName,
       panPreview,
       voterDocName,
@@ -553,6 +555,8 @@ const CustomerRegistrationPage: React.FC = () => {
       nomineePhotoPreview,
       nomineeAadhaarDocName,
       nomineeAadhaarPreview,
+      nomineeAadhaarBackDocName,
+      nomineeAadhaarBackPreview,
       nomineePanDocName,
       nomineePanPreview,
       nomineeVoterDocName,
@@ -572,6 +576,8 @@ const CustomerRegistrationPage: React.FC = () => {
     setPhotoPreview(docs.photoPreview ?? null);
     setAadhaarDocName(docs.aadhaarDocName ?? null);
     setAadhaarPreview(docs.aadhaarPreview ?? null);
+    setAadhaarBackDocName(docs.aadhaarBackDocName ?? null);
+    setAadhaarBackPreview(docs.aadhaarBackPreview ?? null);
     setPanDocName(docs.panDocName ?? null);
     setPanPreview(docs.panPreview ?? null);
     setVoterDocName(docs.voterDocName ?? null);
@@ -586,6 +592,8 @@ const CustomerRegistrationPage: React.FC = () => {
     setNomineePhotoPreview(docs.nomineePhotoPreview ?? null);
     setNomineeAadhaarDocName(docs.nomineeAadhaarDocName ?? null);
     setNomineeAadhaarPreview(docs.nomineeAadhaarPreview ?? null);
+    setNomineeAadhaarBackDocName(docs.nomineeAadhaarBackDocName ?? null);
+    setNomineeAadhaarBackPreview(docs.nomineeAadhaarBackPreview ?? null);
     setNomineePanDocName(docs.nomineePanDocName ?? null);
     setNomineePanPreview(docs.nomineePanPreview ?? null);
     setNomineeVoterDocName(docs.nomineeVoterDocName ?? null);
@@ -660,6 +668,8 @@ const CustomerRegistrationPage: React.FC = () => {
     photoPreview,
     aadhaarDocName,
     aadhaarPreview,
+    aadhaarBackDocName,
+    aadhaarBackPreview,
     panDocName,
     panPreview,
     voterDocName,
@@ -671,6 +681,15 @@ const CustomerRegistrationPage: React.FC = () => {
     otherDocName,
     otherDocTitle,
     otherPreview,
+    nomineePhotoPreview,
+    nomineeAadhaarDocName,
+    nomineeAadhaarPreview,
+    nomineeAadhaarBackDocName,
+    nomineeAadhaarBackPreview,
+    nomineePanDocName,
+    nomineePanPreview,
+    nomineeVoterDocName,
+    nomineeVoterPreview,
   };
   const hasDraftContent = hasMeaningfulDraftContent(formData, docsSnapshot);
 
@@ -703,6 +722,8 @@ const CustomerRegistrationPage: React.FC = () => {
     photoPreview,
     aadhaarDocName,
     aadhaarPreview,
+    aadhaarBackDocName,
+    aadhaarBackPreview,
     panDocName,
     panPreview,
     voterDocName,
@@ -714,6 +735,15 @@ const CustomerRegistrationPage: React.FC = () => {
     otherDocName,
     otherDocTitle,
     otherPreview,
+    nomineePhotoPreview,
+    nomineeAadhaarDocName,
+    nomineeAadhaarPreview,
+    nomineeAadhaarBackDocName,
+    nomineeAadhaarBackPreview,
+    nomineePanDocName,
+    nomineePanPreview,
+    nomineeVoterDocName,
+    nomineeVoterPreview,
   ]);
 
   // Immediate synchronous flush if user clicks another sidebar section or refreshes page
@@ -1243,6 +1273,7 @@ const CustomerRegistrationPage: React.FC = () => {
         });
       } finally {
         setIsUploadingAadhaarBack(false);
+        e.target.value = '';
       }
       return;
     }
@@ -1269,6 +1300,7 @@ const CustomerRegistrationPage: React.FC = () => {
         });
       } finally {
         setIsUploadingNomineeAadhaarBack(false);
+        e.target.value = '';
       }
       return;
     }
@@ -1941,6 +1973,35 @@ const CustomerRegistrationPage: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  /** Clears all uploaded customer and nominee document previews and file names. */
+  const clearAllDocumentUploads = () => {
+    setPhotoPreview(null);
+    setAadhaarDocName(null);
+    setAadhaarPreview(null);
+    setAadhaarBackDocName(null);
+    setAadhaarBackPreview(null);
+    setPanDocName(null);
+    setPanPreview(null);
+    setVoterDocName(null);
+    setVoterPreview(null);
+    setSmartCardDocName(null);
+    setSmartCardPreview(null);
+    setPassbookDocName(null);
+    setPassbookPreview(null);
+    setOtherDocName(null);
+    setOtherDocTitle('');
+    setOtherPreview(null);
+    setNomineePhotoPreview(null);
+    setNomineeAadhaarDocName(null);
+    setNomineeAadhaarPreview(null);
+    setNomineeAadhaarBackDocName(null);
+    setNomineeAadhaarBackPreview(null);
+    setNomineePanDocName(null);
+    setNomineePanPreview(null);
+    setNomineeVoterDocName(null);
+    setNomineeVoterPreview(null);
+  };
+
   const handleReset = () => {
     if (window.confirm("Are you sure you want to clear all registration fields?")) {
       if (hasDraftContent) {
@@ -1968,27 +2029,7 @@ const CustomerRegistrationPage: React.FC = () => {
         physicalVisitDone: false, originalDocsVerified: false, groupConsentVerified: false,
         officerRemarks: '',
       });
-      setPhotoPreview(null);
-      setAadhaarDocName(null);
-      setAadhaarPreview(null);
-      setPanDocName(null);
-      setPanPreview(null);
-      setVoterDocName(null);
-      setVoterPreview(null);
-      setSmartCardDocName(null);
-      setSmartCardPreview(null);
-      setPassbookDocName(null);
-      setPassbookPreview(null);
-      setOtherDocName(null);
-      setOtherDocTitle('');
-      setOtherPreview(null);
-      setNomineePhotoPreview(null);
-      setNomineeAadhaarDocName(null);
-      setNomineeAadhaarPreview(null);
-      setNomineePanDocName(null);
-      setNomineePanPreview(null);
-      setNomineeVoterDocName(null);
-      setNomineeVoterPreview(null);
+      clearAllDocumentUploads();
       setErrors({});
       setIsCustomTenor(false);
       setMaxCompletedStep(-1);
@@ -2042,27 +2083,7 @@ const CustomerRegistrationPage: React.FC = () => {
       physicalVisitDone: false, originalDocsVerified: false, groupConsentVerified: false,
       officerRemarks: '',
     });
-    setPhotoPreview(null);
-    setAadhaarDocName(null);
-    setAadhaarPreview(null);
-    setPanDocName(null);
-    setPanPreview(null);
-    setVoterDocName(null);
-    setVoterPreview(null);
-    setSmartCardDocName(null);
-    setSmartCardPreview(null);
-    setPassbookDocName(null);
-    setPassbookPreview(null);
-    setOtherDocName(null);
-    setOtherDocTitle('');
-    setOtherPreview(null);
-    setNomineePhotoPreview(null);
-    setNomineeAadhaarDocName(null);
-    setNomineeAadhaarPreview(null);
-    setNomineePanDocName(null);
-    setNomineePanPreview(null);
-    setNomineeVoterDocName(null);
-    setNomineeVoterPreview(null);
+    clearAllDocumentUploads();
     setErrors({});
     setIsCustomTenor(
       Boolean(
@@ -2140,15 +2161,36 @@ const CustomerRegistrationPage: React.FC = () => {
       ...patch,
     }));
     setPhotoPreview(member.kycData?.photoUrl || member.monitoredCustomer?.customerPhotoUrl || null);
+    setAadhaarDocName(null);
     setAadhaarPreview(member.kycData?.aadhaarUrl || member.monitoredCustomer?.aadhaarFrontUrl || null);
+    setAadhaarBackDocName(null);
+    setAadhaarBackPreview(
+      member.kycData?.aadhaarBackUrl ||
+        member.monitoredCustomer?.aadhaarBackUrl ||
+        member.creditApplicant?.aadhaarBackUrl ||
+        null,
+    );
+    setPanDocName(null);
     setPanPreview(member.kycData?.panUrl || null);
+    setVoterDocName(null);
     setVoterPreview(member.kycData?.voterUrl || null);
+    setSmartCardDocName(null);
     setSmartCardPreview(member.kycData?.smartCardUrl || null);
+    setPassbookDocName(null);
     setPassbookPreview(member.kycData?.passbookUrl || null);
+    setOtherDocName(null);
+    setOtherDocTitle('');
     setOtherPreview(member.kycData?.otherDocUrl || null);
     setNomineePhotoPreview(member.kycData?.nomineePhotoUrl || member.creditApplicant?.nomineePhotoUrl || null);
+    setNomineeAadhaarDocName(null);
     setNomineeAadhaarPreview(member.kycData?.nomineeAadhaarUrl || member.creditApplicant?.nomineeAadhaarUrl || null);
+    setNomineeAadhaarBackDocName(null);
+    setNomineeAadhaarBackPreview(
+      member.kycData?.nomineeAadhaarBackUrl || member.creditApplicant?.nomineeAadhaarBackUrl || null,
+    );
+    setNomineePanDocName(null);
     setNomineePanPreview(member.kycData?.nomineePanUrl || member.creditApplicant?.nomineePanUrl || null);
+    setNomineeVoterDocName(null);
     setNomineeVoterPreview(member.kycData?.nomineeVoterUrl || member.creditApplicant?.nomineeVoterUrl || null);
     setErrors({});
     setDuplicateKycMatch(null);
@@ -2235,6 +2277,7 @@ const CustomerRegistrationPage: React.FC = () => {
         isMobileVerified: true,
         photoUrl: cloudPhotoUrl,
         aadhaarUrl: cloudAadhaarUrl,
+        aadhaarBackUrl: cloudAadhaarBackUrl,
         panUrl: cloudPanUrl,
         voterUrl: cloudVoterUrl,
         smartCardUrl: cloudSmartCardUrl,
@@ -2356,6 +2399,7 @@ const CustomerRegistrationPage: React.FC = () => {
 
       clearCustomerRegistrationDraft(draftUserKey);
       clearBackupCustomerDraft(draftUserKey);
+      clearAllDocumentUploads();
       setLastDraftSavedAt(null);
       setRestoredFromDraftAt(null);
       setAvailableRestoreDraft(null);

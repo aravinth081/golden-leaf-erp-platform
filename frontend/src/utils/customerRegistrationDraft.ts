@@ -8,6 +8,8 @@ export interface CustomerRegistrationDraftDocs {
   photoPreview: string | null;
   aadhaarDocName: string | null;
   aadhaarPreview: string | null;
+  aadhaarBackDocName?: string | null;
+  aadhaarBackPreview?: string | null;
   panDocName: string | null;
   panPreview: string | null;
   voterDocName: string | null;
@@ -22,6 +24,8 @@ export interface CustomerRegistrationDraftDocs {
   nomineePhotoPreview?: string | null;
   nomineeAadhaarDocName?: string | null;
   nomineeAadhaarPreview?: string | null;
+  nomineeAadhaarBackDocName?: string | null;
+  nomineeAadhaarBackPreview?: string | null;
   nomineePanDocName?: string | null;
   nomineePanPreview?: string | null;
   nomineeVoterDocName?: string | null;
@@ -124,17 +128,28 @@ export const hasMeaningfulDraftContent = (
     if (
       docs.photoPreview ||
       docs.aadhaarPreview ||
+      docs.aadhaarBackPreview ||
       docs.panPreview ||
       docs.voterPreview ||
       docs.smartCardPreview ||
       docs.passbookPreview ||
       docs.otherPreview ||
       docs.aadhaarDocName ||
+      docs.aadhaarBackDocName ||
       docs.panDocName ||
       docs.voterDocName ||
       docs.smartCardDocName ||
       docs.passbookDocName ||
-      docs.otherDocName
+      docs.otherDocName ||
+      docs.nomineePhotoPreview ||
+      docs.nomineeAadhaarPreview ||
+      docs.nomineeAadhaarBackPreview ||
+      docs.nomineePanPreview ||
+      docs.nomineeVoterPreview ||
+      docs.nomineeAadhaarDocName ||
+      docs.nomineeAadhaarBackDocName ||
+      docs.nomineePanDocName ||
+      docs.nomineeVoterDocName
     ) {
       return true;
     }
@@ -143,7 +158,7 @@ export const hasMeaningfulDraftContent = (
 };
 
 const stripOversizedDataUrls = (draft: CustomerRegistrationDraft): CustomerRegistrationDraft => {
-  const sanitize = (val: string | null): string | null => {
+  const sanitize = (val: string | null | undefined): string | null => {
     if (!val) return null;
     if (val.startsWith('data:') && val.length > 100_000) return null;
     return val;
@@ -154,11 +169,17 @@ const stripOversizedDataUrls = (draft: CustomerRegistrationDraft): CustomerRegis
       ...draft.docs,
       photoPreview: sanitize(draft.docs.photoPreview),
       aadhaarPreview: sanitize(draft.docs.aadhaarPreview),
+      aadhaarBackPreview: sanitize(draft.docs.aadhaarBackPreview),
       panPreview: sanitize(draft.docs.panPreview),
       voterPreview: sanitize(draft.docs.voterPreview),
       smartCardPreview: sanitize(draft.docs.smartCardPreview),
       passbookPreview: sanitize(draft.docs.passbookPreview),
       otherPreview: sanitize(draft.docs.otherPreview),
+      nomineePhotoPreview: sanitize(draft.docs.nomineePhotoPreview),
+      nomineeAadhaarPreview: sanitize(draft.docs.nomineeAadhaarPreview),
+      nomineeAadhaarBackPreview: sanitize(draft.docs.nomineeAadhaarBackPreview),
+      nomineePanPreview: sanitize(draft.docs.nomineePanPreview),
+      nomineeVoterPreview: sanitize(draft.docs.nomineeVoterPreview),
     },
   };
 };

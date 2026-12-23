@@ -151,6 +151,7 @@ export async function createClientEnrollment(
         nomineePhotoAvailable: !!kycData?.nomineePhotoUrl,
         nomineePhotoUrl: kycData?.nomineePhotoUrl || '',
         nomineeAadhaarUrl: kycData?.nomineeAadhaarUrl || '',
+        nomineeAadhaarBackUrl: kycData?.nomineeAadhaarBackUrl || '',
         nomineePanUrl: kycData?.nomineePanUrl || '',
         nomineeVoterUrl: kycData?.nomineeVoterUrl || '',
         nomineeName: formData.nomineeName || '',
