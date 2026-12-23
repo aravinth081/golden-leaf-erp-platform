@@ -38,6 +38,7 @@ import { Avatar } from '../../components/ui';
 import {
   getMonitoredLoans,
   getLoanDisbursementTransactions,
+  refreshMonitoringDataFromCloud,
   type MonitoredLoan,
   type LoanDisbursementTransaction,
 } from '../../services/monitoringDataService';
@@ -127,34 +128,45 @@ export const LoanMonitoringPage: React.FC = () => {
     setTransactions(getLoanDisbursementTransactions(selectedBranchId));
   };
 
-  // Load branch-filtered loans, Admin approvals queue, & disbursement ledger
+  // Load branch-filtered loans, Admin approvals queue, & disbursement ledger with live cloud sync
   useEffect(() => {
     reloadAdminWorkspace();
+    void refreshMonitoringDataFromCloud(false).then(() => reloadAdminWorkspace());
     const handleSync = () => reloadAdminWorkspace();
     window.addEventListener('glf-loans-updated', handleSync);
     window.addEventListener('glf_credit_manager_updated', handleSync);
     window.addEventListener('glf-business-loan-updated', handleSync);
     window.addEventListener('glf-loan-transactions-updated', handleSync);
+    window.addEventListener('glf-branch-switched', handleSync);
     window.addEventListener('storage', handleSync);
     return () => {
       window.removeEventListener('glf-loans-updated', handleSync);
       window.removeEventListener('glf_credit_manager_updated', handleSync);
       window.removeEventListener('glf-business-loan-updated', handleSync);
       window.removeEventListener('glf-loan-transactions-updated', handleSync);
+      window.removeEventListener('glf-branch-switched', handleSync);
       window.removeEventListener('storage', handleSync);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBranchId]);
 
-  const handleRefreshLoans = () => {
+  const handleRefreshLoans = async () => {
     setIsRefreshing(true);
-    reloadAdminWorkspace();
-    setTimeout(() => setIsRefreshing(false), 350);
-    addToast({
-      type: 'info',
-      title: 'Loan & TXN Workspace Synced',
-      message: 'Portfolio, pending Admin approvals, and transaction ledger refreshed.',
-    });
+    try {
+      await Promise.allSettled([
+        refreshMonitoringDataFromCloud(true),
+        creditManagerService.syncFromSupabase(),
+        businessLoanService.syncFromSupabase(),
+      ]);
+      reloadAdminWorkspace();
+      addToast({
+        type: 'info',
+        title: 'Loan & TXN Workspace Synced',
+        message: 'Portfolio, pending Admin approvals, and transaction ledger refreshed from live cloud.',
+      });
+    } finally {
+      setIsRefreshing(false);
+    }
   };
 
   const pendingAdminTotal = groupApprovals.length + businessApprovals.length;

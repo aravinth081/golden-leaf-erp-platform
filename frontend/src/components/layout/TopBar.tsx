@@ -74,13 +74,19 @@ export const TopBar: React.FC = () => {
   const homeBranchName = user?.customClaims?.homeBranchName || user?.customClaims?.branchName;
   const hasBranchSwitchAccess = canSwitchAllBranches(userRole, homeBranchId, homeBranchName);
   const activeClaimBranchId = selectedBranchId || user?.customClaims?.branchId;
-  const activeMatchedBranch = branches.find(
-    (b) =>
-      activeClaimBranchId &&
-      (matchBranchId(activeClaimBranchId, b.id) ||
-        matchBranchId(activeClaimBranchId, b.code) ||
-        matchBranchId(activeClaimBranchId, b.name))
-  );
+  const isAllBranchesActive =
+    activeClaimBranchId === 'all' ||
+    selectedBranchId === 'all' ||
+    (!activeClaimBranchId && (userRole === 'admin' || userRole === 'area_manager'));
+  const activeMatchedBranch = !isAllBranchesActive
+    ? branches.find(
+        (b) =>
+          activeClaimBranchId &&
+          (matchBranchId(activeClaimBranchId, b.id) ||
+            matchBranchId(activeClaimBranchId, b.code) ||
+            matchBranchId(activeClaimBranchId, b.name))
+      )
+    : undefined;
 
   useEffect(() => {
     const syncBranches = () => {
@@ -270,7 +276,7 @@ export const TopBar: React.FC = () => {
               >
                 <Building2 size={13} className="text-[#D4AF37] shrink-0" />
                 <span className="truncate max-w-[115px] sm:max-w-[185px]">
-                  {selectedBranchId === 'all'
+                  {isAllBranchesActive
                     ? 'All Branches'
                     : activeMatchedBranch
                     ? `${activeMatchedBranch.name}${activeMatchedBranch.code ? ` (${activeMatchedBranch.code})` : ''}`
@@ -306,8 +312,9 @@ export const TopBar: React.FC = () => {
                     <button
                       type="button"
                       role="option"
-                      aria-selected={selectedBranchId === 'all'}
+                      aria-selected={isAllBranchesActive}
                       onClick={() => {
+                        switchActiveBranch('all', 'All Branches');
                         setSelectedBranchId('all');
                         setShowBranchMenu(false);
                         setShowProfileMenu(false);
@@ -319,13 +326,13 @@ export const TopBar: React.FC = () => {
                         });
                       }}
                       className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer border ${
-                        selectedBranchId === 'all'
+                        isAllBranchesActive
                           ? 'bg-amber-50/70 text-[#0B1F3A] border-[#D4AF37]'
                           : 'bg-white hover:bg-slate-50 text-[#0B1F3A] border-transparent'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <Building2 size={14} className={selectedBranchId === 'all' ? 'text-[#B8860B]' : 'text-slate-400'} />
+                        <Building2 size={14} className={isAllBranchesActive ? 'text-[#B8860B]' : 'text-slate-400'} />
                         <div className="min-w-0">
                           <p className="text-xs font-bold truncate">All Branches</p>
                           <p className="text-[10px] truncate text-slate-500">
@@ -333,11 +340,11 @@ export const TopBar: React.FC = () => {
                           </p>
                         </div>
                       </div>
-                      {selectedBranchId === 'all' && <CheckCircle2 size={15} className="text-[#B8860B] shrink-0" />}
+                      {isAllBranchesActive && <CheckCircle2 size={15} className="text-[#B8860B] shrink-0" />}
                     </button>
                     {branches.map((branch) => {
                       const isActive =
-                        selectedBranchId !== 'all' &&
+                        !isAllBranchesActive &&
                         (activeMatchedBranch?.id === branch.id ||
                           (activeClaimBranchId ? matchBranchId(activeClaimBranchId, branch.id) : false));
                       const isHome = homeBranchId ? matchBranchId(homeBranchId, branch.id) : false;

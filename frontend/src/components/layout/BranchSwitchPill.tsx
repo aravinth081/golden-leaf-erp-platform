@@ -127,6 +127,7 @@ export const BranchSwitchPill: React.FC<BranchSwitchPillProps> = ({
         onChange={(e) => {
           const val = e.target.value;
           if (val === 'all') {
+            switchActiveBranch('all', 'All Branches');
             setSelectedBranchId('all');
             addToast({
               type: 'info',

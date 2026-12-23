@@ -33,7 +33,6 @@ import {
   getCollectionTrend,
   getLoanPortfolioBreakdown,
   getEmployeeAttendanceToday,
-  listenToTodayCollections,
   formatINR,
   formatINRFull,
   formatIndianNumber,
@@ -46,7 +45,14 @@ import {
   type EmployeeAttendanceRow,
   type EmployeeStatusCounts,
 } from '../../services/dashboardService';
-import { getMonitoredCollections } from '../../services/monitoringDataService';
+import {
+  getMonitoredCollections,
+  refreshMonitoringDataFromCloud,
+} from '../../services/monitoringDataService';
+import { fetchBranchesFromSupabase } from '../../services/branchService';
+import { fetchGPSAttendanceFromSupabase } from '../../services/gpsAttendanceService';
+import { creditManagerService } from '../../services/creditManagerService';
+import { businessLoanService } from '../../services/businessLoanService';
 import { useUIStore } from '../../store';
 import { filterByBranchIfScoped } from '../../utils/croAccessScope';
 
@@ -156,6 +162,7 @@ export const AdminDashboard: React.FC = () => {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dataRevision, setDataRevision] = useState(0);
+  const syncRequestIdRef = useRef(0);
   const [showNcDrilldown, setShowNcDrilldown] = useState(false);
   const [ncSelectedBranch, setNcSelectedBranch] = useState<string | null>(null);
   const [ncSelectedGroup, setNcSelectedGroup] = useState<string | null>(null);
@@ -498,39 +505,62 @@ export const AdminDashboard: React.FC = () => {
     );
   }, [loanPortfolio]);
 
-  // ─── Background Data Refresh ───
-  const loadDashboardData = useCallback(async (isManual = false) => {
+  // ─── Live Cloud + Scoped Snapshot Refresh ───
+  const applyScopedDashboardSnapshot = useCallback(async () => {
+    const [
+      statsRes,
+      collectionRes,
+      trendRes,
+      portfolioRes,
+      branchRes,
+      attendanceRes,
+    ] = await Promise.all([
+      getDashboardStats(branchScope),
+      getTodayCollectionStats(branchScope),
+      getCollectionTrend(trendDays, activeCollectionMetric, branchScope),
+      getLoanPortfolioBreakdown(branchScope),
+      Promise.resolve(getBranchPerformanceData(branchScope)),
+      getEmployeeAttendanceToday(branchScope),
+    ]);
+
+    setStats(statsRes);
+    setCollectionToday(collectionRes);
+    setTrendData(trendRes);
+    setLoanPortfolio(portfolioRes);
+    setBranchPerformance(branchRes);
+    setAttendanceData(attendanceRes);
+    setDataRevision((n) => n + 1);
+  }, [trendDays, activeCollectionMetric, branchScope]);
+
+  const loadDashboardData = useCallback(async (isManual = false, syncCloud = true) => {
+    const requestId = ++syncRequestIdRef.current;
     if (isManual) setIsRefreshing(true);
 
     try {
-      const [
-        statsRes,
-        collectionRes,
-        trendRes,
-        portfolioRes,
-        branchRes,
-        attendanceRes,
-      ] = await Promise.all([
-        getDashboardStats(branchScope),
-        getTodayCollectionStats(branchScope),
-        getCollectionTrend(trendDays, activeCollectionMetric, branchScope),
-        getLoanPortfolioBreakdown(branchScope),
-        Promise.resolve(getBranchPerformanceData(branchScope)),
-        getEmployeeAttendanceToday(branchScope),
-      ]);
+      // 1. Immediately apply current cached snapshot for the newly selected branch / All Branches
+      await applyScopedDashboardSnapshot();
+      if (requestId !== syncRequestIdRef.current) return;
 
-      setStats(statsRes);
-      setCollectionToday(collectionRes);
-      setTrendData(trendRes);
-      setLoanPortfolio(portfolioRes);
-      setBranchPerformance(branchRes);
-      setAttendanceData(attendanceRes);
+      // 2. Pull authoritative real-time records from Supabase on mount, branch switch, or Refresh Data
+      if (syncCloud) {
+        await Promise.allSettled([
+          refreshMonitoringDataFromCloud(isManual),
+          fetchBranchesFromSupabase(),
+          fetchGPSAttendanceFromSupabase(),
+          creditManagerService.syncFromSupabase(),
+          businessLoanService.syncFromSupabase(),
+        ]);
+        if (requestId !== syncRequestIdRef.current) return;
+        await applyScopedDashboardSnapshot();
+      }
     } catch (err) {
       console.warn('Silent data sync skipped:', err);
     } finally {
-      setIsRefreshing(false);
+      if (requestId === syncRequestIdRef.current) {
+        setIsRefreshing(false);
+      }
     }
-  }, [trendDays, activeCollectionMetric, branchScope]);
+  }, [applyScopedDashboardSnapshot]);
 
   const handleMetricChange = (metric: CollectionMetricType) => {
     setActiveCollectionMetric(metric);
@@ -544,66 +574,38 @@ export const AdminDashboard: React.FC = () => {
     setPinnedTrend(null);
   };
 
-  // In-memory data refresh without full page reload
+  // Live force-refresh from cloud without full browser reload
   const handleFullRefresh = () => {
-    setDataRevision((n) => n + 1);
-    loadDashboardData(true);
+    void loadDashboardData(true, true);
   };
 
   useEffect(() => {
-    loadDashboardData(false);
+    void loadDashboardData(false, true);
     const handleLiveSync = () => {
-      setDataRevision((n) => n + 1);
-      loadDashboardData(false);
+      void loadDashboardData(false, false);
+    };
+    const handleBranchSwitched = () => {
+      void loadDashboardData(false, true);
     };
     window.addEventListener('glf-customers-updated', handleLiveSync);
     window.addEventListener('glf-loans-updated', handleLiveSync);
     window.addEventListener('glf-collections-updated', handleLiveSync);
     window.addEventListener('glf-collection-groups-updated', handleLiveSync);
     window.addEventListener('glf-branches-updated', handleLiveSync);
-    window.addEventListener('glf-branch-switched', handleLiveSync);
+    window.addEventListener('glf-branch-switched', handleBranchSwitched);
     window.addEventListener('storage', handleLiveSync);
-    const interval = setInterval(() => loadDashboardData(false), 60000);
+    const interval = setInterval(() => void loadDashboardData(false, true), 60000);
     return () => {
       window.removeEventListener('glf-customers-updated', handleLiveSync);
       window.removeEventListener('glf-loans-updated', handleLiveSync);
       window.removeEventListener('glf-collections-updated', handleLiveSync);
       window.removeEventListener('glf-collection-groups-updated', handleLiveSync);
       window.removeEventListener('glf-branches-updated', handleLiveSync);
-      window.removeEventListener('glf-branch-switched', handleLiveSync);
+      window.removeEventListener('glf-branch-switched', handleBranchSwitched);
       window.removeEventListener('storage', handleLiveSync);
       clearInterval(interval);
     };
   }, [loadDashboardData]);
-
-  useEffect(() => {
-    const unsubscribe = listenToTodayCollections((liveCollections) => {
-      if (!Array.isArray(liveCollections) || liveCollections.length === 0) return;
-
-      const scopedLive = filterByBranchIfScoped(liveCollections as any[], branchScope);
-      if (scopedLive.length === 0) return;
-
-      const liveCollected = scopedLive
-        .filter((c) => c.status !== 'nc')
-        .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
-
-      if (liveCollected > 0) {
-        setCollectionToday((prev) => {
-          const target = prev.targetAmount;
-          const pending = Math.max(0, target - liveCollected);
-          return {
-            ...prev,
-            collectedAmount: liveCollected,
-            pendingAmount: pending,
-            collectionPercent: target > 0 ? Math.round((liveCollected / target) * 1000) / 10 : prev.collectionPercent,
-            totalEntries: scopedLive.length,
-          };
-        });
-      }
-    });
-
-    return () => unsubscribe();
-  }, [branchScope]);
 
   const periodTotal = trendData.reduce((sum, d) => sum + (d.amount || 0), 0);
   const periodAvg = trendData.length > 0 ? Math.round(periodTotal / trendData.length) : 0;

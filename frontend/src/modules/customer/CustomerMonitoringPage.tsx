@@ -31,6 +31,7 @@ import { useUIStore } from '../../store';
 import { Avatar } from '../../components/ui';
 import {
   getMonitoredCustomers,
+  refreshMonitoringDataFromCloud,
   type MonitoredCustomer,
 } from '../../services/monitoringDataService';
 
@@ -44,10 +45,19 @@ export const CustomerMonitoringPage: React.FC = () => {
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Load branch-filtered customers
+  // Load branch-filtered customers and keep synced with real-time cloud updates
   useEffect(() => {
-    const list = getMonitoredCustomers(selectedBranchId);
-    setCustomers(list);
+    const load = () => setCustomers(getMonitoredCustomers(selectedBranchId));
+    load();
+    void refreshMonitoringDataFromCloud(false).then(load);
+    window.addEventListener('glf-customers-updated', load);
+    window.addEventListener('glf-branch-switched', load);
+    window.addEventListener('storage', load);
+    return () => {
+      window.removeEventListener('glf-customers-updated', load);
+      window.removeEventListener('glf-branch-switched', load);
+      window.removeEventListener('storage', load);
+    };
   }, [selectedBranchId]);
 
   // Keep focusedRowIndex within bounds when list length changes

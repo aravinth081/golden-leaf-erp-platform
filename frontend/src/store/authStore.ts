@@ -131,6 +131,23 @@ export const useAuthStore = create<AuthStore>()(
         const prevUser = get().user;
         const user = sanitizeUser(rawUser);
         if (user) {
+          const isNewUserLogin = !prevUser || prevUser.uid !== user.uid;
+          const role = user.customClaims?.role;
+          if (isNewUserLogin && (role === 'admin' || role === 'area_manager')) {
+            const currentBranch = String(user.customClaims?.branchId || '').trim();
+            const homeBranch = String(user.customClaims?.homeBranchId || '').trim();
+            // On fresh Admin/Area Manager login, default to consolidated All Branches view
+            if (!currentBranch || currentBranch === homeBranch) {
+              user.customClaims = {
+                ...user.customClaims,
+                branchId: 'all',
+                branchName: 'All Branches',
+              };
+            }
+            useUIStore.getState().setSelectedBranchId(user.customClaims?.branchId || 'all');
+          } else if (user.customClaims?.branchId) {
+            useUIStore.getState().setSelectedBranchId(user.customClaims.branchId);
+          }
           try {
             sessionStorage.setItem('glf_user_session', JSON.stringify(user));
           } catch (e) {
@@ -141,6 +158,7 @@ export const useAuthStore = create<AuthStore>()(
           if (prevUser) {
             void markUserOffline(prevUser);
           }
+          useUIStore.getState().setSelectedBranchId(null);
           try {
             sessionStorage.removeItem('glf_user_session');
             sessionStorage.removeItem('glf-session-auth');
@@ -190,16 +208,20 @@ export const useAuthStore = create<AuthStore>()(
           }
         })();
 
-        const matched = storedBranches.find(
-          (b) =>
-            matchBranchId(branchId, b.id) ||
-            matchBranchId(branchId, b.code) ||
-            matchBranchId(branchId, b.name)
-        );
+        const isAllBranchesTarget = !branchId || branchId.trim().toLowerCase() === 'all';
+        const matched = !isAllBranchesTarget
+          ? storedBranches.find(
+              (b) =>
+                matchBranchId(branchId, b.id) ||
+                matchBranchId(branchId, b.code) ||
+                matchBranchId(branchId, b.name)
+            )
+          : undefined;
 
-        const resolvedId = matched?.id || branchId;
-        const resolvedName =
-          matched?.name || branchName || (resolvedId === 'all' ? 'All Branches' : resolvedId);
+        const resolvedId = isAllBranchesTarget ? 'all' : matched?.id || branchId;
+        const resolvedName = isAllBranchesTarget
+          ? 'All Branches'
+          : matched?.name || branchName || resolvedId;
 
         const nextUser: AuthUser = {
           ...current,

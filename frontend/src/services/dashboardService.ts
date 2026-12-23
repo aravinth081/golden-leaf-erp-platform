@@ -9,7 +9,12 @@ import type { Loan, Collection } from '../types';
 import type { Unsubscribe } from './firestore';
 import { getStoredBranches, type DetailedBranch } from './branchService';
 import { getAllGPSRecords, type GPSAttendanceRecord } from './gpsAttendanceService';
-import { getMonitoredCustomers, getMonitoredLoans, getMonitoredCollections } from './monitoringDataService';
+import {
+  getMonitoredCustomers,
+  getMonitoredLoans,
+  getMonitoredCollections,
+  hasMonitoringCloudSynced,
+} from './monitoringDataService';
 import { matchBranchId } from './creditManagerService';
 import { filterByBranchIfScoped } from '../utils/croAccessScope';
 
@@ -262,33 +267,39 @@ function aggregateBranchData(branchId?: string | null): {
 export function getInitialDashboardStats(branchId?: string | null): DashboardStats {
   const scope = normalizeScope(branchId);
   const agg = aggregateBranchData(scope);
-  const allCustomers = filterByBranchIfScoped(getMonitoredCustomers(null).filter(Boolean), scope);
-  const allLoans = filterByBranchIfScoped(getMonitoredLoans(null).filter(Boolean), scope);
-  const allCollections = filterByBranchIfScoped(getMonitoredCollections(null, 'all').filter(Boolean), scope);
+  const globalCustomers = getMonitoredCustomers(null).filter(Boolean);
+  const globalLoans = getMonitoredLoans(null).filter(Boolean);
+  const globalCollections = getMonitoredCollections(null, 'all').filter(Boolean);
+  const hasLiveCustomers = hasMonitoringCloudSynced() || globalCustomers.length > 0;
+  const hasLiveLoans = hasMonitoringCloudSynced() || globalLoans.length > 0;
 
-  const totalCustomers = allCustomers.length > 0 ? allCustomers.length : (agg.totalCustomers || 0);
-  const activeCustomers = allCustomers.length > 0
+  const allCustomers = filterByBranchIfScoped(globalCustomers, scope);
+  const allLoans = filterByBranchIfScoped(globalLoans, scope);
+  const allCollections = filterByBranchIfScoped(globalCollections, scope);
+
+  const totalCustomers = hasLiveCustomers ? allCustomers.length : (agg.totalCustomers || 0);
+  const activeCustomers = hasLiveCustomers
     ? allCustomers.filter((c) => c && c.status === 'Active').length
     : (agg.activeCustomers || 0);
-  const kycPending = allCustomers.length > 0
+  const kycPending = hasLiveCustomers
     ? allCustomers.filter((c) => c && c.kycStatus !== 'Verified').length
     : (agg.kycPending || 0);
 
-  const totalLoans = allLoans.length > 0 ? allLoans.length : (agg.totalLoans || 0);
-  const activeLoans = allLoans.length > 0
+  const totalLoans = hasLiveLoans ? allLoans.length : (agg.totalLoans || 0);
+  const activeLoans = hasLiveLoans
     ? allLoans.filter((l) => l && (l.status === 'Active' || l.status === 'Disbursed')).length
     : (agg.totalActiveLoans || 0);
-  const closedLoans = allLoans.length > 0
+  const closedLoans = hasLiveLoans
     ? allLoans.filter((l) => l && l.status === 'Closed').length
     : Math.max(0, totalLoans - activeLoans);
   const overdueLoans = allCollections.filter((c) => {
     const st = String(c?.status || '').toLowerCase();
     return st === 'delayed' || st === 'nc';
   }).length;
-  const totalDisbursed = allLoans.length > 0
+  const totalDisbursed = hasLiveLoans
     ? allLoans.reduce((s, l) => s + (Number(l?.principalAmount) || 0), 0)
     : (agg.totalCollectionAmount || 0);
-  const totalOutstanding = allLoans.length > 0
+  const totalOutstanding = hasLiveLoans
     ? allLoans.reduce((s, l) => s + (Number(l?.outstandingAmount) || 0), 0)
     : 0;
   const liveCollectedTotal = allCollections.reduce((s, c) => s + (Number(c?.collectedAmount) || 0), 0);
@@ -331,7 +342,9 @@ export function getInitialTodayCollectionStats(branchId?: string | null): TodayC
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const tomorrowYmd = getLocalYmd(tomorrowDate);
 
-  const allCollections = filterByBranchIfScoped(getMonitoredCollections(null, 'all').filter(Boolean), scope);
+  const globalCollections = getMonitoredCollections(null, 'all').filter(Boolean);
+  const hasLiveCollections = hasMonitoringCloudSynced() || globalCollections.length > 0;
+  const allCollections = filterByBranchIfScoped(globalCollections, scope);
   const closedLoanIds = new Set(
     filterByBranchIfScoped(getMonitoredLoans(null).filter(Boolean), scope)
       .filter((l) => l && l.status === 'Closed')
@@ -387,7 +400,6 @@ export function getInitialTodayCollectionStats(branchId?: string | null): TodayC
     }
   }
 
-  const hasLiveCollections = allCollections.length > 0;
   const collectedAmount = hasLiveCollections ? liveCollectedToday : (agg.todayCollection || 0);
   const pendingAmount = hasLiveCollections ? livePending : (agg.pendingCollection || 0);
   const targetAmount = collectedAmount + pendingAmount;
@@ -426,7 +438,9 @@ export function getInitialCollectionTrend(
   const result: CollectionTrendPoint[] = [];
   const today = new Date();
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const allCollections = filterByBranchIfScoped(getMonitoredCollections(null, 'all').filter(Boolean), scope);
+  const globalCollections = getMonitoredCollections(null, 'all').filter(Boolean);
+  const hasLiveCollections = hasMonitoringCloudSynced() || globalCollections.length > 0;
+  const allCollections = filterByBranchIfScoped(globalCollections, scope);
 
   const byYmd = new Map<string, number>();
   for (const c of allCollections) {
@@ -578,6 +592,13 @@ export function getBranchPerformanceData(branchId?: string | null): BranchPerfor
     // ignore
   }
 
+  const globalLoans = getMonitoredLoans(null).filter(Boolean);
+  const globalCustomers = getMonitoredCustomers(null).filter(Boolean);
+  const globalCollections = getMonitoredCollections(null, 'all').filter(Boolean);
+  const hasGlobalLoans = hasMonitoringCloudSynced() || globalLoans.length > 0;
+  const hasGlobalCustomers = hasMonitoringCloudSynced() || globalCustomers.length > 0;
+  const hasGlobalCollections = hasMonitoringCloudSynced() || globalCollections.length > 0;
+
   return active
     .map((b) => {
       const rawBranchName = b.name || (b as any).branchName || b.code || 'Branch';
@@ -586,31 +607,33 @@ export function getBranchPerformanceData(branchId?: string | null): BranchPerfor
         cleanName = `${cleanName} Branch`;
       }
 
-      const branchLoans = filterByBranchIfScoped(getMonitoredLoans(null).filter(Boolean), b.id);
-      const activeLoansCount = branchLoans.length > 0
+      const branchLoans = filterByBranchIfScoped(globalLoans, b.id);
+      const activeLoansCount = hasGlobalLoans
         ? branchLoans.filter((l) => l && (l.status === 'Active' || l.status === 'Disbursed')).length
         : (Number(b.activeLoans) || 0);
-      const outstandingNum = branchLoans.length > 0
+      const outstandingNum = hasGlobalLoans
         ? branchLoans.reduce((s, l) => s + (Number(l?.outstandingAmount) || 0), 0)
         : 0;
-      const disbursedNum = branchLoans.length > 0
+      const disbursedNum = hasGlobalLoans
         ? branchLoans.reduce((s, l) => s + (Number(l?.principalAmount) || 0), 0)
         : (Number(b.totalCollectionAmount) || 0);
 
-      const branchCustomers = filterByBranchIfScoped(getMonitoredCustomers(null).filter(Boolean), b.id);
-      const branchAllCollections = filterByBranchIfScoped(getMonitoredCollections(null, 'all').filter(Boolean), b.id);
+      const branchCustomers = filterByBranchIfScoped(globalCustomers, b.id);
+      const branchAllCollections = filterByBranchIfScoped(globalCollections, b.id);
       const todayYmd = getLocalYmd();
-      const todayInflowNum = branchAllCollections
+      const liveTodayInflow = branchAllCollections
         .filter((c) => c && parseCollectionDateYmd(c.date) === todayYmd && String(c.status || '').toLowerCase() !== 'advance')
-        .reduce((s, c) => s + (Number(c?.collectedAmount) || 0), 0) || (Number(b.todayCollection) || 0);
-      const pendingInflowNum = branchAllCollections
+        .reduce((s, c) => s + (Number(c?.collectedAmount) || 0), 0);
+      const todayInflowNum = hasGlobalCollections ? liveTodayInflow : (Number(b.todayCollection) || 0);
+      const livePendingInflow = branchAllCollections
         .filter((c) => {
           if (!c) return false;
           const st = String(c.status || '').toLowerCase();
           const ymd = parseCollectionDateYmd(c.date);
           return st !== 'advance' && st !== 'collected' && (!ymd || ymd <= todayYmd);
         })
-        .reduce((s, c) => s + Math.max(0, (Number(c?.dueAmount ?? c?.expectedAmount ?? 0) - (Number(c?.collectedAmount) || 0))), 0) || (Number(b.pendingCollection) || 0);
+        .reduce((s, c) => s + Math.max(0, (Number(c?.dueAmount ?? c?.expectedAmount ?? 0) - (Number(c?.collectedAmount) || 0))), 0);
+      const pendingInflowNum = hasGlobalCollections ? livePendingInflow : (Number(b.pendingCollection) || 0);
       const totalTargetToday = todayInflowNum + pendingInflowNum;
       const collectionRate = totalTargetToday > 0
         ? Math.round((todayInflowNum / totalTargetToday) * 1000) / 10
@@ -639,7 +662,7 @@ export function getBranchPerformanceData(branchId?: string | null): BranchPerfor
         monthlyCollection: formatINR(Number(b.monthlyCollection) || 0),
         npa: '0.0%',
         status: calculatedStatus,
-        customersCount: branchCustomers.length > 0 ? branchCustomers.length : (Number(b.totalCustomers) || 0),
+        customersCount: hasGlobalCustomers ? branchCustomers.length : (Number(b.totalCustomers) || 0),
         loansCount: activeLoansCount,
         employeesCount: branchStaff.length > 0 ? branchStaff.length : (Number(b.totalEmployees) || 0),
       };

@@ -32,6 +32,7 @@ import { useUIStore } from '../../store';
 import { Avatar } from '../../components/ui';
 import {
   getMonitoredCollections,
+  refreshMonitoringDataFromCloud,
   type MonitoredCollection,
   type MonitoredCollectionCategory,
 } from '../../services/monitoringDataService';
@@ -55,10 +56,19 @@ export const CollectionMonitoringPage: React.FC = () => {
     setTimeout(() => setCopiedText(null), 2000);
   };
 
-  // Load branch-filtered and category-filtered collections
+  // Load branch-filtered and category-filtered collections with live cloud sync
   useEffect(() => {
-    const list = getMonitoredCollections(selectedBranchId, activeCategory);
-    setCollections(list);
+    const load = () => setCollections(getMonitoredCollections(selectedBranchId, activeCategory));
+    load();
+    void refreshMonitoringDataFromCloud(false).then(load);
+    window.addEventListener('glf-collections-updated', load);
+    window.addEventListener('glf-branch-switched', load);
+    window.addEventListener('storage', load);
+    return () => {
+      window.removeEventListener('glf-collections-updated', load);
+      window.removeEventListener('glf-branch-switched', load);
+      window.removeEventListener('storage', load);
+    };
   }, [selectedBranchId, activeCategory]);
 
   // Keep focusedRowIndex within bounds

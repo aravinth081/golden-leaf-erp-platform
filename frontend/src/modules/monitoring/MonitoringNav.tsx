@@ -10,8 +10,9 @@ import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { Filter, ChevronDown, X, Users, Briefcase, IndianRupee, Clock } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
-import { useUIStore } from '../../store';
+import { useAuthStore, useUIStore } from '../../store';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
 
 interface MonitoringNavProps {
   currentTab: 'customers' | 'loans' | 'collections' | 'attendance';
@@ -19,6 +20,7 @@ interface MonitoringNavProps {
 
 export const MonitoringNav: React.FC<MonitoringNavProps> = ({ currentTab }) => {
   const navigate = useNavigate();
+  const switchActiveBranch = useAuthStore((s) => s.switchActiveBranch);
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const setSelectedBranchId = useUIStore((s) => s.setSelectedBranchId);
   const [branches, setBranches] = useState<DetailedBranch[]>([]);
@@ -27,8 +29,16 @@ export const MonitoringNav: React.FC<MonitoringNavProps> = ({ currentTab }) => {
     setBranches(getStoredBranches());
   }, []);
 
-  const activeBranch = branches.find((b) => b.id === selectedBranchId);
-  const isBranchFiltered = Boolean(selectedBranchId && activeBranch);
+  const activeBranch =
+    selectedBranchId && selectedBranchId !== 'all'
+      ? branches.find(
+          (b) =>
+            matchBranchId(selectedBranchId, b.id) ||
+            (b.code ? matchBranchId(selectedBranchId, b.code) : false) ||
+            matchBranchId(selectedBranchId, b.name)
+        )
+      : undefined;
+  const isBranchFiltered = Boolean(activeBranch);
 
   const tabLabels: Record<string, string> = {
     customers: 'Customer Monitoring',
@@ -148,8 +158,18 @@ export const MonitoringNav: React.FC<MonitoringNavProps> = ({ currentTab }) => {
 
             <div className="relative min-w-[240px] sm:min-w-[280px]">
               <select
-                value={selectedBranchId || ''}
-                onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
+                value={activeBranch?.id || ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    switchActiveBranch('all', 'All Branches');
+                    setSelectedBranchId('all');
+                  } else {
+                    const chosen = branches.find((b) => b.id === val);
+                    switchActiveBranch(val, chosen?.name);
+                    setSelectedBranchId(val);
+                  }
+                }}
                 className="w-full appearance-none pl-3.5 pr-9 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 focus:border-[#D4AF37] text-xs font-semibold text-[#0B1F3A] transition-all cursor-pointer focus:outline-none"
               >
                 <option value="">All Branches (Complete Organization View)</option>
@@ -171,7 +191,10 @@ export const MonitoringNav: React.FC<MonitoringNavProps> = ({ currentTab }) => {
               </span>
               <button
                 type="button"
-                onClick={() => setSelectedBranchId(null)}
+                onClick={() => {
+                  switchActiveBranch('all', 'All Branches');
+                  setSelectedBranchId('all');
+                }}
                 className="ml-0.5 p-0.5 rounded-full hover:bg-amber-200/60 text-amber-800 transition-colors cursor-pointer"
                 title="View All Branches"
               >

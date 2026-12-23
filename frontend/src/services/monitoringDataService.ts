@@ -31,6 +31,7 @@ import {
   addCycleDateOffset,
   type LoanCollectionCycle,
 } from '../utils/loanCycleRules';
+import { filterByBranchIfScoped } from '../utils/croAccessScope';
 
 // ══════════════════════════════════════════════════════════
 // 1. CUSTOMER MONITORING DATA TYPES & METHODS
@@ -127,6 +128,11 @@ export const SEED_COLLECTION_GROUPS: BranchCollectionGroup[] = [];
 let isMonitoringCloudSynced = false;
 let lastMonitoringCloudSyncAt = 0;
 let activeCloudSyncPromise: Promise<void> | null = null;
+
+/** True once monitoring data has completed at least one cloud sync pass. */
+export function hasMonitoringCloudSynced(): boolean {
+  return isMonitoringCloudSynced && lastMonitoringCloudSyncAt > 0;
+}
 
 function mergeCustomerEnrichmentFromCloud(
   existingList: MonitoredCustomer[],
@@ -324,7 +330,12 @@ export async function refreshMonitoringDataFromCloud(force = false): Promise<voi
           clientsRes.items,
           applicantsRes.items
         );
-        writeSyncedCache(enrichedCustomers, CUSTOMER_STORAGE_KEY, 'glf-customers-updated');
+        writeSyncedCache(
+          enrichedCustomers,
+          CUSTOMER_STORAGE_KEY,
+          'glf-customers-updated',
+          rawCustomersRes.ok && clientsRes.ok && applicantsRes.ok
+        );
       }
       if (loansRes.ok) {
         writeSyncedCache(loansRes.items, LOAN_STORAGE_KEY, 'glf-loans-updated', true);
@@ -773,9 +784,7 @@ export function getMonitoredCustomers(branchId?: string | null): MonitoredCustom
     console.warn('Error reading customer records', e);
   }
 
-  if (!branchId || branchId === 'all') return list;
-
-  return list.filter((c) => c.branchId === branchId || c.branchName === branchId);
+  return filterByBranchIfScoped(list, branchId);
 }
 
 export function saveMonitoredCustomers(customers: MonitoredCustomer[]): void {
@@ -1000,9 +1009,7 @@ export function getMonitoredLoans(branchId?: string | null): MonitoredLoan[] {
     console.warn('Error reading loan records', e);
   }
 
-  if (!branchId || branchId === 'all') return list;
-
-  return list.filter((l) => l && (l.branchId === branchId || l.branchName === branchId));
+  return filterByBranchIfScoped(list.filter(Boolean), branchId);
 }
 
 export function saveMonitoredLoans(loans: MonitoredLoan[]): void {
@@ -1539,16 +1546,9 @@ export function getMonitoredCollections(
 ): MonitoredCollection[] {
   let list: MonitoredCollection[] = readLocalMonitoredCollections();
 
-  // Filter by branch (STRICT branch isolation)
+  // Filter by branch (canonical matching across branch ID, code, and name)
   if (branchId && branchId !== 'all') {
-    list = list.filter(
-      (c) =>
-        Boolean(c) &&
-        (c.branchId?.toLowerCase() === branchId.toLowerCase() ||
-          c.branchName?.toLowerCase() === branchId.toLowerCase() ||
-          (branchId.toUpperCase() === 'BR-01' &&
-            (c.branchId?.toLowerCase() === 'b1' || c.branchName?.toLowerCase().includes('anna nagar'))))
-    );
+    list = filterByBranchIfScoped(list, branchId);
   }
 
   const todayStr = getTodayStr();
