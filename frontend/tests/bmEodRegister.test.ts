@@ -332,6 +332,14 @@ function runTests(): void {
       regSource.includes('Admin Final Branch EOD'),
       'BranchManagerEODRegister must expose Admin consolidated EOD & Daily Collection view'
     );
+    assert.ok(
+      !regSource.includes('type="number"'),
+      'BranchManagerEODRegister must not render browser number spinner arrows inside numeric entry boxes'
+    );
+    assert.ok(
+      regSource.includes('inputMode="numeric"') && regSource.includes('parseEodWholeNumber'),
+      'BranchManagerEODRegister must use arrow-free manual numeric entry boxes'
+    );
 
     // Test 7: Admin consolidated board aggregates pushed BM EODs, Daily Closings & Collections across all branches
     const board = getAdminConsolidatedEodBoard('2026-12-12', 'all');

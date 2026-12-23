@@ -609,13 +609,19 @@ export const BranchManagerEODRegister: React.FC = () => {
     [selectedBranch?.id, selectedBranchId, eodDate, registerStatus, closedAt]
   );
 
+  /** Parses manual numeric text entry into a clean non-negative whole number. */
+  const parseEodWholeNumber = (rawValue: string): number => {
+    const digits = rawValue.replace(/\D/g, '');
+    return digits ? Math.max(0, parseInt(digits, 10) || 0) : 0;
+  };
+
   const handleUpdateInsuranceTier = (
     loanType: 'group' | 'business',
     id: string,
     field: 'memberCount' | 'perMemberAmount',
     rawValue: string
   ) => {
-    const cleanVal = Math.max(0, Math.round(Number(rawValue) || 0));
+    const cleanVal = parseEodWholeNumber(rawValue);
     const nextGroup =
       loanType === 'group'
         ? groupInsuranceTiers.map((row) => (row.id === id ? { ...row, [field]: cleanVal } : row))
@@ -1491,13 +1497,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                           Loans Disbursed Count
                         </label>
                         <input
-                          type="number"
-                          min={0}
-                          value={disbursedLoansCount}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          placeholder="0"
+                          value={disbursedLoansCount === 0 ? '' : disbursedLoansCount}
                           onChange={(e) =>
-                            setDisbursedLoansCount(Math.max(0, Math.round(Number(e.target.value) || 0)))
+                            setDisbursedLoansCount(parseEodWholeNumber(e.target.value))
                           }
-                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums"
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                         />
                       </div>
                       <div>
@@ -1507,14 +1515,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                         <div className="relative">
                           <Users className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                           <input
-                            type="number"
-                            min={0}
-                            value={membersLoanCount}
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder="0"
+                            value={membersLoanCount === 0 ? '' : membersLoanCount}
                             onChange={(e) => {
-                              const nextMembers = Math.max(0, Math.round(Number(e.target.value) || 0));
-                              setMembersLoanCount(nextMembers);
+                              setMembersLoanCount(parseEodWholeNumber(e.target.value));
                             }}
-                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                           />
                         </div>
                       </div>
@@ -1523,15 +1532,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                           Ins / Doc Fee Per Person (₹)
                         </label>
                         <input
-                          type="number"
-                          min={0}
-                          value={insuranceDocFeePerMember}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          placeholder="0"
+                          value={insuranceDocFeePerMember === 0 ? '' : insuranceDocFeePerMember}
                           onChange={(e) =>
-                            setInsuranceDocFeePerMember(
-                              Math.max(0, Math.round(Number(e.target.value) || 0))
-                            )
+                            setInsuranceDocFeePerMember(parseEodWholeNumber(e.target.value))
                           }
-                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums"
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                         />
                       </div>
                     </div>
@@ -1544,15 +1553,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                         <div className="relative">
                           <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                           <input
-                            type="number"
-                            min={0}
-                            value={loanAmountDistributed}
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder="0"
+                            value={loanAmountDistributed === 0 ? '' : loanAmountDistributed}
                             onChange={(e) =>
-                              setLoanAmountDistributed(
-                                Math.max(0, Math.round(Number(e.target.value) || 0))
-                              )
+                              setLoanAmountDistributed(parseEodWholeNumber(e.target.value))
                             }
-                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums bg-slate-50/50"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums bg-slate-50/50 focus:outline-none focus:border-[#D4AF37]"
                           />
                         </div>
                       </div>
@@ -1574,16 +1583,16 @@ export const BranchManagerEODRegister: React.FC = () => {
                         <div className="relative">
                           <IndianRupee className="w-4 h-4 text-emerald-600 absolute left-3 top-3" />
                           <input
-                            type="number"
-                            min={0}
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder="0"
                             disabled={isAdminView}
-                            value={insuranceDocFeesTotal}
+                            value={insuranceDocFeesTotal === 0 ? '' : insuranceDocFeesTotal}
                             onChange={(e) =>
-                              setInsuranceDocFeesTotal(
-                                Math.max(0, Math.round(Number(e.target.value) || 0))
-                              )
+                              setInsuranceDocFeesTotal(parseEodWholeNumber(e.target.value))
                             }
-                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-emerald-200 text-sm font-bold text-emerald-800 tabular-nums bg-emerald-50/40"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-emerald-200 text-sm font-bold text-emerald-800 tabular-nums bg-emerald-50/40 focus:outline-none focus:border-emerald-500"
                           />
                         </div>
                       </div>
@@ -1620,8 +1629,9 @@ export const BranchManagerEODRegister: React.FC = () => {
                               <div key={tier.id} className="grid grid-cols-12 items-center gap-2 text-xs">
                                 <span className="col-span-4 font-bold text-[#0B1F3A]">{tier.label}</span>
                                 <input
-                                  type="number"
-                                  min={0}
+                                  type="text"
+                                  inputMode="numeric"
+                                  pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} members`}
                                   placeholder="0"
@@ -1629,11 +1639,12 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('group', tier.id, 'memberCount', e.target.value)
                                   }
-                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <input
-                                  type="number"
-                                  min={0}
+                                  type="text"
+                                  inputMode="numeric"
+                                  pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} fee per member`}
                                   placeholder="0"
@@ -1641,7 +1652,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('group', tier.id, 'perMemberAmount', e.target.value)
                                   }
-                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
                                   {fmtINR(sub)}
@@ -1665,8 +1676,9 @@ export const BranchManagerEODRegister: React.FC = () => {
                               <div key={tier.id} className="grid grid-cols-12 items-center gap-2 text-xs">
                                 <span className="col-span-4 font-bold text-[#0B1F3A]">{tier.label}</span>
                                 <input
-                                  type="number"
-                                  min={0}
+                                  type="text"
+                                  inputMode="numeric"
+                                  pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} members`}
                                   placeholder="0"
@@ -1674,11 +1686,12 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('business', tier.id, 'memberCount', e.target.value)
                                   }
-                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <input
-                                  type="number"
-                                  min={0}
+                                  type="text"
+                                  inputMode="numeric"
+                                  pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} fee per member`}
                                   placeholder="0"
@@ -1686,7 +1699,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('business', tier.id, 'perMemberAmount', e.target.value)
                                   }
-                                  className="col-span-3 px-3 py-2 rounded-lg border border-slate-200 text-right text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                                 />
                                 <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
                                   {fmtINR(sub)}
@@ -1759,16 +1772,16 @@ export const BranchManagerEODRegister: React.FC = () => {
                         <div className="relative">
                           <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                           <input
-                            type="number"
-                            min={0}
-                            value={expectedCollectionAmount}
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder="0"
+                            value={expectedCollectionAmount === 0 ? '' : expectedCollectionAmount}
                             onChange={(e) => {
-                              setExpectedCollectionAmount(
-                                Math.max(0, Math.round(Number(e.target.value) || 0))
-                              );
+                              setExpectedCollectionAmount(parseEodWholeNumber(e.target.value));
                               setArrearAmountOverride(null);
                             }}
-                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                           />
                         </div>
                       </div>
@@ -1780,16 +1793,16 @@ export const BranchManagerEODRegister: React.FC = () => {
                         <div className="relative">
                           <IndianRupee className="w-4 h-4 text-emerald-600 absolute left-3 top-3" />
                           <input
-                            type="number"
-                            min={0}
-                            value={collectedAmount}
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder="0"
+                            value={collectedAmount === 0 ? '' : collectedAmount}
                             onChange={(e) => {
-                              setCollectedAmount(
-                                Math.max(0, Math.round(Number(e.target.value) || 0))
-                              );
+                              setCollectedAmount(parseEodWholeNumber(e.target.value));
                               setArrearAmountOverride(null);
                             }}
-                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/40 text-sm font-bold text-emerald-800 tabular-nums"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/40 text-sm font-bold text-emerald-800 tabular-nums focus:outline-none focus:border-emerald-500"
                           />
                         </div>
                       </div>
@@ -1812,15 +1825,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                         <div className="relative">
                           <IndianRupee className="w-4 h-4 text-amber-600 absolute left-3 top-3" />
                           <input
-                            type="number"
-                            min={0}
-                            value={computedArrear}
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder="0"
+                            value={computedArrear === 0 ? '' : computedArrear}
                             onChange={(e) =>
-                              setArrearAmountOverride(
-                                Math.max(0, Math.round(Number(e.target.value) || 0))
-                              )
+                              setArrearAmountOverride(parseEodWholeNumber(e.target.value))
                             }
-                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/50 text-sm font-bold text-amber-900 tabular-nums"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/50 text-sm font-bold text-amber-900 tabular-nums focus:outline-none focus:border-amber-500"
                           />
                         </div>
                       </div>
@@ -1913,15 +1926,15 @@ export const BranchManagerEODRegister: React.FC = () => {
                     <div className="relative">
                       <Wallet className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                       <input
-                        type="number"
-                        min={0}
-                        value={previousDayOpeningBalance}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="0"
+                        value={previousDayOpeningBalance === 0 ? '' : previousDayOpeningBalance}
                         onChange={(e) =>
-                          setPreviousDayOpeningBalance(
-                            Math.max(0, Math.round(Number(e.target.value) || 0))
-                          )
+                          setPreviousDayOpeningBalance(parseEodWholeNumber(e.target.value))
                         }
-                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums"
+                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                       />
                     </div>
                   </div>
@@ -2023,11 +2036,12 @@ export const BranchManagerEODRegister: React.FC = () => {
                               <Minus className="w-3.5 h-3.5" />
                             </button>
                             <input
-                              type="number"
-                              min={0}
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
                               placeholder="0"
                               value={count === 0 ? '' : count}
-                              onChange={(e) => handleDenomChange(note.key, e.target.value === '' ? 0 : Number(e.target.value))}
+                              onChange={(e) => handleDenomChange(note.key, parseEodWholeNumber(e.target.value))}
                               className="w-20 text-center py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
                             />
                             <button
@@ -2055,11 +2069,12 @@ export const BranchManagerEODRegister: React.FC = () => {
                       <div className="relative w-44">
                         <IndianRupee className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
                         <input
-                          type="number"
-                          min={0}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
                           placeholder="0"
                           value={!denominations.coins ? '' : denominations.coins}
-                          onChange={(e) => handleDenomChange('coins', e.target.value === '' ? 0 : Number(e.target.value))}
+                          onChange={(e) => handleDenomChange('coins', parseEodWholeNumber(e.target.value))}
                           className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] text-right tabular-nums focus:outline-none focus:border-[#D4AF37]"
                         />
                       </div>
