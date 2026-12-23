@@ -1171,6 +1171,11 @@ export interface MonitoredCollection {
   paymentMode: string;
   receiptNumber: string;
   geoLocation?: string;
+  // BM Verification / Approval status for Today's Collections
+  bmVerified?: boolean;
+  bmVerifiedBy?: string;
+  bmVerifiedAt?: string;
+  bmVerificationRemarks?: string;
 }
 
 const SEED_COLLECTIONS: MonitoredCollection[] = [];

@@ -782,7 +782,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/weekly',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
             <SuspenseWrapper><WeeklyCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),

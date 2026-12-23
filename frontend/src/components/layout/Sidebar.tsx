@@ -94,6 +94,7 @@ const navItems: NavItem[] = [
     subItems: [
       { path: '/collections/daily', label: 'Daily Collections', roles: ['admin'] },
       { path: '/collections/weekly', label: 'Weekly Collection', roles: ['admin'] },
+      { path: '/collections/weekly?view=today', label: "Today's Collections", roles: ['admin'] },
       { path: '/collections/advance', label: 'Advance Collection', roles: ['admin'] },
       { path: '/collections/pending', label: 'Pending Collection', roles: ['admin'] },
       { path: '/collections/history', label: 'Collection History', roles: ['admin'] },
@@ -262,7 +263,17 @@ const navItems: NavItem[] = [
   },
   { path: '/fixed-deposits', label: 'Fixed Deposit (FD)', icon: <Landmark size={20} />, roles: ['branch_manager'] },
   { path: '/customers', label: 'Manage Customers', icon: <Users size={20} />, roles: ['branch_manager'] },
-  { path: '/collections/daily', label: 'View Daily Collections', icon: <Wallet size={20} />, roles: ['branch_manager'] },
+  {
+    path: '/collections-bm',
+    label: 'Collections',
+    icon: <Wallet size={20} />,
+    roles: ['branch_manager'],
+    subItems: [
+      { path: '/collections/weekly', label: 'Weekly Collection', roles: ['branch_manager'] },
+      { path: '/collections/weekly?view=today', label: "Today's Collections", roles: ['branch_manager'] },
+      { path: '/collections/daily', label: 'View Daily Collections', roles: ['branch_manager'] },
+    ],
+  },
   { path: '/approvals', label: 'Approve Loans', icon: <CheckSquare size={20} />, roles: ['branch_manager'] },
   { path: '/daily-closing', label: 'Daily Closing', icon: <Lock size={20} />, roles: ['branch_manager'] },
   { path: '/group-switching', label: 'Group Switching', icon: <Users size={20} />, roles: ['branch_manager'] },
@@ -342,6 +353,7 @@ const navItems: NavItem[] = [
     roles: ['collection_agent'],
     subItems: [
       { path: '/collections/weekly', label: 'Weekly Collection', roles: ['collection_agent'] },
+      { path: '/collections/weekly?view=today', label: "Today's Collections", roles: ['collection_agent'] },
       { path: '/printing', label: 'Demand Sheet', roles: ['collection_agent'] },
       { path: '/collections/advance', label: 'Advance Collection', roles: ['collection_agent'] },
       { path: '/collections/pending', label: 'Pending Collection', roles: ['collection_agent'] },
@@ -361,6 +373,7 @@ export const Sidebar: React.FC = () => {
     '/customers-menu': true,
     '/loans': true,
     '/collections-menu': true,
+    '/collections-bm': true,
     '/branches': true,
     '/employees': true,
     '/admin/monitoring': true,
@@ -549,7 +562,10 @@ export const Sidebar: React.FC = () => {
   // Auto-expand parent menu of current active route so sub-item is rendered in DOM
   React.useEffect(() => {
     const parentItems = navItems.filter(item =>
-      item.subItems?.some(sub => location.pathname === sub.path || location.pathname.startsWith(sub.path + '/'))
+      item.subItems?.some(sub => {
+        const subPathOnly = sub.path.split('?')[0];
+        return location.pathname === subPathOnly || location.pathname.startsWith(subPathOnly + '/');
+      })
     );
     if (parentItems.length > 0) {
       setExpandedMenus(prev => {
@@ -588,12 +604,14 @@ export const Sidebar: React.FC = () => {
     }
     if (location.pathname === item.path) return true;
     if (item.subItems) {
-      return item.subItems.some(
-        (sub) =>
+      return item.subItems.some((sub) => {
+        const subPathOnly = sub.path.split('?')[0];
+        return (
           (sub.path === '/verification/customer' && UNIFIED_VERIFICATION_PATHS.includes(location.pathname)) ||
-          location.pathname === sub.path ||
-          location.pathname.startsWith(sub.path + '/')
-      );
+          location.pathname === subPathOnly ||
+          location.pathname.startsWith(subPathOnly + '/')
+        );
+      });
     }
     // For items without sub-items, check prefix match (except parent-group paths)
     if (!item.subItems && item.path !== '/client' && item.path !== '/collections' && item.path !== '/reports' && item.path !== '/admin/monitoring') {
@@ -769,10 +787,14 @@ export const Sidebar: React.FC = () => {
                     >
                       <div className="pl-9 pr-3 py-1.5 flex flex-col gap-1">
                         {item.subItems!.filter(sub => userRole && sub.roles.includes(userRole)).map(sub => {
+                          const hasQuery = sub.path.includes('?');
+                          const currentFull = `${location.pathname}${location.search}`;
                           const isSubActive =
                             (sub.path === '/verification/customer' && UNIFIED_VERIFICATION_PATHS.includes(location.pathname)) ||
-                            location.pathname === sub.path ||
-                            location.pathname.startsWith(sub.path + '/');
+                            (hasQuery
+                              ? currentFull === sub.path
+                              : (location.pathname === sub.path && !location.search.includes('view=today')) ||
+                                location.pathname.startsWith(sub.path + '/'));
                           return (
                             <NavLink
                               key={sub.path}

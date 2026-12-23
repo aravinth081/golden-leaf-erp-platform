@@ -5,7 +5,7 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Calendar,
@@ -38,6 +38,10 @@ import {
   History,
   Lock,
   Edit3,
+  ShieldCheck,
+  Check,
+  ArrowRight,
+  PlusCircle,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { Avatar } from '../../components/ui/Avatar';
@@ -70,7 +74,20 @@ import {
   computeCollectionSplit,
   computeLoanTimelineSummary,
   isWeeklyCollectionEntryLocked,
+  normalizeLedgerDateIso,
 } from '../../utils/collectionLedgerRules';
+import {
+  applyBmCollectionVerification,
+  buildGroupLookupMap,
+  buildTodayCollectionGroups,
+  canAccessWeeklyTodayCollections,
+  canBmVerifyCollections,
+  canPlaceTodayCollectionEntry,
+  formatResolvedGroupLabel,
+  resolveGroupPlanForRecord,
+  type TodayGroupSummary,
+  type TodayMemberEntry,
+} from '../../utils/weeklyTodayCollections';
 import {
   filterByBranchIfScoped,
   filterCollectionsForActor,
@@ -166,14 +183,9 @@ function buildWeeklyBorrowersList(
       customers
     );
 
-    const groupByKey = new Map<string, BranchCollectionGroup>();
-    for (const g of groups) {
-      if (g.id) groupByKey.set(g.id.trim().toLowerCase(), g);
-      if (g.name) groupByKey.set(g.name.trim().toLowerCase(), g);
-    }
-    const resolveGroupPlan = (groupId?: string, groupName?: string) =>
-      (groupId ? groupByKey.get(groupId.trim().toLowerCase()) : undefined) ||
-      (groupName ? groupByKey.get(groupName.trim().toLowerCase()) : undefined);
+    const groupLookup = buildGroupLookupMap(groups);
+    const resolveGroupPlan = (groupId?: string, groupName?: string, centerName?: string) =>
+      resolveGroupPlanForRecord(groupLookup, groupId, groupName, centerName);
 
     const customerMap = new Map<string, MonitoredCustomer>();
     for (const c of customers) {
@@ -218,7 +230,13 @@ function buildWeeklyBorrowersList(
       ];
       const matchedGroup = resolveGroupPlan(
         customer?.groupId || loanCols[0]?.groupId || loanAdvCols[0]?.groupId,
-        customer?.groupName || loanCols[0]?.groupName || loanAdvCols[0]?.groupName
+        customer?.groupName || loanCols[0]?.groupName || loanAdvCols[0]?.groupName,
+        customer?.centerName || loanCols[0]?.area
+      );
+      const resolvedGroup = formatResolvedGroupLabel(
+        matchedGroup,
+        customer?.groupName || loanCols[0]?.groupName || loanAdvCols[0]?.groupName,
+        customer?.groupId || loanCols[0]?.groupId || loanAdvCols[0]?.groupId
       );
 
       const timeline = computeLoanTimelineSummary(loan, customer, matchedGroup);
@@ -355,8 +373,8 @@ function buildWeeklyBorrowersList(
         branchId: loan.branchId || 'BR-01',
         branchName: loan.branchName || customer?.branchName || 'Main Branch',
         centerName: customer?.centerName || matchedGroup?.name || 'Center 01',
-        groupId: customer?.groupId || matchedGroup?.id,
-        groupName: customer?.groupName || matchedGroup?.name || 'General Group',
+        groupId: resolvedGroup.groupId,
+        groupName: resolvedGroup.groupName,
         collectionDay: matchedGroup?.collectionDay,
         loanId: loan.id,
         installmentNo: installmentStr,
@@ -390,7 +408,16 @@ function buildWeeklyBorrowersList(
       processedLoanIds.add(col.loanId);
 
       const customer = customerMap.get(col.customerId);
-      const matchedGroup = resolveGroupPlan(col.groupId || customer?.groupId, col.groupName || customer?.groupName);
+      const matchedGroup = resolveGroupPlan(
+        col.groupId || customer?.groupId,
+        col.groupName || customer?.groupName,
+        col.area || customer?.centerName
+      );
+      const resolvedGroup = formatResolvedGroupLabel(
+        matchedGroup,
+        col.groupName || customer?.groupName,
+        col.groupId || customer?.groupId
+      );
       const timeline = computeLoanTimelineSummary(null, customer, matchedGroup);
       const dueAmt = col.dueAmount || col.expectedAmount || matchedGroup?.installmentAmount || 2500;
       const colAmt = col.collectedAmount || 0;
@@ -431,8 +458,8 @@ function buildWeeklyBorrowersList(
         branchId: col.branchId || 'BR-01',
         branchName: col.branchName || 'Main Branch',
         centerName: col.area || customer?.centerName || matchedGroup?.name || 'Center 01',
-        groupId: col.groupId || customer?.groupId || matchedGroup?.id,
-        groupName: col.groupName || customer?.groupName || matchedGroup?.name || 'General Group',
+        groupId: resolvedGroup.groupId,
+        groupName: resolvedGroup.groupName,
         collectionDay: matchedGroup?.collectionDay,
         loanId: col.loanId,
         installmentNo: col.installment || `01 / ${matchedGroup?.tenorWeeks || 20}`,
@@ -467,9 +494,18 @@ function buildWeeklyBorrowersList(
 export const WeeklyCollectionPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const { addToast, selectedBranchId } = useUIStore();
+  const [searchParams, setSearchParams] = useSearchParams();
   const activeBranchId = getActorBranchClaim(currentUser, selectedBranchId);
   const actorRole = getActorRole(currentUser);
-  const isAdminRole = actorRole === 'admin' || actorRole === 'super_admin';
+  const isAdminRole = actorRole === 'admin' || actorRole === 'super_admin' || actorRole === 'area_manager';
+  const isBranchManagerRole = actorRole === 'branch_manager' || actorRole === 'bm';
+  const isCreditManagerRole = actorRole === 'credit_manager' || actorRole === 'cm';
+  const canUseTodayCollections = canAccessWeeklyTodayCollections(actorRole);
+  const canPlaceToday = canPlaceTodayCollectionEntry(actorRole);
+  const canVerifyToday = canBmVerifyCollections(actorRole);
+  const activeViewMode: 'weekly' | 'today' =
+    searchParams.get('view') === 'today' && canUseTodayCollections ? 'today' : 'weekly';
+
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayStr());
   const selectedWeekdayName = useMemo(() => {
     const [y, m, d] = (selectedDate || getTodayStr()).split('-').map(Number);
@@ -477,6 +513,10 @@ export const WeeklyCollectionPage: React.FC = () => {
     return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dt.getDay()];
   }, [selectedDate]);
   const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
+  const [expandedTodayGroupKey, setExpandedTodayGroupKey] = useState<string | null>(null);
+  const [todayFilter, setTodayFilter] = useState<'all' | 'recorded' | 'pending' | 'unverified' | 'verified'>('all');
+  const [includeAllTodayGroups, setIncludeAllTodayGroups] = useState(false);
+  const [dataRev, setDataRev] = useState(0);
 
   // Core Data States
   const [borrowers, setBorrowers] = useState<WeeklyBorrowerRecord[]>(() =>
@@ -535,6 +575,7 @@ export const WeeklyCollectionPage: React.FC = () => {
           selectedDate
         )
       );
+      setDataRev((r) => r + 1);
     } catch (err) {
       console.error('Failed to load weekly collections:', err);
       setDataError(true);
@@ -592,14 +633,143 @@ export const WeeklyCollectionPage: React.FC = () => {
     [activeTodayBorrowers]
   );
 
+  // ── 2B. SEPARATE TODAY'S COLLECTIONS (Group -> Members, Entry & BM Verification) ──
+  const todayIso = getTodayStr();
+  const todayCollectionsDateIso = activeViewMode === 'today' ? selectedDate || todayIso : todayIso;
+
+  const rawTodayGroups = useMemo<TodayGroupSummary[]>(() => {
+    const branchScope =
+      !canSwitchAllBranches(actorRole) || (activeBranchId && activeBranchId !== 'all')
+        ? activeBranchId
+        : null;
+    const allGroups = filterByBranchIfScoped(getBranchCollectionGroups(null), branchScope);
+    const scopedGroups = filterGroupsForActor(allGroups, currentUser);
+    const scopedCustomers = filterCustomersForActor(
+      filterByBranchIfScoped(getMonitoredCustomers(null), branchScope),
+      allGroups,
+      currentUser
+    );
+    const scopedLoans = filterLoansForActor(
+      filterByBranchIfScoped(getMonitoredLoans(null), branchScope),
+      scopedCustomers,
+      allGroups,
+      currentUser
+    );
+    const scopedCollections = filterCollectionsForActor(
+      filterByBranchIfScoped(getMonitoredCollections(null), branchScope),
+      allGroups,
+      currentUser,
+      scopedCustomers
+    );
+
+    return buildTodayCollectionGroups({
+      targetDateIso: todayCollectionsDateIso,
+      groups: scopedGroups,
+      customers: scopedCustomers,
+      loans: scopedLoans,
+      collections: scopedCollections,
+      includeAllActiveGroups: includeAllTodayGroups,
+    });
+  }, [actorRole, activeBranchId, currentUser, todayCollectionsDateIso, includeAllTodayGroups, dataRev]);
+
+  const todaySummaryMetrics = useMemo(() => {
+    let recordedAmt = 0;
+    let pendingAmt = 0;
+    let recordedCount = 0;
+    let notRecordedCount = 0;
+    let verifiedCount = 0;
+    let awaitingVerifyCount = 0;
+    for (const grp of rawTodayGroups) {
+      recordedAmt += grp.totalRecordedToday;
+      pendingAmt += grp.totalPendingToday;
+      recordedCount += grp.recordedCount;
+      notRecordedCount += Math.max(0, grp.members.length - grp.recordedCount);
+      verifiedCount += grp.verifiedCount;
+      awaitingVerifyCount += grp.pendingVerifyCount;
+    }
+    return {
+      recordedAmt,
+      pendingAmt,
+      recordedCount,
+      notRecordedCount,
+      verifiedCount,
+      awaitingVerifyCount,
+    };
+  }, [rawTodayGroups]);
+
+  const todayGroupSummaryByKey = useMemo(() => {
+    const map = new Map<string, TodayGroupSummary>();
+    for (const g of rawTodayGroups) {
+      map.set(g.key.toLowerCase(), g);
+      if (g.groupId) map.set(g.groupId.trim().toLowerCase(), g);
+      if (g.groupName) map.set(g.groupName.trim().toLowerCase(), g);
+    }
+    return map;
+  }, [rawTodayGroups]);
+
+  const filteredTodayGroups = useMemo<TodayGroupSummary[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const digits = searchQuery.replace(/\D/g, '');
+    return rawTodayGroups
+      .filter((grp) => groupFilter === 'all' || grp.groupName === groupFilter || grp.groupId === groupFilter)
+      .map((grp) => {
+        const filteredMembers = grp.members.filter((m) => {
+          if (todayFilter === 'recorded' && !m.isRecordedToday) return false;
+          if (todayFilter === 'pending' && m.isRecordedToday && m.pendingTodayAmount === 0) return false;
+          if (todayFilter === 'unverified' && (!m.isRecordedToday || m.bmVerified)) return false;
+          if (todayFilter === 'verified' && !m.bmVerified) return false;
+          if (!q) return true;
+          const nameMatch = m.customerName.toLowerCase().includes(q);
+          const idMatch = m.customerId.toLowerCase().includes(q) || m.loanId.toLowerCase().includes(q);
+          const groupMatch = grp.groupName.toLowerCase().includes(q) || grp.centerName.toLowerCase().includes(q);
+          const phoneMatch =
+            digits.length >= 3
+              ? m.customerPhone.replace(/\D/g, '').includes(digits)
+              : m.customerPhone.toLowerCase().includes(q);
+          return nameMatch || idMatch || groupMatch || phoneMatch;
+        });
+        if (filteredMembers.length === 0) return null;
+        return {
+          ...grp,
+          members: filteredMembers,
+        };
+      })
+      .filter((g): g is TodayGroupSummary => g !== null);
+  }, [rawTodayGroups, searchQuery, groupFilter, todayFilter]);
+
+  useEffect(() => {
+    if (activeViewMode === 'today' && filteredTodayGroups.length === 1 && !expandedTodayGroupKey) {
+      setExpandedTodayGroupKey(filteredTodayGroups[0].key);
+    }
+  }, [activeViewMode, filteredTodayGroups, expandedTodayGroupKey]);
+
+  const switchViewMode = (mode: 'weekly' | 'today', targetGroupKey?: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (mode === 'today') {
+      next.set('view', 'today');
+    } else {
+      next.delete('view');
+    }
+    setSearchParams(next, { replace: true });
+    if (mode === 'today' && targetGroupKey) {
+      setGroupFilter('all');
+      setTodayFilter('all');
+      setIncludeAllTodayGroups(true);
+      setExpandedTodayGroupKey(targetGroupKey);
+    }
+  };
+
   // Distinct groups & centers for filter dropdown
   const uniqueGroups = useMemo(() => {
     const set = new Set<string>();
     borrowers.forEach((b) => {
       if (b.groupName) set.add(b.groupName);
     });
+    rawTodayGroups.forEach((g) => {
+      if (g.groupName) set.add(g.groupName);
+    });
     return Array.from(set).sort();
-  }, [borrowers]);
+  }, [borrowers, rawTodayGroups]);
 
   // ── 3. FILTER & SEARCH LOGIC (Section 13, 14: Functional & Normalized) ──
   const filteredBorrowers = useMemo(() => {
@@ -648,6 +818,7 @@ export const WeeklyCollectionPage: React.FC = () => {
       string,
       {
         key: string;
+        groupId?: string;
         groupName: string;
         centerName: string;
         collectionDay?: string;
@@ -662,6 +833,7 @@ export const WeeklyCollectionPage: React.FC = () => {
       const key = (b.groupId || b.groupName || 'General Group').trim();
       const existing = map.get(key) || {
         key,
+        groupId: b.groupId,
         groupName: b.groupName || 'General Group',
         centerName: b.centerName || 'Center 01',
         collectionDay: b.collectionDay,
@@ -688,37 +860,147 @@ export const WeeklyCollectionPage: React.FC = () => {
     setStatusFilter(isAdminRole ? 'all' : 'actionable');
     setDayFilter('today');
     setGroupFilter('all');
+    setTodayFilter('all');
     setExpandedGroupKey(null);
   };
 
-  // ── 4. COLLECTION MODAL HANDLERS ──
+  // ── 4. COLLECTION MODAL & BM VERIFICATION HANDLERS ──
+  const handleOpenTodayEntry = (member: TodayMemberEntry) => {
+    if (!canPlaceToday) {
+      addToast({
+        type: 'warning',
+        title: 'Access Restricted',
+        message: 'Only Admin, Branch Manager, and Field Officer can place Today Collection entries.',
+      });
+      return;
+    }
+    const existingWeeklyMatch = borrowers.find(
+      (b) => b.loanId === member.loanId && b.customerId === member.customerId
+    );
+    const borrowerRecord: WeeklyBorrowerRecord = existingWeeklyMatch
+      ? {
+          ...existingWeeklyMatch,
+          dueAmount: member.dueAmount,
+          collectedAmount: member.recordedTodayAmount,
+          pendingAmount: member.pendingTodayAmount,
+          isScheduledFutureDay: false,
+          isEntryLocked: member.isRecordedToday && member.pendingTodayAmount === 0,
+        }
+      : {
+          id: member.primaryCollectionId || `COL-W-${member.loanId.replace(/\D/g, '')}-${member.weekNumber}`,
+          collectionRecordId: member.primaryCollectionId,
+          hasRecordedCollection: member.isRecordedToday,
+          customerId: member.customerId,
+          customerName: member.customerName,
+          customerPhone: member.customerPhone,
+          branchId: member.branchId,
+          branchName: member.branchName,
+          centerName: member.centerName,
+          groupId: member.groupId,
+          groupName: member.groupName,
+          collectionDay: member.collectionDay,
+          loanId: member.loanId,
+          installmentNo: member.installmentNo,
+          weekNumber: member.weekNumber,
+          tenorWeeks: member.tenorWeeks,
+          remainingWeeks: Math.max(0, member.tenorWeeks - member.weekNumber),
+          nextDueDate: todayCollectionsDateIso,
+          isScheduledFutureDay: false,
+          expectedEndDate: '—',
+          dueAmount: member.dueAmount,
+          collectedAmount: member.recordedTodayAmount,
+          pendingAmount: member.pendingTodayAmount,
+          advanceAmount: 0,
+          paymentMode: member.paymentMode,
+          status:
+            member.todayStatus === 'Recorded'
+              ? 'Collected'
+              : member.todayStatus === 'Partial'
+              ? 'Partial'
+              : 'Pending',
+          isEntryLocked: member.isRecordedToday && member.pendingTodayAmount === 0,
+          collectionDate: todayCollectionsDateIso,
+          collectionTime: member.collectionTime,
+          receiptNumber: member.receiptNumber,
+          agentName: member.collectedBy || currentUser?.displayName || 'Collection Officer',
+        };
+
+    if (borrowerRecord.isEntryLocked) {
+      addToast({
+        type: 'info',
+        title: 'Entry Already Recorded Today',
+        message: `${member.customerName} already has ₹${member.recordedTodayAmount.toLocaleString('en-IN')} recorded today.`,
+      });
+      return;
+    }
+
+    setSelectedBorrower(borrowerRecord);
+    const suggestedAmt = borrowerRecord.pendingAmount > 0 ? borrowerRecord.pendingAmount : borrowerRecord.dueAmount;
+    setCollectAmount(String(suggestedAmt));
+    setPaymentMode('Cash');
+    setRemarks('');
+    setCollectError('');
+  };
+
+  const handleBmVerifyEntries = (collectionIds: string[], targetLabel: string) => {
+    if (!canVerifyToday) {
+      addToast({
+        type: 'warning',
+        title: 'BM / Admin Approval Only',
+        message: 'Only Branch Manager or Admin can verify and approve received collections.',
+      });
+      return;
+    }
+    const allCols = getMonitoredCollections(null);
+    const verifierName = currentUser?.displayName || (isBranchManagerRole ? 'Branch Manager' : 'Admin');
+    const { updated, verifiedCount } = applyBmCollectionVerification(allCols, collectionIds, verifierName);
+    if (verifiedCount === 0) {
+      addToast({
+        type: 'info',
+        title: 'Already Verified',
+        message: `${targetLabel} is already verified & approved.`,
+      });
+      return;
+    }
+    saveMonitoredCollections(updated);
+    try {
+      saveDailyBranchEODSnapshot(todayCollectionsDateIso);
+    } catch {}
+    setDataRev((r) => r + 1);
+    addToast({
+      type: 'success',
+      title: 'Collection Verified & Approved',
+      message: `${verifiedCount} today entry${verifiedCount === 1 ? '' : 's'} for ${targetLabel} verified by ${verifierName}.`,
+    });
+  };
+
   const handleOpenCollect = (b: WeeklyBorrowerRecord) => {
-    if (isAdminRole) {
-      if (b.collectionRecordId) {
-        setAdminEditTarget({
-          collectionId: b.collectionRecordId,
-          customerId: b.customerId,
-          customerName: b.customerName,
-          loanId: b.loanId,
-          dueAmount: b.dueAmount,
-          collectedAmount: b.collectedAmount,
-          collectionDate: b.collectionDate || getTodayStr(),
-          remarks: b.remarks,
-        });
-      } else {
-        addToast({
-          type: 'info',
-          title: 'Admin Review Mode',
-          message: 'Admin can review Completed/Pending totals and Edit or Zero existing collection entries.',
-        });
-      }
+    if (!canPlaceToday) {
+      addToast({
+        type: 'warning',
+        title: 'Access Restricted',
+        message: 'Only Admin, Branch Manager, and Field Officer can record weekly collections.',
+      });
+      return;
+    }
+    if (isAdminRole && b.hasRecordedCollection && b.collectionRecordId && b.isEntryLocked) {
+      setAdminEditTarget({
+        collectionId: b.collectionRecordId,
+        customerId: b.customerId,
+        customerName: b.customerName,
+        loanId: b.loanId,
+        dueAmount: b.dueAmount,
+        collectedAmount: b.collectedAmount,
+        collectionDate: b.collectionDate || getTodayStr(),
+        remarks: b.remarks,
+      });
       return;
     }
     if (b.isScheduledFutureDay) {
       addToast({
         type: 'info',
         title: `Scheduled for ${b.collectionDay || 'Upcoming Due Date'} (${b.nextDueDate})`,
-        message: `${b.customerName} is scheduled for ${b.collectionDay || b.nextDueDate}. Regular collection opens on that day (or record an early payment under Advance Collection).`,
+        message: `${b.customerName} is scheduled for ${b.collectionDay || b.nextDueDate}. Open Today's Collections to place an out-of-schedule entry today, or use Advance Collection.`,
       });
       return;
     }
@@ -775,7 +1057,7 @@ export const WeeklyCollectionPage: React.FC = () => {
       else newStatus = 'Advance';
 
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
-      const nowDate = getTodayStr();
+      const nowDate = activeViewMode === 'today' ? todayCollectionsDateIso : getTodayStr();
       const generatedReceipt = `RCP-2026-${Date.now().toString().slice(-4)}`;
 
       // 1. Update same-week partial collection or create fresh entry for newly allocated installment
@@ -897,9 +1179,11 @@ export const WeeklyCollectionPage: React.FC = () => {
         buildWeeklyBorrowersList(
           currentUser?.displayName || 'Collection Officer',
           currentUser,
-          activeBranchId
+          activeBranchId,
+          selectedDate
         )
       );
+      setDataRev((r) => r + 1);
 
       const updatedRecord: WeeklyBorrowerRecord = {
         ...selectedBorrower,
@@ -1166,18 +1450,43 @@ export const WeeklyCollectionPage: React.FC = () => {
     setPreviewFileName('');
   };
 
+  if (isCreditManagerRole) {
+    return (
+      <div className="p-6 max-w-3xl mx-auto">
+        <div className="bg-white rounded-2xl border border-amber-200 p-8 text-center space-y-3 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 mx-auto flex items-center justify-center">
+            <Lock size={22} />
+          </div>
+          <h2 className="text-base font-bold text-[#0B1F3A]">Weekly &amp; Today&apos;s Collections Restricted</h2>
+          <p className="text-xs text-slate-600">
+            Weekly Collection and Today&apos;s Collections entry/verification are enabled for Admin, Branch Manager, and Field Officer roles only.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6 font-body pb-16">
       {/* ── TOP PAGE HEADER WITH EXPORT ACTIONS ── */}
       <PageHeader
-        title="Weekly Collection"
-        subtitle="Scheduled weekly borrower installment demand, real-time ledger, and instant receipt generation."
+        title={activeViewMode === 'today' ? "Today's Collections (Weekly Register)" : 'Weekly Collection'}
+        subtitle={
+          activeViewMode === 'today'
+            ? "Group-wise Today's Collections entry & verification ledger for Admin, Branch Manager, and Field Officer."
+            : 'Scheduled weekly borrower installment demand, real-time ledger, and instant receipt generation.'
+        }
         breadcrumbs={[
           { label: 'Collections', href: '/collections/weekly' },
-          { label: 'Weekly Collection' },
+          ...(activeViewMode === 'today'
+            ? [
+                { label: 'Weekly Collection', href: '/collections/weekly' },
+                { label: "Today's Collections" },
+              ]
+            : [{ label: 'Weekly Collection' }]),
         ]}
         actions={
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <Link
               to="/collections/eod"
               className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-[10px] bg-[#0B1F3A] hover:bg-[#1E3A8A] text-white font-bold text-xs shadow-sm hover:shadow-md transition-all cursor-pointer"
@@ -1214,7 +1523,605 @@ export const WeeklyCollectionPage: React.FC = () => {
         }
       />
 
-      {/* ── KPI METRIC CARDS (Real Production Data) ── */}
+      {/* ── VIEW SWITCHER: WEEKLY SCHEDULE VS SEPARATE TODAY'S COLLECTIONS ── */}
+      {canUseTodayCollections && (
+        <div className="bg-white rounded-2xl border border-[#E5E7EB] p-2 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => switchViewMode('weekly')}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeViewMode === 'weekly'
+                  ? 'bg-[#0B1F3A] text-white shadow-sm'
+                  : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-[#0B1F3A]'
+              }`}
+            >
+              <Calendar size={14} className={activeViewMode === 'weekly' ? 'text-[#D4AF37]' : 'text-slate-400'} />
+              <span>Weekly Collection Schedule</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchViewMode('today')}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeViewMode === 'today'
+                  ? 'bg-[#0B1F3A] text-white shadow-sm'
+                  : 'bg-[#FAF8F3] text-[#0B1F3A] border border-[#E6D5A7] hover:bg-amber-50'
+              }`}
+            >
+              <Wallet size={14} className="text-[#D4AF37]" />
+              <span>Today&apos;s Collections</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold tabular-nums ${
+                  activeViewMode === 'today'
+                    ? 'bg-[#D4AF37] text-[#0B1F3A]'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                }`}
+              >
+                ₹{todaySummaryMetrics.recordedAmt.toLocaleString('en-IN')} • {todaySummaryMetrics.recordedCount}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 px-2 text-[11px] font-semibold text-slate-500">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            <span>
+              {isBranchManagerRole
+                ? 'BM Mode: Open any group to verify & approve today’s collections or place entries'
+                : isAdminRole
+                ? 'Admin Mode: Full entry, edit & BM approval visibility'
+                : 'Field Officer Mode: Check today’s recorded entries, BM approval & place new entries'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {activeViewMode === 'today' ? (
+        <>
+          {/* ── TODAY'S COLLECTIONS SUMMARY CARDS ── */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
+                  TODAY&apos;S RECORDED COLLECTIONS
+                </span>
+                <div className="p-2 rounded-[8px] bg-[#ECFDF5] text-[#16A37A]">
+                  <CheckCircle2 size={18} />
+                </div>
+              </div>
+              <div className="text-2xl font-extrabold text-[#16A37A] tabular-nums">
+                ₹{todaySummaryMetrics.recordedAmt.toLocaleString('en-IN')}
+              </div>
+              <div className="text-xs text-[#16A37A] mt-1 font-medium">
+                {todaySummaryMetrics.recordedCount} {todaySummaryMetrics.recordedCount === 1 ? 'Entry' : 'Entries'} Recorded ({todayCollectionsDateIso})
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
+                  REMAINING TO RECORD TODAY
+                </span>
+                <div className="p-2 rounded-[8px] bg-[#FEF2F2] text-[#DC2626]">
+                  <Clock size={18} />
+                </div>
+              </div>
+              <div className="text-2xl font-extrabold text-[#DC2626] tabular-nums">
+                ₹{todaySummaryMetrics.pendingAmt.toLocaleString('en-IN')}
+              </div>
+              <div className="text-xs text-[#DC2626] mt-1 font-medium">
+                {todaySummaryMetrics.notRecordedCount} {todaySummaryMetrics.notRecordedCount === 1 ? 'Member' : 'Members'} Pending Entry
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
+                  BM VERIFICATION STATUS
+                </span>
+                <div className="p-2 rounded-[8px] bg-[#FFFBEB] text-[#9A7209]">
+                  <ShieldCheck size={18} />
+                </div>
+              </div>
+              <div className="text-2xl font-extrabold text-[#0B1F3A] tabular-nums">
+                {todaySummaryMetrics.verifiedCount} / {todaySummaryMetrics.recordedCount}
+              </div>
+              <div className="text-xs text-[#64748B] mt-1 font-medium">
+                {todaySummaryMetrics.awaitingVerifyCount > 0
+                  ? `${todaySummaryMetrics.awaitingVerifyCount} awaiting BM approval`
+                  : todaySummaryMetrics.recordedCount > 0
+                  ? 'All recorded entries verified by BM'
+                  : 'No recorded entries yet'}
+              </div>
+            </div>
+          </div>
+
+          {/* ── TODAY'S COLLECTIONS GROUP-WISE CONTAINER ── */}
+          <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
+            <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 border-b border-[#E5E7EB]/10 flex flex-col md:flex-row md:items-center justify-between gap-4 text-white">
+              <div>
+                <h2 className="text-sm font-semibold text-white tracking-wide uppercase flex items-center gap-2">
+                  <span>Today&apos;s Collections — Group &amp; Entry Register</span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#D4AF37] text-[#0B1F3A] text-[10px] font-black">
+                    {todayCollectionsDateIso}
+                  </span>
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-0.5">
+                  Click any group to open members, verify whether today&apos;s entries are recorded, place entries, or approve as Branch Manager.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto">
+                <div className="relative w-full md:w-72">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
+                  <input
+                    type="text"
+                    placeholder="Search group, borrower, ID or phone..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-9 pr-9 py-2 min-h-[40px] rounded-[10px] bg-[#142B4E] border border-[#243E66] text-xs font-body text-white placeholder-gray-400 focus:outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400/30 shadow-sm transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-white p-1 rounded-full cursor-pointer"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Toolbar: Status pills, Date, Scope toggle, Group dropdown */}
+            <div className="px-4 sm:px-6 lg:px-8 py-3 bg-[#F8F9FA] border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {([
+                  { key: 'all', label: 'All Today' },
+                  { key: 'recorded', label: 'Recorded Only' },
+                  { key: 'pending', label: 'Not Recorded' },
+                  { key: 'unverified', label: 'Awaiting BM Approval' },
+                  { key: 'verified', label: 'BM Verified' },
+                ] as const).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setTodayFilter(tab.key)}
+                    className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                      todayFilter === tab.key
+                        ? 'bg-[#0B1F3A] text-white shadow-xs'
+                        : 'bg-white text-[#64748B] border border-[#E2E8F0] hover:bg-gray-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+
+                <div className="flex items-center gap-1.5 ml-1">
+                  <span className="text-[#64748B] font-semibold">Date:</span>
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => {
+                      setSelectedDate(e.target.value || getTodayStr());
+                      setExpandedTodayGroupKey(null);
+                    }}
+                    aria-label="Filter today collections by date"
+                    className="px-2.5 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs font-semibold text-[#0B1F3A] focus:outline-none focus:border-blue-600 cursor-pointer"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIncludeAllTodayGroups((v) => !v)}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer border ${
+                    includeAllTodayGroups
+                      ? 'bg-[#D4AF37] text-[#0B1F3A] border-[#D4AF37] shadow-xs'
+                      : 'bg-white text-[#64748B] border-[#E2E8F0] hover:bg-gray-100'
+                  }`}
+                  title="Show all active groups so you can place today's entry in any group"
+                >
+                  {includeAllTodayGroups ? 'Showing All Active Groups' : "Today's Due & Recorded Groups"}
+                </button>
+              </div>
+
+              {uniqueGroups.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#64748B] font-semibold">Group:</span>
+                  <select
+                    value={groupFilter}
+                    onChange={(e) => setGroupFilter(e.target.value)}
+                    className="px-2.5 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs font-medium text-[#0B1F3A] focus:outline-none focus:border-blue-600 cursor-pointer"
+                  >
+                    <option value="all">All Groups</option>
+                    {uniqueGroups.map((grp) => (
+                      <option key={grp} value={grp}>
+                        {grp}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {filteredTodayGroups.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                <div className="w-14 h-14 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] mx-auto flex items-center justify-center text-[#9A7209]">
+                  <Users size={26} />
+                </div>
+                <h3 className="text-base font-bold text-[#0B1F3A]">
+                  No groups found in Today&apos;s Collections for {todayCollectionsDateIso}
+                </h3>
+                <p className="text-xs text-[#64748B] max-w-md mx-auto">
+                  Toggle &quot;Show All Active Groups&quot; to open any branch group and place a collection entry for today.
+                </p>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  {!includeAllTodayGroups && (
+                    <button
+                      type="button"
+                      onClick={() => setIncludeAllTodayGroups(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D4AF37] text-[#0B1F3A] text-xs font-bold cursor-pointer hover:bg-[#C9A227]"
+                    >
+                      <PlusCircle size={14} />
+                      <span>Show All Active Groups to Place Entry</span>
+                    </button>
+                  )}
+                  {(todayFilter !== 'all' || searchQuery || groupFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <RotateCcw size={13} />
+                      <span>Reset Filters</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#E5E7EB]">
+                <div className="px-4 sm:px-6 py-2.5 bg-[#FAF8F3] border-b border-[#E5E7EB] flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>
+                    Showing <strong className="text-[#0B1F3A]">{filteredTodayGroups.length}</strong> Group{filteredTodayGroups.length === 1 ? '' : 's'} for <strong className="text-[#0B1F3A]">{todayCollectionsDateIso}</strong> — click a group to open entries &amp; verification
+                  </span>
+                </div>
+
+                {filteredTodayGroups.map((grp) => {
+                  const isExpanded = expandedTodayGroupKey === grp.key;
+                  const unverifiedIds = grp.members
+                    .filter((m) => m.isRecordedToday && !m.bmVerified)
+                    .flatMap((m) => m.todayCollectionIds);
+
+                  return (
+                    <div key={grp.key} className="bg-white">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setExpandedTodayGroupKey((prev) => (prev === grp.key ? null : grp.key))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setExpandedTodayGroupKey((prev) => (prev === grp.key ? null : grp.key));
+                          }
+                        }}
+                        className={`w-full px-4 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                          isExpanded ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                              grp.totalRecordedToday > 0
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-[#9A7209] border-amber-200'
+                            }`}
+                          >
+                            <Users size={17} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-sm text-[#0B1F3A] truncate">{grp.groupName}</span>
+                              {grp.collectionDay && (
+                                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold uppercase">
+                                  {grp.collectionDay}
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-full bg-[#FAF8F3] text-[#0B1F3A] border border-[#E6D5A7] text-[10px] font-bold">
+                                {grp.recordedCount}/{grp.members.length} Recorded
+                              </span>
+                              {grp.recordedCount > 0 && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                    grp.pendingVerifyCount === 0
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {grp.pendingVerifyCount === 0
+                                    ? 'BM Verified ✓'
+                                    : `${grp.pendingVerifyCount} Pending BM Approval`}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#64748B] flex items-center gap-2 mt-0.5 flex-wrap">
+                              <span className="inline-flex items-center gap-1">
+                                <Building2 size={11} className="text-[#94A3B8]" />
+                                {grp.centerName}
+                              </span>
+                              {grp.assignedEmployeeName && (
+                                <span>• Officer: <strong className="text-[#0B1F3A]">{grp.assignedEmployeeName}</strong></span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between lg:justify-end gap-4 sm:gap-5 shrink-0 flex-wrap">
+                          <div className="text-left lg:text-right">
+                            <div className="text-[10px] uppercase font-bold text-[#64748B]">Today Due</div>
+                            <div className="text-xs font-extrabold text-[#0B1F3A] tabular-nums">
+                              ₹{grp.totalDue.toLocaleString('en-IN')}
+                            </div>
+                          </div>
+                          <div className="text-left lg:text-right">
+                            <div className="text-[10px] uppercase font-bold text-[#64748B]">Recorded Today</div>
+                            <div className="text-xs font-extrabold text-[#16A37A] tabular-nums">
+                              ₹{grp.totalRecordedToday.toLocaleString('en-IN')}
+                            </div>
+                          </div>
+                          <div className="text-left lg:text-right">
+                            <div className="text-[10px] uppercase font-bold text-[#64748B]">Remaining</div>
+                            <div className={`text-xs font-extrabold tabular-nums ${grp.totalPendingToday > 0 ? 'text-[#DC2626]' : 'text-[#059669]'}`}>
+                              {grp.totalPendingToday > 0 ? `₹${grp.totalPendingToday.toLocaleString('en-IN')}` : 'Settled'}
+                            </div>
+                          </div>
+
+                          {canVerifyToday && unverifiedIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleBmVerifyEntries(unverifiedIds, grp.groupName);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs cursor-pointer"
+                            >
+                              <ShieldCheck size={13} />
+                              <span>Verify Group ({unverifiedIds.length})</span>
+                            </button>
+                          )}
+
+                          <div className="w-8 h-8 rounded-lg bg-[#F8F9FA] border border-[#E2E8F0] flex items-center justify-center text-[#0B1F3A]">
+                            {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="border-t border-[#E5E7EB] bg-[#F8FAFC]/60">
+                          <div className="hidden md:block overflow-x-auto custom-scrollbar">
+                            <table className="w-full text-left text-xs font-body border-collapse min-w-[1150px]">
+                              <thead className="bg-[#F8F9FA] border-b border-[#E5E7EB]">
+                                <tr className="text-[#64748B] font-bold uppercase tracking-wider text-[11px]">
+                                  <th className="py-3 px-4 text-left">Borrower</th>
+                                  <th className="py-3 px-4 text-left">Loan / Installment</th>
+                                  <th className="py-3 px-4 text-right">Due Amount</th>
+                                  <th className="py-3 px-4 text-right">Recorded Today</th>
+                                  <th className="py-3 px-4 text-center">Entry Status</th>
+                                  <th className="py-3 px-4 text-center">BM Verification</th>
+                                  <th className="py-3 px-4 text-center">Action</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100 bg-white">
+                                {grp.members.map((m) => (
+                                  <tr key={m.borrowerKey} className="hover:bg-blue-50/30 transition-colors">
+                                    <td className="py-3.5 px-4 whitespace-nowrap">
+                                      <div className="flex items-center gap-2.5">
+                                        <Avatar name={m.customerName} size="sm" />
+                                        <div>
+                                          <div className="font-bold text-[#0B1F3A] text-sm">{m.customerName}</div>
+                                          <div className="text-[11px] text-[#64748B] font-mono">
+                                            {m.customerId}{m.customerPhone ? ` • ${m.customerPhone}` : ''}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 px-4 whitespace-nowrap">
+                                      <div className="font-semibold text-[#0B1F3A]">Week {m.installmentNo}</div>
+                                      <div className="text-[11px] font-mono text-blue-600 font-semibold">{m.loanId}</div>
+                                    </td>
+                                    <td className="py-3.5 px-4 text-right font-bold text-[#0B1F3A] tabular-nums">
+                                      ₹{m.dueAmount.toLocaleString('en-IN')}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                                      <div className={`font-extrabold text-sm tabular-nums ${m.isRecordedToday ? 'text-[#16A37A]' : 'text-slate-400'}`}>
+                                        ₹{m.recordedTodayAmount.toLocaleString('en-IN')}
+                                      </div>
+                                      {m.isRecordedToday && (
+                                        <div className="text-[10px] text-slate-500">
+                                          {m.paymentMode || 'Cash'}{m.collectionTime ? ` • ${m.collectionTime}` : ''}{m.receiptNumber ? ` • #${m.receiptNumber}` : ''}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                                          m.todayStatus === 'Recorded'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : m.todayStatus === 'Partial'
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                                        }`}
+                                      >
+                                        {m.todayStatus === 'Recorded' ? 'Recorded Today ✓' : m.todayStatus === 'Partial' ? 'Partial Today' : 'Not Recorded'}
+                                      </span>
+                                      {m.collectedBy && m.isRecordedToday && (
+                                        <div className="text-[10px] text-slate-500 mt-0.5">By {m.collectedBy}</div>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                      {!m.isRecordedToday ? (
+                                        <span className="text-[11px] text-slate-400 font-medium">—</span>
+                                      ) : m.bmVerified ? (
+                                        <div>
+                                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            <ShieldCheck size={12} />
+                                            <span>BM Verified ✓</span>
+                                          </span>
+                                          {m.bmVerifiedBy && (
+                                            <div className="text-[10px] text-slate-500 mt-0.5">Approved by {m.bmVerifiedBy}</div>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                          <Clock size={12} />
+                                          <span>Awaiting BM Approval</span>
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                      <div className="inline-flex items-center justify-center gap-1.5">
+                                        {canPlaceToday && (!m.isRecordedToday || m.pendingTodayAmount > 0) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenTodayEntry(m)}
+                                            className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[34px] rounded-lg bg-[#D4AF37] hover:bg-[#C9A227] text-[#0B1F3A] font-extrabold text-xs shadow-xs cursor-pointer"
+                                          >
+                                            <PlusCircle size={13} />
+                                            <span>{m.pendingTodayAmount > 0 && m.isRecordedToday ? 'Add Pending' : 'Place Entry'}</span>
+                                          </button>
+                                        )}
+
+                                        {canVerifyToday && m.isRecordedToday && !m.bmVerified && m.todayCollectionIds.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleBmVerifyEntries(m.todayCollectionIds, m.customerName)}
+                                            className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs cursor-pointer"
+                                          >
+                                            <Check size={13} />
+                                            <span>Verify &amp; Approve</span>
+                                          </button>
+                                        )}
+
+                                        {isAdminRole && m.primaryCollectionId && m.isRecordedToday && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setAdminEditTarget({
+                                                collectionId: m.primaryCollectionId!,
+                                                customerId: m.customerId,
+                                                customerName: m.customerName,
+                                                loanId: m.loanId,
+                                                dueAmount: m.dueAmount,
+                                                collectedAmount: m.recordedTodayAmount,
+                                                collectionDate: todayCollectionsDateIso,
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs cursor-pointer"
+                                          >
+                                            <Edit3 size={12} className="text-[#D4AF37]" />
+                                            <span>Edit / Zero</span>
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setHistoryTarget({
+                                              customerId: m.customerId,
+                                              customerName: m.customerName,
+                                              loanId: m.loanId,
+                                              groupName: m.groupName,
+                                              centerName: m.centerName,
+                                            })
+                                          }
+                                          className="p-2 min-h-[34px] rounded-lg bg-[#F8F9FA] hover:bg-[#0B1F3A] text-[#0B1F3A] hover:text-white border border-[#E5E7EB] transition-colors cursor-pointer"
+                                          title="View Balance History"
+                                        >
+                                          <History size={14} />
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+
+                          {/* Mobile cards for Today's Collections */}
+                          <div className="md:hidden divide-y divide-[#E5E7EB] bg-white">
+                            {grp.members.map((m) => (
+                              <div key={m.borrowerKey} className="p-4 space-y-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <h4 className="text-sm font-bold text-[#0B1F3A]">{m.customerName}</h4>
+                                    <p className="text-[11px] font-mono text-slate-500">
+                                      {m.customerId} • {m.loanId} • Week {m.installmentNo}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                      m.todayStatus === 'Recorded'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : m.todayStatus === 'Partial'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                                    }`}
+                                  >
+                                    {m.todayStatus === 'Recorded' ? 'Recorded ✓' : m.todayStatus}
+                                  </span>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8F9FA] p-2.5 rounded-xl border border-[#E2E8F0]">
+                                  <div>
+                                    <span className="text-[10px] text-slate-500 uppercase font-semibold block">Due / Recorded</span>
+                                    <span className="font-bold text-[#0B1F3A]">₹{m.dueAmount.toLocaleString('en-IN')}</span>
+                                    <span className="text-[#16A37A] font-bold ml-1.5">/ ₹{m.recordedTodayAmount.toLocaleString('en-IN')}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] text-slate-500 uppercase font-semibold block">BM Approval</span>
+                                    <span className={`font-bold ${m.bmVerified ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                      {!m.isRecordedToday ? '—' : m.bmVerified ? 'BM Verified ✓' : 'Awaiting BM'}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {canPlaceToday && (!m.isRecordedToday || m.pendingTodayAmount > 0) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenTodayEntry(m)}
+                                      className="flex-1 inline-flex items-center justify-center gap-1 py-2 px-3 rounded-lg bg-[#D4AF37] text-[#0B1F3A] font-extrabold text-xs"
+                                    >
+                                      <PlusCircle size={13} />
+                                      <span>{m.isRecordedToday ? 'Add Pending' : 'Place Entry'}</span>
+                                    </button>
+                                  )}
+                                  {canVerifyToday && m.isRecordedToday && !m.bmVerified && m.todayCollectionIds.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleBmVerifyEntries(m.todayCollectionIds, m.customerName)}
+                                      className="flex-1 inline-flex items-center justify-center gap-1 py-2 px-3 rounded-lg bg-emerald-600 text-white font-bold text-xs"
+                                    >
+                                      <Check size={13} />
+                                      <span>Verify &amp; Approve</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {/* ── KPI METRIC CARDS (Real Production Data) ── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Card 1: Weekly Scheduled Demand */}
         <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] p-5 shadow-[0_2px_10px_rgba(11,31,58,0.04)] flex flex-col justify-between">
@@ -1503,11 +2410,23 @@ export const WeeklyCollectionPage: React.FC = () => {
             {groupedBorrowers.map((grp) => {
               const isExpanded = expandedGroupKey === grp.key;
               const hasPending = grp.totalPending > 0;
+              const todayGrp =
+                todayGroupSummaryByKey.get((grp.groupId || '').trim().toLowerCase()) ||
+                todayGroupSummaryByKey.get(grp.groupName.trim().toLowerCase()) ||
+                todayGroupSummaryByKey.get(grp.key.trim().toLowerCase());
+              const targetTodayKey = todayGrp?.key || (grp.groupId || grp.groupName || grp.key).trim().toLowerCase();
               return (
                 <div key={grp.key} className="bg-white">
-                  <button
-                    type="button"
+                  <div
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setExpandedGroupKey((prev) => (prev === grp.key ? null : grp.key))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedGroupKey((prev) => (prev === grp.key ? null : grp.key));
+                      }
+                    }}
                     className={`w-full px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                       isExpanded ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
                     }`}
@@ -1541,7 +2460,26 @@ export const WeeklyCollectionPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 shrink-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-5 shrink-0 flex-wrap">
+                      {canUseTodayCollections && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            switchViewMode('today', targetTodayKey);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAF8F3] hover:bg-amber-50 text-[#0B1F3A] border border-[#E6D5A7] text-[11px] font-bold shadow-2xs cursor-pointer transition-colors"
+                          title="Open Today's Collections for this group to view or place entries"
+                        >
+                          <Wallet size={12} className="text-[#9A7209]" />
+                          <span>
+                            {todayGrp && todayGrp.totalRecordedToday > 0
+                              ? `Today: ₹${todayGrp.totalRecordedToday.toLocaleString('en-IN')} (${todayGrp.recordedCount})`
+                              : "Today's Collections"}
+                          </span>
+                          <ArrowRight size={11} className="text-[#9A7209]" />
+                        </button>
+                      )}
                       <div className="text-left sm:text-right">
                         <div className="text-[10px] uppercase font-bold text-[#64748B]">Group Due</div>
                         <div className="text-xs font-extrabold text-[#0B1F3A] tabular-nums">
@@ -1564,7 +2502,7 @@ export const WeeklyCollectionPage: React.FC = () => {
                         {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                       </div>
                     </div>
-                  </button>
+                  </div>
 
                   {isExpanded && (
                     <div className="border-t border-[#E5E7EB] bg-[#F8FAFC]/60">
@@ -1580,6 +2518,7 @@ export const WeeklyCollectionPage: React.FC = () => {
                               <th className="py-3 px-4 text-right whitespace-nowrap">Collected</th>
                               <th className="py-3 px-4 text-right whitespace-nowrap">Pending</th>
                               <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
+                              <th className="py-3 px-4 text-center whitespace-nowrap">Today&apos;s Collections</th>
                               <th className="py-3 px-4 text-center whitespace-nowrap">Mode</th>
                               <th className="py-3 px-4 text-center whitespace-nowrap">Receipt Bill</th>
                               <th className="py-3 px-4 text-center whitespace-nowrap">Action</th>
@@ -1648,6 +2587,29 @@ export const WeeklyCollectionPage: React.FC = () => {
                                   </span>
                                 </td>
                                 <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                                  {canUseTodayCollections ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => switchViewMode('today', targetTodayKey)}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                                        b.hasRecordedCollection && normalizeLedgerDateIso(b.collectionDate) === todayIso
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                          : 'bg-[#FAF8F3] text-[#0B1F3A] border-[#E6D5A7] hover:bg-amber-50'
+                                      }`}
+                                      title="Open in Today's Collections"
+                                    >
+                                      <span>
+                                        {b.hasRecordedCollection && normalizeLedgerDateIso(b.collectionDate) === todayIso
+                                          ? `₹${b.collectedAmount.toLocaleString('en-IN')} Today`
+                                          : 'Open Today'}
+                                      </span>
+                                      <ArrowRight size={11} />
+                                    </button>
+                                  ) : (
+                                    <span className="text-gray-400 text-[11px]">—</span>
+                                  )}
+                                </td>
+                                <td className="py-3.5 px-4 text-center whitespace-nowrap">
                                   {b.collectedAmount > 0 && b.paymentMode ? (
                                     <span className="inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[#0B1F3A] bg-[#F8F9FA] px-2.5 py-0.5 rounded border border-[#E2E8F0]">
                                       {b.paymentMode === 'UPI' ? (
@@ -1694,33 +2656,27 @@ export const WeeklyCollectionPage: React.FC = () => {
                                 </td>
                                 <td className="py-3.5 px-4 text-center whitespace-nowrap">
                                   <div className="inline-flex items-center justify-center gap-1.5">
-                                    {isAdminRole ? (
-                                      b.hasRecordedCollection && b.collectionRecordId ? (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setAdminEditTarget({
-                                              collectionId: b.collectionRecordId!,
-                                              customerId: b.customerId,
-                                              customerName: b.customerName,
-                                              loanId: b.loanId,
-                                              dueAmount: b.dueAmount,
-                                              collectedAmount: b.collectedAmount,
-                                              collectionDate: b.collectionDate || getTodayStr(),
-                                              remarks: b.remarks,
-                                            })
-                                          }
-                                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
-                                          title="Edit collection amount/date or reset to ₹0"
-                                        >
-                                          <Edit3 size={12} className="text-[#D4AF37]" />
-                                          <span>Edit / Zero</span>
-                                        </button>
-                                      ) : (
-                                        <span className="inline-flex items-center justify-center px-3 py-1.5 min-h-[36px] rounded-[8px] bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[11px]">
-                                          Pending Verification
-                                        </span>
-                                      )
+                                    {isAdminRole && b.hasRecordedCollection && b.collectionRecordId ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setAdminEditTarget({
+                                            collectionId: b.collectionRecordId!,
+                                            customerId: b.customerId,
+                                            customerName: b.customerName,
+                                            loanId: b.loanId,
+                                            dueAmount: b.dueAmount,
+                                            collectedAmount: b.collectedAmount,
+                                            collectionDate: b.collectionDate || getTodayStr(),
+                                            remarks: b.remarks,
+                                          })
+                                        }
+                                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-[#0B1F3A] hover:bg-[#15345e] text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
+                                        title="Edit collection amount/date or reset to ₹0"
+                                      >
+                                        <Edit3 size={12} className="text-[#D4AF37]" />
+                                        <span>Edit / Zero</span>
+                                      </button>
                                     ) : b.isEntryLocked ? (
                                       <span
                                         title="Entry locked to prevent duplicate collection."
@@ -1848,32 +2804,26 @@ export const WeeklyCollectionPage: React.FC = () => {
                                 <History size={13} />
                                 <span>History</span>
                               </button>
-                              {isAdminRole ? (
-                                b.hasRecordedCollection && b.collectionRecordId ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setAdminEditTarget({
-                                        collectionId: b.collectionRecordId!,
-                                        customerId: b.customerId,
-                                        customerName: b.customerName,
-                                        loanId: b.loanId,
-                                        dueAmount: b.dueAmount,
-                                        collectedAmount: b.collectedAmount,
-                                        collectionDate: b.collectionDate || getTodayStr(),
-                                        remarks: b.remarks,
-                                      })
-                                    }
-                                    className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#0B1F3A] text-white font-bold text-xs"
-                                  >
-                                    <Edit3 size={12} className="text-[#D4AF37]" />
-                                    <span>Edit / Zero</span>
-                                  </button>
-                                ) : (
-                                  <span className="flex-1 inline-flex items-center justify-center py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-xs">
-                                    Pending Review
-                                  </span>
-                                )
+                              {isAdminRole && b.hasRecordedCollection && b.collectionRecordId ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAdminEditTarget({
+                                      collectionId: b.collectionRecordId!,
+                                      customerId: b.customerId,
+                                      customerName: b.customerName,
+                                      loanId: b.loanId,
+                                      dueAmount: b.dueAmount,
+                                      collectedAmount: b.collectedAmount,
+                                      collectionDate: b.collectionDate || getTodayStr(),
+                                      remarks: b.remarks,
+                                    })
+                                  }
+                                  className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-[#0B1F3A] text-white font-bold text-xs"
+                                >
+                                  <Edit3 size={12} className="text-[#D4AF37]" />
+                                  <span>Edit / Zero</span>
+                                </button>
                               ) : b.isEntryLocked ? (
                                 <span className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-xs cursor-not-allowed">
                                   <Lock size={12} />
@@ -1905,6 +2855,8 @@ export const WeeklyCollectionPage: React.FC = () => {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* ── COLLECT EMI MODAL (Section 16, 17, 18: Real Validation & Flow) ── */}
       <AnimatePresence>
