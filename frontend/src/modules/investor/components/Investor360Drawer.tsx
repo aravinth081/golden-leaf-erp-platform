@@ -15,6 +15,7 @@ import {
 import type { Investor } from '../../../types/investor.types';
 import type { FixedDeposit, FDCustomer } from '../../../types/fd.types';
 import { formatINR } from '../../../utils/fdCalculations';
+import { formatInvestorTenure } from '../../../utils/tenureFormat';
 import { StatusBadge } from '../../../components/ui/Badge';
 import { updateFDCustomer } from '../../../services/fdService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../../services/branchService';
@@ -127,7 +128,7 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
         : 12.0;
   const invPayoutFreq = invRecord.payoutFrequency || 'Monthly';
   const invTenureMonths = Number(invRecord.tenureMonths) || 12;
-  const invTenureYears = Number(invRecord.tenureYears) || Math.max(1, Math.round(invTenureMonths / 12));
+  const invTenureDisplay = formatInvestorTenure(invRecord.tenureMonths, invRecord.tenureYears);
   const invMonthly =
     invPayoutFreq === 'Cumulative'
       ? 0
@@ -160,7 +161,7 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
     ? invRate.toFixed(2)
     : totalPrincipal > 0
       ? (activeFDs.reduce((sum, f) => sum + f.principal * f.effectiveRate, 0) / totalPrincipal).toFixed(2)
-      : '0.00';
+      : '';
 
   const hasActiveLien = !isInvestorMode && fds.some((f) => f.status === 'Lien Marked');
 
@@ -459,7 +460,7 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
                       {formatINR(invPrincipal)}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      {invTenureYears} Year(s) ({invTenureMonths}M) · {invPayoutFreq}
+                      {invTenureDisplay} · {invPayoutFreq}
                     </p>
                   </div>
 
@@ -785,7 +786,7 @@ export const Investor360Drawer: React.FC<Investor360DrawerProps> = ({
 
                   <div className="flex items-center justify-between pt-2.5 border-t border-[#F1F5F9] text-xs">
                     <span className="text-[#94A3B8]">
-                      Tenure: <strong>{invTenureYears} Year(s) ({invTenureMonths} Months)</strong>
+                      Tenure: <strong>{invTenureDisplay}</strong>
                     </span>
                     {onViewInvestorBond && (
                       <button

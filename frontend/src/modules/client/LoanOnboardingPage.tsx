@@ -435,7 +435,7 @@ const LoanOnboardingPage: React.FC = () => {
                       <td className="p-2 border border-gray-200 font-semibold uppercase">NOMINEE</td>
                       <td className="p-2 border border-gray-200">{selectedClient.kycData?.caMobile || 'X'}</td>
                       <td className="p-2 border border-gray-200">{selectedClient.kycData?.caVoterId || 'X'}</td>
-                      <td className="p-2 border border-gray-200">{selectedClient.kycData?.caPan || '0'}</td>
+                      <td className="p-2 border border-gray-200">{selectedClient.kycData?.caPan || 'X'}</td>
                       <td className="p-2 border border-gray-200">X</td>
                       <td className="p-2 border border-gray-200">{selectedClient.kycData?.caOtherId || 'X'}</td>
                     </tr>

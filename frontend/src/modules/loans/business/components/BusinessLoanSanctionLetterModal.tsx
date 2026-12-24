@@ -578,7 +578,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                           <td className="py-2.5 px-3 text-right font-mono">
                             ₹{schedule.totalPayable.toLocaleString('en-IN')}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono">₹0</td>
+                          <td className="py-2.5 px-3 text-right font-mono"></td>
                           <td className="py-2.5 px-3 text-center">
                             {schedule.paidCount} Paid
                           </td>

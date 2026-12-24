@@ -4,7 +4,7 @@
 // with re-callable cloud sync and Late-as-Absent policy support.
 // ──────────────────────────────────────────────────
 
-import type { AuthUser } from '../types';
+import { isAdminOrSuperAdminRole, type AuthUser } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
 import { getActiveLeaveForDate } from './leaveService';
@@ -185,7 +185,7 @@ export const isAttendanceMarkedToday = (user?: AuthUser | null): boolean => {
   if (!user) return false;
 
   const role = user.customClaims?.role;
-  if (role === 'admin' || role === 'area_manager' || role === 'auditor') {
+  if (isAdminOrSuperAdminRole(role) || role === 'area_manager' || role === 'auditor') {
     return true;
   }
 
@@ -246,6 +246,11 @@ function buildAndPersistCheckIn(
   customTime?: string,
   gps?: { lat?: number; lng?: number; address?: string }
 ): { record: AttendanceCheckInRecord; syncPromise: Promise<void> } {
+  if (isAdminOrSuperAdminRole(user.customClaims?.role)) {
+    throw new Error(
+      'Administrative Exemption: Admin and Super Admin accounts are exempt from personal attendance check-in.'
+    );
+  }
   const todayStr = getTodayDateString();
   const activeLeave = getActiveLeaveForDate(todayStr, user);
   if (activeLeave) {
@@ -392,7 +397,7 @@ export const assertAttendanceMarked = (user?: AuthUser | null, operationName?: s
     throw new Error('Unauthorized: Authentication required.');
   }
   const role = user.customClaims?.role;
-  if (role === 'admin' || role === 'area_manager' || role === 'auditor') {
+  if (isAdminOrSuperAdminRole(role) || role === 'area_manager' || role === 'auditor') {
     return;
   }
   if (!isAttendanceMarkedToday(user)) {

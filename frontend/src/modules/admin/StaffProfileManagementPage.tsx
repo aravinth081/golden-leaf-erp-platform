@@ -494,10 +494,11 @@ export const StaffProfileManagementPage: React.FC = () => {
   };
 
   // Soft Delete
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!currentUser || !selectedProfile) return;
+    const deletedUsername = selectedProfile.username;
     try {
-      deleteStaffProfile(selectedProfile.id, currentUser);
+      await deleteStaffProfile(selectedProfile.id, currentUser);
       setShowDeleteModal(false);
       setSelectedProfile(null);
       loadProfiles();
@@ -505,7 +506,7 @@ export const StaffProfileManagementPage: React.FC = () => {
       addToast({
         type: 'success',
         title: 'Profile Deleted',
-        message: `@${selectedProfile.username} has been soft-deleted and removed from the active roster.`,
+        message: `@${deletedUsername} has been soft-deleted and removed from the active roster.`,
       });
     } catch (err: any) {
       addToast({

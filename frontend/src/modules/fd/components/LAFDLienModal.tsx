@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { X, Lock, ShieldCheck, AlertCircle } from 'lucide-react';
 import type { FixedDeposit } from '../../../types/fd.types';
 import { formatINR } from '../../../utils/fdCalculations';
+import { parseEditableNumber, toNumericValue } from '../../../utils/numericInput';
 import { markFDLien, removeFDLien } from '../../../services/fdService';
 
 interface LAFDLienModalProps {
@@ -25,7 +26,7 @@ export const LAFDLienModal: React.FC<LAFDLienModalProps> = ({
 
   const maxLoanAmount = Math.round(fd.principal * 0.90); // 90% limit
   const defaultLoanAmount = Math.round(fd.principal * 0.75); // 75% default
-  const [loanAmount, setLoanAmount] = useState<number>(defaultLoanAmount);
+  const [loanAmount, setLoanAmount] = useState<number | ''>(defaultLoanAmount);
   const [reason, setReason] = useState<string>('Urgent liquidity against Fixed Deposit collateral');
   const [loanRefNo, setLoanRefNo] = useState<string>(`LAFD-${Date.now().toString().slice(-6)}`);
   const [loading, setLoading] = useState<boolean>(false);
@@ -53,7 +54,8 @@ export const LAFDLienModal: React.FC<LAFDLienModalProps> = ({
   const loanRate = fd.effectiveRate + 2.0;
 
   const handleMarkLien = async () => {
-    if (loanAmount <= 0 || loanAmount > maxLoanAmount) {
+    const numericLoanAmount = toNumericValue(loanAmount);
+    if (numericLoanAmount <= 0 || numericLoanAmount > maxLoanAmount) {
       alert(`Loan amount must be between ₹1,000 and ₹${maxLoanAmount.toLocaleString('en-IN')}`);
       return;
     }
@@ -61,7 +63,7 @@ export const LAFDLienModal: React.FC<LAFDLienModalProps> = ({
     try {
       setLoading(true);
       const updated = await markFDLien(fd.id, {
-        loanAmount,
+        loanAmount: numericLoanAmount,
         reason,
         loanReferenceNo: loanRefNo,
       });
@@ -176,7 +178,7 @@ export const LAFDLienModal: React.FC<LAFDLienModalProps> = ({
                     min="5000"
                     step="5000"
                     value={loanAmount}
-                    onChange={(e) => setLoanAmount(Number(e.target.value))}
+                    onChange={(e) => setLoanAmount(parseEditableNumber(e.target.value))}
                     className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-200/90 text-base font-manrope font-bold text-[#0B1F3A] tabular-nums outline-none focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 transition-all"
                     required
                   />

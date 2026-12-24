@@ -675,14 +675,16 @@ export const CustomerListPage: React.FC = () => {
           groupName: formData.groupName,
           groupId: formData.groupId,
           aadhaarNumber: formData.aadhaarNumber ? `XXXX-XXXX-${formData.aadhaarNumber.slice(-4)}` : existing?.aadhaarNumber || 'Not provided',
-          aadhaarFrontAvailable: !!formData.aadhaarFrontUrl || existing?.aadhaarFrontAvailable || false,
-          aadhaarBackAvailable: !!formData.aadhaarBackUrl || existing?.aadhaarBackAvailable || false,
+          aadhaarFrontAvailable: !!formData.aadhaarFrontUrl,
+          aadhaarFrontUrl: formData.aadhaarFrontUrl || '',
+          aadhaarBackAvailable: !!formData.aadhaarBackUrl,
+          aadhaarBackUrl: formData.aadhaarBackUrl || '',
           panNumber: formData.panNumber.trim() || existing?.panNumber || 'Not Available',
           voterId: formData.voterId.trim() || existing?.voterId || 'Not Available',
-          customerPhotoAvailable: !!formData.customerPhotoUrl || existing?.customerPhotoAvailable || false,
-          customerPhotoUrl: formData.customerPhotoUrl || existing?.customerPhotoUrl,
-          nomineePhotoAvailable: !!formData.nomineePhotoUrl || existing?.nomineePhotoAvailable || false,
-          nomineePhotoUrl: formData.nomineePhotoUrl || existing?.nomineePhotoUrl,
+          customerPhotoAvailable: !!formData.customerPhotoUrl,
+          customerPhotoUrl: formData.customerPhotoUrl || '',
+          nomineePhotoAvailable: !!formData.nomineePhotoUrl,
+          nomineePhotoUrl: formData.nomineePhotoUrl || '',
           nomineeName: formData.nomineeName.trim(),
           nomineeRelation: formData.nomineeRelation,
           nomineePhone: formData.nomineePhone.trim() ? `+91 ${formData.nomineePhone.trim()}` : '',
@@ -1948,7 +1950,7 @@ export const CustomerListPage: React.FC = () => {
                             Aadhaar Number
                           </label>
                           <span className={`text-[10px] font-mono ${formData.aadhaarNumber?.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                            {formData.aadhaarNumber?.length || 0}/12
+                            {formData.aadhaarNumber?.length ? `${formData.aadhaarNumber.length}/12` : ''}
                           </span>
                         </div>
                         <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-50/80 hover:bg-white focus-within:bg-white border border-slate-200/90 rounded-xl focus-within:border-[#D4AF37] focus-within:ring-2 focus-within:ring-[#D4AF37]/25 transition-all shadow-xs">
@@ -1972,7 +1974,7 @@ export const CustomerListPage: React.FC = () => {
                             PAN Number
                           </label>
                           <span className={`text-[10px] font-mono ${formData.panNumber?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                            {formData.panNumber?.length || 0}/10
+                            {formData.panNumber?.length ? `${formData.panNumber.length}/10` : ''}
                           </span>
                         </div>
                         <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-50/80 hover:bg-white focus-within:bg-white border border-slate-200/90 rounded-xl focus-within:border-[#D4AF37] focus-within:ring-2 focus-within:ring-[#D4AF37]/25 transition-all shadow-xs">

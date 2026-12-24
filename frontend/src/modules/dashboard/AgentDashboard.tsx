@@ -479,7 +479,7 @@ export const AgentDashboard: React.FC = () => {
                         <span className="text-[9.5px] text-slate-400 font-bold uppercase block">Loan &amp; Tenure</span>
                         <span className="font-extrabold text-[#0B1F3A]">
                           {grp.loanAmount ? `₹${grp.loanAmount.toLocaleString('en-IN')} • ` : ''}
-                          {grp.tenorWeeks || 0} {getCycleUnitLabel(freq)}
+                          {grp.tenorWeeks ? `${grp.tenorWeeks} ${getCycleUnitLabel(freq)}` : ''}
                         </span>
                       </div>
                       <div className="text-right">

@@ -41,7 +41,7 @@ const INFOGRAPHIC_COLORS = [
 ];
 
 const formatCompactINR = (val: number | null | undefined): string => {
-  if (val === null || val === undefined || isNaN(val)) return '₹0';
+  if (val === null || val === undefined || isNaN(val) || val === 0) return '';
   if (val >= 10000000) {
     const cr = val / 10000000;
     return `₹${cr % 1 === 0 ? cr.toFixed(0) : cr.toFixed(2)} Cr`;
@@ -54,7 +54,7 @@ const formatCompactINR = (val: number | null | undefined): string => {
 };
 
 const formatFullINR = (val: number | null | undefined): string => {
-  if (val === null || val === undefined || isNaN(val)) return '₹0';
+  if (val === null || val === undefined || isNaN(val) || val === 0) return '';
   return `₹${Number(val).toLocaleString('en-IN')}`;
 };
 
@@ -595,7 +595,7 @@ export const BranchDashboard: React.FC = () => {
               className="text-2xl xl:text-[28px] font-extrabold text-[#B8860B] font-manrope tabular-nums tracking-tight truncate"
               title={formatFullINR(totalDisbursedAmount)}
             >
-              {totalDisbursedAmount > 0 ? formatCompactINR(totalDisbursedAmount) : '₹0'}
+              {totalDisbursedAmount > 0 ? formatCompactINR(totalDisbursedAmount) : ''}
             </div>
           </div>
           <div className="text-[11.5px] font-medium text-slate-400 font-jakarta truncate">

@@ -20,6 +20,8 @@ import {
   isSeniorCitizen,
   calculateAge,
 } from '../../../utils/fdCalculations';
+import { formatFDTenure } from '../../../utils/tenureFormat';
+import { parseEditableInt, toNumericValue } from '../../../utils/numericInput';
 import { bookFixedDeposit, createFDCustomer, getRateSlabs, getBoosterRates, syncBoosterRatesFromCloud } from '../../../services/fdService';
 import { InstantCustomerSearch } from './InstantCustomerSearch';
 import { useAuthStore } from '../../../store';
@@ -90,9 +92,9 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
   const [payoutDate, setPayoutDate] = useState<FDPayoutDate>('1st');
   const [principal, setPrincipal] = useState<number>(100000);
   const [principalDisplay, setPrincipalDisplay] = useState<string>((100000).toLocaleString('en-IN'));
-  const [tenureYears, setTenureYears] = useState<number>(1);
-  const [tenureMonths, setTenureMonths] = useState<number>(0);
-  const [tenureDays, setTenureDays] = useState<number>(0);
+  const [tenureYears, setTenureYears] = useState<number | ''>(1);
+  const [tenureMonths, setTenureMonths] = useState<number | ''>('');
+  const [tenureDays, setTenureDays] = useState<number | ''>('');
 
   // Boosters
   const isAutoSenior = selectedInvestor ? isSeniorCitizen(selectedInvestor.dob) : false;
@@ -140,16 +142,19 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
   }, [customerMode, custIsSenior, selectedInvestor]);
 
   // Calculations
-  const effectiveYears = tenureYears > 30 ? 0 : tenureYears;
-  const effectiveDays = tenureYears > 30 && tenureDays === 0 ? tenureYears : tenureDays;
-  const totalDays = effectiveYears * 365 + tenureMonths * 30 + effectiveDays;
+  const rawTenureYears = toNumericValue(tenureYears);
+  const rawTenureMonths = toNumericValue(tenureMonths);
+  const rawTenureDays = toNumericValue(tenureDays);
+  const effectiveYears = rawTenureYears > 30 ? 0 : rawTenureYears;
+  const effectiveDays = rawTenureYears > 30 && rawTenureDays === 0 ? rawTenureYears : rawTenureDays;
+  const totalDays = effectiveYears * 365 + rawTenureMonths * 30 + effectiveDays;
   const rateSlabs = getRateSlabs();
   const baseRate = getBaseRateForDays(totalDays, rateSlabs);
 
   const calc = computeFDReturns({
     principal,
     tenureYears: effectiveYears,
-    tenureMonths,
+    tenureMonths: rawTenureMonths,
     tenureDays: effectiveDays,
     scheme,
     payoutFrequency,
@@ -162,7 +167,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
     hasPAN: Boolean(selectedInvestor?.pan),
   });
 
-  const maturityDate = addTenureToDate(valueDate, effectiveYears, tenureMonths, effectiveDays);
+  const maturityDate = addTenureToDate(valueDate, effectiveYears, rawTenureMonths, effectiveDays);
 
   const applyQuickTenure = (years: number, months: number, days: number) => {
     setTenureYears(years);
@@ -255,7 +260,7 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
           payoutDate,
           principal,
           tenureYears: effectiveYears,
-          tenureMonths,
+          tenureMonths: rawTenureMonths,
           tenureDays: effectiveDays,
           totalDays: calc.totalDays,
           baseRate,
@@ -1015,12 +1020,14 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                       max="10"
                       value={tenureYears}
                       onChange={(e) => {
-                        const val = Math.max(0, Number(e.target.value));
-                        if (val > 30) {
-                          setTenureYears(0);
-                          setTenureDays(val);
+                        const val = parseEditableInt(e.target.value);
+                        if (val === '') {
+                          setTenureYears('');
+                        } else if (val > 30) {
+                          setTenureYears('');
+                          setTenureDays(Math.max(0, val));
                         } else {
-                          setTenureYears(val);
+                          setTenureYears(Math.max(0, val));
                         }
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-bold text-[#0B1F3A] outline-none"
@@ -1033,7 +1040,10 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                       min="0"
                       max="11"
                       value={tenureMonths}
-                      onChange={(e) => setTenureMonths(Math.max(0, Number(e.target.value)))}
+                      onChange={(e) => {
+                        const val = parseEditableInt(e.target.value);
+                        setTenureMonths(val === '' ? '' : Math.max(0, val));
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-bold text-[#0B1F3A] outline-none"
                     />
                   </div>
@@ -1044,7 +1054,10 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                       min="0"
                       max="3650"
                       value={tenureDays}
-                      onChange={(e) => setTenureDays(Math.max(0, Number(e.target.value)))}
+                      onChange={(e) => {
+                        const val = parseEditableInt(e.target.value);
+                        setTenureDays(val === '' ? '' : Math.max(0, val));
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-bold text-[#0B1F3A] outline-none"
                     />
                   </div>
@@ -1142,7 +1155,14 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
                 </div>
                 <div className="p-3.5 rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE]">
                   <span className="text-[10px] font-bold text-[#1E40AF] uppercase">Total Tenure</span>
-                  <p className="font-semibold text-xs text-[#1E40AF] mt-1">{calc.totalDays} Days</p>
+                  <p className="font-semibold text-xs text-[#1E40AF] mt-1">
+                    {formatFDTenure({
+                      tenureYears: effectiveYears,
+                      tenureMonths: rawTenureMonths,
+                      tenureDays: effectiveDays,
+                      totalDays: calc.totalDays,
+                    })}
+                  </p>
                 </div>
               </div>
 

@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import type { Investor, InvestorCategory, TaxDeclaration, InvestorDocuments } from '../../../types/investor.types';
 import { calculateAge, isSeniorCitizen, numberToWords } from '../../../utils/fdCalculations';
+import { formatInvestorTenure } from '../../../utils/tenureFormat';
+import { parseEditableInt } from '../../../utils/numericInput';
 import { createInvestor } from '../../../services/investorService';
 import { uploadImage } from '../../../services/cloudinary';
 import { DobInput, LocationPincodeFields, type LocationPatch } from '../../../components/ui';
@@ -124,8 +126,8 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
   const [investmentAmount, setInvestmentAmount] = useState<number | string>(initialDraft.investmentAmount ?? 500000);
   const [investmentDisplay, setInvestmentDisplay] = useState<string>(initialDraft.investmentDisplay || (500000).toLocaleString('en-IN'));
   const [interestRate, setInterestRate] = useState<string>(initialDraft.interestRate || '12.00');
-  const [tenureYears, setTenureYears] = useState<number>(initialDraft.tenureYears ?? 1);
-  const [tenureMonths, setTenureMonths] = useState<number>(initialDraft.tenureMonths ?? 12);
+  const [tenureYears, setTenureYears] = useState<number | ''>(initialDraft.tenureYears ?? 1);
+  const [tenureMonths, setTenureMonths] = useState<number | ''>(initialDraft.tenureMonths ?? 12);
   const [payoutFrequency, setPayoutFrequency] = useState<'Monthly' | 'Quarterly' | 'Cumulative'>(initialDraft.payoutFrequency || 'Monthly');
   const [investmentDate, setInvestmentDate] = useState<string>(initialDraft.investmentDate || new Date().toISOString().slice(0, 10));
 
@@ -182,8 +184,8 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
         investmentAmount,
         investmentDisplay,
         interestRate,
-        tenureYears,
-        tenureMonths,
+        tenureYears: tenureYears === '' ? undefined : tenureYears,
+        tenureMonths: tenureMonths === '' ? undefined : tenureMonths,
         payoutFrequency,
         investmentDate,
         bankHolderName,
@@ -1187,9 +1189,9 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
                         max="20"
                         value={tenureYears}
                         onChange={(e) => {
-                          const y = Number(e.target.value) || 0;
+                          const y = parseEditableInt(e.target.value);
                           setTenureYears(y);
-                          setTenureMonths(y * 12);
+                          setTenureMonths(y === '' ? '' : y * 12);
                         }}
                         className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] font-mono text-xs font-bold text-[#0B1F3A] outline-none"
                       />
@@ -1202,9 +1204,9 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
                         max="240"
                         value={tenureMonths}
                         onChange={(e) => {
-                          const m = Number(e.target.value) || 0;
+                          const m = parseEditableInt(e.target.value);
                           setTenureMonths(m);
-                          setTenureYears(Math.max(1, Math.round(m / 12)));
+                          setTenureYears(m === '' ? '' : Math.max(1, Math.round(m / 12)));
                         }}
                         className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] font-mono text-xs font-bold text-[#0B1F3A] outline-none"
                       />
@@ -1297,7 +1299,7 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
                     </span>
                   </div>
                   <span className="text-[11px] font-mono text-[#D4AF37]">
-                    {rateNum.toFixed(2)}% p.a. • {effectiveMonths} Mos
+                    {rateNum.toFixed(2)}% p.a. • {formatInvestorTenure(effectiveMonths, effectiveYears)}
                   </span>
                 </div>
 
@@ -1322,7 +1324,7 @@ export const InvestorRegistrationModal: React.FC<InvestorRegistrationModalProps>
                     <strong className="text-sm sm:text-base font-mono text-[#4ADE80] block mt-0.5">
                       ₹{totalInterestCalc.toLocaleString('en-IN')}
                     </strong>
-                    <span className="text-[9px] text-white/60">Over {effectiveYears} Year(s)</span>
+                    <span className="text-[9px] text-white/60">Over {formatInvestorTenure(effectiveMonths, effectiveYears)}</span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-[#D4AF37]/20 border border-[#D4AF37]/40">

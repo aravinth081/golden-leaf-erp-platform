@@ -265,7 +265,7 @@ export function computePrematureClosure(input: PrematureClosureInput): Premature
 }
 
 export function formatINR(amount: number | undefined | null): string {
-  if (amount == null || isNaN(amount)) return '₹0';
+  if (amount == null || isNaN(amount) || amount === 0) return '';
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',

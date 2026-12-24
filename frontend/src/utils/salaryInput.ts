@@ -56,7 +56,7 @@ export function toSalaryStringFields(
   const result = {} as SalaryAmountFormStrings;
   for (const key of SALARY_AMOUNT_FIELDS) {
     const num = src[key];
-    result[key] = typeof num === 'number' && Number.isFinite(num) ? String(num) : '0';
+    result[key] = typeof num === 'number' && Number.isFinite(num) && num > 0 ? String(num) : '';
   }
   return result;
 }

@@ -243,11 +243,35 @@ export async function updateStaff(req: AuthenticatedRequest, res: Response): Pro
     return;
   }
 
+  const normalizedExistingRole = String(staff.role || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  const isTargetAdmin =
+    normalizedExistingRole === 'ADMIN' ||
+    normalizedExistingRole === 'SUPER_ADMIN' ||
+    normalizedExistingRole === 'ADMINISTRATOR';
+
+  if (isTargetAdmin) {
+    if (role && String(role).trim().toUpperCase().replace(/[\s-]+/g, '_') !== normalizedExistingRole) {
+      res.status(403).json({
+        success: false,
+        error: '403 Forbidden: Admin and Super Admin accounts cannot be reassigned or demoted.',
+      });
+      return;
+    }
+    if (branchId !== undefined && branchId !== null && String(branchId).trim() !== '') {
+      res.status(403).json({
+        success: false,
+        error: '403 Forbidden: Admin and Super Admin accounts operate across All Branches without branch assignment.',
+      });
+      return;
+    }
+  }
+
   if (email) staff.email = email.trim().toLowerCase();
   if (fullName) staff.full_name = fullName.trim();
   if (mobile) staff.mobile = mobile.replace(/\D/g, '');
-  if (role) staff.role = role;
-  if (branchId !== undefined) staff.branch_id = branchId;
+  if (!isTargetAdmin && role) staff.role = role;
+  if (!isTargetAdmin && branchId !== undefined) staff.branch_id = branchId;
+  if (isTargetAdmin) staff.branch_id = null;
   staff.updated_at = new Date();
 
   res.json({ success: true, message: 'Profile updated successfully.', data: toStaffUserDTO(staff) });

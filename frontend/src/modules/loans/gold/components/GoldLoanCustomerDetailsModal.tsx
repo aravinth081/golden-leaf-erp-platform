@@ -28,6 +28,7 @@ import { generateGoldLoanPawnTicketPDF } from '../../../../utils/pdfLazy';
 import {
   computeEffectiveLtvPercent,
   computeGoldLoanTotals,
+  resolveGoldLoanCustodianNames,
 } from '../../../../utils/goldLoanCalculations';
 import { useUIStore } from '../../../../store';
 
@@ -64,6 +65,7 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
     isCreditManagerAppraised: false,
     isBranchManagerVaultLocked: false,
   };
+  const custodianNames = resolveGoldLoanCustodianNames(loan);
   const items = Array.isArray(loan.items) ? loan.items : [];
   const totals = computeGoldLoanTotals(loan);
   const effectiveLtv = computeEffectiveLtvPercent(
@@ -357,7 +359,7 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                   <span className="text-[10px] font-bold text-amber-900 uppercase block">Appraiser (Credit Manager)</span>
                   <div className="font-bold text-blue-950 mt-0.5 flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full bg-blue-500" />
-                    <span>{dualSign.creditManagerName || 'Credit Manager'}</span>
+                    <span>{custodianNames.creditManagerName}</span>
                   </div>
                   <span className="text-[10px] text-slate-500">
                     {dualSign.isCreditManagerAppraised ? '✓ Purity Verified' : '○ Pending'}
@@ -368,7 +370,7 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                   <span className="text-[10px] font-bold text-amber-900 uppercase block">Key Custodian (Branch Manager)</span>
                   <div className="font-bold text-emerald-950 mt-0.5 flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    <span>{dualSign.branchManagerName || 'Branch Manager'}</span>
+                    <span>{custodianNames.branchManagerName}</span>
                   </div>
                   <span className="text-[10px] text-slate-500">
                     {dualSign.isBranchManagerVaultLocked ? '✓ Vault Locked' : '○ Pending'}

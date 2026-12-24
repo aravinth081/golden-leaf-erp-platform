@@ -19,7 +19,7 @@ import {
   Landmark, Send, DollarSign, Building2
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
-import { canSwitchAllBranches, ROLE_LABELS, type UserRole } from '../../types';
+import { canSwitchAllBranches, isAdminOrSuperAdminRole, normalizeUserRole, ROLE_LABELS, type UserRole } from '../../types';
 import { getStoredBranches } from '../../services/branchService';
 import { matchBranchId } from '../../services/creditManagerService';
 import { Avatar } from '../ui/Avatar';
@@ -58,7 +58,19 @@ const navItems: NavItem[] = [
     subItems: [
       { path: '/fixed-deposits', label: 'All Operations & Tabs', roles: ['admin'] },
       { path: '/fixed-deposits/rates', label: 'Rate Slabs & Settings', roles: ['admin'] },
-      { path: '/fixed-deposits/referral', label: 'FD Lead Referral', roles: ['admin'] },
+    ],
+  },
+  {
+    path: '/loans',
+    label: 'Loans & Approvals',
+    icon: <Briefcase size={20} />,
+    roles: ['admin'],
+    subItems: [
+      { path: '/loans/gold', label: 'Gold Loans', roles: ['admin'] },
+      { path: '/loans/business', label: 'Business Loans', roles: ['admin'] },
+      { path: '/admin/loans?tab=approvals', label: 'Final Approval & TXN Release', roles: ['admin'] },
+      { path: '/admin/loans', label: 'Group Loans & Disbursements', roles: ['admin'] },
+      { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest Slabs', roles: ['admin'] },
     ],
   },
   {
@@ -71,19 +83,6 @@ const navItems: NavItem[] = [
       { path: '/client-search', label: 'Customer Search', roles: ['admin'] },
       { path: '/locate-center', label: 'Locate Center', roles: ['admin'] },
       { path: '/collection-groups', label: 'Collection Groups', roles: ['admin'] },
-    ],
-  },
-  {
-    path: '/loans',
-    label: 'Loans & Approvals',
-    icon: <Briefcase size={20} />,
-    roles: ['admin'],
-    subItems: [
-      { path: '/admin/loans?tab=approvals', label: 'Final Approval & TXN Release', roles: ['admin'] },
-      { path: '/admin/loans', label: 'Group Loans & Disbursements', roles: ['admin'] },
-      { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest Slabs', roles: ['admin'] },
-      { path: '/loans/gold', label: 'Gold Loans', roles: ['admin'] },
-      { path: '/loans/business', label: 'Business Loans', roles: ['admin'] },
     ],
   },
   {
@@ -177,7 +176,7 @@ const navItems: NavItem[] = [
     ],
   },
   { path: '/sanction-letter', label: 'Sanction Letter & T&C', icon: <FileCheck size={20} />, roles: ['admin'] },
-  { path: '/attendance', label: 'Attendance, Leave & Exit', icon: <Clock size={20} />, roles: ['admin'] },
+  { path: '/attendance', label: 'Leave, OD & Exit Management', icon: <Clock size={20} />, roles: ['admin'] },
   { path: '/hr-payroll', label: 'HR & Payroll Finance', icon: <DollarSign size={20} />, roles: ['admin'] },
   {
     path: '/system-menu',
@@ -395,7 +394,9 @@ export const Sidebar: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const userRole = (user?.customClaims?.role || 'admin') as UserRole;
+  const rawUserRole = user?.customClaims?.role || 'admin';
+  const userRole = normalizeUserRole(rawUserRole);
+  const isAdminSession = isAdminOrSuperAdminRole(rawUserRole);
 
   const displayRoleName = userRole === 'collection_agent'
     ? 'Customer Relationship Officer (CRO)'
@@ -464,9 +465,11 @@ export const Sidebar: React.FC = () => {
     navigate('/login', { replace: true });
   };
 
-  const filteredItems = navItems.filter((item) =>
-    userRole && item.roles.includes(userRole)
-  );
+  const filteredItems = navItems.filter((item) => {
+    if (!userRole || !item.roles.includes(userRole)) return false;
+    if (isAdminSession && item.path === '/fixed-deposits/referral') return false;
+    return true;
+  });
 
   const handleLinkClick = () => {
     if (isMobile) {
@@ -786,7 +789,14 @@ export const Sidebar: React.FC = () => {
                       className="overflow-hidden"
                     >
                       <div className="pl-9 pr-3 py-1.5 flex flex-col gap-1">
-                        {item.subItems!.filter(sub => userRole && sub.roles.includes(userRole)).map(sub => {
+                        {item.subItems!
+                          .filter(
+                            (sub) =>
+                              userRole &&
+                              sub.roles.includes(userRole) &&
+                              !(isAdminSession && sub.path === '/fixed-deposits/referral')
+                          )
+                          .map(sub => {
                           const hasQuery = sub.path.includes('?');
                           const currentFull = `${location.pathname}${location.search}`;
                           const isSubActive =

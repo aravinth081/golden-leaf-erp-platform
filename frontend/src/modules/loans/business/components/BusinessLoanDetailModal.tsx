@@ -19,6 +19,7 @@ import { businessLoanService } from '../../../../services/businessLoanService';
 import { saveDailyBranchEODSnapshot } from '../../../../services/dailyBranchEodService';
 import { getTodayStr } from '../../../../services/gpsAttendanceService';
 import { useAuthStore, useUIStore } from '../../../../store';
+import { parseEditableInt, parseEditableNumber, toNumericValue } from '../../../../utils/numericInput';
 import {
   generateBusinessLoanSchedule,
   type BusinessInstallmentStatus,
@@ -68,8 +69,8 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
   const [isDisburseModalOpen, setIsDisburseModalOpen] = useState(false);
 
   // Collection recording
-  const [collectionAmount, setCollectionAmount] = useState<number>(loan?.exactEmiPerPeriod || 1800);
-  const [installmentsCovered, setInstallmentsCovered] = useState<number>(1);
+  const [collectionAmount, setCollectionAmount] = useState<number | ''>(loan?.exactEmiPerPeriod || 1800);
+  const [installmentsCovered, setInstallmentsCovered] = useState<number | ''>(1);
   const [collectionType, setCollectionType] = useState<'STANDARD' | 'ADVANCE'>('STANDARD');
   const [paymentMode, setPaymentMode] = useState<'CASH' | 'UPI' | 'NEFT'>('CASH');
   const [isCollectionOpen, setIsCollectionOpen] = useState(false);
@@ -247,14 +248,16 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
 
   // Collect Installment
   const handleRecordCollection = () => {
-    if (collectionAmount <= 0) {
+    const numericAmount = toNumericValue(collectionAmount);
+    const numericInstallments = Math.max(1, toNumericValue(installmentsCovered, 1));
+    if (numericAmount <= 0) {
       addToast({ type: 'error', title: 'Invalid Amount', message: 'Enter a valid collection amount.' });
       return;
     }
     const { loan: updated, receipt } = businessLoanService.recordCollection(
       loan.id,
-      collectionAmount,
-      installmentsCovered,
+      numericAmount,
+      numericInstallments,
       collectionType,
       paymentMode,
       currentUser?.employeeId || loan.originatingCroId,
@@ -264,7 +267,7 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
     try {
       saveDailyBranchEODSnapshot(getTodayStr());
     } catch {}
-    addToast({ type: 'success', title: 'Collection Receipt Generated', message: `Collected ₹${collectionAmount.toLocaleString('en-IN')}.` });
+    addToast({ type: 'success', title: 'Collection Receipt Generated', message: `Collected ₹${numericAmount.toLocaleString('en-IN')}.` });
     onLoanUpdated(updated);
     setIsCollectionOpen(false);
     onOpenReceipt(updated, receipt);
@@ -779,7 +782,7 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
                           <td className="py-2.5 px-3 text-right font-mono">
                             ₹{schedule.totalPayable.toLocaleString('en-IN')}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono">₹0</td>
+                          <td className="py-2.5 px-3 text-right font-mono"></td>
                           <td className="py-2.5 px-3 text-center">
                             {schedule.paidCount} Paid
                           </td>
@@ -1235,9 +1238,9 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
                     min="1"
                     value={installmentsCovered}
                     onChange={(e) => {
-                      const count = parseInt(e.target.value) || 1;
+                      const count = parseEditableInt(e.target.value);
                       setInstallmentsCovered(count);
-                      setCollectionAmount(count * loan.exactEmiPerPeriod);
+                      setCollectionAmount(count === '' ? '' : count * loan.exactEmiPerPeriod);
                     }}
                     className="w-full px-2 py-1.5 bg-white border border-emerald-300 rounded-lg font-bold"
                   />
@@ -1247,7 +1250,7 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
                   <input
                     type="number"
                     value={collectionAmount}
-                    onChange={(e) => setCollectionAmount(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => setCollectionAmount(parseEditableNumber(e.target.value))}
                     className="w-full px-2 py-1.5 bg-white border border-emerald-300 rounded-lg font-black text-emerald-900"
                   />
                 </div>

@@ -92,6 +92,11 @@ export interface CreditApplicant {
     date: string;
     event: string;
     remarks: string;
+    stage?: string;
+    action?: string;
+    actor?: string;
+    previousStatus?: string;
+    updatedStatus?: string;
   }[];
 
   // Stage 2: KYC Details
@@ -158,6 +163,20 @@ export interface CreditApplicant {
   disbursedAt?: string;
 
   appliedDate: string;
+
+  // Overall status & rejection/correction tracking (preserved in database for Rejection List & history)
+  status?: 'Pending' | 'Approved' | 'Rejected' | 'Correction Requested';
+  rejectionReason?: string;
+  rejectedDate?: string;
+  rejectedAt?: string;
+  rejectedBy?: string;
+  rejectedStage?: string;
+  correctionRequested?: boolean;
+  correctionStage?: string;
+  correctionRemarks?: string;
+  correctionRequestedBy?: string;
+  correctionRequestedAt?: string;
+  finalApprovedAmount?: number;
 }
 
 export function createPdfCompliantDocuments(app: {
@@ -301,6 +320,224 @@ export function calculateOverallDocumentStatus(docs: VerificationDocument[]): 'P
   const allVerified = docs.length > 0 && docs.every(d => d.status === 'verified');
   if (allVerified) return 'Verified';
   return 'Pending';
+}
+
+/**
+ * Returns true if the application has been rejected by the Credit Manager at any stage.
+ */
+export function isCreditManagerRejected(app: CreditApplicant): boolean {
+  return (
+    app.status === 'Rejected' ||
+    app.customerVerificationStatus === 'Rejected' ||
+    app.kycStatus === 'Rejected' ||
+    app.documentStatus === 'Rejected' ||
+    app.recommendationStatus === 'Rejected' ||
+    app.finalApprovalStatus === 'Rejected'
+  );
+}
+
+/**
+ * Resolves rejection reason, date, reviewer, and stage from either dedicated fields or stage remarks/history.
+ */
+export function getCreditManagerRejectionDetails(app: CreditApplicant): {
+  reason: string;
+  rejectedDate: string;
+  rejectedBy: string;
+  rejectedStage: string;
+} {
+  const rejectedDoc = (app.documents || []).find((d) => d.status === 'rejected');
+  let stage = app.rejectedStage || '';
+  let reason = app.rejectionReason || '';
+  let rejectedDate = app.rejectedDate || app.rejectedAt || '';
+  let rejectedBy = app.rejectedBy || '';
+
+  if (!stage) {
+    if (app.finalApprovalStatus === 'Rejected') stage = 'Customer Approval';
+    else if (app.recommendationStatus === 'Rejected') stage = 'Loan Appraisal';
+    else if (app.documentStatus === 'Rejected') stage = 'Document Verification';
+    else if (app.kycStatus === 'Rejected') stage = 'KYC Verification';
+    else if (app.customerVerificationStatus === 'Rejected') stage = 'Customer Verification';
+    else stage = 'Credit Manager Review';
+  }
+
+  if (!reason) {
+    if (app.finalApprovalStatus === 'Rejected' && app.finalApprovalRemarks) reason = app.finalApprovalRemarks;
+    else if (app.recommendationStatus === 'Rejected' && app.recommendationNotes) reason = app.recommendationNotes;
+    else if (rejectedDoc?.remarks) reason = rejectedDoc.remarks;
+    else if (app.kycStatus === 'Rejected' && app.kycRemarks) reason = app.kycRemarks;
+    else if (app.customerVerificationStatus === 'Rejected' && app.customerVerificationRemarks) reason = app.customerVerificationRemarks;
+    else {
+      const hist = (app.history || []).find(
+        (h) => /reject|discrepancy/i.test(h.event || '') || /reject/i.test(h.remarks || '')
+      );
+      reason = hist?.remarks || 'Rejected during Credit Manager verification';
+    }
+  }
+
+  if (!rejectedDate) {
+    if (app.finalApprovalStatus === 'Rejected' && app.approvedAt) rejectedDate = app.approvedAt;
+    else if (app.recommendationStatus === 'Rejected' && app.recommendedAt) rejectedDate = app.recommendedAt;
+    else if (app.kycStatus === 'Rejected' && app.kycVerifiedAt) rejectedDate = app.kycVerifiedAt;
+    else if (app.customerVerificationStatus === 'Rejected' && app.customerVerifiedAt) rejectedDate = app.customerVerifiedAt;
+    else {
+      const hist = (app.history || []).find((h) => /reject|discrepancy/i.test(h.event || ''));
+      rejectedDate = hist?.date || app.appliedDate || '—';
+    }
+  }
+
+  if (!rejectedBy) {
+    if (app.finalApprovalStatus === 'Rejected' && app.approvedBy) rejectedBy = app.approvedBy;
+    else if (app.recommendationStatus === 'Rejected' && app.recommendedBy) rejectedBy = app.recommendedBy;
+    else if (app.kycStatus === 'Rejected' && app.kycVerifiedBy) rejectedBy = app.kycVerifiedBy;
+    else if (app.customerVerificationStatus === 'Rejected' && app.customerVerifiedBy) rejectedBy = app.customerVerifiedBy;
+    else rejectedBy = 'Credit Manager';
+  }
+
+  return { reason, rejectedDate, rejectedBy, rejectedStage: stage };
+}
+
+export type WorkflowStageKey = 'customer' | 'kyc' | 'docs' | 'recommend' | 'approval';
+export type StageIndicatorTone = 'green' | 'amber' | 'blue' | 'red' | 'grey';
+
+export interface CustomerWorkflowSummary {
+  verifiedCount: number;
+  totalStages: number;
+  progressPercent: number;
+  isAllPrecedingVerified: boolean;
+  isRejected: boolean;
+  isCompleted: boolean;
+  nextActionableStage: WorkflowStageKey | null;
+  stageStates: Record<
+    WorkflowStageKey,
+    {
+      statusText: string;
+      tone: StageIndicatorTone;
+      locked: boolean;
+    }
+  >;
+}
+
+/**
+ * Computes consistent 5-stage progress, indicator tones, lock state, and next actionable stage.
+ */
+export function computeCustomerWorkflowSummary(app: CreditApplicant): CustomerWorkflowSummary {
+  const s1Done = app.customerVerificationStatus === 'Verified';
+  const s2Done = app.kycStatus === 'Verified';
+  const s3Done = app.documentStatus === 'Verified';
+  const s4Done = app.recommendationStatus === 'Approved';
+  const s5Done = app.finalApprovalStatus === 'Approved';
+
+  const s1Rej = app.customerVerificationStatus === 'Rejected';
+  const s2Rej = app.kycStatus === 'Rejected';
+  const s3Rej = app.documentStatus === 'Rejected';
+  const s4Rej = app.recommendationStatus === 'Rejected';
+  const s5Rej = app.finalApprovalStatus === 'Rejected';
+
+  const isRejected = isCreditManagerRejected(app);
+  const verifiedCount = [s1Done, s2Done, s3Done, s4Done, s5Done].filter(Boolean).length;
+  const progressPercent = Math.round((verifiedCount / 5) * 100);
+  const isAllPrecedingVerified = s1Done && s2Done && s3Done && s4Done;
+
+  let nextActionableStage: WorkflowStageKey | null = null;
+  if (!isRejected && !s5Done) {
+    if (!s1Done) nextActionableStage = 'customer';
+    else if (!s2Done) nextActionableStage = 'kyc';
+    else if (!s3Done) nextActionableStage = 'docs';
+    else if (!s4Done) nextActionableStage = 'recommend';
+    else nextActionableStage = 'approval';
+  }
+
+  const resolveTone = (
+    key: WorkflowStageKey,
+    done: boolean,
+    rej: boolean,
+    locked: boolean
+  ): StageIndicatorTone => {
+    if (rej) return 'red';
+    if (done) return 'green';
+    if (locked) return 'grey';
+    if (nextActionableStage === key) return 'blue';
+    return 'amber';
+  };
+
+  const s5Locked = !isAllPrecedingVerified && !s5Rej && !s5Done;
+
+  return {
+    verifiedCount,
+    totalStages: 5,
+    progressPercent,
+    isAllPrecedingVerified,
+    isRejected,
+    isCompleted: s5Done,
+    nextActionableStage,
+    stageStates: {
+      customer: {
+        statusText: s1Rej
+          ? 'Rejected'
+          : s1Done
+          ? 'Verified'
+          : app.correctionRequested && app.correctionStage === 'Customer Verification'
+          ? 'Correction Requested'
+          : nextActionableStage === 'customer'
+          ? 'In Progress'
+          : 'Pending Review',
+        tone: resolveTone('customer', s1Done, s1Rej, false),
+        locked: false,
+      },
+      kyc: {
+        statusText: s2Rej
+          ? 'Rejected'
+          : s2Done
+          ? 'Verified'
+          : app.correctionRequested && app.correctionStage === 'KYC Verification'
+          ? 'Correction Requested'
+          : nextActionableStage === 'kyc'
+          ? 'In Progress'
+          : 'Pending Review',
+        tone: resolveTone('kyc', s2Done, s2Rej, false),
+        locked: false,
+      },
+      docs: {
+        statusText: s3Rej
+          ? 'Rejected'
+          : s3Done
+          ? 'Verified'
+          : app.correctionRequested && app.correctionStage === 'Document Verification'
+          ? 'Correction Requested'
+          : nextActionableStage === 'docs'
+          ? 'In Progress'
+          : 'Pending Review',
+        tone: resolveTone('docs', s3Done, s3Rej, false),
+        locked: false,
+      },
+      recommend: {
+        statusText: s4Rej
+          ? 'Rejected'
+          : s4Done
+          ? 'Recommended'
+          : app.correctionRequested && app.correctionStage === 'Loan Recommendation'
+          ? 'Correction Requested'
+          : nextActionableStage === 'recommend'
+          ? 'In Progress'
+          : 'Pending Review',
+        tone: resolveTone('recommend', s4Done, s4Rej, false),
+        locked: false,
+      },
+      approval: {
+        statusText: s5Rej
+          ? 'Rejected'
+          : s5Done
+          ? 'Approved'
+          : s5Locked
+          ? 'Locked / Pending Stages 1-4'
+          : app.correctionRequested && app.correctionStage === 'Customer Approval'
+          ? 'Correction Requested'
+          : 'Ready for Final Approval',
+        tone: resolveTone('approval', s5Done, s5Rej, s5Locked),
+        locked: s5Locked,
+      },
+    },
+  };
 }
 
 export function normalizeBranchId(id?: string | null): string {
@@ -852,21 +1089,59 @@ class CreditManagerService {
     remarks: string,
     managerName = 'Credit Manager'
   ): CreditApplicant {
+    const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
+    const nowStamp = new Date().toLocaleString();
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
+        const previousStatus = app.customerVerificationStatus || 'Pending';
         const historyEntry = {
-          date: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
-          event: status === 'Verified' ? 'Customer Profile Verification' : 'Customer Profile Rejected',
+          date: nowStamp,
+          event: status === 'Verified' ? 'Customer Profile Verification' : status === 'Rejected' ? 'Customer Profile Rejected' : 'Customer Verification Reset',
           remarks: remarks || (status === 'Verified' ? `Verified by ${managerName}` : `Rejected by ${managerName}`),
+          stage: 'Customer Verification',
+          action: status,
+          actor: managerName,
+          previousStatus,
+          updatedStatus: status,
         };
         const existingHistory = app.history || [];
+        const resetDownstream =
+          status !== 'Verified'
+            ? {
+                finalApprovalStatus: status === 'Rejected' ? app.finalApprovalStatus : ('Pending' as const),
+                branchManagerApprovalStatus: 'Not Reached' as const,
+              }
+            : {};
 
         return {
           ...app,
           customerVerificationStatus: status,
           customerVerificationRemarks: remarks,
           customerVerifiedBy: managerName,
-          customerVerifiedAt: new Date().toLocaleString(),
+          customerVerifiedAt: nowStamp,
+          ...resetDownstream,
+          ...(status === 'Verified' && app.correctionStage === 'Customer Verification'
+            ? { correctionRequested: false, correctionStage: undefined, correctionRemarks: undefined }
+            : {}),
+          ...(status === 'Rejected'
+            ? {
+                status: 'Rejected' as const,
+                rejectionReason: remarks || `Customer verification rejected by ${managerName}`,
+                rejectedDate: nowDate,
+                rejectedAt: nowStamp,
+                rejectedBy: managerName,
+                rejectedStage: 'Customer Verification',
+              }
+            : app.rejectedStage === 'Customer Verification'
+            ? {
+                status: 'Pending' as const,
+                rejectionReason: undefined,
+                rejectedDate: undefined,
+                rejectedAt: undefined,
+                rejectedBy: undefined,
+                rejectedStage: undefined,
+              }
+            : {}),
           history: [historyEntry, ...existingHistory],
         };
       }
@@ -899,14 +1174,29 @@ class CreditManagerService {
     remarks: string,
     managerName = 'Credit Manager'
   ): CreditApplicant {
+    const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
+    const nowStamp = new Date().toLocaleString();
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
+        const previousStatus = app.kycStatus || 'Pending';
         const historyEntry = {
-          date: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
-          event: status === 'Verified' ? 'KYC Verification' : 'KYC Discrepancy Flagged',
+          date: nowStamp,
+          event: status === 'Verified' ? 'KYC Verification' : status === 'Rejected' ? 'KYC Discrepancy Flagged' : 'KYC Reset',
           remarks: remarks || (status === 'Verified' ? `KYC verified by ${managerName}` : `KYC rejected by ${managerName}`),
+          stage: 'KYC Verification',
+          action: status,
+          actor: managerName,
+          previousStatus,
+          updatedStatus: status,
         };
         const existingHistory = app.history || [];
+        const resetDownstream =
+          status !== 'Verified'
+            ? {
+                finalApprovalStatus: status === 'Rejected' ? app.finalApprovalStatus : ('Pending' as const),
+                branchManagerApprovalStatus: 'Not Reached' as const,
+              }
+            : {};
 
         return {
           ...app,
@@ -917,7 +1207,30 @@ class CreditManagerService {
           kycStatus: status,
           kycRemarks: remarks,
           kycVerifiedBy: managerName,
-          kycVerifiedAt: new Date().toLocaleString(),
+          kycVerifiedAt: nowStamp,
+          ...resetDownstream,
+          ...(status === 'Verified' && app.correctionStage === 'KYC Verification'
+            ? { correctionRequested: false, correctionStage: undefined, correctionRemarks: undefined }
+            : {}),
+          ...(status === 'Rejected'
+            ? {
+                status: 'Rejected' as const,
+                rejectionReason: remarks || `KYC rejected by ${managerName}`,
+                rejectedDate: nowDate,
+                rejectedAt: nowStamp,
+                rejectedBy: managerName,
+                rejectedStage: 'KYC Verification',
+              }
+            : app.rejectedStage === 'KYC Verification'
+            ? {
+                status: 'Pending' as const,
+                rejectionReason: undefined,
+                rejectedDate: undefined,
+                rejectedAt: undefined,
+                rejectedBy: undefined,
+                rejectedStage: undefined,
+              }
+            : {}),
           history: [historyEntry, ...existingHistory],
         };
       }
@@ -967,23 +1280,114 @@ class CreditManagerService {
           return doc;
         });
 
+        const previousStatus = app.documentStatus || 'Pending';
         const overallDocStatus = calculateOverallDocumentStatus(updatedDocs);
+        const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
+        const nowStamp = new Date().toLocaleString();
 
         const historyEntry = {
-          date: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
+          date: nowStamp,
           event: 'Document Verification Updated',
           remarks: `${updatedDocName} marked as ${status.toUpperCase()} by ${managerName}${remarks ? `: ${remarks}` : ''}`,
+          stage: 'Document Verification',
+          action: `${updatedDocName}: ${status}`,
+          actor: managerName,
+          previousStatus,
+          updatedStatus: overallDocStatus,
         };
         const existingHistory = app.history || [];
+
+        const isDocRejected = overallDocStatus === 'Rejected';
+        const otherStagesRejected =
+          app.customerVerificationStatus === 'Rejected' ||
+          app.kycStatus === 'Rejected' ||
+          app.recommendationStatus === 'Rejected' ||
+          app.finalApprovalStatus === 'Rejected';
 
         return {
           ...app,
           documents: updatedDocs,
           documentStatus: overallDocStatus,
+          ...(isDocRejected
+            ? {
+                status: 'Rejected' as const,
+                rejectionReason: remarks || `${updatedDocName} rejected by ${managerName}`,
+                rejectedDate: nowDate,
+                rejectedAt: nowStamp,
+                rejectedBy: managerName,
+                rejectedStage: 'Document Verification',
+              }
+            : !otherStagesRejected && app.rejectedStage === 'Document Verification'
+            ? {
+                status: undefined,
+                rejectionReason: undefined,
+                rejectedDate: undefined,
+                rejectedAt: undefined,
+                rejectedBy: undefined,
+                rejectedStage: undefined,
+              }
+            : {}),
           history: [historyEntry, ...existingHistory],
         };
       }
       return app;
+    });
+    this.saveState();
+    return this.getApplicantById(applicantId)!;
+  }
+
+  // 3b. Bulk Stage 3 Document Verification action (Approve / Reject Stage 3)
+  public verifyAllStageDocuments(
+    applicantId: string,
+    status: 'Verified' | 'Rejected',
+    remarks: string,
+    managerName = 'Credit Manager'
+  ): CreditApplicant {
+    const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
+    const nowStamp = new Date().toLocaleString();
+    this.applicants = this.applicants.map((app) => {
+      if (app.id !== applicantId) return app;
+      const previousStatus = app.documentStatus || 'Pending';
+      const baseDocs =
+        app.documents && app.documents.length > 0
+          ? app.documents
+          : createPdfCompliantDocuments(app, app.documents);
+      const updatedDocs: VerificationDocument[] = baseDocs.map((doc) => ({
+        ...doc,
+        status: status === 'Verified' ? 'verified' : 'rejected',
+        remarks: status === 'Rejected' ? remarks || 'Documents rejected by Credit Manager' : undefined,
+        verifiedAt: status === 'Verified' ? new Date().toISOString().split('T')[0] : undefined,
+      }));
+      const historyEntry = {
+        date: nowStamp,
+        event: status === 'Verified' ? 'Document Verification Approved' : 'Document Verification Rejected',
+        remarks: remarks || `All documents marked as ${status} by ${managerName}`,
+        stage: 'Document Verification',
+        action: status,
+        actor: managerName,
+        previousStatus,
+        updatedStatus: status,
+      };
+      return {
+        ...app,
+        documents: updatedDocs,
+        documentStatus: status,
+        ...(status === 'Verified' && app.correctionStage === 'Document Verification'
+          ? { correctionRequested: false, correctionStage: undefined, correctionRemarks: undefined }
+          : {}),
+        ...(status === 'Rejected'
+          ? {
+              status: 'Rejected' as const,
+              rejectionReason: remarks || `Documents rejected by ${managerName}`,
+              rejectedDate: nowDate,
+              rejectedAt: nowStamp,
+              rejectedBy: managerName,
+              rejectedStage: 'Document Verification',
+              branchManagerApprovalStatus: 'Not Reached' as const,
+            }
+          : {}),
+        history: [historyEntry, ...(app.history || [])],
+      };
     });
     this.saveState();
     return this.getApplicantById(applicantId)!;
@@ -1000,10 +1404,18 @@ class CreditManagerService {
   ): CreditApplicant {
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
+        const previousStatus = app.recommendationStatus || 'Pending';
+        const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
+        const nowStamp = new Date().toLocaleString();
         const historyEntry = {
-          date: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
-          event: 'Loan Recommendation Submitted',
+          date: nowStamp,
+          event: status === 'Approved' ? 'Loan Recommendation Submitted' : 'Loan Recommendation Rejected',
           remarks: `Recommendation: ${status === 'Approved' ? 'Recommended for Branch Manager Approval' : 'Not Recommended'}. Notes: ${notes || 'None'}. Manager: ${managerName}`,
+          stage: 'Loan Recommendation',
+          action: status,
+          actor: managerName,
+          previousStatus,
+          updatedStatus: status,
         };
         const existingHistory = app.history || [];
 
@@ -1017,7 +1429,21 @@ class CreditManagerService {
           recommendedAmount: recAmt,
           recommendedTenor: recTenor,
           recommendedBy: managerName,
-          recommendedAt: new Date().toLocaleString(),
+          recommendedAt: nowStamp,
+          ...(status !== 'Approved' ? { branchManagerApprovalStatus: 'Not Reached' as const } : {}),
+          ...(status === 'Approved' && app.correctionStage === 'Loan Recommendation'
+            ? { correctionRequested: false, correctionStage: undefined, correctionRemarks: undefined }
+            : {}),
+          ...(status === 'Rejected'
+            ? {
+                status: 'Rejected' as const,
+                rejectionReason: notes || `Loan appraisal rejected by ${managerName}`,
+                rejectedDate: nowDate,
+                rejectedAt: nowStamp,
+                rejectedBy: managerName,
+                rejectedStage: 'Loan Appraisal',
+              }
+            : {}),
           history: [historyEntry, ...existingHistory],
         };
         const synced = this.resolveApplicantWithBmGroupPlan(draftUpdated);
@@ -1048,18 +1474,47 @@ class CreditManagerService {
     id: string,
     action: 'Approved' | 'Rejected',
     remarks: string,
-    managerName = 'Credit Manager'
+    managerName = 'Credit Manager',
+    finalApprovedAmount?: number
   ): CreditApplicant {
+    const existingApp = this.getApplicantById(id);
+    if (action === 'Approved' && existingApp) {
+      if (
+        existingApp.customerVerificationStatus !== 'Verified' ||
+        existingApp.kycStatus !== 'Verified' ||
+        existingApp.documentStatus !== 'Verified' ||
+        existingApp.recommendationStatus !== 'Approved'
+      ) {
+        throw new Error(
+          'Cannot complete Final Customer Approval until Customer Verification, KYC, Document Verification, and Loan Recommendation are all approved.'
+        );
+      }
+      if (isCreditManagerRejected(existingApp)) {
+        throw new Error('Rejected applications cannot be approved without clearing the rejection.');
+      }
+    }
+
     const sanctionNo = action === 'Approved' ? `GLF-SAN-2024-${Math.floor(100 + Math.random() * 900)}` : undefined;
 
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
+        const previousStatus = app.finalApprovalStatus || 'Pending';
+        const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
+        const nowStamp = new Date().toLocaleString();
+        const approvedAmt = finalApprovedAmount && finalApprovedAmount > 0
+          ? finalApprovedAmount
+          : app.recommendedAmount || app.loanAmount;
         const historyItem = {
-          date: new Date().toLocaleString(),
+          date: nowStamp,
           event: action === 'Approved' ? 'Customer Approval Completed' : 'Customer Approval Rejected',
           remarks: `Credit Manager (${managerName}): ${remarks}. Next stage: ${
             action === 'Approved' ? 'Submitted to Branch Manager for Sanction Approval' : 'Application Held'
           }.`,
+          stage: 'Customer Approval',
+          action,
+          actor: managerName,
+          previousStatus,
+          updatedStatus: action,
         };
 
         return {
@@ -1067,14 +1522,105 @@ class CreditManagerService {
           finalApprovalStatus: action,
           finalApprovalRemarks: remarks,
           approvedBy: managerName,
-          approvedAt: new Date().toLocaleString(),
+          approvedAt: nowStamp,
           sanctionLetterNo: app.sanctionLetterNo || sanctionNo,
+          finalApprovedAmount: action === 'Approved' ? approvedAmt : app.finalApprovedAmount,
           branchManagerApprovalStatus: action === 'Approved' ? 'Pending' : 'Rejected',
-          history: [...(app.history || []), historyItem],
+          ...(action === 'Approved'
+            ? {
+                status: 'Approved' as const,
+                correctionRequested: false,
+                correctionStage: undefined,
+                correctionRemarks: undefined,
+              }
+            : {
+                status: 'Rejected' as const,
+                rejectionReason: remarks || `Application rejected by ${managerName}`,
+                rejectedDate: nowDate,
+                rejectedAt: nowStamp,
+                rejectedBy: managerName,
+                rejectedStage: 'Customer Approval',
+              }),
+          history: [historyItem, ...(app.history || [])],
         };
       }
       return app;
     });
+    this.saveState();
+    return this.getApplicantById(id)!;
+  }
+
+  // 6. Request Correction / Return for Correction on any stage (resets dependent downstream approvals)
+  public requestStageCorrection(
+    id: string,
+    stage: WorkflowStageKey,
+    remarks: string,
+    managerName = 'Credit Manager'
+  ): CreditApplicant {
+    const nowStamp = new Date().toLocaleString();
+    const stageLabels: Record<WorkflowStageKey, string> = {
+      customer: 'Customer Verification',
+      kyc: 'KYC Verification',
+      docs: 'Document Verification',
+      recommend: 'Loan Recommendation',
+      approval: 'Customer Approval',
+    };
+    const stageLabel = stageLabels[stage];
+
+    this.applicants = this.applicants.map((app) => {
+      if (app.id !== id) return app;
+
+      let previousStatus = 'Pending';
+      const patch: Partial<CreditApplicant> = {
+        status: 'Correction Requested',
+        correctionRequested: true,
+        correctionStage: stageLabel,
+        correctionRemarks: remarks,
+        correctionRequestedBy: managerName,
+        correctionRequestedAt: nowStamp,
+        finalApprovalStatus: 'Pending',
+        branchManagerApprovalStatus: 'Not Reached',
+      };
+
+      if (stage === 'customer') {
+        previousStatus = app.customerVerificationStatus;
+        patch.customerVerificationStatus = 'Pending';
+        patch.customerVerificationRemarks = remarks;
+      } else if (stage === 'kyc') {
+        previousStatus = app.kycStatus;
+        patch.kycStatus = 'Pending';
+        patch.kycRemarks = remarks;
+      } else if (stage === 'docs') {
+        previousStatus = app.documentStatus;
+        patch.documentStatus = 'Incomplete';
+      } else if (stage === 'recommend') {
+        previousStatus = app.recommendationStatus;
+        patch.recommendationStatus = 'Pending';
+        patch.recommendationNotes = remarks;
+      } else if (stage === 'approval') {
+        previousStatus = app.finalApprovalStatus;
+        patch.finalApprovalStatus = 'Pending';
+        patch.finalApprovalRemarks = remarks;
+      }
+
+      const historyEntry = {
+        date: nowStamp,
+        event: `${stageLabel} — Correction Requested`,
+        remarks: remarks || `Returned for correction by ${managerName}`,
+        stage: stageLabel,
+        action: 'Correction Requested',
+        actor: managerName,
+        previousStatus,
+        updatedStatus: 'Correction Requested',
+      };
+
+      return {
+        ...app,
+        ...patch,
+        history: [historyEntry, ...(app.history || [])],
+      };
+    });
+
     this.saveState();
     return this.getApplicantById(id)!;
   }

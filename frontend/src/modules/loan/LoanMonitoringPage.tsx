@@ -1622,7 +1622,7 @@ export const LoanMonitoringPage: React.FC = () => {
                             <span className="px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px]">
                               {selectedLoan.principalAmount > 0
                                 ? `${Math.round((selectedLoan.paidAmount / selectedLoan.principalAmount) * 100)}% Repaid`
-                                : '0%'}
+                                : ''}
                             </span>
                           </div>
                         </div>

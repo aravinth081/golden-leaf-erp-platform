@@ -68,7 +68,7 @@ export const CustomerMonitoringPage: React.FC = () => {
     });
   }, [customers.length]);
 
-  const fmt = (num?: number) => (typeof num === 'number' ? `₹${num.toLocaleString('en-IN')}` : '₹0');
+  const fmt = (num?: number) => (typeof num === 'number' && num > 0 ? `₹${num.toLocaleString('en-IN')}` : '');
 
   // Customer portfolio KPI metrics
   const stats = useMemo(() => {

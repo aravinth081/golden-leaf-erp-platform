@@ -136,6 +136,26 @@ function main() {
   );
 
   // ── 3. GoldLoanService auto-heals stored localStorage & Vault KPI stats on startup ──
+  if (!globalThis.localStorage) {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+    };
+    globalThis.localStorage = storage;
+    globalThis.window = {
+      localStorage: storage,
+      dispatchEvent: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+  }
   globalThis.localStorage.clear();
   globalThis.localStorage.setItem('glf_gold_loans_v1', JSON.stringify([sampleCorruptedLoan]));
   const svc = new GoldLoanService();
@@ -199,6 +219,30 @@ function main() {
   assert(pdfOutput.includes('LTV 65%'), 'Pawn Ticket PDF outputs accurate dynamic LTV 65%');
   assert(doc.getNumberOfPages() === 1, `Pawn Ticket PDF fits cleanly on 1 page (got ${doc.getNumberOfPages()})`);
   assert(pdfOutput.includes('/Subtype /Image'), 'Pawn Ticket PDF embeds official seal & logo images');
+  assert(
+    !pdfOutput.includes('GL-PLG-12A') &&
+      !pdfOutput.includes('Vault: SAFE-01') &&
+      pdfOutput.includes('TN Pawn Brokers Act Compliant'),
+    'Pawn Ticket PDF keeps TN Pawn Brokers Act Compliant and removes Statutory Form GL-PLG-12A and Vault safe number'
+  );
+  assert(
+    !pdfOutput.includes('PART A: PLEDGE RECEIPT') &&
+      !pdfOutput.includes('Pouch:') &&
+      pdfOutput.includes('GLF-GL-2026-0001'),
+    'Pawn Ticket PDF keeps Loan ID in top-right badge without PART A: PLEDGE RECEIPT or Pouch serial'
+  );
+  assert(
+    pdfOutput.includes('VAULT STORAGE & PAWN RECORD') &&
+      pdfOutput.includes('Pawn Issue Date:') &&
+      !pdfOutput.includes('Tamper Pouch:') &&
+      !pdfOutput.includes('Vault Safe Slot:') &&
+      !pdfOutput.includes('Vault Custody:'),
+    'Pawn Ticket PDF retains VAULT STORAGE & PAWN RECORD with Pawn Issue Date only'
+  );
+  assert(
+    pdfOutput.includes('12% p.a.') && !pdfOutput.includes('/month)'),
+    'Pawn Ticket PDF keeps interest rate percentage without monthly Rs. amount'
+  );
 
   // ── 7. Structural source guards on UI components ──
   const redemptionSrc = fs.readFileSync(
@@ -233,6 +277,23 @@ function main() {
   assert(
     pawnTicketSrc.includes('../../../../utils/pdfLazy') && !pawnTicketSrc.includes('utils/pdfGenerator'),
     'GoldLoanPawnTicketModal preserves lazy PDF import (pdfLazy)'
+  );
+  const printBlock = pawnTicketSrc.slice(0, pawnTicketSrc.indexOf('const modalContent ='));
+  const modalBlock = pawnTicketSrc.slice(pawnTicketSrc.indexOf('const modalContent ='));
+  assert(
+    printBlock.includes('TN Pawn Brokers Act Compliant') &&
+      printBlock.includes('@page { size: A4 portrait; margin: 0; }') &&
+      !printBlock.includes('<title>Gold Loan Pawn Ticket') &&
+      !printBlock.includes('GL-PLG-12A') &&
+      !printBlock.includes('PART A: PLEDGE RECEIPT') &&
+      !printBlock.includes('badge-pouch') &&
+      !printBlock.includes('Vault Slot Location') &&
+      !printBlock.includes('/mo)'),
+    'GoldLoanPawnTicketModal print template omits browser headers/timestamps, Form GL-PLG-12A, PART A, Pouch, Vault Slot, and monthly Rs. amount'
+  );
+  assert(
+    modalBlock.includes('monthlyInterestAmount') && modalBlock.includes('PART A: PLEDGE RECEIPT'),
+    'GoldLoanPawnTicketModal internal modal preview remains unchanged'
   );
 
   const pageSrc = fs.readFileSync(

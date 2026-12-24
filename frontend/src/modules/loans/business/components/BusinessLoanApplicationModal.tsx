@@ -23,6 +23,7 @@ import {
 } from '../../../../types/businessLoan.types';
 import { useUIStore, useAuthStore } from '../../../../store';
 import { DobInput } from '../../../../components/ui';
+import { parseEditableInt, parseEditableNumber, toNumericValue } from '../../../../utils/numericInput';
 import { calculateAge, parseDobToDate } from '../../../../utils/dateUtils';
 import {
   LOAN_COLLECTION_CYCLES,
@@ -104,20 +105,20 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
   const [businessName, setBusinessName] = useState('');
   const [businessCategory, setBusinessCategory] = useState<BusinessLoanCategory>('Retail / Kirana Shop');
   const [premisesType, setPremisesType] = useState<BusinessPremisesType>('Owned Shop');
-  const [monthlyRent, setMonthlyRent] = useState<number>(0);
-  const [businessVintage, setBusinessVintage] = useState<number>(5);
+  const [monthlyRent, setMonthlyRent] = useState<number | ''>('');
+  const [businessVintage, setBusinessVintage] = useState<number | ''>(5);
   const [shopAddress, setShopAddress] = useState('');
   const [gpsTag, setGpsTag] = useState('12.9716° N, 80.2435° E');
-  const [dailySales, setDailySales] = useState<number>(20000);
+  const [dailySales, setDailySales] = useState<number | ''>(20000);
   const [monthlyTurnover, setMonthlyTurnover] = useState<number>(500000);
-  const [netMonthlyIncome, setNetMonthlyIncome] = useState<number>(65000);
+  const [netMonthlyIncome, setNetMonthlyIncome] = useState<number | ''>(65000);
   const [hasExistingLoan, setHasExistingLoan] = useState(false);
   const [existingMonthlyEmi, setExistingMonthlyEmi] = useState<number>(0);
 
   // Loan Terms
   const [requestedAmount, setRequestedAmount] = useState<number | ''>(25000);
   const [collectionFrequency, setCollectionFrequency] = useState<BusinessRepaymentFrequency>('Daily');
-  const [tenureUnits, setTenureUnits] = useState<number>(100);
+  const [tenureUnits, setTenureUnits] = useState<number | ''>(100);
   const [interestRate, setInterestRate] = useState<number | ''>(24);
   const [interestType, setInterestType] = useState<'FLAT' | 'REDUCING'>('FLAT');
   const [processingFeePercent, setProcessingFeePercent] = useState<number>(2.0); // 2%
@@ -195,7 +196,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
 
     const cycleResult = calculateCycleInstallment({
       principal,
-      tenureUnits,
+      tenureUnits: toNumericValue(tenureUnits),
       annualInterestRate: rate,
       frequency: collectionFrequency,
       interestType,
@@ -230,7 +231,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     if (num > 0) {
       return `${(num / 1000).toLocaleString('en-IN')} Thousand Rupees`;
     }
-    return '₹0';
+    return '';
   }, [requestedAmount]);
 
   // Fast Auto-Fill for Repeat Customer
@@ -324,8 +325,9 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
       return;
     }
 
+    const numericTenureUnits = Math.max(1, toNumericValue(tenureUnits, 1));
     const startDate = new Date().toISOString().slice(0, 10);
-    const endDate = addCycleDateOffset(startDate, collectionFrequency, tenureUnits);
+    const endDate = addCycleDateOffset(startDate, collectionFrequency, numericTenureUnits);
 
     const newLoan = businessLoanService.createApplication({
       branchId: currentUser?.customClaims?.branchId || 'BR-01',
@@ -352,13 +354,13 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
       businessName,
       businessCategory,
       premisesType,
-      monthlyRentAmount: premisesType === 'Rented Shop' ? monthlyRent : undefined,
-      businessVintageYears: businessVintage,
+      monthlyRentAmount: premisesType === 'Rented Shop' ? toNumericValue(monthlyRent) : undefined,
+      businessVintageYears: Math.max(1, toNumericValue(businessVintage, 1)),
       shopAddress,
       gpsLocationTag: gpsTag,
-      estimatedDailySales: dailySales,
+      estimatedDailySales: toNumericValue(dailySales),
       estimatedMonthlyTurnover: monthlyTurnover,
-      netMonthlyBusinessIncome: netMonthlyIncome,
+      netMonthlyBusinessIncome: toNumericValue(netMonthlyIncome),
       hasExistingLoanObligations: hasExistingLoan,
       existingMonthlyEmiAmount: hasExistingLoan ? existingMonthlyEmi : undefined,
       isRepeatCustomer: !!businessLoanService.findRepeatCustomerByMobile(primaryMobile),
@@ -366,7 +368,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
       requestedAmount: typeof requestedAmount === 'number' ? requestedAmount : (parseFloat(String(requestedAmount)) || 10000),
       sanctionedAmount: typeof requestedAmount === 'number' ? requestedAmount : (parseFloat(String(requestedAmount)) || 10000),
       collectionFrequency,
-      tenureUnits,
+      tenureUnits: numericTenureUnits,
       interestRateAnnual: typeof interestRate === 'number' ? interestRate : (parseFloat(String(interestRate)) || 24),
       interestType,
       processingFeeAmount: calculations.procFee,
@@ -786,7 +788,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                       <input
                         type="number"
                         value={monthlyRent}
-                        onChange={(e) => setMonthlyRent(parseFloat(e.target.value) || 0)}
+                        onChange={(e) => setMonthlyRent(parseEditableNumber(e.target.value))}
                         className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-medium"
                       />
                     </div>
@@ -810,7 +812,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                       type="number"
                       min="1"
                       value={businessVintage}
-                      onChange={(e) => setBusinessVintage(parseInt(e.target.value) || 1)}
+                      onChange={(e) => setBusinessVintage(parseEditableInt(e.target.value))}
                       className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold"
                     />
                   </div>
@@ -830,7 +832,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                     <input
                       type="number"
                       value={dailySales}
-                      onChange={(e) => setDailySales(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setDailySales(parseEditableNumber(e.target.value))}
                       className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold text-emerald-800"
                     />
                   </div>
@@ -840,7 +842,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                     <input
                       type="number"
                       value={netMonthlyIncome}
-                      onChange={(e) => setNetMonthlyIncome(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setNetMonthlyIncome(parseEditableNumber(e.target.value))}
                       className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold text-[#0B1F3A]"
                     />
                   </div>
@@ -939,7 +941,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                       type="number"
                       min={1}
                       value={tenureUnits}
-                      onChange={(e) => setTenureUnits(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      onChange={(e) => setTenureUnits(parseEditableInt(e.target.value))}
                       className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold"
                     />
                   </div>

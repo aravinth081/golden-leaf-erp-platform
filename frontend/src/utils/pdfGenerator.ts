@@ -7,7 +7,8 @@ import type { GoldLoanRecord } from '../types/goldLoan.types';
 import type { Investor } from '../types/investor.types';
 import type { FixedDeposit, FDCustomer } from '../types/fd.types';
 import { numberToWords } from './fdCalculations';
-import { computeEffectiveLtvPercent, computeGoldLoanTotals } from './goldLoanCalculations';
+import { formatFDTenure, formatInvestorTenure } from './tenureFormat';
+import { computeEffectiveLtvPercent, computeGoldLoanTotals, resolveGoldLoanCustodianNames } from './goldLoanCalculations';
 
 export interface PDFReportSection {
   title: string;
@@ -2642,15 +2643,11 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   const margin = 14;
   const contentWidth = pageWidth - margin * 2; // 182mm
 
-  const safeLocation = loan.safeVaultLocation || {
-    safeNumber: 'SAFE-01',
-    rackCabinet: 'RACK-B',
-    traySlot: 'TRAY-04',
-  };
   const dualSign = loan.dualCustodySignoff || {
     isCreditManagerAppraised: false,
     isBranchManagerVaultLocked: false,
   };
+  const custodianNames = resolveGoldLoanCustodianNames(loan);
   const items = Array.isArray(loan.items) ? loan.items : [];
 
   // 1. TOP CORPORATE HEADER (Deep Navy #0B1F3A + Gold #D4AF37 Accent)
@@ -2690,36 +2687,22 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setFontSize(7);
   doc.setTextColor(203, 213, 225);
   doc.text(`Branch: ${loan.branchName || 'Main Branch'} (${loan.branchId}) | Regd Office: Anna Nagar, Chennai`, 43, 22);
-  doc.text(`Statutory Form GL-PLG-12A • TN Pawn Brokers Act Compliant • Vault: ${safeLocation.safeNumber}`, 43, 26.5);
+  doc.text('TN Pawn Brokers Act Compliant', 43, 26.5);
 
-  // Right Header Badge (Pawn Ticket No & Packet No)
+  // Right Header Badge (Loan ID only)
   const badgeW = 54;
   const badgeX = pageWidth - margin - badgeW;
   doc.setFillColor(254, 243, 199); // Amber-100
-  doc.roundedRect(badgeX, 4.5, badgeW, 23, 2, 2, 'F');
+  doc.roundedRect(badgeX, 8.5, badgeW, 15, 2, 2, 'F');
   doc.setDrawColor(245, 158, 11); // Amber-500
   doc.setLineWidth(0.3);
-  doc.roundedRect(badgeX, 4.5, badgeW, 23, 2, 2, 'S');
+  doc.roundedRect(badgeX, 8.5, badgeW, 15, 2, 2, 'S');
 
-  // Tag
-  doc.setFillColor(11, 31, 58);
-  doc.roundedRect(badgeX + 2, 6, badgeW - 4, 4.5, 1, 1, 'F');
+  // Loan ID (centered horizontally & vertically)
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(255, 255, 255);
-  doc.text('PART A: PLEDGE RECEIPT', badgeX + badgeW / 2, 9.3, { align: 'center' });
-
-  // Loan ID
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(10.5);
   doc.setTextColor(11, 31, 58);
-  doc.text(loan.id, badgeX + badgeW / 2, 17, { align: 'center' });
-
-  // Pouch Serial
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.setTextColor(146, 64, 14); // Amber-800
-  doc.text(`Pouch: ${loan.tamperProofPacketSerialNo}`, badgeX + badgeW / 2, 23, { align: 'center' });
+  doc.text(loan.id, badgeX + badgeW / 2, 17.3, { align: 'center' });
 
   // 2. BORROWER & VAULT METADATA BOX (Y = 37)
   let curY = 37;
@@ -2749,9 +2732,6 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   };
 
   drawField('Pawn Issue Date:', loan.createdAt ? loan.createdAt.slice(0, 10) : new Date().toLocaleDateString('en-IN'), margin + 3, curY + 9.5);
-  drawField('Tamper Pouch:', loan.tamperProofPacketSerialNo, margin + 3, curY + 14.5);
-  drawField('Vault Safe Slot:', `${safeLocation.safeNumber} / ${safeLocation.rackCabinet} / ${safeLocation.traySlot}`, margin + 3, curY + 19.5);
-  drawField('Vault Custody:', 'Double-Custody Locked & Sealed', margin + 3, curY + 24.5);
 
   // Right Box: Borrower & Nominee Details
   const rightX = margin + colW + 4;
@@ -2890,7 +2870,7 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setTextColor(11, 31, 58);
   doc.text(loan.repaymentScheme || 'Monthly Interest Servicing', margin + termColW + 2, curY + 10.5, { maxWidth: termColW - 4 });
 
-  // Col 3: Interest Rate & Monthly Dues
+  // Col 3: Interest Rate & Dues
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.5);
   doc.setTextColor(100, 116, 139);
@@ -2898,10 +2878,7 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(30, 58, 138); // Blue-900
-  doc.text(`${loan.interestRateAnnual || 12}% p.a.`, margin + termColW * 2 + 2, curY + 10);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.5);
-  doc.text(`(Rs. ${Number(loan.monthlyInterestAmount || 0).toLocaleString('en-IN')}/month)`, margin + termColW * 2 + 2, curY + 14.5);
+  doc.text(`${loan.interestRateAnnual || 12}% p.a.`, margin + termColW * 2 + 2, curY + 10.5);
 
   // Col 4: Maturity Date
   doc.setFont('helvetica', 'normal');
@@ -2941,7 +2918,7 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
 
   // 6. THREE OFFICIAL SIGNATURE BLOCKS
   const sigColW = (contentWidth - 8) / 3;
-  const sigH = 32;
+  const sigH = 35;
   if (curY + sigH + 10 > 287) {
     doc.addPage();
     curY = 18;
@@ -2961,13 +2938,13 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
 
   doc.setDrawColor(148, 163, 184);
   doc.setLineDashPattern([1, 1], 0);
-  doc.line(margin + 5, curY + 18, margin + sigColW - 5, curY + 18);
+  doc.line(margin + 5, curY + 19.5, margin + sigColW - 5, curY + 19.5);
   doc.setLineDashPattern([], 0);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(11, 31, 58);
-  doc.text(loan.customerName, margin + sigColW / 2, curY + 28.5, { align: 'center' });
+  doc.text(loan.customerName, margin + sigColW / 2, curY + 31.2, { align: 'center' });
 
   // Sig 2: Appraiser / Credit Manager
   const sig2X = margin + sigColW + 4;
@@ -2983,16 +2960,16 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.text('APPRAISER / CREDIT MANAGER', sig2X + sigColW / 2, curY + 4.5, { align: 'center' });
 
   doc.setFillColor(219, 234, 254);
-  doc.roundedRect(sig2X + sigColW / 2 - 16, curY + 14, 32, 4.5, 1, 1, 'F');
+  doc.roundedRect(sig2X + sigColW / 2 - 16, curY + 15, 32, 4.5, 1, 1, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6);
   doc.setTextColor(30, 58, 138);
-  doc.text('PURITY & WT VERIFIED', sig2X + sigColW / 2, curY + 17.2, { align: 'center' });
+  doc.text('PURITY & WT VERIFIED', sig2X + sigColW / 2, curY + 18.2, { align: 'center' });
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(15, 23, 42);
-  doc.text(dualSign.creditManagerName || 'Credit Manager', sig2X + sigColW / 2, curY + 28.5, { align: 'center' });
+  doc.text(custodianNames.creditManagerName, sig2X + sigColW / 2, curY + 31.2, { align: 'center' });
 
   // Sig 3: Branch Manager / Custodian
   const sig3X = margin + (sigColW + 4) * 2;
@@ -3007,12 +2984,12 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setTextColor(11, 31, 58);
   doc.text('BRANCH MANAGER / CUSTODIAN', sig3X + sigColW / 2, curY + 4.5, { align: 'center' });
 
-  const goldSealSize = 18;
+  const goldSealSize = 21;
   doc.addImage(
     OFFICIAL_SEAL_DATA_URL,
     'PNG',
     sig3X + sigColW / 2 - goldSealSize / 2,
-    curY + 6.5,
+    curY + 6.6,
     goldSealSize,
     goldSealSize,
     'glf-official-seal',
@@ -3022,7 +2999,7 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(11, 31, 58);
-  doc.text(dualSign.branchManagerName || 'Branch Manager', sig3X + sigColW / 2, curY + 28.5, { align: 'center' });
+  doc.text(custodianNames.branchManagerName, sig3X + sigColW / 2, curY + 31.2, { align: 'center' });
 
   curY += sigH + 3;
 
@@ -3062,24 +3039,28 @@ export async function generateGoldLoanPawnTicketPDFBlobUrl(loan: GoldLoanRecord)
 interface BondRowSpec {
   leftLabel: string;
   leftValue: string;
-  rightLabel: string;
-  rightValue: string;
+  rightLabel?: string;
+  rightValue?: string;
   leftValueMono?: boolean;
+  leftBold?: boolean;
+  fullSpanValue?: boolean;
   rightColor?: [number, number, number];
   rightBold?: boolean;
   rightBg?: [number, number, number];
   rightFontSize?: number;
+  rightFont?: 'courier' | 'times' | 'helvetica';
 }
 
 interface BondCertificatePDFData {
   documentTitle: string;
   officeLabel?: string;
   branchName: string;
-  watermarkText: string;
-  metaLeftLabel: string;
-  metaLeftValue: string;
-  metaCenterLabel: string;
-  metaCenterValue: string;
+  hideSubtitle?: boolean;
+  watermarkText?: string;
+  metaLeftLabel?: string;
+  metaLeftValue?: string;
+  metaCenterLabel?: string;
+  metaCenterValue?: string;
   metaRightLabel: string;
   metaRightValue: string;
   preambleText: string;
@@ -3126,11 +3107,13 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
   doc.setLineWidth(0.4);
   doc.rect(12.2, 12.2, 185.6, 272.6, 'S');
 
-  // 2. Faint diagonal watermark
-  doc.setTextColor(232, 220, 186);
-  doc.setFont('times', 'bold');
-  doc.setFontSize(36);
-  doc.text(data.watermarkText, 105, 162, { align: 'center', angle: 30 });
+  // 2. Faint diagonal watermark (optional; omitted on FD Bond)
+  if (data.watermarkText && data.watermarkText.trim()) {
+    doc.setTextColor(232, 220, 186);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(36);
+    doc.text(data.watermarkText, 105, 162, { align: 'center', angle: 30 });
+  }
 
   // 3. Header (No raster logo symbol — clean centered typography)
   doc.setFont('times', 'bold');
@@ -3138,66 +3121,88 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
   doc.setTextColor(140, 104, 8);
   doc.text('GOLDENLEAF FINANCE', 105, 26, { align: 'center' });
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(
-    `${data.officeLabel || 'Registered Office / Branch'}: ${data.branchName}  |  ${data.documentTitle}`,
-    105,
-    32.5,
-    { align: 'center' }
-  );
+  if (!data.hideSubtitle) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      `${data.officeLabel || 'Registered Office / Branch'}: ${data.branchName}  |  ${data.documentTitle}`,
+      105,
+      32.5,
+      { align: 'center' }
+    );
+  }
 
+  const headerLineY = data.hideSubtitle ? 31.5 : 36.5;
   doc.setDrawColor(140, 104, 8);
   doc.setLineWidth(0.7);
-  doc.line(18, 36.5, 192, 36.5);
+  doc.line(18, headerLineY, 192, headerLineY);
 
-  // 4. 3-Column Metadata Row
-  const metaY = 43;
+  // 4. Metadata Row (3-column bar or single centered Issue Date below header)
+  const metaY = data.hideSubtitle ? 38 : 43;
   doc.setFontSize(8);
 
-  // Left
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(71, 85, 105);
-  const leftLabel = `${data.metaLeftLabel} `;
-  const leftLabelW = doc.getTextWidth(leftLabel);
-  doc.text(leftLabel, 18, metaY);
-  doc.setFont('courier', 'bold');
-  doc.setTextColor(140, 104, 8);
-  doc.text(data.metaLeftValue, 18 + leftLabelW, metaY);
+  const hasLeftMeta = Boolean(data.metaLeftLabel || data.metaLeftValue);
+  const hasCenterMeta = Boolean(data.metaCenterLabel || data.metaCenterValue);
 
-  // Center (centered as combined label + value)
-  doc.setFont('helvetica', 'bold');
-  const centerLabel = `${data.metaCenterLabel} `;
-  const centerLabelW = doc.getTextWidth(centerLabel);
-  doc.setFont('courier', 'bold');
-  const centerValW = doc.getTextWidth(data.metaCenterValue);
-  const centerStartX = 105 - (centerLabelW + centerValW) / 2;
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(71, 85, 105);
-  doc.text(centerLabel, centerStartX, metaY);
-  doc.setFont('courier', 'bold');
-  doc.setTextColor(11, 31, 58);
-  doc.text(data.metaCenterValue, centerStartX + centerLabelW, metaY);
+  if (!hasLeftMeta && !hasCenterMeta) {
+    const rightLabel = `${data.metaRightLabel} `;
+    doc.setFont('helvetica', 'bold');
+    const rightLabelW = doc.getTextWidth(rightLabel);
+    doc.setFont('courier', 'bold');
+    const rightValW = doc.getTextWidth(data.metaRightValue);
+    const metaStartX = 105 - (rightLabelW + rightValW) / 2;
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(71, 85, 105);
+    doc.text(rightLabel, metaStartX, metaY);
+    doc.setFont('courier', 'bold');
+    doc.setTextColor(11, 31, 58);
+    doc.text(data.metaRightValue, metaStartX + rightLabelW, metaY);
+  } else {
+    // Left
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(71, 85, 105);
+    const leftLabel = `${data.metaLeftLabel || ''} `;
+    const leftLabelW = doc.getTextWidth(leftLabel);
+    doc.text(leftLabel, 18, metaY);
+    doc.setFont('courier', 'bold');
+    doc.setTextColor(140, 104, 8);
+    doc.text(data.metaLeftValue || '', 18 + leftLabelW, metaY);
 
-  // Right (right-aligned as combined label + value)
-  doc.setFont('courier', 'bold');
-  const rightValW = doc.getTextWidth(data.metaRightValue);
-  doc.setFont('helvetica', 'bold');
-  const rightLabel = `${data.metaRightLabel} `;
-  const rightLabelW = doc.getTextWidth(rightLabel);
-  doc.setTextColor(71, 85, 105);
-  doc.text(rightLabel, 192 - rightValW - rightLabelW, metaY);
-  doc.setFont('courier', 'bold');
-  doc.setTextColor(11, 31, 58);
-  doc.text(data.metaRightValue, 192, metaY, { align: 'right' });
+    // Center (centered as combined label + value)
+    doc.setFont('helvetica', 'bold');
+    const centerLabel = `${data.metaCenterLabel || ''} `;
+    const centerLabelW = doc.getTextWidth(centerLabel);
+    doc.setFont('courier', 'bold');
+    const centerValW = doc.getTextWidth(data.metaCenterValue || '');
+    const centerStartX = 105 - (centerLabelW + centerValW) / 2;
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(71, 85, 105);
+    doc.text(centerLabel, centerStartX, metaY);
+    doc.setFont('courier', 'bold');
+    doc.setTextColor(11, 31, 58);
+    doc.text(data.metaCenterValue || '', centerStartX + centerLabelW, metaY);
 
+    // Right (right-aligned as combined label + value)
+    doc.setFont('courier', 'bold');
+    const rightValW = doc.getTextWidth(data.metaRightValue);
+    doc.setFont('helvetica', 'bold');
+    const rightLabel = `${data.metaRightLabel} `;
+    const rightLabelW = doc.getTextWidth(rightLabel);
+    doc.setTextColor(71, 85, 105);
+    doc.text(rightLabel, 192 - rightValW - rightLabelW, metaY);
+    doc.setFont('courier', 'bold');
+    doc.setTextColor(11, 31, 58);
+    doc.text(data.metaRightValue, 192, metaY, { align: 'right' });
+  }
+
+  const metaBottomY = data.hideSubtitle ? 42.5 : 47.5;
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(0.25);
-  doc.line(18, 47.5, 192, 47.5);
+  doc.line(18, metaBottomY, 192, metaBottomY);
 
   // 5. Legal Certificate Preamble Box
-  const preambleY = 51.5;
+  const preambleY = data.hideSubtitle ? 46.5 : 51.5;
   doc.setFont('times', 'normal');
   doc.setFontSize(9.2);
   const preambleLines: string[] = doc.splitTextToSize(data.preambleText, 166);
@@ -3216,7 +3221,22 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
 
   // 6. 4-Column Gold-Bordered Particulars Table
   const tableStartY = preambleY + preambleH + 5;
-  const tableBody = data.rows.map((r) => [r.leftLabel, r.leftValue, r.rightLabel, r.rightValue]);
+  const tableBody = data.rows.map((r) =>
+    r.fullSpanValue
+      ? [
+          r.leftLabel,
+          {
+            content: r.leftValue,
+            colSpan: 3,
+            styles: {
+              halign: 'left' as const,
+              font: (r.leftValueMono ? 'courier' : 'times') as 'courier' | 'times',
+              fontStyle: (r.leftBold ? 'bold' : 'normal') as 'bold' | 'normal',
+            },
+          },
+        ]
+      : [r.leftLabel, r.leftValue, r.rightLabel || '', r.rightValue || '']
+  );
 
   autoTable(doc, {
     startY: tableStartY,
@@ -3259,17 +3279,22 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
         const rowSpec = data.rows[hookData.row.index];
         if (!rowSpec) return;
 
-        if (hookData.column.index === 0 || hookData.column.index === 2) {
+        if (hookData.column.index === 0 || (!rowSpec.fullSpanValue && hookData.column.index === 2)) {
           hookData.cell.styles.fillColor = [255, 253, 247];
           hookData.cell.styles.fontStyle = 'bold';
         }
-        if (hookData.column.index === 1 && rowSpec.leftValueMono) {
-          hookData.cell.styles.font = 'courier';
-          hookData.cell.styles.fontSize = 8;
+        if (hookData.column.index === 1 && !rowSpec.fullSpanValue) {
+          if (rowSpec.leftValueMono) {
+            hookData.cell.styles.font = 'courier';
+            hookData.cell.styles.fontSize = 8;
+          }
+          if (rowSpec.leftBold) {
+            hookData.cell.styles.fontStyle = 'bold';
+          }
         }
-        if (hookData.column.index === 3) {
+        if (hookData.column.index === 3 && !rowSpec.fullSpanValue) {
           hookData.cell.styles.halign = 'right';
-          hookData.cell.styles.font = 'courier';
+          hookData.cell.styles.font = rowSpec.rightFont || 'courier';
           hookData.cell.styles.fontStyle = rowSpec.rightBold ? 'bold' : 'normal';
           if (rowSpec.rightColor) hookData.cell.styles.textColor = rowSpec.rightColor;
           if (rowSpec.rightBg) hookData.cell.styles.fillColor = rowSpec.rightBg;
@@ -3370,7 +3395,7 @@ export function buildInvestorBondPDFDoc(
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
   const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
   const tenureMonths = Number(investor.tenureMonths || 12);
-  const tenureYears = Number(investor.tenureYears || Math.max(1, Math.round(tenureMonths / 12)));
+  const tenureDisplay = formatInvestorTenure(investor.tenureMonths, investor.tenureYears);
   const payoutFreq = investor.payoutFrequency || 'Monthly';
   const monthlyPayout = investor.monthlyInterest || Math.round((principal * (interestRate / 100)) / 12);
   const totalInterest =
@@ -3443,7 +3468,7 @@ export function buildInvestorBondPDFDoc(
       },
       {
         leftLabel: 'Investment Tenure',
-        leftValue: `${tenureYears} Year(s) (${tenureMonths} Months)`,
+        leftValue: tenureDisplay,
         leftValueMono: true,
         rightLabel: 'Total Interest Yield',
         rightValue: `Rs. ${totalInterest.toLocaleString('en-IN')}`,
@@ -3512,21 +3537,15 @@ export function buildFDBondPDFDoc(
   options?: { includeSeal?: boolean }
 ): jsPDF {
   const includeSeal = options?.includeSeal !== false;
-  const custId = fd.investorId ? fd.investorId.replace('GLF-INV-', 'GLF-CUST-') : 'GLF-CUST-0001';
   const issueDate = new Date(fd.bondIssuedAt || fd.createdAt || Date.now()).toLocaleDateString('en-IN');
   const fullAddress = formatBondAddress(investor?.address, 'Registered Depositor Address on File');
-  const tenureLabel = `${fd.tenureYears > 0 ? `${fd.tenureYears} Year(s) ` : ''}${fd.tenureMonths > 0 ? `${fd.tenureMonths} Month(s) ` : ''}(${fd.totalDays} Days)`;
-  const tdsLabel =
-    fd.tdsStatus === 'Standard TDS' ? 'Standard 10% TDS' : `${fd.tdsStatus} Uploaded (0% TDS)`;
+  const tenureLabel = formatFDTenure(fd);
 
   return buildGoldBondCertificatePDFDoc({
     documentTitle: `Official ${certTitle}`,
     branchName: fd.branchName || 'Main Branch',
-    watermarkText: 'GOLDEN LEAF FINANCE',
-    metaLeftLabel: 'FD Bond / Receipt No:',
-    metaLeftValue: fd.fdNumber,
-    metaCenterLabel: 'Customer ID:',
-    metaCenterValue: custId,
+    hideSubtitle: true,
+    watermarkText: '',
     metaRightLabel: 'Issue Date:',
     metaRightValue: issueDate,
     preambleText: `THIS IS TO CERTIFY THAT Goldenleaf Finance has received from ${(fd.investorName || '').toUpperCase()} (PAN: ${fd.investorPan}, Mobile: ${fd.investorMobile}, Residing at: ${fullAddress}) a sum of Rs. ${Number(fd.principal || 0).toLocaleString('en-IN')}/- (Rupees ${numberToWords(Number(fd.principal || 0))} Only) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:`,
@@ -3559,46 +3578,24 @@ export function buildFDBondPDFDoc(
         leftLabel: 'Value Date (Start Date)',
         leftValue: new Date(fd.valueDate).toLocaleDateString('en-IN'),
         leftValueMono: true,
-        rightLabel: 'Periodic Interest Payout',
-        rightValue:
-          fd.periodicPayoutAmount > 0
-            ? `Rs. ${Number(fd.periodicPayoutAmount).toLocaleString('en-IN')}`
-            : 'N.A. (At Maturity)',
-        rightColor: [30, 64, 175],
-      },
-      {
-        leftLabel: 'Deposit Tenure',
-        leftValue: tenureLabel,
-        leftValueMono: true,
-        rightLabel: 'Total Interest Payable',
-        rightValue: `Rs. ${Number(fd.totalGrossInterest || 0).toLocaleString('en-IN')}`,
-        rightBold: true,
+        rightLabel: 'Deposit Tenure',
+        rightValue: tenureLabel,
+        rightBold: false,
       },
       {
         leftLabel: 'Exact Maturity Date',
         leftValue: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
         leftValueMono: true,
-        rightLabel: 'TDS Status (15G / 15H)',
-        rightValue: tdsLabel,
-        rightFontSize: 7.8,
+        leftBold: true,
+        rightLabel: 'Maturity Instruction (SI)',
+        rightValue: fd.maturityInstruction,
+        rightFont: 'times',
+        rightFontSize: 8.2,
       },
       {
         leftLabel: 'Registered Nominee',
         leftValue: `${fd.nominee?.fullName || 'On File'} (${fd.nominee?.relationship || 'Nominee'})`,
-        rightLabel: 'Final Maturity Value',
-        rightValue: `Rs. ${Number(fd.netMaturityValue || 0).toLocaleString('en-IN')}`,
-        rightColor: [140, 104, 8],
-        rightBold: true,
-        rightBg: [250, 246, 237],
-        rightFontSize: 9.2,
-      },
-      {
-        leftLabel: 'Payment Mode & UTR/Chq',
-        leftValue: `${fd.fundingMode} - ${fd.utrNumber || 'VERIFIED'}`,
-        leftValueMono: true,
-        rightLabel: 'Maturity Instruction (SI)',
-        rightValue: fd.maturityInstruction,
-        rightFontSize: 7.8,
+        fullSpanValue: true,
       },
     ],
     sigLeftTitle: 'Depositor / Customer',

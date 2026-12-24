@@ -30,6 +30,8 @@ import {
   queryDocuments,
 } from './firestore';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { canAccessFDLeadReferral, isAdminOrSuperAdminRole, type UserRole } from '../types/auth.types';
+import { useAuthStore } from '../store';
 
 const FD_COLLECTION = 'fixed_deposits';
 const FD_CUSTOMERS_COLLECTION = 'fd_customers';
@@ -418,8 +420,20 @@ export async function rolloverFDRenewal(
   return renewedFD;
 }
 
+function resolveReferralActorRole(explicitRole?: UserRole | string | null): UserRole | string | undefined {
+  if (explicitRole !== undefined && explicitRole !== null && String(explicitRole).trim() !== '') {
+    return explicitRole;
+  }
+  try {
+    return useAuthStore.getState()?.user?.customClaims?.role;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * FD Referral Engine (Credit Manager & CRO 3-field form)
+ * Strictly enforces employee-only submission; Admin & Super Admin are denied.
  */
 export async function submitFDReferral(
   customerName: string,
@@ -428,8 +442,19 @@ export async function submitFDReferral(
   referredByUid: string,
   referredByName: string,
   branchId: string = 'branch_chennai',
-  notes?: string
+  notes?: string,
+  actorRole?: UserRole | string
 ): Promise<FDReferral> {
+  const effectiveRole = resolveReferralActorRole(actorRole);
+  if (effectiveRole) {
+    if (isAdminOrSuperAdminRole(effectiveRole)) {
+      throw new Error('403 Forbidden: Admin and Super Admin roles are not permitted to access or submit FD Lead Referrals.');
+    }
+    if (!canAccessFDLeadReferral(effectiveRole)) {
+      throw new Error('403 Forbidden: Current role is not authorized to submit FD Lead Referrals.');
+    }
+  }
+
   const current = getLocalReferrals();
   const newReferral: FDReferral = {
     id: `ref_${Date.now()}`,
@@ -457,7 +482,15 @@ export async function submitFDReferral(
   return newReferral;
 }
 
-export async function getFDReferrals(branchId?: string): Promise<FDReferral[]> {
+export async function getFDReferrals(
+  branchId?: string,
+  actorRole?: UserRole | string,
+  options?: { oversight?: boolean }
+): Promise<FDReferral[]> {
+  const effectiveRole = resolveReferralActorRole(actorRole);
+  if (effectiveRole && isAdminOrSuperAdminRole(effectiveRole) && !options?.oversight) {
+    throw new Error('403 Forbidden: FD Lead Referral employee portal is restricted for Admin and Super Admin roles.');
+  }
   const local = getLocalReferrals();
   if (branchId) {
     return local.filter((r) => r.branchId === branchId);

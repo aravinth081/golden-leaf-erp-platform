@@ -238,9 +238,36 @@ export async function createClientEnrollment(
 
 export async function deleteClientEnrollment(clientId: string): Promise<void> {
   if (!clientId) return;
-  await hardDeleteDocument(COLLECTION, clientId);
   localClients = localClients.filter(c => c.id !== clientId);
   saveLocalClients();
+
+  // Remove synchronized customer and applicant records across local caches
+  for (const key of [
+    'glf_registered_customers_master',
+    'glf_monitored_customers_master',
+    'glf_credit_manager_applicants_v5',
+  ]) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      const next = parsed.filter((row: any) => {
+        if (!row || typeof row !== 'object') return false;
+        return row.id !== clientId && row.clientId !== clientId && row.customerId !== clientId;
+      });
+      if (next.length !== parsed.length) {
+        localStorage.setItem(key, JSON.stringify(next));
+      }
+    } catch {}
+  }
+
+  try {
+    await hardDeleteDocument(COLLECTION, clientId);
+    await hardDeleteDocument('customers', clientId);
+  } catch (error) {
+    console.warn("Firestore client delete warning (local caches cleared):", error);
+  }
 }
 
 export async function getClients(): Promise<ClientData[]> {

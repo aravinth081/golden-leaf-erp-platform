@@ -27,9 +27,11 @@ export type GoldRepaymentScheme =
 
 export type GoldLoanStatus =
   | 'PENDING_APPRAISAL'          // Referral received from CRO, awaiting branch walk-in
-  | 'APPRAISED_AWAITING_VAULT'    // Appraised, awaiting dual-custody vault lock
-  | 'VAULT_LOCKED_PENDING_UTR'    // Sealed in packet & locked in safe; awaiting Admin UTR
-  | 'ACTIVE_IN_VAULT'            // Disbursed, ornaments held in safe vault
+  | 'APPRAISED_AWAITING_VAULT'   // Appraised by Credit Manager / Appraiser, pending Branch Manager approval
+  | 'BM_APPROVED_PENDING_ADMIN'  // Approved by Branch Manager, pending Admin final approval
+  | 'READY_FOR_DISPOSAL'         // Approved by Admin, ready for Branch Manager disposal
+  | 'VAULT_LOCKED_PENDING_UTR'   // Legacy ready-for-disposal status
+  | 'ACTIVE_IN_VAULT'            // Disposed / Disbursed, ornaments held in safe vault
   | 'OVERDUE_NOTICE_1'           // 1st Reminder Notice sent
   | 'OVERDUE_NOTICE_2'           // 2nd Reminder Notice sent
   | 'AUCTION_INTIMATION'         // Final Auction Intimation Notice generated
@@ -198,7 +200,9 @@ export interface GoldLoanRecord {
   // Dual-Custody Vault Verification
   dualCustodySignoff: DualCustodyVaultSignoff;
 
-  // Admin Disbursement
+  // Admin Final Approval & Disposal
+  adminApprovedAt?: string;
+  adminApprovedByName?: string;
   adminUtrReference?: string;
   disbursedAt?: string;
   disbursedByAdminName?: string;

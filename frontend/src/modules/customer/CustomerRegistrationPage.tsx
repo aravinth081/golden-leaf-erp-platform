@@ -802,6 +802,35 @@ const CustomerRegistrationPage: React.FC = () => {
     setLastDraftSavedAt(null);
     setRestoredFromDraftAt(null);
     setAvailableRestoreDraft(null);
+    // Reset active form & uploads and clear pending draft ref so auto-save/unmount never re-persists it
+    latestDraftRef.current = null;
+    setFormData({
+      clientId: `GLF-C-${Math.floor(10000 + Math.random() * 90000)}`,
+      fullName: '', guardianName: '', phone: '', alternatePhone: '', email: '', dob: '', age: '',
+      gender: '', maritalStatus: '', occupation: '', monthlyIncome: '',
+      monthlyExpenses: '', houseOwnership: '', yearsInResidence: '', address: '', addressLine2: '',
+      landmark: '', village: '', city: '', district: '', state: '', pincode: '',
+      branchId: '', centerName: '', groupId: '',
+      aadhaarNumber: '', panNumber: '', voterId: '', rationCard: '', bankName: '',
+      accountNumber: '', confirmAccountNumber: '', ifscCode: '', accountHolderName: '',
+      nomineeName: '', nomineeRelation: '', nomineePhone: '', nomineeAadhaar: '', nomineeDob: '', nomineeAge: '', nomineePanNumber: '', nomineeVoterId: '', nomineeRationCard: '',
+      nomineeSameAddress: false, nomineeAddress: '', guarantorName: '', guarantorRelation: '',
+      guarantorPhone: '', guarantorAadhaar: '', guarantorIncome: '', groupGuaranteeConsent: false,
+      loanProduct: '', requestedAmount: '', tenorWeeks: '', repaymentFrequency: '',
+      interestRateAnnual: '', loanPurpose: '',
+      physicalVisitDone: false, originalDocsVerified: false, groupConsentVerified: false,
+      officerRemarks: '',
+    });
+    clearAllDocumentUploads();
+    setErrors({});
+    setIsCustomTenor(false);
+    setMaxCompletedStep(-1);
+    setCurrentStep(0);
+    setDuplicateKycMatch(null);
+    setDuplicateNomineeMatch(null);
+    setIsRegisteredCompleted(false);
+    lastLocEditRef.current = 'init';
+    setPincodeAutoStatus('idle');
     addToast({
       type: 'info',
       title: 'Draft Cleared',
@@ -3083,7 +3112,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           Aadhaar Number (UIDAI)
                         </label>
                         <span className={`text-[10px] font-mono ${formData.aadhaarNumber?.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.aadhaarNumber?.length || 0}/12
+                          {formData.aadhaarNumber?.length ? `${formData.aadhaarNumber.length}/12` : ''}
                         </span>
                       </div>
                       <input
@@ -3108,7 +3137,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           PAN Card Number
                         </label>
                         <span className={`text-[10px] font-mono ${formData.panNumber?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.panNumber?.length || 0}/10
+                          {formData.panNumber?.length ? `${formData.panNumber.length}/10` : ''}
                         </span>
                       </div>
                       <input
@@ -3132,7 +3161,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           Voter ID / EPIC Number
                         </label>
                         <span className={`text-[10px] font-mono ${formData.voterId?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.voterId?.length || 0}/10
+                          {formData.voterId?.length ? `${formData.voterId.length}/10` : ''}
                         </span>
                       </div>
                       <input
@@ -3156,7 +3185,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           Smart Card / Ration Card Number
                         </label>
                         <span className={`text-[10px] font-mono ${(formData.rationCard?.length || 0) >= 11 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.rationCard?.length || 0}/12
+                          {formData.rationCard?.length ? `${formData.rationCard.length}/12` : ''}
                         </span>
                       </div>
                       <input
@@ -4458,7 +4487,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           Nominee Aadhaar UID
                         </label>
                         <span className={`text-[10px] font-mono ${formData.nomineeAadhaar?.length === 12 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.nomineeAadhaar?.length || 0}/12
+                          {formData.nomineeAadhaar?.length ? `${formData.nomineeAadhaar.length}/12` : ''}
                         </span>
                       </div>
                       <input
@@ -4483,7 +4512,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           Nominee PAN Card Number
                         </label>
                         <span className={`text-[10px] font-mono ${formData.nomineePanNumber?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.nomineePanNumber?.length || 0}/10
+                          {formData.nomineePanNumber?.length ? `${formData.nomineePanNumber.length}/10` : ''}
                         </span>
                       </div>
                       <input
@@ -4507,7 +4536,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           Nominee Voter ID / EPIC Number
                         </label>
                         <span className={`text-[10px] font-mono ${formData.nomineeVoterId?.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.nomineeVoterId?.length || 0}/10
+                          {formData.nomineeVoterId?.length ? `${formData.nomineeVoterId.length}/10` : ''}
                         </span>
                       </div>
                       <input
@@ -4531,7 +4560,7 @@ const CustomerRegistrationPage: React.FC = () => {
                           Nominee Smart / Ration Card
                         </label>
                         <span className={`text-[10px] font-mono ${(formData.nomineeRationCard?.length || 0) >= 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                          {formData.nomineeRationCard?.length || 0}/12
+                          {formData.nomineeRationCard?.length ? `${formData.nomineeRationCard.length}/12` : ''}
                         </span>
                       </div>
                       <input
@@ -4623,8 +4652,9 @@ const CustomerRegistrationPage: React.FC = () => {
                         <div>
                           <span className="block text-[9.5px] uppercase tracking-wider text-slate-400">Duration</span>
                           <span className="text-sm font-bold text-white">
-                            {formData.tenorWeeks || resolvedEnrollmentGroup.tenorWeeks || 0}{' '}
-                            {getCycleUnitLabel((formData.repaymentFrequency || resolvedEnrollmentGroup.collectionFrequency || 'Weekly') as LoanCollectionCycle)}
+                            {(formData.tenorWeeks || resolvedEnrollmentGroup.tenorWeeks)
+                              ? `${formData.tenorWeeks || resolvedEnrollmentGroup.tenorWeeks} ${getCycleUnitLabel((formData.repaymentFrequency || resolvedEnrollmentGroup.collectionFrequency || 'Weekly') as LoanCollectionCycle)}`
+                              : ''}
                           </span>
                         </div>
                         <div className="pl-3 border-l border-white/15">

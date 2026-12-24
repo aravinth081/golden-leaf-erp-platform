@@ -491,6 +491,15 @@ export const RolesPermissionsPage: React.FC = () => {
 
     const cleanUsername = (editForm.username || '').trim().toLowerCase().replace(/^@+|@+$/g, '').replace(/\s+/g, '.');
 
+    if (editingAccount.role === 'admin' && editForm.role !== 'admin') {
+      addToast({
+        type: 'error',
+        title: 'Protected Admin Authority',
+        message: 'Admin and Super Admin accounts cannot be demoted or reassigned to a branch role.',
+      });
+      return;
+    }
+
     if (!canManageUser(currentActorRole, editForm.role)) {
       addToast({
         type: 'error',
@@ -1101,10 +1110,10 @@ export const RolesPermissionsPage: React.FC = () => {
                       <td className="py-4 px-4 text-left whitespace-nowrap">
                         <div className="font-semibold text-[#0B1F3A] text-xs flex items-center gap-1.5">
                           <MapPin size={13} className="text-[#D4AF37] flex-shrink-0" />
-                          <span>{acc.branchName}</span>
+                          <span>{acc.role === 'admin' ? 'All Branches' : acc.branchName}</span>
                         </div>
                         <div className="text-[10px] text-[#64748B] mt-0.5 font-medium">
-                          Assigned Branch
+                          {acc.role === 'admin' ? 'Organization-Wide Access' : 'Assigned Branch'}
                         </div>
                       </td>
 
@@ -1537,8 +1546,9 @@ export const RolesPermissionsPage: React.FC = () => {
                     </label>
                     <select
                       value={editForm.role}
+                      disabled={editingAccount.role === 'admin'}
                       onChange={(e) => setEditForm({ ...editForm, role: e.target.value as UserRoleType })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white cursor-pointer font-medium"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white cursor-pointer font-medium disabled:bg-slate-100 disabled:cursor-not-allowed"
                     >
                       {assignableRoles.map((r) => (
                         <option key={r} value={r}>
@@ -1575,15 +1585,16 @@ export const RolesPermissionsPage: React.FC = () => {
                 {/* Branch Location */}
                 <div>
                   <label className="block font-semibold text-[#0B1F3A] uppercase mb-1">
-                    Branch Assignment *
+                    {editForm.role === 'admin' ? 'Organization Scope' : 'Branch Assignment *'}
                   </label>
                   <input
                     type="text"
                     list="edit-account-branch-options"
-                    required
-                    value={editForm.branchName}
+                    required={editForm.role !== 'admin'}
+                    disabled={editForm.role === 'admin' || editingAccount.role === 'admin'}
+                    value={editForm.role === 'admin' || editingAccount.role === 'admin' ? 'All Branches' : editForm.branchName}
                     onChange={(e) => setEditForm({ ...editForm, branchName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] focus:outline-none focus:border-[#D4AF37] text-xs min-h-[40px] bg-white font-medium disabled:bg-slate-100 disabled:cursor-not-allowed"
                   />
                   <datalist id="edit-account-branch-options">
                     {branches.map((b) => (

@@ -1500,7 +1500,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                           type="text"
                           inputMode="numeric"
                           pattern="[0-9]*"
-                          placeholder="0"
+                          placeholder=""
                           value={disbursedLoansCount === 0 ? '' : disbursedLoansCount}
                           onChange={(e) =>
                             setDisbursedLoansCount(parseEodWholeNumber(e.target.value))
@@ -1518,7 +1518,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                             type="text"
                             inputMode="numeric"
                             pattern="[0-9]*"
-                            placeholder="0"
+                            placeholder=""
                             value={membersLoanCount === 0 ? '' : membersLoanCount}
                             onChange={(e) => {
                               setMembersLoanCount(parseEodWholeNumber(e.target.value));
@@ -1535,7 +1535,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                           type="text"
                           inputMode="numeric"
                           pattern="[0-9]*"
-                          placeholder="0"
+                          placeholder=""
                           value={insuranceDocFeePerMember === 0 ? '' : insuranceDocFeePerMember}
                           onChange={(e) =>
                             setInsuranceDocFeePerMember(parseEodWholeNumber(e.target.value))
@@ -1556,7 +1556,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                             type="text"
                             inputMode="numeric"
                             pattern="[0-9]*"
-                            placeholder="0"
+                            placeholder=""
                             value={loanAmountDistributed === 0 ? '' : loanAmountDistributed}
                             onChange={(e) =>
                               setLoanAmountDistributed(parseEodWholeNumber(e.target.value))
@@ -1586,7 +1586,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                             type="text"
                             inputMode="numeric"
                             pattern="[0-9]*"
-                            placeholder="0"
+                            placeholder=""
                             disabled={isAdminView}
                             value={insuranceDocFeesTotal === 0 ? '' : insuranceDocFeesTotal}
                             onChange={(e) =>
@@ -1634,7 +1634,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} members`}
-                                  placeholder="0"
+                                  placeholder=""
                                   value={tier.memberCount === 0 ? '' : tier.memberCount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('group', tier.id, 'memberCount', e.target.value)
@@ -1647,7 +1647,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} fee per member`}
-                                  placeholder="0"
+                                  placeholder=""
                                   value={tier.perMemberAmount === 0 ? '' : tier.perMemberAmount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('group', tier.id, 'perMemberAmount', e.target.value)
@@ -1681,7 +1681,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} members`}
-                                  placeholder="0"
+                                  placeholder=""
                                   value={tier.memberCount === 0 ? '' : tier.memberCount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('business', tier.id, 'memberCount', e.target.value)
@@ -1694,7 +1694,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                                   pattern="[0-9]*"
                                   disabled={isAdminView}
                                   aria-label={`${tier.label} fee per member`}
-                                  placeholder="0"
+                                  placeholder=""
                                   value={tier.perMemberAmount === 0 ? '' : tier.perMemberAmount}
                                   onChange={(e) =>
                                     handleUpdateInsuranceTier('business', tier.id, 'perMemberAmount', e.target.value)
@@ -1775,7 +1775,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                             type="text"
                             inputMode="numeric"
                             pattern="[0-9]*"
-                            placeholder="0"
+                            placeholder=""
                             value={expectedCollectionAmount === 0 ? '' : expectedCollectionAmount}
                             onChange={(e) => {
                               setExpectedCollectionAmount(parseEodWholeNumber(e.target.value));
@@ -1796,7 +1796,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                             type="text"
                             inputMode="numeric"
                             pattern="[0-9]*"
-                            placeholder="0"
+                            placeholder=""
                             value={collectedAmount === 0 ? '' : collectedAmount}
                             onChange={(e) => {
                               setCollectedAmount(parseEodWholeNumber(e.target.value));
@@ -1828,7 +1828,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                             type="text"
                             inputMode="numeric"
                             pattern="[0-9]*"
-                            placeholder="0"
+                            placeholder=""
                             value={computedArrear === 0 ? '' : computedArrear}
                             onChange={(e) =>
                               setArrearAmountOverride(parseEodWholeNumber(e.target.value))
@@ -1929,7 +1929,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                         type="text"
                         inputMode="numeric"
                         pattern="[0-9]*"
-                        placeholder="0"
+                        placeholder=""
                         value={previousDayOpeningBalance === 0 ? '' : previousDayOpeningBalance}
                         onChange={(e) =>
                           setPreviousDayOpeningBalance(parseEodWholeNumber(e.target.value))
@@ -2039,7 +2039,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                               type="text"
                               inputMode="numeric"
                               pattern="[0-9]*"
-                              placeholder="0"
+                              placeholder=""
                               value={count === 0 ? '' : count}
                               onChange={(e) => handleDenomChange(note.key, parseEodWholeNumber(e.target.value))}
                               className="w-20 text-center py-1.5 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
@@ -2072,7 +2072,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                           type="text"
                           inputMode="numeric"
                           pattern="[0-9]*"
-                          placeholder="0"
+                          placeholder=""
                           value={!denominations.coins ? '' : denominations.coins}
                           onChange={(e) => handleDenomChange('coins', parseEodWholeNumber(e.target.value))}
                           className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 bg-white text-sm font-bold text-[#0B1F3A] text-right tabular-nums focus:outline-none focus:border-[#D4AF37]"

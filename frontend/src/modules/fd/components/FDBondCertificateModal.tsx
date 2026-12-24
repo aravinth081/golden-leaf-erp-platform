@@ -9,6 +9,7 @@ import { Printer, Download, X, Shield, Loader2, ShieldCheck, FileText } from 'lu
 import type { FixedDeposit, FDCustomer } from '../../../types/fd.types';
 import type { Investor } from '../../../types/investor.types';
 import { numberToWords } from '../../../utils/fdCalculations';
+import { formatFDTenure } from '../../../utils/tenureFormat';
 import { getCertificateTitleSetting } from '../../../services/fdService';
 import { generateFDBondPDF } from '../../../utils/pdfLazy';
 import { openBondCertificatePrintWindow, escapeBondHtml } from '../../../utils/bondPrintTemplate';
@@ -78,10 +79,8 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
     return pin ? `${joined}${joined ? ' - ' : ''}${pin}` : joined;
   })();
 
-  const custId = fd.investorId ? fd.investorId.replace('GLF-INV-', 'GLF-CUST-') : 'GLF-CUST-0001';
   const issueDate = new Date(fd.bondIssuedAt || fd.createdAt).toLocaleDateString('en-IN');
-  const tenureLabel = `${fd.tenureYears > 0 ? `${fd.tenureYears} Year(s) ` : ''}${fd.tenureMonths > 0 ? `${fd.tenureMonths} Month(s) ` : ''}(${fd.totalDays} Days)`;
-  const tdsLabel = fd.tdsStatus === 'Standard TDS' ? 'Standard 10% TDS' : `${fd.tdsStatus} Uploaded (0% TDS)`;
+  const tenureLabel = formatFDTenure(fd);
 
   const handleDownloadPDF = async () => {
     setIsDownloadingPdf(true);
@@ -94,14 +93,11 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
 
   const handlePrint = () => {
     openBondCertificatePrintWindow({
-      windowTitle: `${certTitle} - ${fd.fdNumber}`,
+      windowTitle: certTitle,
       branchName: fd.branchName || 'Main Branch',
       documentTitle: `Official ${certTitle}`,
-      watermarkText: 'GOLDEN LEAF FINANCE',
-      metaLeftLabel: 'FD Bond / Receipt No:',
-      metaLeftValue: fd.fdNumber,
-      metaCenterLabel: 'Customer ID:',
-      metaCenterValue: custId,
+      hideSubtitle: true,
+      watermarkText: '',
       metaRightLabel: 'Issue Date:',
       metaRightValue: issueDate,
       preambleHtml: `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(fd.investorName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorPan)}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(fd.principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(fd.principal))} Only</em>) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:</p>`,
@@ -134,44 +130,21 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
           leftLabel: 'Value Date (Start Date)',
           leftValue: new Date(fd.valueDate).toLocaleDateString('en-IN'),
           leftMono: true,
-          rightLabel: 'Periodic Interest Payout',
-          rightValue:
-            fd.periodicPayoutAmount > 0
-              ? `Rs. ${fd.periodicPayoutAmount.toLocaleString('en-IN')}`
-              : 'N.A. (At Maturity)',
-          rightColor: '#1E40AF',
-        },
-        {
-          leftLabel: 'Deposit Tenure',
-          leftValue: tenureLabel,
-          leftMono: true,
-          rightLabel: 'Total Interest Payable',
-          rightValue: `Rs. ${fd.totalGrossInterest.toLocaleString('en-IN')}`,
-          rightBold: true,
+          rightLabel: 'Deposit Tenure',
+          rightValue: tenureLabel,
         },
         {
           leftLabel: 'Exact Maturity Date',
           leftValue: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
           leftMono: true,
-          rightLabel: 'TDS Status (15G / 15H)',
-          rightValue: tdsLabel,
+          leftBold: true,
+          rightLabel: 'Maturity Instruction (SI)',
+          rightValue: fd.maturityInstruction,
         },
         {
           leftLabel: 'Registered Nominee',
           leftValue: `${fd.nominee.fullName} (${fd.nominee.relationship})`,
-          rightLabel: 'Final Maturity Value',
-          rightValue: `Rs. ${fd.netMaturityValue.toLocaleString('en-IN')}`,
-          rightColor: '#8C6808',
-          rightBold: true,
-          rightBg: '#FAF6ED',
-          rightLarge: true,
-        },
-        {
-          leftLabel: 'Payment Mode & UTR/Chq',
-          leftValue: `${fd.fundingMode} - ${fd.utrNumber}`,
-          leftMono: true,
-          rightLabel: 'Maturity Instruction (SI)',
-          rightValue: fd.maturityInstruction,
+          fullSpanValue: true,
         },
       ],
       sigLeftTitle: 'Depositor / Customer',
@@ -411,43 +384,21 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
         {/* Certificate Container */}
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-[#F8FAFC] custom-scrollbar">
           <div className="cert-outer bg-[#FFFDF9] border-[3px] border-double border-[#8C6808] p-6 sm:p-8 rounded-xl shadow-lg relative overflow-hidden max-w-3xl mx-auto text-[#1A1A1A] font-serif">
-            {/* Watermark */}
-            <div className="watermark absolute inset-0 flex items-center justify-center pointer-events-none select-none overflow-hidden z-0">
-              <span className="rotate-[-28deg] text-4xl sm:text-[54px] font-extrabold text-[#8C6808]/[0.10] uppercase tracking-[0.14em] whitespace-nowrap font-serif">
-                GOLDEN LEAF FINANCE
-              </span>
-            </div>
-
             {/* Header */}
             <div className="text-center pb-3 border-b-2 border-[#8C6808] mb-4">
-              <div className="flex items-center justify-center gap-3 mb-1">
+              <div className="flex items-center justify-center gap-3">
                 <img src={goldenLeafLogo} alt="Logo" className="w-10 h-10 object-contain" />
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-[#8C6808] tracking-widest uppercase font-serif">
                   GOLDENLEAF FINANCE
                 </h1>
               </div>
-              <p className="text-[11px] font-sans text-[#475569] font-medium tracking-wide">
-                Registered Office / Branch: {fd.branchName} | Official {certTitle}
-              </p>
             </div>
 
-            {/* Meta Row */}
-            <div className="cert-meta grid grid-cols-3 items-center text-xs font-sans mb-3 pb-2 border-b border-[#E2E8F0]">
-              <div className="cert-meta-left text-left">
-                <strong className="text-[#475569]">FD Bond / Receipt No:</strong>{' '}
-                <span className="font-mono font-bold text-[#8C6808]">{fd.fdNumber}</span>
-              </div>
-              <div className="cert-meta-center text-center">
-                <strong className="text-[#475569]">Customer ID:</strong>{' '}
-                <span className="font-mono font-bold text-[#0B1F3A]">
-                  {fd.investorId ? fd.investorId.replace('GLF-INV-', 'GLF-CUST-') : 'GLF-CUST-0001'}
-                </span>
-              </div>
-              <div className="cert-meta-right text-right">
+            {/* Issue Date Metadata Row (centered cleanly below header) */}
+            <div className="cert-meta flex items-center justify-center text-xs font-sans mb-3 pb-2 border-b border-[#E2E8F0]">
+              <div className="text-center">
                 <strong className="text-[#475569]">Issue Date:</strong>{' '}
-                <span className="font-mono font-semibold text-[#0B1F3A]">
-                  {new Date(fd.bondIssuedAt || fd.createdAt).toLocaleDateString('en-IN')}
-                </span>
+                <span className="font-mono font-semibold text-[#0B1F3A]">{issueDate}</span>
               </div>
             </div>
 
@@ -497,48 +448,22 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
                   <tr>
                     <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Value Date (Start Date)</td>
                     <td className="border border-[#C4A247] p-2 font-mono">{new Date(fd.valueDate).toLocaleDateString('en-IN')}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Periodic Interest Payout</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-mono">
-                      {fd.periodicPayoutAmount > 0 ? `Rs. ${fd.periodicPayoutAmount.toLocaleString('en-IN')}` : 'N.A. (At Maturity)'}
-                    </td>
-                  </tr>
-                  <tr>
                     <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Deposit Tenure</td>
-                    <td className="border border-[#C4A247] p-2 font-mono">
-                      {fd.tenureYears > 0 ? `${fd.tenureYears} Year(s) ` : ''}
-                      {fd.tenureMonths > 0 ? `${fd.tenureMonths} Month(s) ` : ''}
-                      ({fd.totalDays} Days)
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Total Interest Payable</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono">
-                      Rs. {fd.totalGrossInterest.toLocaleString('en-IN')}
+                    <td className="border border-[#C4A247] p-2 text-right font-mono">
+                      {tenureLabel}
                     </td>
                   </tr>
                   <tr>
                     <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Exact Maturity Date</td>
                     <td className="border border-[#C4A247] p-2 font-semibold font-mono">{new Date(fd.maturityDate).toLocaleDateString('en-IN')}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">TDS Status (15G / 15H)</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-mono text-[11px]">
-                      {fd.tdsStatus === 'Standard TDS' ? 'Standard 10% TDS' : `${fd.tdsStatus} Uploaded (0% TDS)`}
-                    </td>
+                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Maturity Instruction (SI)</td>
+                    <td className="border border-[#C4A247] p-2 text-right text-[11px]">{fd.maturityInstruction}</td>
                   </tr>
                   <tr>
                     <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Registered Nominee</td>
-                    <td className="border border-[#C4A247] p-2">
+                    <td colSpan={3} className="border border-[#C4A247] p-2">
                       {fd.nominee.fullName} ({fd.nominee.relationship})
                     </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Final Maturity Value</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono text-[#8C6808] text-sm bg-[#FAF6ED]">
-                      Rs. {fd.netMaturityValue.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Payment Mode & UTR/Chq</td>
-                    <td className="border border-[#C4A247] p-2 font-mono text-[11px]">
-                      {fd.fundingMode} - {fd.utrNumber}
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Maturity Instruction (SI)</td>
-                    <td className="border border-[#C4A247] p-2 text-right text-[11px]">{fd.maturityInstruction}</td>
                   </tr>
                 </tbody>
               </table>

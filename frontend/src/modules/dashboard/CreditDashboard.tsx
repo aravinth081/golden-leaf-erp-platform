@@ -22,6 +22,8 @@ import {
 import {
   creditManagerService,
   createPdfCompliantDocuments,
+  getCreditManagerRejectionDetails,
+  isCreditManagerRejected,
   matchBranchId,
   type CreditApplicant,
   type VerificationDocument
@@ -30,6 +32,7 @@ import { refreshMonitoringDataFromCloud } from '../../services/monitoringDataSer
 import { useUIStore, useAuthStore } from '../../store';
 import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
 import { Avatar } from '../../components/ui/Avatar';
+import { parseEditableNumber } from '../../utils/numericInput';
 
 type FilterStage =
   | 'all'
@@ -37,7 +40,8 @@ type FilterStage =
   | 'kyc_verification'
   | 'doc_verification'
   | 'loan_recommendation'
-  | 'customer_approval';
+  | 'customer_approval'
+  | 'rejected';
 
 export const CreditDashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -56,6 +60,16 @@ export const CreditDashboard: React.FC = () => {
     if (!activeBranchId || activeBranchId === 'all') return allApplicants;
     return allApplicants.filter((app) => matchBranchId(activeBranchId, app.branchId));
   }, [allApplicants, activeBranchId]);
+
+  const activeApplicants = useMemo(
+    () => applicants.filter((app) => !isCreditManagerRejected(app)),
+    [applicants]
+  );
+
+  const rejectedApplicants = useMemo(
+    () => applicants.filter((app) => isCreditManagerRejected(app)),
+    [applicants]
+  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -74,8 +88,8 @@ export const CreditDashboard: React.FC = () => {
     'view' | 'customer_verify' | 'kyc_verify' | 'loan_recommend' | 'customer_approve'
   >('view');
   const [actionRemarks, setActionRemarks] = useState('');
-  const [recAmount, setRecAmount] = useState<number>(0);
-  const [recTenor, setRecTenor] = useState<number>(25);
+  const [recAmount, setRecAmount] = useState<number | ''>('');
+  const [recTenor, setRecTenor] = useState<number | ''>(25);
 
   const loadData = useCallback((silent = false) => {
     if (!silent) setIsLoading(true);
@@ -151,18 +165,18 @@ export const CreditDashboard: React.FC = () => {
   // 5 STRICT PDF-SUPPORTED OPERATIONAL COUNTS (Calculated dynamically)
   // ──────────────────────────────────────────────────
   const counts = useMemo(() => {
-    const pendingCustomer = applicants.filter((a) => a.customerVerificationStatus === 'Pending').length;
-    const pendingKyc = applicants.filter((a) => a.kycStatus === 'Pending').length;
-    const pendingDocs = applicants.filter(
+    const pendingCustomer = activeApplicants.filter((a) => a.customerVerificationStatus === 'Pending').length;
+    const pendingKyc = activeApplicants.filter((a) => a.kycStatus === 'Pending').length;
+    const pendingDocs = activeApplicants.filter(
       (a) => a.documentStatus === 'Pending' || a.documentStatus === 'Incomplete'
     ).length;
-    const pendingRecommend = applicants.filter((a) => a.recommendationStatus === 'Pending').length;
-    const pendingApproval = applicants.filter(
+    const pendingRecommend = activeApplicants.filter((a) => a.recommendationStatus === 'Pending').length;
+    const pendingApproval = activeApplicants.filter(
       (a) => a.finalApprovalStatus === 'Pending' && a.recommendationStatus === 'Approved'
     ).length;
 
     // Applications currently requiring Credit Manager action
-    const creditManagerActive = applicants.filter(
+    const creditManagerActive = activeApplicants.filter(
       (a) =>
         a.branchManagerApprovalStatus === 'Not Reached' &&
         (a.customerVerificationStatus === 'Pending' ||
@@ -173,11 +187,11 @@ export const CreditDashboard: React.FC = () => {
           a.finalApprovalStatus === 'Pending')
     ).length;
 
-    const branchManagerPending = applicants.filter(
+    const branchManagerPending = activeApplicants.filter(
       (a) => a.branchManagerApprovalStatus === 'Pending'
     ).length;
 
-    const readyForDisbursement = applicants.filter(
+    const readyForDisbursement = activeApplicants.filter(
       (a) => a.branchManagerApprovalStatus === 'Approved'
     ).length;
 
@@ -190,7 +204,8 @@ export const CreditDashboard: React.FC = () => {
       creditManagerActive,
       branchManagerPending,
       readyForDisbursement,
-      total: applicants.filter(
+      rejected: rejectedApplicants.length,
+      total: activeApplicants.filter(
         (a) =>
           a.customerVerificationStatus === 'Pending' ||
           a.kycStatus === 'Pending' ||
@@ -200,14 +215,32 @@ export const CreditDashboard: React.FC = () => {
           (a.finalApprovalStatus === 'Pending' && a.recommendationStatus === 'Approved')
       ).length,
     };
-  }, [applicants]);
+  }, [activeApplicants, rejectedApplicants.length]);
 
   // ──────────────────────────────────────────────────
   // QUEUE FILTERING & SEARCH
   // ──────────────────────────────────────────────────
   const filteredApplicants = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+
+    if (filterStage === 'rejected') {
+      return rejectedApplicants.filter((app) => {
+        if (!q) return true;
+        const rej = getCreditManagerRejectionDetails(app);
+        return (
+          app.customerName.toLowerCase().includes(q) ||
+          app.customerId.toLowerCase().includes(q) ||
+          app.id.toLowerCase().includes(q) ||
+          (app.groupName || '').toLowerCase().includes(q) ||
+          (app.centerName || '').toLowerCase().includes(q) ||
+          rej.reason.toLowerCase().includes(q) ||
+          rej.rejectedStage.toLowerCase().includes(q)
+        );
+      });
+    }
+
     const todayStr = new Date().toISOString().slice(0, 10);
-    return applicants.filter((app) => {
+    return activeApplicants.filter((app) => {
       const rawDate = app.appliedDate || (app as any).appliedAt || (app as any).createdAt || (app as any).submittedAt || '';
       if (rawDate) {
         const parsed = new Date(rawDate);
@@ -230,7 +263,6 @@ export const CreditDashboard: React.FC = () => {
         (app.finalApprovalStatus === 'Pending' && app.recommendationStatus === 'Approved');
       if (!isStillPending) return false;
 
-      const q = searchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
         app.customerName.toLowerCase().includes(q) ||
@@ -251,7 +283,7 @@ export const CreditDashboard: React.FC = () => {
 
       return true;
     });
-  }, [applicants, searchQuery, filterStage]);
+  }, [activeApplicants, rejectedApplicants, searchQuery, filterStage]);
 
   // Bucket filtered applicants by Collection Group (collapsed by default; open on click)
   const groupedApplicants = useMemo(() => {
@@ -355,6 +387,18 @@ export const CreditDashboard: React.FC = () => {
 
   // Helper to determine the applicant's current active workflow stage
   const getActiveStage = (app: CreditApplicant) => {
+    if (isCreditManagerRejected(app)) {
+      const rej = getCreditManagerRejectionDetails(app);
+      return {
+        stage: `Rejected (${rej.rejectedStage})`,
+        color: 'rose',
+        actionLabel: 'View Rejection',
+        actionType: 'view' as const,
+        route: null,
+        bgBadge: 'bg-rose-50/90 text-rose-700 border-rose-200/90',
+        btnBg: 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+      };
+    }
     if (app.customerVerificationStatus === 'Pending') {
       return {
         stage: 'Customer Verification',
@@ -885,6 +929,7 @@ export const CreditDashboard: React.FC = () => {
               { id: 'doc_verification' as const, label: 'Docs', count: counts.pendingDocs },
               { id: 'loan_recommendation' as const, label: 'Recommend', count: counts.pendingRecommend },
               { id: 'customer_approval' as const, label: 'Approval', count: counts.pendingApproval },
+              { id: 'rejected' as const, label: 'Rejection List', count: counts.rejected },
             ].map((chip) => {
               const isSelected = filterStage === chip.id;
               return (
@@ -914,11 +959,21 @@ export const CreditDashboard: React.FC = () => {
           </div>
 
           <span className="font-manrope tabular-nums text-xs text-slate-500 font-medium hidden sm:inline">
-            Showing <strong className="text-[#0B1F3A] font-bold">{groupedApplicants.length}</strong>{' '}
-            {groupedApplicants.length === 1 ? 'group' : 'groups'} (
-            <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong> of{' '}
-            <strong className="text-[#0B1F3A] font-bold">{applicants.length}</strong>{' '}
-            {applicants.length === 1 ? 'applicant' : 'applicants'})
+            {filterStage === 'rejected' ? (
+              <>
+                Showing <strong className="text-rose-700 font-bold">{filteredApplicants.length}</strong> of{' '}
+                <strong className="text-[#0B1F3A] font-bold">{rejectedApplicants.length}</strong> rejected{' '}
+                {rejectedApplicants.length === 1 ? 'application' : 'applications'}
+              </>
+            ) : (
+              <>
+                Showing <strong className="text-[#0B1F3A] font-bold">{groupedApplicants.length}</strong>{' '}
+                {groupedApplicants.length === 1 ? 'group' : 'groups'} (
+                <strong className="text-[#0B1F3A] font-bold">{filteredApplicants.length}</strong> of{' '}
+                <strong className="text-[#0B1F3A] font-bold">{activeApplicants.length}</strong>{' '}
+                {activeApplicants.length === 1 ? 'applicant' : 'applicants'})
+              </>
+            )}
           </span>
         </div>
 
@@ -949,10 +1004,94 @@ export const CreditDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* Grouped Queue List (Shows ONLY Group Names initially; expands members on group tap) */}
+        {/* Queue List / Dedicated Rejection List */}
         {!isLoading && !loadError && (
           <div>
-            {groupedApplicants.length === 0 ? (
+            {filterStage === 'rejected' ? (
+              filteredApplicants.length === 0 ? (
+                <div className="py-14 text-center text-xs text-slate-500 space-y-2.5">
+                  <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
+                    <FileText size={20} />
+                  </div>
+                  <p className="font-display text-sm font-bold text-[#0B1F3A]">
+                    No rejected applications
+                  </p>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+                    Applications rejected by the Credit Manager will appear here with complete history, rejection reason, and date.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto custom-scrollbar">
+                  <table className="w-full text-left text-xs font-body border-collapse min-w-[920px]">
+                    <thead className="bg-rose-50/70 border-b border-rose-200/80 text-[10.5px] font-bold text-rose-800 uppercase tracking-[0.07em] whitespace-nowrap">
+                      <tr>
+                        <th className="py-3 px-5 text-left">Customer Details</th>
+                        <th className="py-3 px-4 text-left">Application ID</th>
+                        <th className="py-3 px-4 text-left">Rejected Stage</th>
+                        <th className="py-3 px-4 text-left">Rejection Reason</th>
+                        <th className="py-3 px-4 text-left">Rejected Date</th>
+                        <th className="py-3 px-5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredApplicants.map((app) => {
+                        const rej = getCreditManagerRejectionDetails(app);
+                        return (
+                          <tr
+                            key={app.id}
+                            onClick={() => setDetailsApplicant(app)}
+                            className="bg-white hover:bg-rose-50/40 transition-colors cursor-pointer"
+                          >
+                            <td className="py-3.5 px-5 align-middle whitespace-nowrap">
+                              <div className="font-display font-bold text-[13px] text-[#0B1F3A]">{app.customerName}</div>
+                              <div className="text-[11px] text-slate-500 font-manrope tabular-nums mt-0.5">
+                                {app.customerId} · {app.phone || '—'} · {app.groupName || app.centerName}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                              <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-[#0B1F3A] border border-slate-200/80">
+                                {app.id}
+                              </span>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                ₹{Number(app.loanAmount || 0).toLocaleString('en-IN')} · {app.loanProduct}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-600" />
+                                Rejected ({rej.rejectedStage})
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 align-middle max-w-[280px]">
+                              <p className="text-xs font-medium text-rose-900 line-clamp-2" title={rej.reason}>
+                                {rej.reason}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                              <div className="font-manrope tabular-nums font-semibold text-slate-700">{rej.rejectedDate}</div>
+                              <div className="text-[10.5px] text-slate-500">by {rej.rejectedBy}</div>
+                            </td>
+                            <td className="py-3.5 px-5 text-right align-middle whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDetailsApplicant(app);
+                                }}
+                                className="h-8 px-3 rounded-xl bg-white hover:bg-slate-50 text-[#0B1F3A] border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                              >
+                                <Eye size={13} />
+                                <span>History</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : groupedApplicants.length === 0 ? (
               <div className="py-14 text-center text-xs text-slate-500 space-y-2.5">
                 <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-400 mx-auto flex items-center justify-center">
                   <FileText size={20} />
@@ -2194,7 +2333,7 @@ export const CreditDashboard: React.FC = () => {
                               <input
                                 type="number"
                                 value={recAmount}
-                                onChange={(e) => setRecAmount(Number(e.target.value))}
+                                onChange={(e) => setRecAmount(parseEditableNumber(e.target.value))}
                                 className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 tabular-nums text-xs font-bold text-slate-900"
                               />
                             </div>
@@ -2203,7 +2342,7 @@ export const CreditDashboard: React.FC = () => {
                               <input
                                 type="number"
                                 value={recTenor}
-                                onChange={(e) => setRecTenor(Number(e.target.value))}
+                                onChange={(e) => setRecTenor(parseEditableNumber(e.target.value))}
                                 className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 tabular-nums text-xs font-bold text-slate-900"
                               />
                             </div>

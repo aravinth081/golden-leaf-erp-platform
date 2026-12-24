@@ -611,10 +611,10 @@ export const EODSettlementPanel: React.FC = () => {
                 Digital / UPI Collections
               </span>
               <span className="text-xl sm:text-2xl font-extrabold text-[#0B1F3A] font-manrope tabular-nums block mt-1.5">
-                ₹{upiAmount.toLocaleString('en-IN')}
+                {upiAmount > 0 ? `₹${upiAmount.toLocaleString('en-IN')}` : ''}
               </span>
               <span className="text-[11px] text-slate-500 mt-1 block font-medium font-manrope tabular-nums">
-                {upiCount} QR Transactions Verified
+                {upiCount > 0 ? `${upiCount} QR Transactions Verified` : 'QR Transactions'}
               </span>
             </div>
 
@@ -623,7 +623,7 @@ export const EODSettlementPanel: React.FC = () => {
                 Total Day Recovery
               </span>
               <span className="text-xl sm:text-2xl font-extrabold text-[#0B1F3A] font-manrope tabular-nums block mt-1.5">
-                ₹{(systemMetrics.totalCash + upiAmount).toLocaleString('en-IN')}
+                {(systemMetrics.totalCash + upiAmount) > 0 ? `₹${(systemMetrics.totalCash + upiAmount).toLocaleString('en-IN')}` : ''}
               </span>
               <span className="text-[11px] text-emerald-700 mt-1 block font-medium font-manrope tabular-nums">
                 {systemMetrics.count} Borrower Receipts
@@ -719,7 +719,7 @@ export const EODSettlementPanel: React.FC = () => {
                       min="0"
                       value={denominations.notes500 || ''}
                       onChange={(e) => setNoteDirect('notes500', e.target.value)}
-                      placeholder="0"
+                      placeholder=""
                       className="flex-1 min-w-0 h-9 px-2 sm:px-3 rounded-xl bg-white border border-slate-300 text-center font-extrabold text-slate-900 text-sm focus:outline-none focus:border-emerald-600 shadow-2xs"
                     />
                     <button
@@ -774,7 +774,7 @@ export const EODSettlementPanel: React.FC = () => {
                       min="0"
                       value={denominations.notes200 || ''}
                       onChange={(e) => setNoteDirect('notes200', e.target.value)}
-                      placeholder="0"
+                      placeholder=""
                       className="flex-1 min-w-0 h-9 px-2 sm:px-3 rounded-xl bg-white border border-slate-300 text-center font-extrabold text-slate-900 text-sm focus:outline-none focus:border-orange-600 shadow-2xs"
                     />
                     <button
@@ -829,7 +829,7 @@ export const EODSettlementPanel: React.FC = () => {
                       min="0"
                       value={denominations.notes100 || ''}
                       onChange={(e) => setNoteDirect('notes100', e.target.value)}
-                      placeholder="0"
+                      placeholder=""
                       className="flex-1 min-w-0 h-9 px-2 sm:px-3 rounded-xl bg-white border border-slate-300 text-center font-extrabold text-slate-900 text-sm focus:outline-none focus:border-indigo-600 shadow-2xs"
                     />
                     <button
@@ -958,8 +958,8 @@ export const EODSettlementPanel: React.FC = () => {
                   <input
                     type="number"
                     min="0"
-                    value={upiAmount}
-                    onChange={(e) => setUpiAmount(Number(e.target.value) || 0)}
+                    value={upiAmount === 0 ? '' : upiAmount}
+                    onChange={(e) => setUpiAmount(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0))}
                     className="flex-1 h-10 px-3.5 rounded-xl border border-slate-300 text-xs font-bold font-manrope tabular-nums text-slate-800 focus:outline-none focus:border-[#D4AF37]"
                   />
                   <span className="text-xs font-semibold text-slate-500 font-manrope tabular-nums whitespace-nowrap">

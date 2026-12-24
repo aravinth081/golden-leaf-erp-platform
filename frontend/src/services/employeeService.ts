@@ -100,15 +100,15 @@ export async function createEmployee(
  * Restore a deleted employee (used for Ctrl+Z undo)
  */
 export async function restoreEmployee(employee: Employee): Promise<void> {
+  if (!localEmployeeCache.find(e => e.id === employee.id)) {
+    localEmployeeCache.push(employee);
+    saveLocalCache();
+  }
   try {
     const { id, ...data } = employee;
     await createDocumentWithId<Employee>(COLLECTION, id, data);
   } catch (error) {
     console.warn("Firestore restore failed, updating local cache.", error);
-    if (!localEmployeeCache.find(e => e.id === employee.id)) {
-      localEmployeeCache.push(employee);
-      saveLocalCache();
-    }
   }
 }
 
@@ -247,19 +247,28 @@ export async function deleteEmployee(
   uid: string,
   deletedBy: string
 ): Promise<void> {
-  await softDeleteDocument(COLLECTION, uid, deletedBy);
+  localEmployeeCache = localEmployeeCache.map(e =>
+    e.id === uid ? { ...e, isDeleted: true, status: 'inactive' as const, deletedBy, deletedAt: new Date() } : e
+  );
+  saveLocalCache();
+  try {
+    await softDeleteDocument(COLLECTION, uid, deletedBy);
+  } catch (error) {
+    console.warn("Firestore soft-delete failed, local cache updated.", error);
+  }
 }
 
 /**
  * Hard-delete an employee completely from the database.
  */
 export async function hardDeleteEmployee(uid: string): Promise<void> {
+  // Always remove from localEmployeeCache so deleted users never reappear on refresh
+  localEmployeeCache = localEmployeeCache.filter(e => e.id !== uid);
+  saveLocalCache();
   try {
     await hardDeleteDocument(COLLECTION, uid);
   } catch (error) {
-    console.warn("Firestore delete failed, updating local cache.", error);
-    localEmployeeCache = localEmployeeCache.filter(e => e.id !== uid);
-    saveLocalCache();
+    console.warn("Firestore delete failed, local cache already updated.", error);
   }
 }
 

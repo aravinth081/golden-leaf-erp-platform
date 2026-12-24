@@ -378,7 +378,11 @@ export const router = createBrowserRouter([
       {
         path: '/fixed-deposits/referral',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent']}>
+          <ProtectedRoute
+            allowedRoles={['area_manager', 'branch_manager', 'credit_manager', 'collection_agent']}
+            deniedRoles={['admin']}
+            deniedRedirectTo="/fixed-deposits"
+          >
             <SuspenseWrapper><FDReferralPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),

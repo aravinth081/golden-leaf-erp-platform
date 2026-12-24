@@ -324,9 +324,18 @@ export function adminDeleteCollectionEntry(input: {
   const nextCollections = allCollections.filter((c) => c.id !== input.collectionId);
   saveMonitoredCollections(nextCollections);
 
+  // Track deleted collection ID locally until cloud sync confirms deletion so fast reloads never resurrect it
+  try {
+    const DEL_KEY = 'glf_deleted_collection_ids';
+    const existingDel: string[] = JSON.parse(localStorage.getItem(DEL_KEY) || '[]');
+    if (!existingDel.includes(input.collectionId)) {
+      localStorage.setItem(DEL_KEY, JSON.stringify([...existingDel.slice(-199), input.collectionId]));
+    }
+  } catch {}
+
   if (isSupabaseConfigured() && supabase) {
     try {
-      supabase
+      void supabase
         .from('documents')
         .update({ is_deleted: true, updated_at: new Date().toISOString() })
         .eq('collection', 'collections')

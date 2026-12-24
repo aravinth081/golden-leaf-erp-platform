@@ -346,7 +346,7 @@ export const BranchDashboardPage: React.FC = () => {
             </span>
           </div>
           <div className="text-xl font-bold font-manrope text-[#0B1F3A] mt-2">
-            {b.agentPerformance?.length || 0}
+            {b.agentPerformance?.length || ''}
           </div>
           <div className="text-[11px] text-[#64748B] mt-1 font-sans">
             Active field personnel for this branch
@@ -475,7 +475,7 @@ export const BranchDashboardPage: React.FC = () => {
             </div>
           </div>
           <span className="text-xs text-[#D4AF37] font-semibold font-manrope">
-            {b.agentPerformance?.length || 0} Assigned Officers (CROs)
+            {b.agentPerformance?.length ? `${b.agentPerformance.length} Assigned Officers (CROs)` : 'Assigned Officers (CROs)'}
           </span>
         </div>
 

@@ -1522,7 +1522,7 @@ export const AdminDashboard: React.FC = () => {
                 </span>
                 <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px] text-slate-500 font-medium truncate">
                   <span className="truncate">
-                    {collectionToday.tomorrowDuesCount || 0} Dues · Pipeline
+                    {collectionToday.tomorrowDuesCount ? `${collectionToday.tomorrowDuesCount} Dues · Pipeline` : 'Pipeline'}
                   </span>
                 </div>
               </button>

@@ -17,6 +17,7 @@ import {
 import {
   getGroupLoanSlabs,
   saveGroupLoanSlabs,
+  deleteGroupLoanSlab,
   DEFAULT_GROUP_LOAN_SLABS,
   calculateGroupLoanFees,
   type GroupLoanSlab,
@@ -163,7 +164,7 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
     if (window.confirm('Are you sure you want to delete this slab?')) {
       const updated = slabs.filter((s) => s.id !== id);
       setSlabs(updated);
-      saveGroupLoanSlabs(updated);
+      deleteGroupLoanSlab(id, updated);
       addToast({ type: 'info', title: 'Slab Removed', message: 'The interest slab has been removed.' });
     }
   };

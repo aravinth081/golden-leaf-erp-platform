@@ -42,6 +42,7 @@ import {
 import { clsx } from 'clsx';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore, useUIStore } from '../../store';
+import { isAdminOrSuperAdminRole } from '../../types/auth.types';
 import {
   isAttendanceMarkedToday,
   markAttendanceTodayAsync,
@@ -163,24 +164,29 @@ export const AttendancePage: React.FC = () => {
   const addToast = useUIStore((s) => s.addToast);
   const navigate = useNavigate();
   const location = useLocation();
+  const isAdminRole = isAdminOrSuperAdminRole(currentUser?.customClaims?.role);
 
-  // Active Tab: Timesheet vs Leave & OD Panel vs Resignation & Exit Clearance
-  const [activeTab, setActiveTab] = useState<'timesheet' | 'leave_od' | 'resignation'>('timesheet');
+  // Active Tab: Non-admin starts on Timesheet; Admin & Super Admin open directly on Leave & OD
+  const [activeTab, setActiveTab] = useState<'timesheet' | 'leave_od' | 'resignation'>(() =>
+    isAdminOrSuperAdminRole(useAuthStore.getState().user?.customClaims?.role) ? 'leave_od' : 'timesheet'
+  );
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
   const [pendingResignationCount, setPendingResignationCount] = useState<number>(0);
   const [leaveUpdateTick, setLeaveUpdateTick] = useState<number>(0);
   const leaveIdentity = useMemo(() => resolveUserLeaveIdentity(currentUser), [currentUser]);
 
-  // Sync activeTab with URL search params (e.g. ?tab=leave or ?tab=od or ?tab=resignation)
+  // Sync activeTab with URL search params while strictly keeping Admin on Leave/OD or Resignation
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const tabParam = params.get('tab');
-    if (tabParam === 'leave' || tabParam === 'od' || tabParam === 'leave_od') {
-      setActiveTab('leave_od');
-    } else if (tabParam === 'resignation' || tabParam === 'exit') {
+    if (tabParam === 'resignation' || tabParam === 'exit') {
       setActiveTab('resignation');
+    } else if (tabParam === 'leave' || tabParam === 'od' || tabParam === 'leave_od') {
+      setActiveTab('leave_od');
+    } else if (isAdminRole) {
+      setActiveTab('leave_od');
     }
-  }, [location.search]);
+  }, [location.search, isAdminRole]);
 
   // Track pending leave approvals count for Branch Manager, HR, and Admin
   useEffect(() => {
@@ -377,9 +383,9 @@ export const AttendancePage: React.FC = () => {
     [addToast]
   );
 
-  // Strictly request & enforce live device location on entering Attendance (applies to ALL roles)
+  // Enforce live device location ONLY for non-admin roles on personal timesheet (Admin is exempt)
   useEffect(() => {
-    if (activeTab !== 'timesheet') return;
+    if (isAdminRole || activeTab !== 'timesheet') return;
     let cancelled = false;
     let permStatusObj: PermissionStatus | null = null;
 
@@ -442,7 +448,7 @@ export const AttendancePage: React.FC = () => {
         permStatusObj.onchange = null;
       }
     };
-  }, [activeTab, handleDetectRealLocation, addToast]);
+  }, [isAdminRole, activeTab, handleDetectRealLocation, addToast]);
 
   const handleOpenDayDetail = (day: TimesheetDayRecord) => {
     setSelectedDayDetail(day);
@@ -1251,20 +1257,37 @@ export const AttendancePage: React.FC = () => {
   return (
     <div className="w-full min-h-full pb-16 font-body text-[#1E293B] antialiased">
       {/* ──────────────────────────────────────────────────
-          TOP APPLICATION HEADER (Timesheet Brand + Pay Period + History)
+          TOP APPLICATION HEADER
           ────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 pt-1">
-        {/* Brand Timesheet Title */}
+        {/* Title */}
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#ECFDF5] text-[#166534] flex items-center justify-center border border-[#A7F3D0]/70 shadow-2xs">
-            <Timer size={22} className="stroke-[2.3]" />
+          <div
+            className={clsx(
+              'w-10 h-10 rounded-xl flex items-center justify-center border shadow-2xs shrink-0',
+              isAdminRole
+                ? 'bg-[#0B1F3A] text-[#D4AF37] border-[#D4AF37]/40'
+                : 'bg-[#ECFDF5] text-[#166534] border-[#A7F3D0]/70'
+            )}
+          >
+            {isAdminRole ? <CalendarClock size={20} className="stroke-[2.2]" /> : <Timer size={22} className="stroke-[2.3]" />}
           </div>
           <div>
-            <h1 className="text-2xl sm:text-[28px] font-bold text-[#14532D] tracking-tight">
-              Attendance sheet
+            <h1
+              className={clsx(
+                'text-2xl sm:text-[28px] font-bold tracking-tight',
+                isAdminRole ? 'text-[#0B1F3A] font-display' : 'text-[#14532D]'
+              )}
+            >
+              {isAdminRole ? 'Leave, OD & Exit Management' : 'Attendance sheet'}
             </h1>
+            {isAdminRole && (
+              <p className="text-xs text-slate-500 mt-0.5">
+                Executive approvals for employee leave applications, on-duty (OD) requests &amp; exit clearance
+              </p>
+            )}
           </div>
-          {siteOpenLocation && (
+          {!isAdminRole && siteOpenLocation && (
             <div className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50/90 border border-emerald-200/90 text-emerald-800 text-xs font-semibold shadow-2xs ml-1" title={siteOpenLocation.address}>
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -1276,43 +1299,47 @@ export const AttendancePage: React.FC = () => {
           )}
         </div>
 
-        {/* Right Actions: History, Download Preview */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {/* History Button */}
-          <button
-            onClick={() => setShowHistoryModal(true)}
-            className="h-10 px-4 rounded-full bg-white hover:bg-slate-50 border border-[#E2E8F0] text-xs font-semibold text-[#1E293B] flex items-center gap-2 shadow-2xs transition-all cursor-pointer"
-          >
-            <History size={15} className="text-[#64748B]" />
-            <span>History</span>
-          </button>
+        {/* Right Actions: Personal History & Download removed completely for Admin / Super Admin */}
+        {!isAdminRole && (
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {/* History Button */}
+            <button
+              onClick={() => setShowHistoryModal(true)}
+              className="h-10 px-4 rounded-full bg-white hover:bg-slate-50 border border-[#E2E8F0] text-xs font-semibold text-[#1E293B] flex items-center gap-2 shadow-2xs transition-all cursor-pointer"
+            >
+              <History size={15} className="text-[#64748B]" />
+              <span>History</span>
+            </button>
 
-          {/* Download / Export Button (Opens Monthly Preview First) */}
-          <button
-            onClick={() => setShowMonthlyPreviewModal(true)}
-            className="w-10 h-10 rounded-full bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] flex items-center justify-center shadow-2xs transition-all cursor-pointer"
-            title="Download Monthly Timesheet PDF"
-          >
-            <Download size={16} />
-          </button>
-        </div>
+            {/* Download / Export Button (Opens Monthly Preview First) */}
+            <button
+              onClick={() => setShowMonthlyPreviewModal(true)}
+              className="w-10 h-10 rounded-full bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#64748B] hover:text-[#1E293B] flex items-center justify-center shadow-2xs transition-all cursor-pointer"
+              title="Download Monthly Timesheet PDF"
+            >
+              <Download size={16} />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* ── Top Segmented Navigation: Timesheet vs Leave & OD Panel ── */}
-      <div className="flex items-center gap-2 bg-[#F1F5F9] p-1.5 rounded-2xl border border-slate-200/80 w-fit mb-6 shadow-2xs">
-        <button
-          type="button"
-          onClick={() => setActiveTab('timesheet')}
-          className={clsx(
-            'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer',
-            activeTab === 'timesheet'
-              ? 'bg-white text-[#166534] shadow-sm border border-slate-200/60 font-extrabold'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-          )}
-        >
-          <Clock size={15} className={activeTab === 'timesheet' ? 'text-[#166534]' : 'text-slate-500'} />
-          <span>Timesheet & Punch Log</span>
-        </button>
+      {/* ── Top Segmented Navigation (2 Tabs Only for Admin; 3 Tabs for Staff) ── */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-[#F1F5F9] p-1.5 rounded-2xl border border-slate-200/80 w-fit max-w-full mb-6 shadow-2xs">
+        {!isAdminRole && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('timesheet')}
+            className={clsx(
+              'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer',
+              activeTab === 'timesheet'
+                ? 'bg-white text-[#166534] shadow-sm border border-slate-200/60 font-extrabold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            )}
+          >
+            <Clock size={15} className={activeTab === 'timesheet' ? 'text-[#166534]' : 'text-slate-500'} />
+            <span>Timesheet &amp; Punch Log</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -1320,12 +1347,12 @@ export const AttendancePage: React.FC = () => {
           className={clsx(
             'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer relative',
             activeTab === 'leave_od'
-              ? 'bg-white text-[#0B1F3A] shadow-sm border border-slate-200/60 font-extrabold'
+              ? 'bg-white text-[#0B1F3A] shadow-sm border border-[#D4AF37]/40 font-extrabold'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           )}
         >
           <CalendarClock size={15} className={activeTab === 'leave_od' ? 'text-[#D4AF37]' : 'text-slate-500'} />
-          <span>Leave & On-Duty (OD)</span>
+          <span>Leave &amp; On-Duty (OD)</span>
           {pendingApprovalsCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black leading-none shadow-xs animate-pulse">
               {pendingApprovalsCount} {currentUser?.customClaims?.role === 'branch_manager' ? 'Awaiting BM' : 'Pending'}
@@ -1339,11 +1366,11 @@ export const AttendancePage: React.FC = () => {
           className={clsx(
             'px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer relative',
             activeTab === 'resignation'
-              ? 'bg-white text-[#0B1F3A] shadow-sm border border-slate-200/60 font-extrabold'
+              ? 'bg-white text-[#0B1F3A] shadow-sm border border-[#D4AF37]/40 font-extrabold'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           )}
         >
-          <FileText size={15} className={activeTab === 'resignation' ? 'text-rose-600' : 'text-slate-500'} />
+          <FileText size={15} className={activeTab === 'resignation' ? 'text-[#D4AF37]' : 'text-slate-500'} />
           <span>Resignation &amp; Handover Clearance</span>
           {pendingResignationCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black leading-none shadow-xs animate-pulse">
@@ -1353,11 +1380,11 @@ export const AttendancePage: React.FC = () => {
         </button>
       </div>
 
-      {activeTab === 'leave_od' ? (
+      {(activeTab === 'leave_od' || (isAdminRole && activeTab !== 'resignation')) ? (
         <LeaveODPanel />
       ) : activeTab === 'resignation' ? (
         <ResignationExitPanel />
-      ) : (
+      ) : !isAdminRole ? (
         <>
           {/* Mandatory Real-Time Current Device Location Gate & Google Maps Live View (All Roles) */}
           <div className="mb-6 space-y-3">
@@ -2553,13 +2580,15 @@ export const AttendancePage: React.FC = () => {
         })()}
       </AnimatePresence>
       </>
-      )}
+      ) : null}
 
       {/* ──────────────────────────────────────────────────
-          MODAL 1: HISTORICAL AUDIT LOG WITH REAL LOCATION & PUNCH DATA
+          MODAL 1 & 2: HISTORICAL AUDIT LOG & MONTHLY PREVIEW (Non-Admin Employees Only)
           ────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showHistoryModal && (
+      {!isAdminRole && (
+        <>
+          <AnimatePresence>
+            {showHistoryModal && (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-xs"
             onMouseDown={() => setShowHistoryModal(false)}
@@ -2887,7 +2916,9 @@ export const AttendancePage: React.FC = () => {
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+          </AnimatePresence>
+        </>
+      )}
     </div>
   );
 };

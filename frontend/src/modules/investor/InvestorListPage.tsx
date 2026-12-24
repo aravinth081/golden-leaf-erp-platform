@@ -11,6 +11,7 @@ import {
 import type { Investor } from '../../types/investor.types';
 import { getInvestors, getLocalInvestors } from '../../services/investorService';
 import { formatINR } from '../../utils/fdCalculations';
+import { formatInvestorTenure } from '../../utils/tenureFormat';
 import { Investor360Drawer } from './components/Investor360Drawer';
 import { InvestorRegistrationModal } from './components/InvestorRegistrationModal';
 import { InvestorBondCertificateModal } from './components/InvestorBondCertificateModal';
@@ -98,11 +99,7 @@ export const InvestorListPage: React.FC = () => {
             ? Math.round((principal * (rate / 100)) / 12)
             : 0;
 
-    const tenure = inv.tenureMonths
-      ? `${inv.tenureMonths}M (${payoutFreq})`
-      : inv.tenureYears
-        ? `${inv.tenureYears}Y (${payoutFreq})`
-        : `12M (${payoutFreq})`;
+    const tenure = `${formatInvestorTenure(inv.tenureMonths, inv.tenureYears)} (${payoutFreq})`;
 
     return { principal, rate, monthly, tenure };
   };

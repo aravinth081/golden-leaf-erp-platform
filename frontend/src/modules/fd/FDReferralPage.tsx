@@ -4,13 +4,18 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useEffect } from 'react';
+import { Navigate } from 'react-router-dom';
 import { Send, CheckCircle2, Phone, User, Hash, ClipboardList } from 'lucide-react';
 import { submitFDReferral, getFDReferrals } from '../../services/fdService';
 import type { FDReferral } from '../../types/fd.types';
+import { canAccessFDLeadReferral, isAdminOrSuperAdminRole } from '../../types';
 import { useAuthStore } from '../../store';
 
 export const FDReferralPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  const userRole = user?.customClaims?.role;
+  const isBlockedAdmin = isAdminOrSuperAdminRole(userRole);
+  const canAccessPortal = !isBlockedAdmin && (!userRole || canAccessFDLeadReferral(userRole));
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -21,16 +26,29 @@ export const FDReferralPage: React.FC = () => {
   const [myReferrals, setMyReferrals] = useState<FDReferral[]>([]);
 
   const loadReferrals = async () => {
-    const list = await getFDReferrals();
+    if (!canAccessPortal) return;
+    const list = await getFDReferrals(undefined, userRole);
     setMyReferrals(list);
   };
 
   useEffect(() => {
+    if (!canAccessPortal) return;
     loadReferrals();
-  }, []);
+  }, [canAccessPortal]);
+
+  if (isBlockedAdmin) {
+    return <Navigate to="/fixed-deposits" replace />;
+  }
+
+  if (userRole && !canAccessFDLeadReferral(userRole)) {
+    return <Navigate to="/unauthorized" replace />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canAccessPortal) {
+      return;
+    }
     if (!customerName.trim() || customerPhone.trim().length !== 10 || !employeeCode.trim()) {
       alert('Please provide valid customer name, 10-digit mobile number, and referring Employee Code / ID.');
       return;
@@ -45,7 +63,8 @@ export const FDReferralPage: React.FC = () => {
         user?.uid || 'user_cro',
         user?.displayName || 'CRO Staff',
         user?.customClaims?.branchId || 'branch_chennai',
-        notes
+        notes,
+        userRole
       );
 
       setSubmittedSuccess(true);

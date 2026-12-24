@@ -5575,7 +5575,7 @@ export const ReportViewPage: React.FC<ReportViewPageProps> = ({ type: propType }
                           </td>
                           <td className="py-3.5 px-3 text-center whitespace-nowrap">
                             <span className="font-manrope font-bold text-xs text-[#0B1F3A] bg-blue-50 px-2.5 py-1 rounded-full border border-blue-100">
-                              {b.totalCustomers || 0}
+                              {b.totalCustomers || ''}
                             </span>
                           </td>
                           <td className="py-3.5 px-4 text-right whitespace-nowrap tabular-nums">

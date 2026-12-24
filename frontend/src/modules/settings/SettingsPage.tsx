@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { PageHeader, Card, Button, Input, Select, Tabs } from '../../components/ui';
 import { useUIStore } from '../../store';
+import { parseEditableNumber } from '../../utils/numericInput';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 
 interface LoanPlan {
@@ -530,34 +531,34 @@ export const SettingsPage: React.FC = () => {
                   <Input
                     label="Principal Amount (₹)"
                     type="number"
-                    value={newPlan.principal}
-                    onChange={(e) => setNewPlan({ ...newPlan, principal: Number(e.target.value) })}
+                    value={newPlan.principal ?? ''}
+                    onChange={(e) => setNewPlan({ ...newPlan, principal: parseEditableNumber(e.target.value) === '' ? undefined : Number(e.target.value) })}
                   />
                   <Input
                     label="Tenure (Weeks)"
                     type="number"
-                    value={newPlan.weeks}
-                    onChange={(e) => setNewPlan({ ...newPlan, weeks: Number(e.target.value) })}
+                    value={newPlan.weeks ?? ''}
+                    onChange={(e) => setNewPlan({ ...newPlan, weeks: parseEditableNumber(e.target.value) === '' ? undefined : Number(e.target.value) })}
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-4">
                   <Input
                     label="Weekly EMI (₹)"
                     type="number"
-                    value={newPlan.weeklyAmount}
-                    onChange={(e) => setNewPlan({ ...newPlan, weeklyAmount: Number(e.target.value) })}
+                    value={newPlan.weeklyAmount ?? ''}
+                    onChange={(e) => setNewPlan({ ...newPlan, weeklyAmount: parseEditableNumber(e.target.value) === '' ? undefined : Number(e.target.value) })}
                   />
                   <Input
                     label="Interest (% p.a.)"
                     type="number"
-                    value={newPlan.interestRate}
-                    onChange={(e) => setNewPlan({ ...newPlan, interestRate: Number(e.target.value) })}
+                    value={newPlan.interestRate ?? ''}
+                    onChange={(e) => setNewPlan({ ...newPlan, interestRate: parseEditableNumber(e.target.value) === '' ? undefined : Number(e.target.value) })}
                   />
                   <Input
                     label="Proc. Fee (₹)"
                     type="number"
-                    value={newPlan.processingFee}
-                    onChange={(e) => setNewPlan({ ...newPlan, processingFee: Number(e.target.value) })}
+                    value={newPlan.processingFee ?? ''}
+                    onChange={(e) => setNewPlan({ ...newPlan, processingFee: parseEditableNumber(e.target.value) === '' ? undefined : Number(e.target.value) })}
                   />
                 </div>
 

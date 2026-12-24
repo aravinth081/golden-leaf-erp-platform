@@ -73,12 +73,7 @@ const SalaryAmountInput: React.FC<{
         inputMode="numeric"
         autoComplete="off"
         value={value}
-        placeholder="0"
-        onFocus={(e) => {
-          if (e.currentTarget.value === '0') {
-            e.currentTarget.select();
-          }
-        }}
+        placeholder=""
         onChange={(e) => onChange(sanitizeSalaryInput(e.target.value))}
         className={`h-10 w-full pl-7 pr-3 rounded-xl bg-slate-50/60 focus:bg-white border border-slate-200/90 focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 focus:outline-none font-manrope tabular-nums text-[13px] transition-all ${
           bold ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'

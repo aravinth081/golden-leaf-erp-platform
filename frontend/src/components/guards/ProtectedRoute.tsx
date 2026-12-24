@@ -6,17 +6,21 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
-import type { UserRole } from '../../types';
+import { normalizeUserRole, type UserRole } from '../../types';
 import { PageSkeleton } from '../ui';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
   allowedRoles?: UserRole[];
+  deniedRoles?: UserRole[];
+  deniedRedirectTo?: string;
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   allowedRoles,
+  deniedRoles,
+  deniedRedirectTo = '/unauthorized',
 }) => {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isLoading = useAuthStore((s) => s.isLoading);
@@ -43,9 +47,17 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Role check (Super Admin has unrestricted access across every route on the platform)
-  if (allowedRoles && allowedRoles.length > 0 && userRole !== 'admin') {
-    if (!userRole || !allowedRoles.includes(userRole)) {
+  // Normalize authenticated role across raw / aliased claims (e.g., super_admin -> admin)
+  const normalizedRole = userRole ? normalizeUserRole(userRole) : undefined;
+
+  // Explicit route deny list takes precedence over Super Admin unrestricted access
+  if (deniedRoles && deniedRoles.length > 0 && normalizedRole && deniedRoles.includes(normalizedRole)) {
+    return <Navigate to={deniedRedirectTo} replace />;
+  }
+
+  // Role check (Super Admin has unrestricted access across all other routes on the platform)
+  if (allowedRoles && allowedRoles.length > 0 && normalizedRole !== 'admin') {
+    if (!normalizedRole || !allowedRoles.includes(normalizedRole)) {
       return <Navigate to="/unauthorized" replace />;
     }
   }

@@ -235,12 +235,45 @@ export const GoldLoanPage: React.FC = () => {
       goldLoanService.dualCustodyVaultSign(loanId, role, signerName);
       addToast({
         type: 'success',
-        title: 'Dual-Custody Vault Signed',
-        message: `Successfully verified and recorded digital signature as ${role.replace('_', ' ').toUpperCase()}.`,
+        title: role === 'branch_manager' ? 'Branch Manager Approved' : 'Appraiser Sign-Off Recorded',
+        message:
+          role === 'branch_manager'
+            ? 'Forwarded to Admin for Final Approval.'
+            : 'Credit Manager / Appraiser verification recorded.',
       });
       handleRefresh();
     } catch (e: any) {
       addToast({ type: 'error', title: 'Sign-off Failed', message: e.message });
+    }
+  };
+
+  const handleBranchManagerApprove = (loanId: string) => {
+    try {
+      const bmName = currentUser?.displayName || 'Branch Manager';
+      goldLoanService.approveByBranchManager(loanId, bmName);
+      addToast({
+        type: 'success',
+        title: 'Approved by Branch Manager',
+        message: 'Gold loan forwarded to Admin for Final Approval.',
+      });
+      handleRefresh();
+    } catch (e: any) {
+      addToast({ type: 'error', title: 'Approval Failed', message: e.message });
+    }
+  };
+
+  const handleAdminFinalApprove = (loanId: string) => {
+    try {
+      const adminName = currentUser?.displayName || 'Administrator';
+      goldLoanService.approveByAdminFinal(loanId, adminName);
+      addToast({
+        type: 'success',
+        title: 'Admin Final Approval Complete',
+        message: 'Gold loan is now Ready to Disposal in Branch Manager role.',
+      });
+      handleRefresh();
+    } catch (e: any) {
+      addToast({ type: 'error', title: 'Final Approval Failed', message: e.message });
     }
   };
 
@@ -291,14 +324,22 @@ export const GoldLoanPage: React.FC = () => {
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-            Awaiting Vault
+            Pending BM Approval
           </span>
         );
+      case 'BM_APPROVED_PENDING_ADMIN':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+            Pending Admin Approval
+          </span>
+        );
+      case 'READY_FOR_DISPOSAL':
       case 'VAULT_LOCKED_PENDING_UTR':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            Pending UTR
+            Ready to Disposal
           </span>
         );
       case 'ACTIVE_IN_VAULT':
@@ -956,18 +997,41 @@ export const GoldLoanPage: React.FC = () => {
                                 <span>Ticket</span>
                               </button>
 
-                              {!bothSigned && (
+                              {loan.status === 'APPRAISED_AWAITING_VAULT' && !cmSigned && userRole === 'credit_manager' && (
                                 <button
                                   type="button"
                                   onClick={() => handleDualSign(loan.id)}
                                   className="px-2.5 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#163359] text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   <Lock size={12} className="text-[#F5D061]" />
-                                  <span>Sign</span>
+                                  <span>Sign Appraisal</span>
                                 </button>
                               )}
 
-                              {bothSigned && (loan.status === 'VAULT_LOCKED_PENDING_UTR' || loan.status === 'APPRAISED_AWAITING_VAULT') && (
+                              {loan.status === 'APPRAISED_AWAITING_VAULT' && cmSigned && !bmSigned && userRole === 'branch_manager' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBranchManagerApprove(loan.id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#163359] text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  <CheckCircle2 size={12} className="text-[#F5D061]" />
+                                  <span>Approve (BM)</span>
+                                </button>
+                              )}
+
+                              {loan.status === 'BM_APPROVED_PENDING_ADMIN' && userRole === 'admin' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdminFinalApprove(loan.id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  <CheckCircle2 size={12} />
+                                  <span>Final Approve</span>
+                                </button>
+                              )}
+
+                              {(loan.status === 'READY_FOR_DISPOSAL' || loan.status === 'VAULT_LOCKED_PENDING_UTR') &&
+                                userRole === 'branch_manager' && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -977,7 +1041,7 @@ export const GoldLoanPage: React.FC = () => {
                                   className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   <IndianRupee size={12} />
-                                  <span>Disburse</span>
+                                  <span>Disposal</span>
                                 </button>
                               )}
 
@@ -988,7 +1052,7 @@ export const GoldLoanPage: React.FC = () => {
                                   className="px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap shadow-2xs"
                                 >
                                   <Award size={12} />
-                                  <span>Redeem</span>
+                                  <span>Release</span>
                                 </button>
                               )}
                             </div>
@@ -1237,10 +1301,14 @@ export const GoldLoanPage: React.FC = () => {
             ? goldLoanService.getLoanById(selectedLoanForPawnTicket.id) || selectedLoanForPawnTicket
             : null
         }
-        onProceedToDisburse={(l) => {
-          setUtrModalLoan(l);
-          setUtrNumber(`UTR${Date.now().toString().slice(-8)}`);
-        }}
+        onProceedToDisburse={
+          userRole === 'branch_manager'
+            ? (l) => {
+                setUtrModalLoan(l);
+                setUtrNumber(`UTR${Date.now().toString().slice(-8)}`);
+              }
+            : undefined
+        }
       />
 
       {/* 4. Gold Redemption & Release Acknowledgment Modal (Sample 12 Part B) */}
@@ -1285,7 +1353,7 @@ export const GoldLoanPage: React.FC = () => {
               <div className="px-5 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#132C52] to-[#1B3A6B] text-white flex items-center justify-between gap-3">
                 <div>
                   <h3 id="utr-modal-title" className="text-sm font-extrabold tracking-tight">
-                    Release Gold Loan Disbursement
+                    Confirm Gold Loan Disposal
                   </h3>
                   <p className="text-[11px] text-slate-300 font-mono mt-0.5">
                     {utrModalLoan.id} • {utrModalLoan.customerName}
@@ -1337,7 +1405,7 @@ export const GoldLoanPage: React.FC = () => {
                       type="submit"
                       className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer transition-colors shadow-xs"
                     >
-                      Confirm &amp; Disburse
+                      Confirm Disposal
                     </button>
                   </div>
                 </form>

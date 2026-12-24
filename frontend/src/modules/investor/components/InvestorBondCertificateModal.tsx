@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { Printer, Download, X, Award, Loader2, ShieldCheck, FileText } from 'lucide-react';
 import type { Investor } from '../../../types/investor.types';
 import { numberToWords } from '../../../utils/fdCalculations';
+import { formatInvestorTenure } from '../../../utils/tenureFormat';
 import { generateInvestorBondPDF } from '../../../utils/pdfLazy';
 import { openBondCertificatePrintWindow, escapeBondHtml } from '../../../utils/bondPrintTemplate';
 import { OFFICIAL_SEAL_URL } from '../../../utils/officialSealDataUrl';
@@ -61,7 +62,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
   const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
   const tenureMonths = Number(investor.tenureMonths || 12);
-  const tenureYears = Number(investor.tenureYears || Math.max(1, Math.round(tenureMonths / 12)));
+  const tenureDisplay = formatInvestorTenure(investor.tenureMonths, investor.tenureYears);
   const payoutFreq = investor.payoutFrequency || 'Monthly';
   const monthlyPayout = investor.monthlyInterest || Math.round((principal * (interestRate / 100)) / 12);
   const totalInterest = investor.totalInterestPayable ?? Math.round(principal * (interestRate / 100) * (tenureMonths / 12));
@@ -157,7 +158,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
         },
         {
           leftLabel: 'Investment Tenure',
-          leftValue: `${tenureYears} Year(s) (${tenureMonths} Months)`,
+          leftValue: tenureDisplay,
           leftMono: true,
           rightLabel: 'Total Interest Yield',
           rightValue: `Rs. ${totalInterest.toLocaleString('en-IN')}`,
@@ -519,7 +520,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                   <tr>
                     <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Investment Tenure</td>
                     <td className="border border-[#C4A247] p-2 font-mono">
-                      {tenureYears} Year(s) ({tenureMonths} Months)
+                      {tenureDisplay}
                     </td>
                     <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Total Interest Yield</td>
                     <td className="border border-[#C4A247] p-2 text-right font-bold font-mono">

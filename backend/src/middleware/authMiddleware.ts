@@ -9,7 +9,7 @@ import jwt from 'jsonwebtoken';
 export interface AuthenticatedUser {
   uid: string;
   email: string;
-  role: 'admin' | 'hr_payroll_manager' | 'branch_manager' | 'credit_manager' | 'collection_agent';
+  role: 'admin' | 'super_admin' | 'hr_payroll_manager' | 'area_manager' | 'branch_manager' | 'credit_manager' | 'collection_agent';
   branchId?: string;
 }
 
@@ -74,7 +74,7 @@ export function requireAdminRole(req: AuthenticatedRequest, res: Response, next:
     return;
   }
 
-  if (req.user.role !== 'admin') {
+  if (req.user.role !== 'admin' && req.user.role !== 'super_admin') {
     res.status(403).json({
       success: false,
       error: '403 Forbidden: Only Admin users are authorized to manage staff profiles.',
@@ -82,6 +82,64 @@ export function requireAdminRole(req: AuthenticatedRequest, res: Response, next:
     return;
   }
 
+  next();
+}
+
+/**
+ * RBAC Middleware: Blocks Admin and Super Admin roles from employee FD Lead Referral submission,
+ * while preserving Credit Manager, CRO, Branch Manager, and Area Manager access.
+ */
+export function requireFDLeadReferralEmployeeRole(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({
+      success: false,
+      error: '401 Unauthorized: Authentication required.',
+    });
+    return;
+  }
+
+  const normalizedRole = String(req.user.role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (normalizedRole === 'admin' || normalizedRole === 'super_admin' || normalizedRole === 'administrator') {
+    res.status(403).json({
+      success: false,
+      error: '403 Forbidden: FD Lead Referral employee portal is disabled for Admin and Super Admin roles.',
+    });
+    return;
+  }
+
+  const allowedReferralRoles = new Set(['credit_manager', 'collection_agent', 'branch_manager', 'area_manager']);
+  if (!allowedReferralRoles.has(normalizedRole)) {
+    res.status(403).json({
+      success: false,
+      error: '403 Forbidden: Insufficient permissions for FD Lead Referral.',
+    });
+    return;
+  }
+
+  next();
+}
+
+/**
+ * Determines whether a backend user role is exempt from mandatory daily attendance,
+ * GPS verification, absence/late penalties, and branch-level attendance gating.
+ */
+export function isAttendanceExemptBackendRole(role?: string | null): boolean {
+  const normalized = String(role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return normalized === 'admin' || normalized === 'super_admin' || normalized === 'administrator';
+}
+
+/**
+ * Backend middleware enforcing Admin & Super Admin attendance exemption.
+ * Ensures administrative requests are never blocked or penalized due to missing punch/location data.
+ */
+export function bypassAttendanceCheckForAdmin(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction
+): void {
+  if (req.user && isAttendanceExemptBackendRole(req.user.role)) {
+    (req as AuthenticatedRequest & { attendanceExempt?: boolean }).attendanceExempt = true;
+  }
   next();
 }
 

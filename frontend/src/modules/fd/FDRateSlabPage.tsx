@@ -91,7 +91,7 @@ const BOOSTER_CARDS: Array<{
 export const FDRateSlabPage: React.FC = () => {
   const [slabs, setSlabs] = useState<FDRateSlab[]>(getRateSlabs());
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editRate, setEditRate] = useState<number>(0);
+  const [editRate, setEditRate] = useState<string>('');
   const [boosters, setBoosters] = useState<FDBoosterRates>(() => getBoosterRates());
   const [editingBooster, setEditingBooster] = useState<BoosterKey | null>(null);
   const editingBoosterRef = useRef<BoosterKey | null>(null);
@@ -155,11 +155,12 @@ export const FDRateSlabPage: React.FC = () => {
 
   const handleStartEdit = (slab: FDRateSlab) => {
     setEditingId(slab.id);
-    setEditRate(slab.baseRate);
+    setEditRate(String(slab.baseRate));
   };
 
   const handleSaveEdit = (id: string) => {
-    const updated = slabs.map((s) => (s.id === id ? { ...s, baseRate: editRate } : s));
+    const parsedRate = parseFloat(editRate);
+    const updated = slabs.map((s) => (s.id === id ? { ...s, baseRate: Number.isFinite(parsedRate) ? parsedRate : s.baseRate } : s));
     setSlabs(updated);
     updateRateSlabs(updated);
     setEditingId(null);
@@ -454,7 +455,7 @@ export const FDRateSlabPage: React.FC = () => {
                           max="20"
                           autoFocus
                           value={editRate}
-                          onChange={(e) => setEditRate(Number(e.target.value))}
+                          onChange={(e) => setEditRate(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') handleSaveEdit(slab.id);
                             if (e.key === 'Escape') handleCancelEdit();

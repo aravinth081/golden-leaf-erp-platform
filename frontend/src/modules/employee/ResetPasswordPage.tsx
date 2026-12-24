@@ -144,6 +144,25 @@ const ResetPasswordPage: React.FC = () => {
     
     try {
       await hardDeleteEmployee(employeeToDelete);
+      // Also purge matching cached staff/employee entries so refresh stays clean
+      try {
+        const empEmail = String(emp?.email || '').toLowerCase();
+        const empUname = empEmail.includes('@') ? empEmail.split('@')[0] : '';
+        for (const key of ['glf_pdf_strict_employees_master', 'glf_staff_profiles_master_v3']) {
+          const raw = localStorage.getItem(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) continue;
+          const next = parsed.filter((row: any) => {
+            const rid = String(row?.id || '');
+            const runame = String(row?.username || '').toLowerCase();
+            return rid !== employeeToDelete && (!empUname || runame !== empUname);
+          });
+          if (next.length !== parsed.length) {
+            localStorage.setItem(key, JSON.stringify(next));
+          }
+        }
+      } catch {}
       addToast({ type: 'success', title: 'Deleted', message: 'Account deleted. Press Ctrl+Z to undo.' });
       fetchEmployees();
     } catch (error) {

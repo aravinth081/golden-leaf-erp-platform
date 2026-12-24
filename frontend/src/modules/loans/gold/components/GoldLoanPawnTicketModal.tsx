@@ -15,6 +15,7 @@ import {
 import {
   computeEffectiveLtvPercent,
   computeGoldLoanTotals,
+  resolveGoldLoanCustodianNames,
 } from '../../../../utils/goldLoanCalculations';
 import { OFFICIAL_SEAL_URL, OFFICIAL_SEAL_DATA_URL } from '../../../../utils/officialSealDataUrl';
 
@@ -66,6 +67,7 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
     isCreditManagerAppraised: false,
     isBranchManagerVaultLocked: false,
   };
+  const custodianNames = resolveGoldLoanCustodianNames(loan);
   const items = Array.isArray(loan.items) ? loan.items : [];
   const totals = computeGoldLoanTotals(loan);
   const effectiveLtv = computeEffectiveLtvPercent(
@@ -75,7 +77,7 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
   );
   const canDisburse =
     Boolean(onProceedToDisburse) &&
-    (loan.status === 'VAULT_LOCKED_PENDING_UTR' || loan.status === 'APPRAISED_AWAITING_VAULT');
+    (loan.status === 'READY_FOR_DISPOSAL' || loan.status === 'VAULT_LOCKED_PENDING_UTR');
 
   // ── 1. CLEAN ISOLATED PRINT (Zero website elements, pure Pawn Ticket) ──
   const handlePrint = () => {
@@ -109,19 +111,17 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Gold Loan Pawn Ticket - ${loan.id}</title>
+          <title> </title>
           <style>
-            @page { size: A4 portrait; margin: 10mm; }
+            @page { size: A4 portrait; margin: 0; }
             * { box-sizing: border-box; margin: 0; padding: 0; }
-            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0B1F3A; background: #fff; padding: 15px; font-size: 11px; line-height: 1.4; }
-            .header-bar { border-bottom: 2.5px solid #0B1F3A; padding-bottom: 12px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-start; }
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0B1F3A; background: #fff; padding: 12mm; font-size: 11px; line-height: 1.4; }
+            .header-bar { border-bottom: 2.5px solid #0B1F3A; padding-bottom: 12px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
             .brand-name { font-size: 20px; font-weight: 900; color: #0B1F3A; letter-spacing: 0.5px; }
             .brand-sub { font-size: 10px; font-weight: 700; color: #996515; margin-top: 3px; }
             .brand-reg { font-size: 9px; color: #64748B; margin-top: 2px; }
-            .badge-box { background: #FEF3C7; border: 1.5px solid #F59E0B; border-radius: 8px; padding: 6px 12px; text-align: right; }
-            .badge-tag { background: #0B1F3A; color: #F5D061; font-size: 8px; font-weight: 800; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; font-family: monospace; }
-            .badge-id { font-size: 12px; font-weight: 900; color: #0B1F3A; margin-top: 3px; font-family: monospace; }
-            .badge-pouch { font-size: 9.5px; font-weight: 700; color: #92400E; font-family: monospace; }
+            .badge-box { background: #FEF3C7; border: 1.5px solid #F59E0B; border-radius: 8px; padding: 10px 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+            .badge-id { font-size: 13px; font-weight: 900; color: #0B1F3A; font-family: monospace; letter-spacing: 0.3px; }
             .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
             .meta-item { display: flex; flex-direction: column; }
             .meta-label { font-size: 8.5px; font-weight: 800; color: #64748B; text-transform: uppercase; margin-bottom: 2px; }
@@ -135,13 +135,13 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
             .finance-val { font-size: 13px; font-weight: 900; color: #065F46; font-family: monospace; margin-top: 2px; }
             .terms-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-left: 3.5px solid #D4AF37; border-radius: 8px; padding: 8px 12px; font-size: 8.5px; color: #475569; line-height: 1.45; margin-bottom: 14px; }
             .sig-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; border-top: 2px solid #0B1F3A; padding-top: 14px; text-align: center; }
-            .sig-card { border: 1px solid #CBD5E1; border-radius: 8px; padding: 8px; height: 118px; display: flex; flex-direction: column; justify-content: space-between; background: #FAFAFA; }
+            .sig-card { border: 1px solid #CBD5E1; border-radius: 8px; padding: 8px 10px; height: 136px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; background: #FAFAFA; }
             .sig-card.bm { border: 2px solid #0B1F3A; background: #FFFDF7; }
-            .sig-seal-img { width: 66px; height: 66px; object-fit: contain; display: block; margin: 2px auto; }
-            .sig-label { font-size: 8.5px; font-weight: 800; text-transform: uppercase; color: #64748B; }
+            .sig-seal-img { width: 82px; height: 82px; object-fit: contain; display: block; margin: auto; }
+            .sig-label { font-size: 8.5px; font-weight: 800; text-transform: uppercase; color: #64748B; width: 100%; }
             .sig-card.bm .sig-label { color: #0B1F3A; }
             .sig-tag { display: inline-block; font-size: 8px; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin: auto; }
-            .sig-name { font-size: 10px; font-weight: 800; color: #0B1F3A; }
+            .sig-name { font-size: 10px; font-weight: 800; color: #0B1F3A; width: 100%; }
             .footer-note { text-align: center; font-size: 8px; color: #94A3B8; margin-top: 12px; border-top: 1px dashed #CBD5E1; padding-top: 6px; }
           </style>
         </head>
@@ -150,12 +150,10 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
             <div>
               <div class="brand-name">GOLDENLEAF FINANCE LIMITED</div>
               <div class="brand-sub">Branch Office: ${loan.branchName || 'Main Branch'} (${loan.branchId}) | Official Gold Loan Pawn Ticket & Ornament Pledge Receipt</div>
-              <div class="brand-reg">Regd. Office: Anna Nagar, Chennai | Custodian Vault Safe No: <strong>${safeLocation.safeNumber}</strong> | Form GL-PLG-12A</div>
+              <div class="brand-reg">Regd. Office: Anna Nagar, Chennai | TN Pawn Brokers Act Compliant</div>
             </div>
             <div class="badge-box">
-              <span class="badge-tag">PART A: PLEDGE RECEIPT</span>
               <div class="badge-id">${loan.id}</div>
-              <div class="badge-pouch">Pouch: ${loan.tamperProofPacketSerialNo}</div>
             </div>
           </div>
 
@@ -163,7 +161,7 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
             <div class="meta-item"><span class="meta-label">Borrower Full Name</span><span class="meta-val">${loan.customerName}</span></div>
             <div class="meta-item"><span class="meta-label">Mobile Number</span><span class="meta-val">+91 ${loan.customerMobile.replace('+91', '').trim()}</span></div>
             <div class="meta-item"><span class="meta-label">Nominee Details</span><span class="meta-val">${loan.nomineeName || 'Nominee'} (${loan.nomineeRelationship || 'Family'})</span></div>
-            <div class="meta-item"><span class="meta-label">Vault Slot Location</span><span class="meta-val-mono">${safeLocation.safeNumber} / ${safeLocation.rackCabinet} / ${safeLocation.traySlot}</span></div>
+            <div class="meta-item"><span class="meta-label">Pawn Issue Date</span><span class="meta-val-mono">${loan.createdAt ? loan.createdAt.slice(0, 10) : new Date().toLocaleDateString('en-IN')}</span></div>
           </div>
 
           <table>
@@ -196,7 +194,7 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
           <div class="finance-box">
             <div><span class="meta-label">Sanctioned Loan Principal</span><div class="finance-val">₹${Number(loan.sanctionedLoanAmount || 0).toLocaleString('en-IN')}.00</div></div>
             <div><span class="meta-label">Repayment Scheme</span><div class="meta-val" style="margin-top: 2px;">${loan.repaymentScheme || 'Monthly Interest Servicing'}</div></div>
-            <div><span class="meta-label">Interest Rate & Monthly Dues</span><div class="meta-val" style="color: #1E40AF; margin-top: 2px;">${loan.interestRateAnnual || 12}% p.a. (₹${Number(loan.monthlyInterestAmount || 0).toLocaleString('en-IN')}/mo)</div></div>
+            <div><span class="meta-label">Interest Rate &amp; Dues</span><div class="meta-val" style="color: #1E40AF; margin-top: 2px;">${loan.interestRateAnnual || 12}% p.a.</div></div>
             <div><span class="meta-label">Maturity Due Date</span><div class="meta-val" style="color: #B91C1C; margin-top: 2px;">${loan.maturityDate || '-'}</div></div>
           </div>
 
@@ -213,12 +211,12 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
             <div class="sig-card">
               <span class="sig-label">Appraiser / Credit Manager</span>
               <div style="margin: auto 0;"><span class="sig-tag" style="background: #DBEAFE; color: #1E40AF;">PURITY & WT VERIFIED</span></div>
-              <span class="sig-name">${dualSign.creditManagerName || 'Credit Manager'}</span>
+              <span class="sig-name">${custodianNames.creditManagerName}</span>
             </div>
             <div class="sig-card bm">
               <span class="sig-label">Branch Manager / Custodian</span>
               <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
-              <span class="sig-name">${dualSign.branchManagerName || 'Branch Manager'}</span>
+              <span class="sig-name">${custodianNames.branchManagerName}</span>
             </div>
           </div>
 
@@ -275,7 +273,7 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
           className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
         >
           <CheckCircle2 size={13} />
-          <span>Approve & Disburse</span>
+          <span>Proceed to Disposal</span>
         </button>
       )}
 
@@ -326,6 +324,10 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
         {/* Global Print Isolation Style to ensure native print also ignores background page */}
         <style>{`
           @media print {
+            @page {
+              size: A4 portrait;
+              margin: 0;
+            }
             body {
               visibility: hidden !important;
               background: #fff !important;
@@ -607,7 +609,7 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
 
               {/* Signature Blocks */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 pt-4 border-t-2 border-[#0B1F3A] text-center">
-                <div className="border border-slate-300 rounded-xl p-3 min-h-[148px] flex flex-col justify-between bg-slate-50/40">
+                <div className="border border-slate-300 rounded-xl p-3 min-h-[160px] flex flex-col justify-between bg-slate-50/40">
                   <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
                     Borrower Pledge Signature
                   </span>
@@ -617,7 +619,7 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
                   <strong className="text-[#0B1F3A] truncate font-extrabold">{loan.customerName}</strong>
                 </div>
 
-                <div className="border border-slate-300 rounded-xl p-3 min-h-[148px] flex flex-col justify-between bg-slate-50/40">
+                <div className="border border-slate-300 rounded-xl p-3 min-h-[160px] flex flex-col justify-between bg-slate-50/40">
                   <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
                     Appraiser / Credit Manager
                   </span>
@@ -627,21 +629,21 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
                     </span>
                   </div>
                   <strong className="text-blue-950 truncate font-extrabold">
-                    {dualSign.creditManagerName || 'Credit Manager'}
+                    {custodianNames.creditManagerName}
                   </strong>
                 </div>
 
-                <div className="border-2 border-[#0B1F3A] rounded-xl p-3 min-h-[148px] flex flex-col justify-between bg-[#FFFDF7]">
+                <div className="border-2 border-[#0B1F3A] rounded-xl p-3 min-h-[160px] flex flex-col justify-between bg-[#FFFDF7]">
                   <span className="text-[9px] font-bold uppercase tracking-wider text-[#0B1F3A]">
                     Branch Manager / Custodian
                   </span>
                   <img
                     src={OFFICIAL_SEAL_URL}
                     alt="Golden Leaf Finance Official Seal"
-                    className="w-20 h-20 object-contain mx-auto my-1 pointer-events-none select-none"
+                    className="w-24 h-24 object-contain mx-auto my-1 pointer-events-none select-none"
                   />
                   <strong className="text-[#0B1F3A] truncate font-extrabold">
-                    {dualSign.branchManagerName || 'Branch Manager'}
+                    {custodianNames.branchManagerName}
                   </strong>
                 </div>
               </div>

@@ -2666,7 +2666,13 @@ export function getBranchLoanPortfolioSummary(branchId?: string | null): BranchL
   const goldCount = goldList.length;
   const goldDisbursed = goldList.reduce((acc, g) => acc + (g.sanctionedLoanAmount || 0), 0);
   const goldOutstanding = goldList.reduce((acc, g) => acc + (g.status === 'REDEEMED_PACKET_RELEASED' ? 0 : g.sanctionedLoanAmount), 0);
-  const goldPending = goldList.filter((g) => g.status === 'APPRAISED_AWAITING_VAULT' || g.status === 'VAULT_LOCKED_PENDING_UTR').length;
+  const goldPending = goldList.filter(
+    (g) =>
+      g.status === 'APPRAISED_AWAITING_VAULT' ||
+      g.status === 'BM_APPROVED_PENDING_ADMIN' ||
+      g.status === 'READY_FOR_DISPOSAL' ||
+      g.status === 'VAULT_LOCKED_PENDING_UTR'
+  ).length;
 
   return {
     groupLoans: { count: groupCount, totalDisbursed: groupDisbursed, totalOutstanding: groupOutstanding, totalPending: groupPending },

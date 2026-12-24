@@ -32,6 +32,7 @@ import {
   type LoanCollectionCycle,
 } from '../utils/loanCycleRules';
 import { filterByBranchIfScoped } from '../utils/croAccessScope';
+import { isAdminOrSuperAdminRole } from '../types/auth.types';
 
 // ══════════════════════════════════════════════════════════
 // 1. CUSTOMER MONITORING DATA TYPES & METHODS
@@ -322,7 +323,7 @@ export async function refreshMonitoringDataFromCloud(force = false): Promise<voi
         ]);
 
       if (groupsRes.ok) {
-        writeSyncedCache(groupsRes.items, GROUPS_STORAGE_KEY, 'glf-collection-groups-updated');
+        writeSyncedCache(groupsRes.items, GROUPS_STORAGE_KEY, 'glf-collection-groups-updated', true);
       }
       if (rawCustomersRes.ok || clientsRes.ok || applicantsRes.ok) {
         const enrichedCustomers = mergeCustomerEnrichmentFromCloud(
@@ -505,6 +506,20 @@ export function deleteBranchCollectionGroup(groupId: string): boolean {
   const filtered = all.filter((g) => g.id !== groupId);
   if (filtered.length === all.length) return false;
   saveBranchCollectionGroups(filtered);
+
+  if (isSupabaseConfigured() && supabase) {
+    supabase
+      .from('documents')
+      .update({ is_deleted: true, updated_at: new Date().toISOString() })
+      .eq('collection', 'collection_groups')
+      .eq('id', groupId)
+      .then(
+        ({ error }) => {
+          if (error) console.warn('[Supabase] Collection group delete error:', error);
+        },
+        (e: unknown) => console.warn('[Supabase] Collection group delete failed:', e)
+      );
+  }
   return true;
 }
 
@@ -1226,16 +1241,30 @@ let lastCollectionSyncAt = 0;
 let inFlightCollectionFetch: Promise<MonitoredCollection[]> | null = null;
 let collectionRealtimeSeq = 0;
 
+function getDeletedCollectionIdsSet(): Set<string> {
+  try {
+    const raw = localStorage.getItem('glf_deleted_collection_ids');
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
 function readLocalMonitoredCollections(): MonitoredCollection[] {
   try {
+    const deletedIds = getDeletedCollectionIdsSet();
     if (typeof window !== 'undefined' && window.localStorage) {
-      return readList<MonitoredCollection>(COLLECTION_STORAGE_KEY);
+      const list = readList<MonitoredCollection>(COLLECTION_STORAGE_KEY);
+      return deletedIds.size > 0 ? list.filter((c) => c && !deletedIds.has(c.id)) : list;
     }
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(COLLECTION_STORAGE_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+      const list = Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+      return deletedIds.size > 0 ? list.filter((c: any) => c && !deletedIds.has(c.id)) : list;
     }
   } catch (e) {
     console.warn('Error reading collection records', e);
@@ -1292,15 +1321,31 @@ export async function fetchMonitoredCollectionsFromSupabase(
         return readLocalMonitoredCollections();
       }
 
+      const deletedIds = getDeletedCollectionIdsSet();
+      const cloudIds = new Set<string>();
       const byId = new Map<string, MonitoredCollection>();
       for (const c of readLocalMonitoredCollections()) {
-        if (c?.id) byId.set(c.id, c);
+        if (c?.id && !deletedIds.has(c.id)) byId.set(c.id, c);
       }
       for (const row of rows) {
         const cloudCol = row?.data as MonitoredCollection | undefined;
         if (!cloudCol || !cloudCol.id) continue;
+        cloudIds.add(cloudCol.id);
+        if (deletedIds.has(cloudCol.id)) continue;
         const existing = byId.get(cloudCol.id);
         byId.set(cloudCol.id, existing ? { ...existing, ...cloudCol } : cloudCol);
+      }
+
+      // Prune deleted IDs that cloud has confirmed deleted
+      if (deletedIds.size > 0) {
+        const stillPending = Array.from(deletedIds).filter((id) => cloudIds.has(id));
+        try {
+          if (stillPending.length === 0) {
+            localStorage.removeItem('glf_deleted_collection_ids');
+          } else {
+            localStorage.setItem('glf_deleted_collection_ids', JSON.stringify(stillPending));
+          }
+        } catch {}
       }
 
       const merged = Array.from(byId.values());
@@ -1890,7 +1935,7 @@ export function getMonitoredAttendance(
     branches
   ).filter(
     (emp) =>
-      emp.role !== 'admin' &&
+      !isAdminOrSuperAdminRole(emp.role) &&
       emp.status !== 'suspended' &&
       emp.status !== 'RELIEVED (INACTIVE)'
   );
@@ -2118,9 +2163,9 @@ export function getMonitoredAttendance(
     }
   });
 
-  // Include any cloud GPS punches whose staff profile hasn't synced locally yet
+  // Include any cloud GPS punches whose staff profile hasn't synced locally yet (Admin/Super Admin excluded from compliance)
   gpsRecords.forEach((g) => {
-    if (g.date !== targetDate) return;
+    if (g.date !== targetDate || isAdminOrSuperAdminRole(g.role)) return;
     const key = (g.employeeId || '').trim().toLowerCase();
     const nameKey = (g.employeeName || '').trim().toLowerCase();
     if ((key && processedKeys.has(key)) || (nameKey && processedKeys.has(nameKey))) return;

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui';
 import { useAuthStore, useUIStore } from '../../store';
+import { parseEditableNumber, toNumericValue } from '../../utils/numericInput';
 import {
   getSalaryRevisions,
   getActiveSalary,
@@ -136,11 +137,11 @@ export const HRPayrollDashboardPage: React.FC = () => {
     designation: '',
     costCenter: 'Operations' as CostCenter,
     employmentType: 'full_time' as EmploymentType,
-    ctcAnnual: 0,
-    baseMonthly: 0,
-    hraMonthly: 0,
-    specialAllowance: 0,
-    variablePayMonthly: 0,
+    ctcAnnual: '' as number | '',
+    baseMonthly: '' as number | '',
+    hraMonthly: '' as number | '',
+    specialAllowance: '' as number | '',
+    variablePayMonthly: '' as number | '',
     revisionReason: '',
   });
 
@@ -192,10 +193,10 @@ export const HRPayrollDashboardPage: React.FC = () => {
     employeeName: '',
     resignationDate: new Date().toISOString().split('T')[0],
     lastWorkingDay: new Date().toISOString().split('T')[0],
-    gratuityAmount: 0,
-    leaveEncashmentAmount: 0,
-    noticePeriodRecovery: 0,
-    unpaidSalary: 0,
+    gratuityAmount: '' as number | '',
+    leaveEncashmentAmount: '' as number | '',
+    noticePeriodRecovery: '' as number | '',
+    unpaidSalary: '' as number | '',
   });
 
   const [expenseForm, setExpenseForm] = useState({
@@ -203,7 +204,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
     employeeName: '',
     branchId: 'BR-01',
     category: 'travel' as ExpenseClaim['category'],
-    amount: 0,
+    amount: '' as number | '',
     description: '',
     date: new Date().toISOString().split('T')[0],
     hasGstItc: true,
@@ -328,6 +329,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
           id: emp.id,
           name: emp.name,
           branchId: emp.branchId,
+          role: emp.role,
           designation: activeSal?.designation || emp.designation,
           costCenter: activeSal?.costCenter || vault?.costCenter || 'Operations',
           employmentType: activeSal?.employmentType || vault?.employmentType || 'full_time',
@@ -425,7 +427,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
           employeeName: expenseForm.employeeName,
           branchId: expenseForm.branchId,
           category: expenseForm.category,
-          amount: expenseForm.amount,
+          amount: toNumericValue(expenseForm.amount),
           description: expenseForm.description,
           date: expenseForm.date,
           hasGstItc: expenseForm.hasGstItc,
@@ -553,7 +555,17 @@ export const HRPayrollDashboardPage: React.FC = () => {
     e.preventDefault();
     if (!user) return;
     try {
-      createSalaryRevision(salaryForm, user);
+      createSalaryRevision(
+        {
+          ...salaryForm,
+          ctcAnnual: toNumericValue(salaryForm.ctcAnnual),
+          baseMonthly: toNumericValue(salaryForm.baseMonthly),
+          hraMonthly: toNumericValue(salaryForm.hraMonthly),
+          specialAllowance: toNumericValue(salaryForm.specialAllowance),
+          variablePayMonthly: toNumericValue(salaryForm.variablePayMonthly),
+        },
+        user
+      );
       addToast({
         type: 'success',
         title: 'Salary Revision Enacted',
@@ -642,7 +654,16 @@ export const HRPayrollDashboardPage: React.FC = () => {
   const handleCreateFnF = (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    createFnFSettlement(fnfForm, user);
+    createFnFSettlement(
+      {
+        ...fnfForm,
+        gratuityAmount: toNumericValue(fnfForm.gratuityAmount),
+        leaveEncashmentAmount: toNumericValue(fnfForm.leaveEncashmentAmount),
+        noticePeriodRecovery: toNumericValue(fnfForm.noticePeriodRecovery),
+        unpaidSalary: toNumericValue(fnfForm.unpaidSalary),
+      },
+      user
+    );
     addToast({
       type: 'info',
       title: 'F&F Settlement Created',
@@ -894,7 +915,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
           </div>
           <div className="mt-2.5 flex items-baseline gap-1.5 min-w-0">
             <span className="text-[24px] leading-none font-extrabold text-[#0B1F3A] font-manrope tabular-nums tracking-tight truncate">
-              {selectedRun ? `₹${selectedRun.netPayout.toLocaleString('en-IN')}` : '₹0'}
+              {selectedRun ? `₹${selectedRun.netPayout.toLocaleString('en-IN')}` : ''}
             </span>
             <span className="text-xs font-semibold text-slate-500 shrink-0">
               {selectedRun ? 'Net' : 'No Run'}
@@ -1353,7 +1374,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                               </td>
                               <td className="py-3.5 px-3 text-right whitespace-nowrap font-manrope tabular-nums">
                                 <div className={`font-bold ${totalDed > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                                  {totalDed > 0 ? `− ₹${totalDed.toLocaleString('en-IN')}` : '₹0'}
+                                  {totalDed > 0 ? `− ₹${totalDed.toLocaleString('en-IN')}` : ''}
                                 </div>
                                 <div className="text-[10.5px] text-slate-500 mt-0.5">
                                   {s.employmentType === 'consultant' ? (
@@ -2949,7 +2970,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                           <input
                             type="number"
                             value={salaryForm.ctcAnnual}
-                            onChange={(e) => setSalaryForm({ ...salaryForm, ctcAnnual: Number(e.target.value) })}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, ctcAnnual: parseEditableNumber(e.target.value) })}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                             required
                           />
@@ -2959,7 +2980,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                           <input
                             type="number"
                             value={salaryForm.baseMonthly}
-                            onChange={(e) => setSalaryForm({ ...salaryForm, baseMonthly: Number(e.target.value) })}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, baseMonthly: parseEditableNumber(e.target.value) })}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                             required
                           />
@@ -2972,7 +2993,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                           <input
                             type="number"
                             value={salaryForm.hraMonthly}
-                            onChange={(e) => setSalaryForm({ ...salaryForm, hraMonthly: Number(e.target.value) })}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, hraMonthly: parseEditableNumber(e.target.value) })}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                           />
                         </div>
@@ -2981,7 +3002,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                           <input
                             type="number"
                             value={salaryForm.specialAllowance}
-                            onChange={(e) => setSalaryForm({ ...salaryForm, specialAllowance: Number(e.target.value) })}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, specialAllowance: parseEditableNumber(e.target.value) })}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                           />
                         </div>
@@ -2990,7 +3011,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                           <input
                             type="number"
                             value={salaryForm.variablePayMonthly}
-                            onChange={(e) => setSalaryForm({ ...salaryForm, variablePayMonthly: Number(e.target.value) })}
+                            onChange={(e) => setSalaryForm({ ...salaryForm, variablePayMonthly: parseEditableNumber(e.target.value) })}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                           />
                         </div>
@@ -3299,7 +3320,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                           <input
                             type="number"
                             value={fnfForm.gratuityAmount}
-                            onChange={(e) => setFnfForm({ ...fnfForm, gratuityAmount: Number(e.target.value) })}
+                            onChange={(e) => setFnfForm({ ...fnfForm, gratuityAmount: parseEditableNumber(e.target.value) })}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                           />
                         </div>
@@ -3309,7 +3330,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                             type="number"
                             value={fnfForm.leaveEncashmentAmount}
                             onChange={(e) =>
-                              setFnfForm({ ...fnfForm, leaveEncashmentAmount: Number(e.target.value) })
+                              setFnfForm({ ...fnfForm, leaveEncashmentAmount: parseEditableNumber(e.target.value) })
                             }
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                           />
@@ -3724,7 +3745,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                           <input
                             type="number"
                             value={expenseForm.amount}
-                            onChange={(e) => setExpenseForm({ ...expenseForm, amount: Number(e.target.value) })}
+                            onChange={(e) => setExpenseForm({ ...expenseForm, amount: parseEditableNumber(e.target.value) })}
                             className="w-full h-9 px-3 rounded-xl border border-slate-200 focus:border-[#D4AF37] font-manrope tabular-nums outline-none"
                             required
                           />
@@ -3764,7 +3785,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                             />
                             <div className="h-9 px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold flex items-center justify-between text-xs font-manrope tabular-nums">
                               <span>Calculated ITC:</span>
-                              <span>₹{Math.round(expenseForm.amount * 0.18).toLocaleString('en-IN')}</span>
+                              <span>₹{Math.round(toNumericValue(expenseForm.amount) * 0.18).toLocaleString('en-IN')}</span>
                             </div>
                           </div>
                         )}

@@ -323,6 +323,31 @@ export function normalizeUserRole(role?: string | null): UserRole {
 }
 
 /**
+ * Returns true if the given role represents an Admin or Super Admin authority
+ * using normalized role claims rather than usernames.
+ */
+export function isAdminOrSuperAdminRole(role?: UserRole | string | null): boolean {
+  if (!role || !role.toString().trim()) return false;
+  return normalizeUserRole(role) === 'admin';
+}
+
+/**
+ * FD Lead Referral portal access is strictly for authorized branch & field roles
+ * (Credit Manager, CRO, Branch Manager, Area Manager) and explicitly denied for Admin / Super Admin.
+ */
+export function canAccessFDLeadReferral(role?: UserRole | string | null): boolean {
+  if (!role || !role.toString().trim()) return false;
+  const normalized = normalizeUserRole(role);
+  if (normalized === 'admin') return false;
+  return (
+    normalized === 'credit_manager' ||
+    normalized === 'collection_agent' ||
+    normalized === 'branch_manager' ||
+    normalized === 'area_manager'
+  );
+}
+
+/**
  * Returns true only when an explicit role resolves to Credit Manager (`credit_manager`).
  * Admin, Branch Manager, Area Manager, and empty/unassigned role values return false.
  */

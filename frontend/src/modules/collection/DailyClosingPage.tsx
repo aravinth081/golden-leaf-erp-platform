@@ -946,10 +946,10 @@ export const DailyClosingPage: React.FC = () => {
                           <div className="text-[11px] text-slate-500">{col.groupName || col.groupId || '—'}</div>
                         </td>
                         <td className="py-3.5 px-4 text-right font-manrope font-bold text-emerald-700 tabular-nums whitespace-nowrap">
-                          ₹{col.collectedAmount?.toLocaleString('en-IN') || 0}
+                          {col.collectedAmount ? `₹${col.collectedAmount.toLocaleString('en-IN')}` : ''}
                         </td>
                         <td className="py-3.5 px-4 text-right font-manrope font-bold text-[#9A7209] tabular-nums whitespace-nowrap">
-                          ₹{col.pendingAmount?.toLocaleString('en-IN') || 0}
+                          {col.pendingAmount ? `₹${col.pendingAmount.toLocaleString('en-IN')}` : ''}
                         </td>
                         <td className="py-3.5 px-4 pr-6 text-center whitespace-nowrap">
                           <span
@@ -1022,14 +1022,14 @@ export const DailyClosingPage: React.FC = () => {
                       <div>
                         <span className="text-[10px] text-slate-400 block uppercase">Collected</span>
                         <span className="font-bold text-emerald-700 text-sm">
-                          ₹{col.collectedAmount?.toLocaleString('en-IN') || 0}
+                          {col.collectedAmount ? `₹${col.collectedAmount.toLocaleString('en-IN')}` : ''}
                         </span>
                       </div>
 
                       <div className="text-right">
                         <span className="text-[10px] text-slate-400 block uppercase">Pending</span>
                         <span className="font-bold text-[#9A7209] text-sm">
-                          ₹{col.pendingAmount?.toLocaleString('en-IN') || 0}
+                          {col.pendingAmount ? `₹${col.pendingAmount.toLocaleString('en-IN')}` : ''}
                         </span>
                       </div>
                     </div>

@@ -343,7 +343,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Loan Amount (A)</label>
               <input
                 type="number"
-                value={docData.loanAmount}
+                value={docData.loanAmount || ''}
                 onChange={(e) => {
                   const val = parseFloat(e.target.value) || 0;
                   handleUpdateFinancials(
@@ -363,7 +363,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <input
                 type="number"
                 step="0.1"
-                value={docData.fixedRoi}
+                value={docData.fixedRoi || ''}
                 onChange={(e) => setDocData({ ...docData, fixedRoi: parseFloat(e.target.value) || 0 })}
                 className="w-full h-9 px-2.5 bg-white border border-slate-300 focus:border-[#D4AF37] rounded-lg text-xs font-semibold font-manrope tabular-nums text-[#0B1F3A] outline-none"
               />
@@ -372,7 +372,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tenure (Months)</label>
               <input
                 type="number"
-                value={docData.tenureMonths}
+                value={docData.tenureMonths || ''}
                 onChange={(e) => setDocData({ ...docData, tenureMonths: parseInt(e.target.value) || 0, numberOfEmis: parseInt(e.target.value) || 0 })}
                 className="w-full h-9 px-2.5 bg-white border border-slate-300 focus:border-[#D4AF37] rounded-lg text-xs font-semibold font-manrope tabular-nums text-[#0B1F3A] outline-none"
               />
@@ -381,7 +381,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tentative EMI (₹)</label>
               <input
                 type="number"
-                value={docData.tentativeEmiAmount}
+                value={docData.tentativeEmiAmount || ''}
                 onChange={(e) => setDocData({ ...docData, tentativeEmiAmount: parseFloat(e.target.value) || 0 })}
                 className="w-full h-9 px-2.5 bg-white border border-slate-300 focus:border-[#D4AF37] rounded-lg text-xs font-bold font-manrope tabular-nums text-[#0B1F3A] outline-none"
               />
@@ -390,7 +390,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Doc &amp; Enrolment Fee</label>
               <input
                 type="number"
-                value={docData.documentationCharges}
+                value={docData.documentationCharges || ''}
                 onChange={(e) => {
                   const val = parseFloat(e.target.value) || 0;
                   const gst = Math.round(val * 0.18);
@@ -410,7 +410,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Life Insurance Premium</label>
               <input
                 type="number"
-                value={docData.lifeInsurancePremium}
+                value={docData.lifeInsurancePremium || ''}
                 onChange={(e) => {
                   const val = parseFloat(e.target.value) || 0;
                   handleUpdateFinancials(
@@ -429,7 +429,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">General Insurance</label>
               <input
                 type="number"
-                value={docData.generalInsurancePremium}
+                value={docData.generalInsurancePremium || ''}
                 onChange={(e) => {
                   const val = parseFloat(e.target.value) || 0;
                   handleUpdateFinancials(

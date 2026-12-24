@@ -4,7 +4,7 @@
 // F&F Offboarding Revocation Guard, and Append-Only Audit Trail
 // ──────────────────────────────────────────────────
 
-import type { AuthUser, UserRole } from '../types/auth.types';
+import { isAdminOrSuperAdminRole, type AuthUser, type UserRole } from '../types/auth.types';
 import type {
   BankDetailChangeRequest,
   DocumentVault,
@@ -600,6 +600,7 @@ export function initiateDraftPayrollRun(
     id: string;
     name: string;
     branchId: string;
+    role?: UserRole | string;
     designation: string;
     costCenter?: CostCenter;
     employmentType?: EmploymentType;
@@ -645,7 +646,10 @@ export function initiateDraftPayrollRun(
     fixedBurnTotal += base + hra + allowance;
     variableIncentiveTotal += variable;
 
-    const lopDays = emp.lopDays || 0;
+    // Admin & Super Admin are strictly exempt from attendance-based LOP salary deductions
+    const isAdminExempt =
+      isAdminOrSuperAdminRole(emp.role) || isAdminOrSuperAdminRole(emp.designation);
+    const lopDays = isAdminExempt ? 0 : (emp.lopDays || 0);
     const workingDays = Math.max(0, daysInMonth - lopDays);
     const proRataGross = Math.round((gross / daysInMonth) * workingDays);
 
@@ -1198,6 +1202,7 @@ export function getEnrolledEmployees(): Array<{
   id: string;
   name: string;
   branchId: string;
+  role?: string;
   designation: string;
   status: string;
 }> {
@@ -1220,6 +1225,7 @@ export function getEnrolledEmployees(): Array<{
             id: e.id,
             name: e.name || e.fullName || 'Employee',
             branchId: e.branchId || 'BR-01',
+            role: e.role || undefined,
             designation: e.designation || (e.role ? e.role.replace(/_/g, ' ').toUpperCase() : 'Staff'),
             status: e.status || 'active',
           }));

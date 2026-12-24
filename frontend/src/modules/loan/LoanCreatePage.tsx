@@ -8,6 +8,7 @@ import { motion } from 'framer-motion';
 import { Calculator } from 'lucide-react';
 import { PageHeader, Card, Button, Input, Select } from '../../components/ui';
 import { calculateLoan } from '../../types';
+import { parseEditableNumber, toNumericValue } from '../../utils/numericInput';
 import { getMonitoredCustomers, getBranchAgents } from '../../services/monitoringDataService';
 import { useAuthStore } from '../../store';
 
@@ -16,7 +17,7 @@ const LoanCreatePage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const userBranch = user?.customClaims?.branchId || null;
 
-  const [principal, setPrincipal] = useState(50000);
+  const [principal, setPrincipal] = useState<number | ''>(50000);
   const [customerOptions, setCustomerOptions] = useState<{ label: string; value: string }[]>([]);
   const [agentOptions, setAgentOptions] = useState<{ label: string; value: string }[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState('');
@@ -38,7 +39,7 @@ const LoanCreatePage: React.FC = () => {
     }
   }, [userBranch]);
 
-  const calc = calculateLoan(principal, 24, 'flat', 24);
+  const calc = calculateLoan(toNumericValue(principal), 24, 'flat', 24);
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-3 sm:p-5 lg:p-6 flex flex-col gap-6 font-body pb-12">
@@ -67,7 +68,7 @@ const LoanCreatePage: React.FC = () => {
               ]}
               containerClassName="md:col-span-2"
             />
-            <Input label="Principal Amount (₹)" type="number" value={principal} onChange={(e) => setPrincipal(Number(e.target.value))} required />
+            <Input label="Principal Amount (₹)" type="number" value={principal} onChange={(e) => setPrincipal(parseEditableNumber(e.target.value))} required />
             <Select
               label="Assigned Agent"
               placeholder={agentOptions.length > 0 ? "Select agent..." : "No agents found for this branch"}

@@ -663,12 +663,14 @@ export async function createStaffProfile(
     role: data.role,
     branchId: data.role === 'ADMIN' ? null : isAllBranchCro ? 'ALL' : (data.branchId || null),
     branchName:
-      branchName ||
-      (data.role === 'ADMIN' || data.role === 'HR'
-        ? 'Corporate HQ (All Branches)'
-        : data.role === 'CRO'
-        ? 'All Branches (Multi-Branch CRO)'
-        : null),
+      data.role === 'ADMIN'
+        ? 'All Branches'
+        : branchName ||
+          (data.role === 'HR'
+            ? 'Corporate HQ (All Branches)'
+            : data.role === 'CRO'
+            ? 'All Branches (Multi-Branch CRO)'
+            : null),
     username: cleanUsername,
     passwordHash,
     status: data.status || 'active',
@@ -831,9 +833,19 @@ export async function updateStaffProfile(
   }
 
   const targetRole = data.role || existing.role;
-  const targetBranchId = data.branchId !== undefined ? data.branchId : existing.branchId;
+  const existingIsAdmin = normalizeStaffRole(existing.role) === 'ADMIN';
+  if (existingIsAdmin && data.role && normalizeStaffRole(data.role) !== 'ADMIN') {
+    throw new Error('403 Forbidden: Admin and Super Admin accounts cannot be reassigned or demoted via employee assignment.');
+  }
+
+  const targetBranchId = existingIsAdmin
+    ? null
+    : data.branchId !== undefined
+    ? data.branchId
+    : existing.branchId;
 
   if (
+    targetRole !== 'ADMIN' &&
     targetRole !== 'HR' &&
     targetRole !== 'CRO' &&
     (!targetBranchId || targetBranchId.trim().length === 0)
@@ -850,9 +862,11 @@ export async function updateStaffProfile(
     fullName: data.fullName?.trim() || existing.fullName,
     email: data.email?.trim().toLowerCase() || existing.email,
     mobile: data.mobile ? data.mobile.replace(/\D/g, '') : existing.mobile,
-    role: targetRole,
-    branchId: isAllBranchCroUpdate ? 'ALL' : (targetBranchId || null),
-    branchName: isAllBranchCroUpdate
+    role: existingIsAdmin ? 'ADMIN' : targetRole,
+    branchId: existingIsAdmin ? null : isAllBranchCroUpdate ? 'ALL' : (targetBranchId || null),
+    branchName: existingIsAdmin
+      ? 'All Branches'
+      : isAllBranchCroUpdate
       ? 'All Branches (Multi-Branch CRO)'
       : resolveBranchName(targetBranchId) ||
         (targetRole === 'HR' ? 'Corporate HQ (All Branches)' : null),
@@ -1029,6 +1043,37 @@ export async function deleteStaffProfile(id: string, actor: AuthUser): Promise<v
   const activeOnly = profiles.filter((p) => p.id !== id && p.username.toLowerCase() !== id.toLowerCase());
   writeStorage(STORAGE_KEY_PROFILES, activeOnly);
 
+  // Also remove any synchronized employee directory cache entries for this staff user
+  const matchTarget = (emp: any): boolean => {
+    if (!emp || typeof emp !== 'object') return false;
+    const empId = String(emp.id || '');
+    const staffId = String(emp.staffProfileId || '');
+    const empDocId = String(emp.employeeDocId || '');
+    const uname = String(emp.username || '').toLowerCase();
+    const targetUsername = (existing?.username || id).toLowerCase();
+    return (
+      empId === id ||
+      staffId === id ||
+      empDocId === id ||
+      Boolean(existing?.employeeId && empId === existing.employeeId) ||
+      Boolean(uname && uname === targetUsername)
+    );
+  };
+  for (const empKey of ['glf_pdf_strict_employees_master', 'glf_employees_cache']) {
+    try {
+      const rawEmp = localStorage.getItem(empKey);
+      if (rawEmp) {
+        const parsed = JSON.parse(rawEmp);
+        if (Array.isArray(parsed)) {
+          const next = parsed.filter((emp) => !matchTarget(emp));
+          if (next.length !== parsed.length) {
+            localStorage.setItem(empKey, JSON.stringify(next));
+          }
+        }
+      }
+    } catch {}
+  }
+
   // Sync soft-delete to Supabase
   if (isSupabaseConfigured() && supabase) {
     try {
@@ -1043,6 +1088,13 @@ export async function deleteStaffProfile(id: string, actor: AuthUser): Promise<v
         updated_at: now,
       }).eq('collection', 'staff_users').eq('id', id);
       if (docErr) console.warn('[Supabase] Staff delete (documents) error:', docErr);
+
+      if (existing?.employeeId) {
+        await supabase.from('documents').update({
+          is_deleted: true,
+          updated_at: now,
+        }).eq('collection', 'employees').eq('id', existing.employeeId);
+      }
 
       invalidateQueryCache('staff:');
     } catch (err) {
@@ -1399,6 +1451,11 @@ export async function createOrUpdateStaffAccount(
         (cleanUsername && normalizeStaffUsername(p.username) === cleanUsername))
   );
   const resolvedExisting = existing || latestMatch || null;
+  const existingIsAdmin = Boolean(resolvedExisting && normalizeStaffRole(resolvedExisting.role) === 'ADMIN');
+  if (existingIsAdmin && staffRole !== 'ADMIN') {
+    throw new Error('403 Forbidden: Admin and Super Admin accounts cannot be reassigned or demoted via employee assignment.');
+  }
+
   const resolvedIsUpdate = isUpdate || !!latestMatch;
   const targetId =
     input.id ||
@@ -1408,7 +1465,10 @@ export async function createOrUpdateStaffAccount(
   let resolvedBranchId: string | null = null;
   let branchName: string;
 
-  if (input.branchId !== undefined) {
+  if (staffRole === 'ADMIN') {
+    resolvedBranchId = null;
+    branchName = 'All Branches';
+  } else if (input.branchId !== undefined) {
     if (input.branchId === null || isCorporateHQBranchValue(input.branchName)) {
       resolvedBranchId = null;
     } else {
@@ -1417,7 +1477,7 @@ export async function createOrUpdateStaffAccount(
     branchName =
       resolveBranchName(resolvedBranchId) ||
       (input.branchName && input.branchName.trim()) ||
-      (staffRole === 'ADMIN' || staffRole === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)');
+      (staffRole === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)');
   } else if (input.branchName && input.branchName.trim()) {
     const requestedBranchName = input.branchName.trim();
     if (isCorporateHQBranchValue(requestedBranchName)) {
@@ -1438,7 +1498,7 @@ export async function createOrUpdateStaffAccount(
     branchName =
       resolveBranchName(resolvedBranchId) ||
       resolvedExisting?.branchName ||
-      (staffRole === 'ADMIN' || staffRole === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)');
+      (staffRole === 'HR' ? 'Corporate HQ (All Branches)' : 'Main Branch (Chennai)');
   }
 
   const profile: StaffProfile = {

@@ -6,6 +6,7 @@
 
 import type { StaffProfile } from '../types/staff.types';
 import type { DetailedBranch } from '../services/branchService';
+import { isAdminOrSuperAdminRole } from '../types/auth.types';
 import { normalizeStaffUsername, staffRoleToUserRole } from '../services/staffService';
 
 export type PDFRole =
@@ -167,6 +168,15 @@ export function resolveEmployeeBranch(
   role: PDFRole,
   branches: DetailedBranch[]
 ): { branchId: string; branchName: string; isCorporateHQ: boolean } {
+  // Admin and Super Admin hold organization-wide access and are never bound to an employee branch
+  if (isAdminOrSuperAdminRole(role)) {
+    return {
+      branchId: '',
+      branchName: 'All Branches',
+      isCorporateHQ: true,
+    };
+  }
+
   const matched =
     findMatchingBranch(branchId, branches) || findMatchingBranch(branchName, branches);
 
@@ -230,6 +240,9 @@ export function isCorporateHQEmployee(
   emp: Pick<PDFEmployee, 'branchId' | 'branchName' | 'role'>,
   branches: DetailedBranch[]
 ): boolean {
+  if (isAdminOrSuperAdminRole(emp.role)) {
+    return true;
+  }
   if (branches.some((b) => doesEmployeeMatchBranch(emp, b))) {
     return false;
   }
@@ -542,7 +555,7 @@ export function getAssignableEnrolledEmployees(
   const cleanHandleQuery = query.replace(/^@+/, '');
 
   const eligible: AssignableEnrolledEmployee[] = employees
-    .filter((emp) => emp.status !== 'RELIEVED (INACTIVE)')
+    .filter((emp) => emp.status !== 'RELIEVED (INACTIVE)' && !isAdminOrSuperAdminRole(emp.role))
     .filter((emp) => {
       if (!query) return true;
       const roleLabel = (PDF_ROLE_LABELS[emp.role] || emp.role).toLowerCase();
@@ -607,6 +620,14 @@ export function validateEnrolledAssignment(
       valid: false,
       error:
         'Only enrolled employees can be assigned. Please select an enrolled employee from the list.',
+    };
+  }
+
+  if (isAdminOrSuperAdminRole(matched.role)) {
+    return {
+      valid: false,
+      error:
+        'Admin and Super Admin accounts have organization-wide All Branches authority and cannot be reassigned via Employee Assignment.',
     };
   }
 

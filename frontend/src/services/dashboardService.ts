@@ -144,7 +144,7 @@ export interface EmployeeStatusCounts {
  * Examples: 118200000 -> "₹11.82 Cr", 595000 -> "₹5.95 L", 45000 -> "₹45,000"
  */
 export function formatINR(amount: number): string {
-  if (amount === 0) return '₹0';
+  if (!amount || amount === 0) return '';
   const absAmount = Math.abs(amount);
   const sign = amount < 0 ? '-' : '';
 
@@ -660,7 +660,7 @@ export function getBranchPerformanceData(branchId?: string | null): BranchPerfor
         outstanding: formatINR(outstandingNum),
         outstandingNum,
         monthlyCollection: formatINR(Number(b.monthlyCollection) || 0),
-        npa: '0.0%',
+        npa: '',
         status: calculatedStatus,
         customersCount: hasGlobalCustomers ? branchCustomers.length : (Number(b.totalCustomers) || 0),
         loansCount: activeLoansCount,

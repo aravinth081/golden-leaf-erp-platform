@@ -225,9 +225,8 @@ export function normalizeGoldLoanRecord(
     dualCustodySignoff.isCreditManagerAppraised && dualCustodySignoff.isBranchManagerVaultLocked;
 
   const status =
-    raw?.status === 'APPRAISED_AWAITING_VAULT' && bothSigned
-      ? 'VAULT_LOCKED_PENDING_UTR'
-      : raw?.status || 'APPRAISED_AWAITING_VAULT';
+    raw?.status ||
+    (bothSigned ? 'BM_APPROVED_PENDING_ADMIN' : 'APPRAISED_AWAITING_VAULT');
 
   const items = normalizeGoldAppraisalItems(raw?.items, rate22);
   const totals = computeGoldLoanTotals(
@@ -295,5 +294,90 @@ export function normalizeGoldLoanRecord(
     interestPayments: Array.isArray(raw?.interestPayments) ? raw.interestPayments : [],
     totalInterestCollected: Number(raw?.totalInterestCollected) || 0,
     overdueNotices: Array.isArray(raw?.overdueNotices) ? raw.overdueNotices : [],
+  };
+}
+
+/**
+ * Resolves distinct display names for Credit Manager (Appraiser) and Branch Manager (Custodian)
+ * so the same Credit Manager name never appears on both sides of the Pawn Ticket or Vault dossier.
+ */
+export function resolveGoldLoanCustodianNames(
+  loan?: Partial<GoldLoanRecord> | null
+): { creditManagerName: string; branchManagerName: string } {
+  const dualSign = loan?.dualCustodySignoff;
+  const cmName = String(dualSign?.creditManagerName || '').trim();
+  const savedBmName = String(dualSign?.branchManagerName || '').trim();
+
+  let resolvedBranchBm = '';
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const targetBranchTokens = new Set(
+        [loan?.branchId, loan?.branchName]
+          .map((v) => String(v || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+
+      const rawStaff = localStorage.getItem('glf_staff_profiles_master_v3');
+      if (rawStaff) {
+        const staffList = JSON.parse(rawStaff);
+        if (Array.isArray(staffList)) {
+          const bmStaff = staffList.find((p: any) => {
+            if (!p || p.deletedAt || (p.status && p.status !== 'active')) return false;
+            const isBm =
+              p.internalRole === 'branch_manager' ||
+              String(p.role || '').toUpperCase() === 'BRANCH_MANAGER';
+            if (!isBm) return false;
+            if (targetBranchTokens.size === 0) return true;
+            const bId = String(p.branchId || '').trim().toLowerCase();
+            const bName = String(p.branchName || '').trim().toLowerCase();
+            return targetBranchTokens.has(bId) || targetBranchTokens.has(bName);
+          });
+          if (bmStaff?.fullName && String(bmStaff.fullName).trim().toLowerCase() !== 'unassigned') {
+            resolvedBranchBm = String(bmStaff.fullName).trim();
+          }
+        }
+      }
+
+      if (!resolvedBranchBm) {
+        const rawBranches = localStorage.getItem('glf_branches_master');
+        if (rawBranches) {
+          const branches = JSON.parse(rawBranches);
+          if (Array.isArray(branches)) {
+            const matchedBranch = branches.find((b: any) => {
+              if (!b) return false;
+              const bTokens = [b.id, b.code, b.name]
+                .map((v) => String(v || '').trim().toLowerCase())
+                .filter(Boolean);
+              return bTokens.some((t) => targetBranchTokens.has(t));
+            });
+            const mgr = String(matchedBranch?.manager || '').trim();
+            if (mgr && mgr.toLowerCase() !== 'unassigned') {
+              resolvedBranchBm = mgr;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // fallback safely when storage is unavailable
+  }
+
+  let finalBmName = 'Branch Manager';
+  if (
+    dualSign?.isBranchManagerVaultLocked &&
+    savedBmName &&
+    (savedBmName.toLowerCase() !== cmName.toLowerCase() ||
+      (resolvedBranchBm && savedBmName.toLowerCase() === resolvedBranchBm.toLowerCase()))
+  ) {
+    finalBmName = savedBmName;
+  } else if (resolvedBranchBm) {
+    finalBmName = resolvedBranchBm;
+  } else if (savedBmName && savedBmName.toLowerCase() !== cmName.toLowerCase()) {
+    finalBmName = savedBmName;
+  }
+
+  return {
+    creditManagerName: cmName || 'Credit Manager',
+    branchManagerName: finalBmName,
   };
 }

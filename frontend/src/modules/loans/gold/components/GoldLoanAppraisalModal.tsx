@@ -21,6 +21,7 @@ import {
   type CroGoldReferral,
 } from '../../../../types/goldLoan.types';
 import { useAuthStore, useUIStore } from '../../../../store';
+import { parseEditableInt, parseEditableNumber, toNumericValue } from '../../../../utils/numericInput';
 
 interface GoldLoanAppraisalModalProps {
   isOpen: boolean;
@@ -240,9 +241,9 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
   // Loan Scheme & Financials
   const [repaymentScheme, setRepaymentScheme] = useState<GoldRepaymentScheme>('Monthly Interest Servicing');
-  const [tenureMonths, setTenureMonths] = useState<number>(12);
+  const [tenureMonths, setTenureMonths] = useState<number | ''>(12);
   const [sanctionedAmount, setSanctionedAmount] = useState<number | string>(180000);
-  const [interestRateAnnual, setInterestRateAnnual] = useState<number>(12.0); // 1% per month
+  const [interestRateAnnual, setInterestRateAnnual] = useState<number | ''>(12.0); // 1% per month
   const [appraiserFee, setAppraiserFee] = useState<number>(500);
 
   // Tamper-Proof Packet & Vault Slot
@@ -251,9 +252,9 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   const [rackNo, setRackNo] = useState('RACK-B');
   const [traySlot, setTraySlot] = useState('TRAY-04');
 
-  // Dual-Custody Sign-offs
+  // Dual-Custody Sign-offs: Credit Manager / Appraiser signs on appraisal submit; Branch Manager approves afterwards
   const [isCmSigned, setIsCmSigned] = useState(true);
-  const [isBmSigned, setIsBmSigned] = useState(true);
+  const [isBmSigned, setIsBmSigned] = useState(false);
 
   // Recalculate all item rows cleanly whenever today's live/manual rate updates
   useEffect(() => {
@@ -315,7 +316,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   }, [appraisalTotals.maxEligible]);
 
   // Monthly interest amount
-  const monthlyInterest = Math.round((numSanctioned * (interestRateAnnual / 100)) / 12);
+  const monthlyInterest = Math.round((numSanctioned * (toNumericValue(interestRateAnnual) / 100)) / 12);
   const netDisbursal = Math.max(0, numSanctioned - appraiserFee);
 
   // Add Item Row
@@ -353,13 +354,15 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
     // Auto Net Weight Calculation: Gross - Stone
     if (field === 'grossWeightGrams' || field === 'stoneDeductionGrams') {
-      const numVal = parseFloat(value) || 0;
+      const isEmpty = String(value ?? '').trim() === '';
+      const numVal = isEmpty ? '' : parseFloat(value) || 0;
       current[field] = numVal as any;
-      const gross = field === 'grossWeightGrams' ? numVal : Number(current.grossWeightGrams) || 0;
-      const stone = field === 'stoneDeductionGrams' ? numVal : Number(current.stoneDeductionGrams) || 0;
+      const gross = Number(field === 'grossWeightGrams' ? numVal : current.grossWeightGrams) || 0;
+      const stone = Number(field === 'stoneDeductionGrams' ? numVal : current.stoneDeductionGrams) || 0;
       current.netWeightGrams = Math.max(0, Math.round((gross - stone) * 1000) / 1000);
     } else if (field === 'quantity') {
-      current.quantity = parseInt(value) || 1;
+      const isEmpty = String(value ?? '').trim() === '';
+      current.quantity = (isEmpty ? '' : parseInt(value) || 1) as any;
     } else {
       (current as any)[field] = value;
     }
@@ -449,8 +452,8 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
       maxEligibleLoanAmount: appraisalTotals.maxEligible,
       sanctionedLoanAmount: finalSanctioned,
       repaymentScheme,
-      tenureMonths,
-      interestRateAnnual,
+      tenureMonths: Math.max(1, toNumericValue(tenureMonths, 12)),
+      interestRateAnnual: toNumericValue(interestRateAnnual, 12),
       monthlyInterestAmount: monthlyInterest,
       appraiserFeeAmount: appraiserFee,
       netDisbursedAmount: netDisbursal,
@@ -462,20 +465,19 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
         traySlot,
       },
 
+      status: 'APPRAISED_AWAITING_VAULT',
       dualCustodySignoff: {
         isCreditManagerAppraised: isCmSigned,
         creditManagerName: isCmSigned ? currentUser?.displayName || 'Credit Manager' : undefined,
         creditManagerSignedAt: isCmSigned ? new Date().toLocaleString('en-IN') : undefined,
-        isBranchManagerVaultLocked: isBmSigned,
-        branchManagerName: isBmSigned ? currentUser?.displayName || 'Branch Manager' : undefined,
-        branchManagerSignedAt: isBmSigned ? new Date().toLocaleString('en-IN') : undefined,
+        isBranchManagerVaultLocked: false,
       },
     });
 
     addToast({
       type: 'success',
-      title: 'Gold Loan Appraised & Sealed',
-      message: `Account ${newLoan.id} sealed in packet ${packetSerialNo} and locked in ${safeNo}.`,
+      title: 'Appraisal Submitted for BM Approval',
+      message: `Account ${newLoan.id} (${packetSerialNo}) appraised and forwarded to Branch Manager for approval.`,
     });
 
     onSuccess(newLoan);
@@ -735,7 +737,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                             type="number"
                             min="1"
                             value={item.quantity}
-                            onChange={(e) => handleUpdateItem(idx, 'quantity', parseInt(e.target.value) || 1)}
+                            onChange={(e) => handleUpdateItem(idx, 'quantity', e.target.value)}
                             className="w-12 p-1.5 text-center bg-gray-50 border border-gray-200 rounded-lg font-bold"
                           />
                         </td>
@@ -1121,7 +1123,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                     <input
                       type="number"
                       value={tenureMonths}
-                      onChange={(e) => setTenureMonths(parseInt(e.target.value) || 12)}
+                      onChange={(e) => setTenureMonths(parseEditableInt(e.target.value))}
                       className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold"
                     />
                   </div>
@@ -1132,7 +1134,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                       type="number"
                       step="0.1"
                       value={interestRateAnnual}
-                      onChange={(e) => setInterestRateAnnual(parseFloat(e.target.value) || 12)}
+                      onChange={(e) => setInterestRateAnnual(parseEditableNumber(e.target.value))}
                       className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold text-blue-900"
                     />
                   </div>
@@ -1217,16 +1219,17 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                   </div>
                 </label>
 
-                <label className="p-2.5 rounded-xl bg-white border border-amber-200 flex items-start gap-2 cursor-pointer select-none">
+                <label className="p-2.5 rounded-xl bg-white/70 border border-amber-200 flex items-start gap-2 select-none opacity-80">
                   <input
                     type="checkbox"
                     checked={isBmSigned}
+                    disabled
                     onChange={(e) => setIsBmSigned(e.target.checked)}
                     className="mt-0.5 rounded text-emerald-600"
                   />
                   <div>
-                    <strong className="block text-gray-900 text-[11px]">2. Branch Manager (Vault Custodian) Sign-Off</strong>
-                    <span className="text-[10px] text-gray-500">Confirmed ornaments sealed in pouch & locked in safe.</span>
+                    <strong className="block text-gray-900 text-[11px]">2. Branch Manager Approval &amp; Vault Sign-Off</strong>
+                    <span className="text-[10px] text-gray-500">Pending Branch Manager approval after appraisal submission.</span>
                   </div>
                 </label>
               </div>
@@ -1247,7 +1250,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                 className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#132c4e] text-white font-extrabold text-xs uppercase tracking-wider shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all min-h-[44px]"
               >
                 <Check size={16} />
-                <span>Sanction & Lock Gold in Safe Vault</span>
+                <span>Submit Appraisal for BM Approval</span>
               </button>
             </div>
           </form>

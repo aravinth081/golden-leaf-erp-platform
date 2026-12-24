@@ -307,8 +307,8 @@ export const SystemMonitoringPage: React.FC = () => {
               {getStoredBranches().map((b, i) => (
                 <tr key={b.id || i} className="hover:bg-[#F9FAFB] transition-colors">
                   <td className="py-3.5 px-3 font-bold text-[#0B1F3A]">{b.name}</td>
-                  <td className="py-3.5 px-3 text-center text-[#0B1F3A] font-semibold">{b.activeEmployees || 0}</td>
-                  <td className="py-3.5 px-3 text-center text-[#0B1F3A] font-semibold">{b.todayCollection ? `₹${b.todayCollection.toLocaleString('en-IN')}` : '₹0'}</td>
+                  <td className="py-3.5 px-3 text-center text-[#0B1F3A] font-semibold">{b.activeEmployees || ''}</td>
+                  <td className="py-3.5 px-3 text-center text-[#0B1F3A] font-semibold">{b.todayCollection ? `₹${b.todayCollection.toLocaleString('en-IN')}` : ''}</td>
                   <td className="py-3.5 px-3 text-center text-gray-500">Live Connected</td>
                   <td className="py-3.5 px-3 text-right">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">{b.status || 'Active'}</span>

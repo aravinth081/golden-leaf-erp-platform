@@ -104,7 +104,7 @@ export function saveGroupLoanSlabs(slabs: GroupLoanSlab[]): void {
     window.dispatchEvent(new CustomEvent('glf-group-loan-slabs-updated', { detail: slabs }));
 
     // Sync to Supabase if configured
-    if (isSupabaseConfigured() && supabase) {
+    if (isSupabaseConfigured() && supabase && slabs.length > 0) {
       const upsertRows = slabs.map((s) => ({
         collection: 'groupLoanSlabs',
         id: s.id,
@@ -118,6 +118,26 @@ export function saveGroupLoanSlabs(slabs: GroupLoanSlab[]): void {
     }
   } catch (err) {
     console.error('Failed to save group loan slabs:', err);
+  }
+}
+
+/**
+ * Soft-deletes a group loan slab in Supabase and persists remaining slabs locally
+ */
+export function deleteGroupLoanSlab(slabId: string, remainingSlabs: GroupLoanSlab[]): void {
+  saveGroupLoanSlabs(remainingSlabs);
+  if (isSupabaseConfigured() && supabase) {
+    supabase
+      .from('documents')
+      .update({ is_deleted: true, updated_at: new Date().toISOString() })
+      .eq('collection', 'groupLoanSlabs')
+      .eq('id', slabId)
+      .then(
+        ({ error }) => {
+          if (error) console.warn('[Supabase] Group loan slab delete error:', error);
+        },
+        (e: unknown) => console.warn('[Supabase] Group loan slab delete failed:', e)
+      );
   }
 }
 

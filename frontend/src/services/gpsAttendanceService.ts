@@ -7,6 +7,7 @@ import { getStoredBranches, saveStoredBranches } from './branchService';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { uploadImage } from './cloudinary';
 import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
+import { isAdminOrSuperAdminRole } from '../types/auth.types';
 
 const GPS_ATTENDANCE_KEY = 'glf_gps_attendance_records';
 const GATE_STORAGE_KEY = 'glf_attendance_records';
@@ -438,6 +439,10 @@ export const gpsPunchIn = (data: {
   selfie: string;
   withinGeofence: boolean;
 }): GPSAttendanceRecord => {
+  if (isAdminOrSuperAdminRole(data.role)) {
+    throw new Error('Administrative Exemption: Admin and Super Admin accounts do not require personal attendance punch-in.');
+  }
+
   const today = getTodayStr();
   const now = getNowISO();
 
@@ -563,6 +568,9 @@ function syncLiveAttendanceInternal(data: {
   hoursWorked?: string;
   date?: string;
 }): { record: GPSAttendanceRecord; syncPromise: Promise<void> } {
+  if (isAdminOrSuperAdminRole(data.role)) {
+    throw new Error('Administrative Exemption: Admin and Super Admin accounts do not require personal GPS attendance.');
+  }
   const today = data.date || getTodayStr();
   const now = getNowISO();
   const records = readLocalGPSRecords();

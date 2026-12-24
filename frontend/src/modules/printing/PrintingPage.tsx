@@ -1885,7 +1885,7 @@ export const PrintingPage: React.FC = () => {
                                   step={1}
                                   inputMode="numeric"
                                   aria-label={`${row.label} count`}
-                                  placeholder="0"
+                                  placeholder=""
                                   value={denominationCounts[row.label] ?? ''}
                                   onChange={(e) => {
                                     const val = e.target.value;
@@ -1906,10 +1906,10 @@ export const PrintingPage: React.FC = () => {
                             >
                               <span className="print:hidden">
                                 {row.isTotal
-                                  ? row.amount.toLocaleString('en-IN')
+                                  ? (row.amount > 0 ? row.amount.toLocaleString('en-IN') : '')
                                   : row.amount > 0
                                     ? row.amount.toLocaleString('en-IN')
-                                    : '0'}
+                                    : ''}
                               </span>
                               <span className="hidden print:inline">&nbsp;</span>
                             </td>

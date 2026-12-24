@@ -558,7 +558,7 @@ export class GoldLoanService {
       Boolean(data.dualCustodySignoff?.isCreditManagerAppraised) &&
       Boolean(data.dualCustodySignoff?.isBranchManagerVaultLocked);
     const initialStatus: GoldLoanStatus =
-      data.status || (bothSigned ? 'VAULT_LOCKED_PENDING_UTR' : 'APPRAISED_AWAITING_VAULT');
+      data.status || (bothSigned ? 'BM_APPROVED_PENDING_ADMIN' : 'APPRAISED_AWAITING_VAULT');
 
     const newRecord: GoldLoanRecord = normalizeGoldLoanRecord(
       {
@@ -650,7 +650,10 @@ export class GoldLoanService {
     }
 
     const bothSigned = updatedSignoff.isCreditManagerAppraised && updatedSignoff.isBranchManagerVaultLocked;
-    const newStatus: GoldLoanStatus = bothSigned ? 'VAULT_LOCKED_PENDING_UTR' : loan.status;
+    const newStatus: GoldLoanStatus =
+      bothSigned && loan.status === 'APPRAISED_AWAITING_VAULT'
+        ? 'BM_APPROVED_PENDING_ADMIN'
+        : loan.status;
 
     return this.updateLoan(loanId, {
       dualCustodySignoff: updatedSignoff,
@@ -658,13 +661,48 @@ export class GoldLoanService {
     });
   }
 
-  // Admin Release UTR & Disburse
-  public disburseGoldLoan(loanId: string, utr: string, adminName: string): GoldLoanRecord {
+  // Branch Manager Approval (after CM / Appraiser completes appraisal) -> forwards to Admin Final Approval
+  public approveByBranchManager(loanId: string, bmName: string): GoldLoanRecord {
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+
+    const now = new Date().toLocaleString('en-IN');
+    return this.updateLoan(loanId, {
+      dualCustodySignoff: {
+        ...loan.dualCustodySignoff,
+        isCreditManagerAppraised: true,
+        creditManagerName: loan.dualCustodySignoff?.creditManagerName || 'Appraiser / Credit Manager',
+        creditManagerSignedAt: loan.dualCustodySignoff?.creditManagerSignedAt || now,
+        isBranchManagerVaultLocked: true,
+        branchManagerName: bmName,
+        branchManagerSignedAt: now,
+      },
+      status: 'BM_APPROVED_PENDING_ADMIN',
+      updatedAt: now,
+    });
+  }
+
+  // Admin Final Approval -> marks Ready to Disposal for Branch Manager
+  public approveByAdminFinal(loanId: string, adminName: string): GoldLoanRecord {
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+
+    const now = new Date().toLocaleString('en-IN');
+    return this.updateLoan(loanId, {
+      status: 'READY_FOR_DISPOSAL',
+      adminApprovedByName: adminName,
+      adminApprovedAt: now,
+      updatedAt: now,
+    });
+  }
+
+  // Branch Manager Disposal / Disbursement Release after Admin Final Approval
+  public disburseGoldLoan(loanId: string, utr: string, actorName: string): GoldLoanRecord {
     return this.updateLoan(loanId, {
       status: 'ACTIVE_IN_VAULT',
       adminUtrReference: utr,
       disbursedAt: new Date().toLocaleString('en-IN'),
-      disbursedByAdminName: adminName,
+      disbursedByAdminName: actorName,
     });
   }
 

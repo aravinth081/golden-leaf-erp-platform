@@ -9,8 +9,10 @@ export interface PrintBondRow {
   leftLabel: string;
   leftValue: string;
   leftMono?: boolean;
-  rightLabel: string;
-  rightValue: string;
+  leftBold?: boolean;
+  fullSpanValue?: boolean;
+  rightLabel?: string;
+  rightValue?: string;
   rightColor?: string;
   rightBold?: boolean;
   rightBg?: string;
@@ -22,11 +24,12 @@ export interface PrintBondData {
   officeLabel?: string;
   branchName: string;
   documentTitle: string;
-  watermarkText: string;
-  metaLeftLabel: string;
-  metaLeftValue: string;
-  metaCenterLabel: string;
-  metaCenterValue: string;
+  hideSubtitle?: boolean;
+  watermarkText?: string;
+  metaLeftLabel?: string;
+  metaLeftValue?: string;
+  metaCenterLabel?: string;
+  metaCenterValue?: string;
   metaRightLabel: string;
   metaRightValue: string;
   preambleHtml: string;
@@ -57,7 +60,22 @@ export function buildBondCertificatePrintHtml(data: PrintBondData): string {
 
   const rowsHtml = data.rows
     .map((row) => {
-      const leftValStyle = row.leftMono ? 'font-family: "Courier New", Courier, monospace; font-size: 10.5px;' : '';
+      const leftValStyle = [
+        row.leftMono ? 'font-family: "Courier New", Courier, monospace; font-size: 10.5px' : '',
+        row.leftBold ? 'font-weight: 700' : '',
+      ]
+        .filter(Boolean)
+        .join('; ');
+
+      if (row.fullSpanValue) {
+        return `
+        <tr>
+          <td class="label-cell">${escapeBondHtml(row.leftLabel)}</td>
+          <td colspan="3" style="${leftValStyle}">${escapeBondHtml(row.leftValue)}</td>
+        </tr>
+      `;
+      }
+
       const rightStyles = [
         'font-family: "Courier New", Courier, monospace',
         `text-align: right`,
@@ -73,12 +91,45 @@ export function buildBondCertificatePrintHtml(data: PrintBondData): string {
         <tr>
           <td class="label-cell">${escapeBondHtml(row.leftLabel)}</td>
           <td style="${leftValStyle}">${escapeBondHtml(row.leftValue)}</td>
-          <td class="label-cell">${escapeBondHtml(row.rightLabel)}</td>
-          <td style="${rightStyles}">${escapeBondHtml(row.rightValue)}</td>
+          <td class="label-cell">${escapeBondHtml(row.rightLabel || '')}</td>
+          <td style="${rightStyles}">${escapeBondHtml(row.rightValue || '')}</td>
         </tr>
       `;
     })
     .join('');
+
+  const hasLeftMeta = Boolean(data.metaLeftLabel || data.metaLeftValue);
+  const hasCenterMeta = Boolean(data.metaCenterLabel || data.metaCenterValue);
+  const singleRightMeta = !hasLeftMeta && !hasCenterMeta;
+  const metaHtml = singleRightMeta
+    ? `<div class="cert-meta" style="justify-content: center;">
+              <div style="text-align: center;">
+                <span class="meta-label">${escapeBondHtml(data.metaRightLabel)}</span>
+                <span class="meta-val-dark">${escapeBondHtml(data.metaRightValue)}</span>
+              </div>
+            </div>`
+    : `<div class="cert-meta">
+              ${
+                hasLeftMeta
+                  ? `<div class="cert-meta-left">
+                <span class="meta-label">${escapeBondHtml(data.metaLeftLabel || '')}</span>
+                <span class="meta-val-gold">${escapeBondHtml(data.metaLeftValue || '')}</span>
+              </div>`
+                  : ''
+              }
+              ${
+                hasCenterMeta
+                  ? `<div class="cert-meta-center">
+                <span class="meta-label">${escapeBondHtml(data.metaCenterLabel || '')}</span>
+                <span class="meta-val-dark">${escapeBondHtml(data.metaCenterValue || '')}</span>
+              </div>`
+                  : ''
+              }
+              <div class="cert-meta-right">
+                <span class="meta-label">${escapeBondHtml(data.metaRightLabel)}</span>
+                <span class="meta-val-dark">${escapeBondHtml(data.metaRightValue)}</span>
+              </div>
+            </div>`;
 
   const termsHtml = data.termsParagraphsHtml
     .map((p, idx) => `<p${idx > 0 ? ' style="margin-top: 4px;"' : ''}>${p}</p>`)
@@ -282,26 +333,13 @@ export function buildBondCertificatePrintHtml(data: PrintBondData): string {
       </head>
       <body>
         <div class="cert-outer">
-          <div class="watermark">${escapeBondHtml(data.watermarkText)}</div>
+          ${data.watermarkText && data.watermarkText.trim() ? `<div class="watermark">${escapeBondHtml(data.watermarkText)}</div>` : ''}
           <div class="cert-top">
             <div class="cert-header">
-              <h1 class="cert-brand">GOLDENLEAF FINANCE</h1>
-              <p class="cert-subtitle">${escapeBondHtml(data.officeLabel || 'Registered Office / Branch')}: ${escapeBondHtml(data.branchName)} | ${escapeBondHtml(data.documentTitle)}</p>
+              <h1 class="cert-brand"${data.hideSubtitle ? ' style="margin: 0;"' : ''}>GOLDENLEAF FINANCE</h1>
+              ${data.hideSubtitle ? '' : `<p class="cert-subtitle">${escapeBondHtml(data.officeLabel || 'Registered Office / Branch')}: ${escapeBondHtml(data.branchName)} | ${escapeBondHtml(data.documentTitle)}</p>`}
             </div>
-            <div class="cert-meta">
-              <div class="cert-meta-left">
-                <span class="meta-label">${escapeBondHtml(data.metaLeftLabel)}</span>
-                <span class="meta-val-gold">${escapeBondHtml(data.metaLeftValue)}</span>
-              </div>
-              <div class="cert-meta-center">
-                <span class="meta-label">${escapeBondHtml(data.metaCenterLabel)}</span>
-                <span class="meta-val-dark">${escapeBondHtml(data.metaCenterValue)}</span>
-              </div>
-              <div class="cert-meta-right">
-                <span class="meta-label">${escapeBondHtml(data.metaRightLabel)}</span>
-                <span class="meta-val-dark">${escapeBondHtml(data.metaRightValue)}</span>
-              </div>
-            </div>
+            ${metaHtml}
             <div class="cert-preamble">${data.preambleHtml}</div>
             <table class="cert-table">
               <thead>

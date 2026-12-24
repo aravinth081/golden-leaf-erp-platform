@@ -37,7 +37,7 @@ import {
   createOrUpdateStaffAccount,
   normalizeStaffUsername,
 } from '../../services/staffService';
-import { canManageUser, type UserRole } from '../../types/auth.types';
+import { canManageUser, isAdminOrSuperAdminRole, type UserRole } from '../../types/auth.types';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import {
   PDF_ROLES,
@@ -548,7 +548,7 @@ export const EmployeeListPage: React.FC = () => {
   const resolveBranchName = useCallback(
     (empOrBranchId: PDFEmployee | string): string => {
       if (typeof empOrBranchId === 'string') {
-        if (!empOrBranchId) return 'Corporate HQ (All Branches)';
+        if (!empOrBranchId) return 'All Branches';
         const lower = empOrBranchId.trim().toLowerCase();
         const found = branches.find(
           (b) =>
@@ -557,6 +557,10 @@ export const EmployeeListPage: React.FC = () => {
             b.code.trim().toLowerCase() === lower
         );
         return found ? found.name : empOrBranchId;
+      }
+
+      if (isAdminOrSuperAdminRole(empOrBranchId.role)) {
+        return 'All Branches';
       }
 
       if (empOrBranchId.branchName) {
@@ -742,8 +746,16 @@ export const EmployeeListPage: React.FC = () => {
     setAssignForm(buildInitialAssignmentForm(emp));
   };
 
-  // Open Row Assignment Modal (Modal 2)
+  // Open Row Assignment Modal (Modal 2) — strictly disabled for Admin & Super Admin accounts
   const handleOpenRowAssign = (emp: PDFEmployee) => {
+    if (isAdminOrSuperAdminRole(emp.role)) {
+      addToast({
+        type: 'info',
+        title: 'Administrative Exemption',
+        message: 'Admin and Super Admin accounts hold organization-wide All Branches authority and cannot be reassigned.',
+      });
+      return;
+    }
     setEditingEmployee(emp);
     setEditForm(buildInitialAssignmentForm(emp));
   };
@@ -768,6 +780,14 @@ export const EmployeeListPage: React.FC = () => {
     }
 
     const target = validation.employee;
+    if (isAdminOrSuperAdminRole(target.role) || isAdminOrSuperAdminRole(payload.role)) {
+      addToast({
+        type: 'error',
+        title: 'Assignment Restricted',
+        message: 'Admin and Super Admin accounts cannot be reassigned, demoted, or bound to a branch via Employee Assignment.',
+      });
+      return false;
+    }
     const actor = currentUser || {
       uid: 'admin',
       email: 'admin@goldenleaf.finance',
@@ -1524,27 +1544,33 @@ export const EmployeeListPage: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* 6. ACTIONS (Attendance View + Role/Branch Assign) */}
+                      {/* 6. ACTIONS (View Profile/Attendance + Role/Branch Assign for applicable employees) */}
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => setAttendanceEmployee(emp)}
                             className="h-8 px-2.5 rounded-lg bg-white hover:bg-[#FAF8F3] text-[#0B1F3A] text-xs font-semibold border border-slate-200/90 hover:border-[#E6D5A7] shadow-2xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-                            title={`View Attendance details for ${emp.name}`}
+                            title={
+                              isAdminOrSuperAdminRole(emp.role)
+                                ? `View Profile details for ${emp.name}`
+                                : `View Attendance details for ${emp.name}`
+                            }
                           >
                             <Calendar size={13} className="text-[#9A7209]" />
                             <span>View</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenRowAssign(emp)}
-                            className="h-8 px-2.5 rounded-lg bg-[#0B1F3A] hover:bg-[#132F58] text-white text-xs font-semibold shadow-2xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-                            title={`Assign role & branch for ${emp.name}`}
-                          >
-                            <UserCog size={13} className="text-[#D4AF37]" />
-                            <span>Assign</span>
-                          </button>
+                          {!isAdminOrSuperAdminRole(emp.role) && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRowAssign(emp)}
+                              className="h-8 px-2.5 rounded-lg bg-[#0B1F3A] hover:bg-[#132F58] text-white text-xs font-semibold shadow-2xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                              title={`Assign role & branch for ${emp.name}`}
+                            >
+                              <UserCog size={13} className="text-[#D4AF37]" />
+                              <span>Assign</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1844,7 +1870,7 @@ export const EmployeeListPage: React.FC = () => {
       {/* ════════════════════════════════════════════════ */}
       {typeof document !== 'undefined' && createPortal(
         <AnimatePresence>
-          {editingEmployee && (
+          {editingEmployee && !isAdminOrSuperAdminRole(editingEmployee.role) && (
             <div
               onClick={() => {
                 if (!isSavingAssignRef.current) setEditingEmployee(null);
@@ -1976,7 +2002,9 @@ export const EmployeeListPage: React.FC = () => {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="min-w-0">
                       <h3 className="text-sm font-display font-bold text-white uppercase tracking-wider truncate">
-                        Attendance: {attendanceEmployee.name}
+                        {isAdminOrSuperAdminRole(attendanceEmployee.role)
+                          ? `Admin Profile: ${attendanceEmployee.name}`
+                          : `Attendance: ${attendanceEmployee.name}`}
                       </h3>
                       <div className="text-[11px] text-slate-300 font-manrope font-semibold tabular-nums mt-0.5 truncate">
                         {attendanceEmployee.id} &bull; {PDF_ROLE_LABELS[attendanceEmployee.role]}
@@ -2029,8 +2057,41 @@ export const EmployeeListPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* GPS Location, Selfie Capture, Login Time, Logout Time */}
-                  {latestAttendance ? (
+                  {/* Admin Organization-Wide Authority Summary OR Employee Attendance Breakdown */}
+                  {isAdminOrSuperAdminRole(attendanceEmployee.role) ? (
+                    <div className="space-y-3">
+                      <div className="p-4 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] flex items-start gap-3">
+                        <ShieldCheck size={18} className="text-[#9A7209] shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <p className="text-xs font-bold text-[#0B1F3A]">
+                            System Administrator &bull; Organization-Wide All Branches Authority
+                          </p>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">
+                            Admin and Super Admin accounts operate across All Branches without branch assignment
+                            restrictions and are exempt from daily punch-in, GPS tracking, and attendance deductions.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/90">
+                          <span className="text-[10.5px] font-semibold text-slate-500 uppercase tracking-wider block">
+                            Contact Mobile
+                          </span>
+                          <span className="text-xs font-manrope font-bold tabular-nums text-[#0B1F3A] mt-1 block">
+                            {attendanceEmployee.phone || 'Not listed'}
+                          </span>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/90">
+                          <span className="text-[10.5px] font-semibold text-slate-500 uppercase tracking-wider block">
+                            Email Address
+                          </span>
+                          <span className="text-xs font-semibold text-[#0B1F3A] mt-1 block truncate">
+                            {attendanceEmployee.email || 'Not listed'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : latestAttendance ? (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/90">
@@ -2091,52 +2152,54 @@ export const EmployeeListPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Attendance Report */}
-                  <div>
-                    <h4 className="font-bold text-[#0B1F3A] text-xs uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                      <FileText size={13} className="text-[#9A7209]" />
-                      <span>Attendance Report</span>
-                    </h4>
+                  {/* Attendance Report (shown for non-Admin employees, or when historical records exist) */}
+                  {(!isAdminOrSuperAdminRole(attendanceEmployee.role) || selectedAttendanceRecords.length > 0) && (
+                    <div>
+                      <h4 className="font-bold text-[#0B1F3A] text-xs uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                        <FileText size={13} className="text-[#9A7209]" />
+                        <span>Attendance Report</span>
+                      </h4>
 
-                    {selectedAttendanceRecords.length === 0 ? (
-                      <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-200/90 text-center text-slate-400 text-xs">
-                        No report records available.
-                      </div>
-                    ) : (
-                      <div className="border border-slate-200/90 rounded-xl overflow-hidden">
-                        <table className="w-full text-left text-xs">
-                          <thead>
-                            <tr className="bg-[#FAF8F3] text-[#7A5A0B] font-semibold border-b border-[#E6D5A7]/60 text-[10.5px] uppercase tracking-[0.06em]">
-                              <th className="py-2.5 px-3 whitespace-nowrap">Date</th>
-                              <th className="py-2.5 px-3 whitespace-nowrap">Login</th>
-                              <th className="py-2.5 px-3 whitespace-nowrap">Logout</th>
-                              <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {selectedAttendanceRecords.map((rec) => (
-                              <tr key={rec.id} className="hover:bg-[#FAF8F3]/60 transition-colors">
-                                <td className="py-2.5 px-3 font-manrope font-semibold tabular-nums text-[#0B1F3A] whitespace-nowrap">{rec.date}</td>
-                                <td className="py-2.5 px-3 font-manrope tabular-nums whitespace-nowrap">{rec.loginTime}</td>
-                                <td className="py-2.5 px-3 font-manrope tabular-nums whitespace-nowrap">{rec.logoutTime}</td>
-                                <td className="py-2.5 px-3 whitespace-nowrap">
-                                  <span
-                                    className={`inline-block px-2 py-0.5 rounded-full font-semibold text-[10.5px] border whitespace-nowrap ${
-                                      rec.status === 'Present'
-                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
-                                        : 'bg-rose-50 text-rose-700 border-rose-200/80'
-                                    }`}
-                                  >
-                                    {rec.status}
-                                  </span>
-                                </td>
+                      {selectedAttendanceRecords.length === 0 ? (
+                        <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-200/90 text-center text-slate-400 text-xs">
+                          No report records available.
+                        </div>
+                      ) : (
+                        <div className="border border-slate-200/90 rounded-xl overflow-hidden">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="bg-[#FAF8F3] text-[#7A5A0B] font-semibold border-b border-[#E6D5A7]/60 text-[10.5px] uppercase tracking-[0.06em]">
+                                <th className="py-2.5 px-3 whitespace-nowrap">Date</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Login</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Logout</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {selectedAttendanceRecords.map((rec) => (
+                                <tr key={rec.id} className="hover:bg-[#FAF8F3]/60 transition-colors">
+                                  <td className="py-2.5 px-3 font-manrope font-semibold tabular-nums text-[#0B1F3A] whitespace-nowrap">{rec.date}</td>
+                                  <td className="py-2.5 px-3 font-manrope tabular-nums whitespace-nowrap">{rec.loginTime}</td>
+                                  <td className="py-2.5 px-3 font-manrope tabular-nums whitespace-nowrap">{rec.logoutTime}</td>
+                                  <td className="py-2.5 px-3 whitespace-nowrap">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded-full font-semibold text-[10.5px] border whitespace-nowrap ${
+                                        rec.status === 'Present'
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                          : 'bg-rose-50 text-rose-700 border-rose-200/80'
+                                      }`}
+                                    >
+                                      {rec.status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Footer */}
                   <div className="flex justify-end pt-3 border-t border-slate-100">

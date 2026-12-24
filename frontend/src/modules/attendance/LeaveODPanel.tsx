@@ -36,6 +36,7 @@ import {
   Inbox,
   UserCheck,
   Shield,
+  Search,
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
 import { canSwitchAllBranches, type UserRole } from '../../types';
@@ -91,6 +92,8 @@ export const LeaveODPanel: React.FC = () => {
   );
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [employeeFilter, setEmployeeFilter] = useState<string>('');
 
   // Modal: Apply Leave/OD
   const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);
@@ -225,11 +228,42 @@ export const LeaveODPanel: React.FC = () => {
     return false;
   };
 
-  // Filtered "Approvals" list (supports Pending, Approved, Rejected history filters cleanly)
+  const branchFilterOptions = useMemo(() => {
+    const stored = getStoredBranches();
+    const seen = new Map<string, string>();
+    stored.forEach((b) => {
+      if (b.name) seen.set(b.name.toLowerCase(), b.name);
+    });
+    records.forEach((r) => {
+      if (r.branchName) seen.set(r.branchName.toLowerCase(), r.branchName);
+    });
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [records]);
+
+  // Filtered "Approvals" list (supports Branch, Employee, Request Type, Pending, Approved, Rejected & Complete History filters)
   const pendingApprovals = useMemo(() => {
+    const empQ = employeeFilter.trim().toLowerCase();
     return records.filter((r) => {
       if (!isInReviewerScope(r)) return false;
       if (categoryFilter !== 'all' && r.category !== categoryFilter) return false;
+      if (branchFilter !== 'all') {
+        const bNorm = branchFilter.toLowerCase();
+        const matchesBr =
+          matchBranchId(r.branchId, branchFilter) ||
+          (r.branchName || '').toLowerCase().includes(bNorm);
+        if (!matchesBr) return false;
+      }
+      if (empQ) {
+        const matchesEmp =
+          (r.employeeName || '').toLowerCase().includes(empQ) ||
+          (r.employeeId || '').toLowerCase().includes(empQ) ||
+          (r.roleTitle || '').toLowerCase().includes(empQ);
+        if (!matchesEmp) return false;
+      }
+
+      if (statusFilter === 'ALL_HISTORY') {
+        return true;
+      }
 
       if (statusFilter === 'all') {
         if (isAdmin) {
@@ -240,7 +274,22 @@ export const LeaveODPanel: React.FC = () => {
 
       return r.status === statusFilter;
     });
-  }, [records, isAdmin, isHR, isBranchManager, branchId, branchName, selectedBranchId, employeeId, employeeName, user?.uid, statusFilter, categoryFilter]);
+  }, [
+    records,
+    isAdmin,
+    isHR,
+    isBranchManager,
+    branchId,
+    branchName,
+    selectedBranchId,
+    employeeId,
+    employeeName,
+    user?.uid,
+    statusFilter,
+    categoryFilter,
+    branchFilter,
+    employeeFilter,
+  ]);
 
   // Strictly actionable pending count badge (unaffected by status dropdown filter)
   const pendingCount = useMemo(() => {
@@ -686,6 +735,38 @@ export const LeaveODPanel: React.FC = () => {
 
           {/* Filters */}
           <div className="flex items-center gap-2 flex-wrap text-xs">
+            {activeTab === 'approvals' && (
+              <>
+                {/* Employee Search Filter */}
+                <div className="relative">
+                  <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={employeeFilter}
+                    onChange={(e) => setEmployeeFilter(e.target.value)}
+                    placeholder="Filter employee / ID..."
+                    aria-label="Filter by employee name or ID"
+                    className="pl-7 pr-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold focus:outline-none focus:border-[#D4AF37] w-44"
+                  />
+                </div>
+
+                {/* Branch Filter */}
+                <select
+                  value={branchFilter}
+                  onChange={(e) => setBranchFilter(e.target.value)}
+                  aria-label="Filter by branch"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold focus:outline-none cursor-pointer"
+                >
+                  <option value="all">All Branches</option>
+                  {branchFilterOptions.map((bName) => (
+                    <option key={bName} value={bName}>
+                      {bName}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
             {/* Category Filter */}
             <select
               value={categoryFilter}
@@ -703,7 +784,8 @@ export const LeaveODPanel: React.FC = () => {
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold focus:outline-none cursor-pointer"
             >
-              <option value="all">All Statuses</option>
+              <option value="all">{activeTab === 'approvals' ? 'Pending Queue' : 'All Statuses'}</option>
+              <option value="ALL_HISTORY">Complete History (All Statuses)</option>
               <option value="PENDING_BRANCH_MANAGER">Pending Branch Manager</option>
               <option value="PENDING_ADMIN">Pending Admin</option>
               <option value="APPROVED">Approved</option>
@@ -854,12 +936,14 @@ export const LeaveODPanel: React.FC = () => {
                       ? 'All Branch Manager, HR, and escalated leave/OD applications matching your filter have been reviewed.'
                       : 'All CRO and Credit Manager leave/OD requests matching your filter have been actioned.'}
                   </p>
-                  {(statusFilter !== 'all' || categoryFilter !== 'all') && (
+                  {(statusFilter !== 'all' || categoryFilter !== 'all' || branchFilter !== 'all' || employeeFilter.trim() !== '') && (
                     <button
                       type="button"
                       onClick={() => {
                         setStatusFilter('all');
                         setCategoryFilter('all');
+                        setBranchFilter('all');
+                        setEmployeeFilter('');
                       }}
                       className="mt-1 px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
                     >
@@ -995,6 +1079,35 @@ export const LeaveODPanel: React.FC = () => {
                           )}
                         </div>
                       </div>
+
+                      {/* Approval / Rejection History Remarks */}
+                      {(req.approvedBy || req.approvalRemarks) && (
+                        <div
+                          className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+                            req.status === 'REJECTED'
+                              ? 'bg-rose-50/70 border-rose-200/80 text-rose-900'
+                              : 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
+                          }`}
+                        >
+                          {req.status === 'REJECTED' ? (
+                            <XCircle size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                          ) : (
+                            <ShieldCheck size={15} className="text-emerald-600 shrink-0 mt-0.5" />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <p className="font-bold">
+                              {req.status === 'REJECTED'
+                                ? `Rejected by ${req.approvedBy || req.approverRole || 'Reviewer'}`
+                                : `Approved by ${req.approvedBy || req.approverRole || 'Reviewer'}`}
+                            </p>
+                            {req.approvalRemarks && (
+                              <p className="text-[11.5px] opacity-90 mt-0.5">
+                                Remarks: {req.approvalRemarks}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

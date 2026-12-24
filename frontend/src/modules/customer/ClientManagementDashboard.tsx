@@ -75,7 +75,7 @@ export const ClientManagementDashboard: React.FC = () => {
   const totalClientsCount = clientRecords.length;
   const activeLoansCount = monitoredCustomers.filter((c) => c.activeLoanId || (c.activeLoanAmount && c.activeLoanAmount > 0)).length;
   const kycVerifiedCount = monitoredCustomers.filter((c) => c.kycStatus === 'Verified').length;
-  const kycRate = totalClientsCount > 0 ? `${Math.round((kycVerifiedCount / totalClientsCount) * 100)}%` : '0%';
+  const kycRate = totalClientsCount > 0 ? `${Math.round((kycVerifiedCount / totalClientsCount) * 100)}%` : '';
   const pendingKycCount = monitoredCustomers.filter((c) => c.kycStatus === 'Pending').length;
 
   const filtered = clientRecords.filter((c) => {

@@ -137,7 +137,7 @@ export const QuickCustomerRegistrationModal: React.FC<QuickCustomerRegistrationM
         ...formData,
         postOffice: 'select',
         spouseName: '',
-        noOfChildren: '0',
+        noOfChildren: '',
         monthlyExpense: '5000',
         ifscCode: '',
         bankAcNo: '',

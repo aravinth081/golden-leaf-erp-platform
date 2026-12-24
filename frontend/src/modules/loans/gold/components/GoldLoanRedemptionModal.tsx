@@ -369,7 +369,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                           inputMode="decimal"
                           value={accruedInterestInput}
                           onChange={(e) => handleInterestChange(e.target.value)}
-                          placeholder="0"
+                          placeholder=""
                           className="w-full bg-transparent font-mono font-black text-base text-emerald-950 focus:outline-none tabular-nums"
                         />
                       </div>

@@ -152,7 +152,7 @@ function extractPdfContent(doc: ReturnType<typeof buildFDBondPDFDoc>): string {
   const pageText = pages
     .map((p: unknown) => (Array.isArray(p) ? p.join('\n') : String(p || '')))
     .join('\n');
-  return `${doc.output()}\n${pageText}`;
+  return `${doc.output()}\n${pageText}`.replace(/\\\(/g, '(').replace(/\\\)/g, ')');
 }
 
 function main() {
@@ -224,6 +224,149 @@ function main() {
   assert(
     modalSrc.includes("from '../../../utils/pdfLazy'") && !modalSrc.includes('pdfGenerator'),
     'FDBondCertificateModal keeps lazy PDF import boundary intact'
+  );
+
+  // ── 4. Removed Fields & Redesigned 5-Row Layout Verification ──
+  const forbiddenLabels = [
+    'FD Bond / Receipt No',
+    'Customer ID',
+    'Periodic Interest Payout',
+    'Total Interest Payable',
+    'TDS Status (15G / 15H)',
+    'TDS Status',
+    'Final Maturity Value',
+    'Payment Mode & UTR/Chq',
+  ];
+  const forbiddenValues = [
+    'GLF/FD/2026/0002',
+    'GLF-CUST-0001',
+    'Rs. 9,500',
+    '15G Uploaded',
+    'NEFT - SBIN755455454',
+    'SBIN755455454',
+  ];
+  const retainedLabels = [
+    'Issue Date:',
+    'Deposit Scheme & Payout',
+    'Holding Pattern',
+    'Value Date (Start Date)',
+    'Deposit Tenure',
+    'Exact Maturity Date',
+    'Registered Nominee',
+    'Principal Deposit Amount',
+    'Effective Interest Rate',
+    'Maturity Instruction (SI)',
+  ];
+
+  const fdPdfDoc = buildFDBondPDFDoc(sampleFD, sampleFDCustomer, 'Fixed Deposit (FD) Bond', { includeSeal: true });
+  const fdPdfText = extractPdfContent(fdPdfDoc);
+  assert(fdPdfDoc.getNumberOfPages() === 1, 'FD Bond PDF fits cleanly onto a single A4 page');
+
+  for (const label of forbiddenLabels) {
+    assert(!fdPdfText.includes(label), `FD Bond PDF completely omits removed label "${label}"`);
+    assert(!modalSrc.includes(label), `FDBondCertificateModal completely omits removed label "${label}"`);
+  }
+  for (const val of forbiddenValues) {
+    assert(!fdPdfText.includes(val), `FD Bond PDF completely omits removed value "${val}"`);
+  }
+  for (const label of retainedLabels) {
+    assert(fdPdfText.includes(label), `FD Bond PDF retains "${label}"`);
+    assert(modalSrc.includes(label), `FDBondCertificateModal retains "${label}"`);
+  }
+
+  // Print HTML template with FD single Issue Date meta & colSpan=3 row
+  const fdPrintHtml = buildBondCertificatePrintHtml({
+    windowTitle: 'Fixed Deposit (FD) Bond',
+    branchName: 'GOBI MAIN BRANCH',
+    documentTitle: 'Official Fixed Deposit (FD) Bond',
+    hideSubtitle: true,
+    watermarkText: '',
+    metaRightLabel: 'Issue Date:',
+    metaRightValue: '17/11/2026',
+    preambleHtml: '<p>FD test preamble</p>',
+    tableHeaders: ['DEPOSIT PARTICULARS', 'VERIFIED BOND TERMS', 'FINANCIAL SUMMARY', 'VERIFIED FIGURES'],
+    rows: [
+      {
+        leftLabel: 'Deposit Scheme & Payout',
+        leftValue: 'Non-Cumulative (Yearly)',
+        rightLabel: 'Principal Deposit Amount',
+        rightValue: 'Rs. 1,00,000',
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Holding Pattern',
+        leftValue: 'Single Holder',
+        rightLabel: 'Effective Interest Rate',
+        rightValue: '9.50% per annum',
+        rightBold: true,
+      },
+      {
+        leftLabel: 'Value Date (Start Date)',
+        leftValue: '17/11/2026',
+        leftMono: true,
+        rightLabel: 'Deposit Tenure',
+        rightValue: '1 Year',
+      },
+      {
+        leftLabel: 'Exact Maturity Date',
+        leftValue: '17/11/2027',
+        leftMono: true,
+        leftBold: true,
+        rightLabel: 'Maturity Instruction (SI)',
+        rightValue: 'Auto-Renew Principal Only',
+      },
+      {
+        leftLabel: 'Registered Nominee',
+        leftValue: 'LAKSHMI PADMAVATI (Spouse)',
+        fullSpanValue: true,
+      },
+    ],
+    sigLeftTitle: 'Depositor / Customer',
+    sigLeftSub: 'VENKATESWARA',
+    sigCenterTitle: 'Verified By (Branch Manager)',
+    sigCenterSub: 'GOBI MAIN BRANCH',
+    sigRightTitle: 'Authorized Signatory',
+    sigRightSub: 'For Goldenleaf Finance (Official Seal)',
+    includeSeal: true,
+    termsHeading: 'Terms',
+    termsParagraphsHtml: ['<strong>Term:</strong> Valid FD bond.'],
+  });
+
+  assert(
+    fdPrintHtml.includes('justify-content: center;') &&
+      fdPrintHtml.includes('Issue Date:') &&
+      !fdPrintHtml.includes('class="cert-meta-left"') &&
+      !fdPrintHtml.includes('class="cert-meta-center"'),
+    'FD print HTML centers Issue Date neatly below header with zero left/center meta placeholders'
+  );
+  assert(
+    fdPrintHtml.includes('<td colspan="3"') &&
+      !fdPrintHtml.includes('<td class="label-cell"></td>') &&
+      !forbiddenLabels.some((lbl) => fdPrintHtml.includes(lbl)),
+    'FD print HTML renders full-span Registered Nominee row with zero empty cells and zero removed labels'
+  );
+  assert(
+    modalSrc.includes('colSpan={3}') && modalSrc.includes('fullSpanValue: true'),
+    'FDBondCertificateModal renders Registered Nominee fullSpan/colSpan=3 row cleanly across Preview and Print'
+  );
+  assert(
+    !fdPdfText.includes('Registered Office / Branch') &&
+      !fdPdfText.includes('Official Fixed Deposit (FD) Bond') &&
+      !fdPdfText.includes('GOLDEN LEAF FINANCE'),
+    'FD Bond PDF omits Registered Office / Branch subtitle and diagonal GOLDEN LEAF FINANCE watermark'
+  );
+  assert(
+    !fdPrintHtml.includes('class="watermark"') &&
+      !fdPrintHtml.includes('GOLDEN LEAF FINANCE') &&
+      !fdPrintHtml.includes('Registered Office / Branch') &&
+      !fdPrintHtml.includes('Official Fixed Deposit (FD) Bond'),
+    'FD Bond Print HTML omits watermark and Registered Office / Branch subtitle'
+  );
+  assert(
+    !modalSrc.includes('Registered Office / Branch:') &&
+      !modalSrc.includes('GOLDEN LEAF FINANCE') &&
+      !modalSrc.includes('className="watermark'),
+    'FDBondCertificateModal live preview omits watermark and Registered Office / Branch subtitle'
   );
 
   console.log(`\n=== ${passed} passed, ${failed} failed ===`);

@@ -224,7 +224,7 @@ export const TotalGroupClosingPage: React.FC = () => {
                                   {Number(loan.outstandingAmount || 0).toLocaleString('en-IN')}
                                 </td>
                                 <td className="py-2.5 px-3 text-center">
-                                  {loan.weeksCompleted || 0} / {loan.tenorWeeks || 18}
+                                  {loan.weeksCompleted ? `${loan.weeksCompleted} / ${loan.tenorWeeks || 18}` : ''}
                                 </td>
                                 <td className="py-2.5 px-3 text-right">
                                   {Number((loan as any).overdueAmount || 0).toLocaleString('en-IN')}
