@@ -1196,6 +1196,48 @@ export function buildBillPDFDoc(options: PDFBillOptions, logoBase64?: string): j
       : '';
   doc.text(`Net Outstanding Balance: ${fmt(outstanding)}${tenureFooterSuffix}`, pageWidth - 20, currentY + 13, { align: 'right' });
 
+  // 6. OFFICIAL THREE-COLUMN SIGNATURE SECTION (Customer | Branch Manager | Authorised By + GLF Seal)
+  currentY += bannerH + 6;
+  if (currentY + 32 > pageHeight - 13) {
+    doc.addPage();
+    currentY = 20;
+  }
+
+  const sigLineY = currentY + 20;
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.35);
+  doc.line(22, sigLineY, 66, sigLineY);
+  doc.line(83, sigLineY, 127, sigLineY);
+  doc.line(144, sigLineY, 188, sigLineY);
+
+  doc.addImage(
+    OFFICIAL_SEAL_DATA_URL,
+    'PNG',
+    166 - 9.5,
+    sigLineY - 20,
+    19,
+    19,
+    'glf-official-seal',
+    'FAST'
+  );
+
+  const receiptSigs = [
+    { cx: 44, title: 'Customer', sub: options.customerName || 'Customer' },
+    { cx: 105, title: 'Branch Manager', sub: options.branchName || 'Main Branch' },
+    { cx: 166, title: 'Authorised By', sub: 'Golden Leaf Finance' },
+  ];
+  receiptSigs.forEach((col) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(11, 31, 58);
+    doc.text(col.title, col.cx, sigLineY + 4.5, { align: 'center' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(col.sub, col.cx, sigLineY + 8.5, { align: 'center' });
+  });
+
 
   // 10. PAGE FOOTER (Strictly Pinned at pageHeight - 9)
   doc.setDrawColor(212, 175, 55);
@@ -2924,29 +2966,28 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
     curY = 18;
   }
 
-  // Sig 1: Borrower
+  // Sig 1: Customer (completely blank handwritten signature space)
   doc.setFillColor(250, 250, 250);
   doc.roundedRect(margin, curY, sigColW, sigH, 1.5, 1.5, 'F');
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.25);
   doc.roundedRect(margin, curY, sigColW, sigH, 1.5, 1.5, 'S');
 
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.3);
+  doc.line(margin + 6, curY + 24.5, margin + sigColW - 6, curY + 24.5);
+
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(11, 31, 58);
+  doc.text('Customer', margin + sigColW / 2, curY + 28.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.5);
   doc.setTextColor(100, 116, 139);
-  doc.text('BORROWER PLEDGE SIGNATURE', margin + sigColW / 2, curY + 4.5, { align: 'center' });
+  doc.text(loan.customerName, margin + sigColW / 2, curY + 32.2, { align: 'center' });
 
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineDashPattern([1, 1], 0);
-  doc.line(margin + 5, curY + 19.5, margin + sigColW - 5, curY + 19.5);
-  doc.setLineDashPattern([], 0);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.setTextColor(11, 31, 58);
-  doc.text(loan.customerName, margin + sigColW / 2, curY + 31.2, { align: 'center' });
-
-  // Sig 2: Appraiser / Credit Manager
+  // Sig 2: Branch Manager (clean blank handwritten signature space)
   const sig2X = margin + sigColW + 4;
   doc.setFillColor(250, 250, 250);
   doc.roundedRect(sig2X, curY, sigColW, sigH, 1.5, 1.5, 'F');
@@ -2954,24 +2995,21 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setLineWidth(0.25);
   doc.roundedRect(sig2X, curY, sigColW, sigH, 1.5, 1.5, 'S');
 
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.3);
+  doc.line(sig2X + 6, curY + 24.5, sig2X + sigColW - 6, curY + 24.5);
+
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(11, 31, 58);
+  doc.text('Branch Manager', sig2X + sigColW / 2, curY + 28.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.5);
   doc.setTextColor(100, 116, 139);
-  doc.text('APPRAISER / CREDIT MANAGER', sig2X + sigColW / 2, curY + 4.5, { align: 'center' });
+  doc.text(custodianNames.branchManagerName, sig2X + sigColW / 2, curY + 32.2, { align: 'center' });
 
-  doc.setFillColor(219, 234, 254);
-  doc.roundedRect(sig2X + sigColW / 2 - 16, curY + 15, 32, 4.5, 1, 1, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6);
-  doc.setTextColor(30, 58, 138);
-  doc.text('PURITY & WT VERIFIED', sig2X + sigColW / 2, curY + 18.2, { align: 'center' });
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.setTextColor(15, 23, 42);
-  doc.text(custodianNames.creditManagerName, sig2X + sigColW / 2, curY + 31.2, { align: 'center' });
-
-  // Sig 3: Branch Manager / Custodian
+  // Sig 3: Authorised By — Golden Leaf Finance (with Official Seal)
   const sig3X = margin + (sigColW + 4) * 2;
   doc.setFillColor(255, 253, 247);
   doc.roundedRect(sig3X, curY, sigColW, sigH, 1.5, 1.5, 'F');
@@ -2979,27 +3017,31 @@ export function buildGoldLoanPawnTicketPDFDoc(loan: GoldLoanRecord, logoBase64?:
   doc.setLineWidth(0.4);
   doc.roundedRect(sig3X, curY, sigColW, sigH, 1.5, 1.5, 'S');
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(11, 31, 58);
-  doc.text('BRANCH MANAGER / CUSTODIAN', sig3X + sigColW / 2, curY + 4.5, { align: 'center' });
-
   const goldSealSize = 21;
   doc.addImage(
     OFFICIAL_SEAL_DATA_URL,
     'PNG',
     sig3X + sigColW / 2 - goldSealSize / 2,
-    curY + 6.6,
+    curY + 2.5,
     goldSealSize,
     goldSealSize,
     'glf-official-seal',
     'FAST'
   );
 
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.3);
+  doc.line(sig3X + 6, curY + 24.5, sig3X + sigColW - 6, curY + 24.5);
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
+  doc.setFontSize(7.5);
   doc.setTextColor(11, 31, 58);
-  doc.text(custodianNames.branchManagerName, sig3X + sigColW / 2, curY + 31.2, { align: 'center' });
+  doc.text('Authorised By', sig3X + sigColW / 2, curY + 28.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Golden Leaf Finance', sig3X + sigColW / 2, curY + 32.2, { align: 'center' });
 
   curY += sigH + 3;
 
@@ -3356,7 +3398,9 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.2);
     doc.setTextColor(100, 116, 139);
-    doc.text(col.sub, col.cx, sigY + 8.5, { align: 'center' });
+    if (col.sub) {
+      doc.text(col.sub, col.cx, sigY + 8.5, { align: 'center' });
+    }
   });
 
   // Dashed gold Terms Box
@@ -3504,12 +3548,12 @@ export function buildInvestorBondPDFDoc(
         rightFontSize: 7.8,
       },
     ],
-    sigLeftTitle: 'Investor / Capital Contributor',
+    sigLeftTitle: 'Customer',
     sigLeftSub: investor.fullName,
     sigCenterTitle: 'Verified By (Corporate Governance)',
     sigCenterSub: 'Golden Leaf Finance — Head Office',
-    sigRightTitle: 'Authorized Signatory',
-    sigRightSub: includeSeal ? 'For Goldenleaf Finance (Official Seal)' : 'For Goldenleaf Finance',
+    sigRightTitle: 'Authorised By',
+    sigRightSub: includeSeal ? 'Golden Leaf Finance (Official Seal)' : 'Golden Leaf Finance',
     includeSeal,
     termsHeading: 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:',
     termsParagraphs: [
@@ -3603,12 +3647,12 @@ export function buildFDBondPDFDoc(
         rightBg: [250, 246, 237],
       },
     ],
-    sigLeftTitle: 'Depositor / Customer',
+    sigLeftTitle: 'Customer',
     sigLeftSub: fd.investorName,
-    sigCenterTitle: 'Verified By (Branch Manager)',
+    sigCenterTitle: 'Branch Manager',
     sigCenterSub: fd.branchName || 'Main Branch',
-    sigRightTitle: 'Authorized Signatory',
-    sigRightSub: includeSeal ? 'For Goldenleaf Finance (Official Seal)' : 'For Goldenleaf Finance',
+    sigRightTitle: 'Authorised By',
+    sigRightSub: includeSeal ? 'Golden Leaf Finance (Official Seal)' : 'Golden Leaf Finance',
     includeSeal,
     termsHeading: 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
     termsParagraphs: [
@@ -3820,16 +3864,16 @@ export function buildForm16APDFDoc(options: PDFForm16AOptions): jsPDF {
 
   doc.setDrawColor(71, 85, 105);
   doc.line(pageWidth - margin - 62, sigY, pageWidth - margin, sigY);
-  doc.addImage(OFFICIAL_SEAL_DATA_URL, 'PNG', pageWidth - margin - 42, sigY - 23.5, 22, 22, 'glf-official-seal', 'FAST');
+  doc.addImage(OFFICIAL_SEAL_DATA_URL, 'PNG', pageWidth - margin - 41, sigY - 21.5, 20, 20, 'glf-official-seal', 'FAST');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(11, 31, 58);
-  doc.text('Authorized Signatory', pageWidth - margin - 31, sigY + 5, { align: 'center' });
+  doc.text('Authorised By', pageWidth - margin - 31, sigY + 5, { align: 'center' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
-  doc.text('Golden Leaf Finance Corporate Audit Cell (Official Seal)', pageWidth - margin - 31, sigY + 9.5, {
+  doc.text('Golden Leaf Finance (Official Seal)', pageWidth - margin - 31, sigY + 9.5, {
     align: 'center',
   });
 

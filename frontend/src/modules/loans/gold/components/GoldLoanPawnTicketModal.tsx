@@ -204,19 +204,23 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
 
           <div class="sig-grid">
             <div class="sig-card">
-              <span class="sig-label">Borrower Pledge Signature</span>
-              <div style="border-bottom: 1px dashed #94A3B8; margin: auto 0; font-size: 9px; color: #94A3B8; font-style: italic;">Sign Above</div>
-              <span class="sig-name">${loan.customerName}</span>
+              <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
+                <span class="sig-label" style="display: block; color: #0B1F3A;">Customer</span>
+                <span class="sig-name" style="font-size: 10px; color: #64748B;">${loan.customerName}</span>
+              </div>
             </div>
             <div class="sig-card">
-              <span class="sig-label">Appraiser / Credit Manager</span>
-              <div style="margin: auto 0;"><span class="sig-tag" style="background: #DBEAFE; color: #1E40AF;">PURITY & WT VERIFIED</span></div>
-              <span class="sig-name">${custodianNames.creditManagerName}</span>
+              <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
+                <span class="sig-label" style="display: block; color: #0B1F3A;">Branch Manager</span>
+                <span class="sig-name" style="font-size: 10px; color: #64748B;">${custodianNames.branchManagerName}</span>
+              </div>
             </div>
             <div class="sig-card bm">
-              <span class="sig-label">Branch Manager / Custodian</span>
               <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
-              <span class="sig-name">${custodianNames.branchManagerName}</span>
+              <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
+                <span class="sig-label" style="display: block; color: #0B1F3A;">Authorised By</span>
+                <span class="sig-name" style="font-size: 10px; color: #64748B;">Golden Leaf Finance</span>
+              </div>
             </div>
           </div>
 
@@ -609,42 +613,36 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
 
               {/* Signature Blocks */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 pt-4 border-t-2 border-[#0B1F3A] text-center">
-                <div className="border border-slate-300 rounded-xl p-3 min-h-[160px] flex flex-col justify-between bg-slate-50/40">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-                    Borrower Pledge Signature
-                  </span>
-                  <div className="border-b border-dashed border-slate-400 my-auto py-1 text-[10px] text-slate-400 italic">
-                    Sign Above
+                <div className="border border-slate-300 rounded-xl p-3 min-h-[160px] flex flex-col justify-end bg-slate-50/40">
+                  <div className="border-t border-slate-500 pt-1.5">
+                    <span className="text-[11px] font-bold text-[#0B1F3A] block">Customer</span>
+                    <strong className="text-[10px] text-slate-500 truncate block font-medium">
+                      {loan.customerName}
+                    </strong>
                   </div>
-                  <strong className="text-[#0B1F3A] truncate font-extrabold">{loan.customerName}</strong>
                 </div>
 
-                <div className="border border-slate-300 rounded-xl p-3 min-h-[160px] flex flex-col justify-between bg-slate-50/40">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-                    Appraiser / Credit Manager
-                  </span>
-                  <div className="my-auto py-1">
-                    <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 text-[9px] font-extrabold tracking-wide">
-                      PURITY VERIFIED
-                    </span>
+                <div className="border border-slate-300 rounded-xl p-3 min-h-[160px] flex flex-col justify-end bg-slate-50/40">
+                  <div className="border-t border-slate-500 pt-1.5">
+                    <span className="text-[11px] font-bold text-[#0B1F3A] block">Branch Manager</span>
+                    <strong className="text-[10px] text-slate-500 truncate block font-medium">
+                      {custodianNames.branchManagerName}
+                    </strong>
                   </div>
-                  <strong className="text-blue-950 truncate font-extrabold">
-                    {custodianNames.creditManagerName}
-                  </strong>
                 </div>
 
                 <div className="border-2 border-[#0B1F3A] rounded-xl p-3 min-h-[160px] flex flex-col justify-between bg-[#FFFDF7]">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-[#0B1F3A]">
-                    Branch Manager / Custodian
-                  </span>
                   <img
                     src={OFFICIAL_SEAL_URL}
                     alt="Golden Leaf Finance Official Seal"
-                    className="w-24 h-24 object-contain mx-auto my-1 pointer-events-none select-none"
+                    className="w-24 h-24 object-contain mx-auto my-auto pointer-events-none select-none"
                   />
-                  <strong className="text-[#0B1F3A] truncate font-extrabold">
-                    {custodianNames.branchManagerName}
-                  </strong>
+                  <div className="border-t border-slate-500 pt-1.5">
+                    <span className="text-[11px] font-bold text-[#0B1F3A] block">Authorised By</span>
+                    <strong className="text-[10px] text-slate-500 truncate block font-medium">
+                      Golden Leaf Finance
+                    </strong>
+                  </div>
                 </div>
               </div>
             </div>

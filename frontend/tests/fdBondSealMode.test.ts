@@ -180,22 +180,35 @@ function main() {
     'includeSeal: false buildFDBondPDFDoc completely omits official seal image and Official Seal text'
   );
   assert(
-    nonSealPdfText.includes('Authorized Signatory') && nonSealPdfText.includes('For Goldenleaf Finance'),
-    'includeSeal: false buildFDBondPDFDoc retains clean Authorized Signatory space'
+    nonSealPdfText.includes('Authorised By') &&
+      nonSealPdfText.includes('Golden Leaf Finance') &&
+      nonSealPdfText.includes('Customer') &&
+      nonSealPdfText.includes('Branch Manager'),
+    'includeSeal: false buildFDBondPDFDoc retains clean Customer, Branch Manager & Authorised By space'
   );
 
   // ── 2. HTML Print Template with FD Bond Data ──
-  const sealedHtml = buildBondCertificatePrintHtml({ ...basePrintData, includeSeal: true });
+  const sealedHtml = buildBondCertificatePrintHtml({
+    ...basePrintData,
+    sigLeftTitle: 'Customer',
+    sigCenterTitle: 'Branch Manager',
+    sigRightTitle: 'Authorised By',
+    sigRightSub: 'Golden Leaf Finance (Official Seal)',
+    includeSeal: true,
+  });
   assert(
     sealedHtml.includes('class="seal-stamp-img"') &&
       sealedHtml.includes('data:image/png;base64,') &&
-      sealedHtml.includes('For Goldenleaf Finance (Official Seal)'),
+      sealedHtml.includes('Golden Leaf Finance (Official Seal)'),
     'FD bond print HTML with includeSeal: true renders official embossed PNG seal image and Official Seal subtitle'
   );
 
   const nonSealHtml = buildBondCertificatePrintHtml({
     ...basePrintData,
-    sigRightSub: 'For Goldenleaf Finance',
+    sigLeftTitle: 'Customer',
+    sigCenterTitle: 'Branch Manager',
+    sigRightTitle: 'Authorised By',
+    sigRightSub: 'Golden Leaf Finance',
     includeSeal: false,
   });
   assert(
@@ -203,9 +216,11 @@ function main() {
       !nonSealHtml.includes('<img') &&
       !nonSealHtml.includes('data:image/png;base64,') &&
       !nonSealHtml.includes('(Official Seal)') &&
-      nonSealHtml.includes('Authorized Signatory') &&
-      nonSealHtml.includes('For Goldenleaf Finance'),
-    'FD bond print HTML with includeSeal: false omits official seal image & (Official Seal) while retaining Authorized Signatory'
+      nonSealHtml.includes('Authorised By') &&
+      nonSealHtml.includes('Customer') &&
+      nonSealHtml.includes('Branch Manager') &&
+      nonSealHtml.includes('Golden Leaf Finance'),
+    'FD bond print HTML with includeSeal: false omits official seal image & (Official Seal) while retaining Authorised By'
   );
 
   // ── 3. Modal UI & Lazy Import Boundary Checks ──

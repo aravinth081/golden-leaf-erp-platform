@@ -59,8 +59,8 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
 
   const includeSeal = sealMode !== 'non-seal';
   const sigRightSubText = includeSeal
-    ? 'For Goldenleaf Finance (Official Seal)'
-    : 'For Goldenleaf Finance';
+    ? 'Golden Leaf Finance (Official Seal)'
+    : 'Golden Leaf Finance';
 
   const fullAddress = (() => {
     if (!investor?.address) return 'Registered Depositor Address on File';
@@ -152,11 +152,11 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
           rightBg: '#FAF6ED',
         },
       ],
-      sigLeftTitle: 'Depositor / Customer',
+      sigLeftTitle: 'Customer',
       sigLeftSub: fd.investorName,
-      sigCenterTitle: 'Verified By (Branch Manager)',
+      sigCenterTitle: 'Branch Manager',
       sigCenterSub: fd.branchName || 'Main Branch',
-      sigRightTitle: 'Authorized Signatory',
+      sigRightTitle: 'Authorised By',
       sigRightSub: sigRightSubText,
       includeSeal,
       termsHeading: 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
@@ -479,14 +479,14 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
             </div>
 
             {/* Three Signatures */}
-            <div className="sig-row flex items-end justify-between mt-14 pt-6 text-center text-xs font-sans">
+            <div className="sig-row flex items-end justify-between mt-16 pt-7 text-center text-xs font-sans">
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Depositor / Customer</p>
+                <p className="font-semibold text-[#0B1F3A]">Customer</p>
                 <p className="text-[10px] text-[#64748B]">{fd.investorName}</p>
               </div>
 
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Verified By (Branch Manager)</p>
+                <p className="font-semibold text-[#0B1F3A]">Branch Manager</p>
                 <p className="text-[10px] text-[#64748B]">{fd.branchName}</p>
               </div>
 
@@ -496,10 +496,10 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
                   <img
                     src={OFFICIAL_SEAL_URL}
                     alt="Golden Leaf Finance Official Seal"
-                    className="absolute -top-[76px] left-1/2 -translate-x-1/2 w-20 h-20 object-contain pointer-events-none select-none drop-shadow-xs"
+                    className="absolute -top-[78px] left-1/2 -translate-x-1/2 w-[74px] h-[74px] object-contain pointer-events-none select-none drop-shadow-xs"
                   />
                 )}
-                <p className="font-semibold text-[#0B1F3A]">Authorized Signatory</p>
+                <p className="font-semibold text-[#0B1F3A]">Authorised By</p>
                 <p className="text-[10px] text-[#64748B]">{sigRightSubText}</p>
               </div>
             </div>

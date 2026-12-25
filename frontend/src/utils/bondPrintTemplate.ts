@@ -274,7 +274,7 @@ export function buildBondCertificatePrintHtml(data: PrintBondData): string {
             display: flex;
             justify-content: space-between;
             align-items: flex-end;
-            margin-top: 54px;
+            margin-top: 62px;
             font-family: Arial, Helvetica, sans-serif;
           }
           .sig-box {
@@ -300,11 +300,11 @@ export function buildBondCertificatePrintHtml(data: PrintBondData): string {
           }
           .seal-stamp-img {
             position: absolute;
-            top: -68px;
+            top: -76px;
             left: 50%;
             transform: translateX(-50%);
-            width: 78px;
-            height: 78px;
+            width: 72px;
+            height: 72px;
             object-fit: contain;
             pointer-events: none;
             user-select: none;

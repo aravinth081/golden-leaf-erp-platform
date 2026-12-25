@@ -1091,13 +1091,8 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
             </div>
 
             <div className="border border-slate-300 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-300 text-xs">
-              <div className="p-4 flex flex-col justify-between min-h-[130px] bg-white">
-                <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Applicant</div>
-                <div className="space-y-1.5 text-slate-700 mt-4">
-                  <div>
-                    Signature / Thumb:{' '}
-                    <span className="inline-block w-24 border-b border-slate-400 align-middle" />
-                  </div>
+              <div className="p-4 flex flex-col justify-between min-h-[148px] bg-white text-center">
+                <div className="space-y-0.5 text-slate-700 text-left">
                   <div>
                     Name: <strong className="text-[#0B1F3A]">{docData.applicantName}</strong>
                   </div>
@@ -1108,15 +1103,13 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                     </strong>
                   </div>
                 </div>
+                <div className="mt-10 border-t border-slate-500 pt-1.5">
+                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Customer</div>
+                </div>
               </div>
 
-              <div className="p-4 flex flex-col justify-between min-h-[130px] bg-white">
-                <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Co-applicant</div>
-                <div className="space-y-1.5 text-slate-700 mt-4">
-                  <div>
-                    Signature / Thumb:{' '}
-                    <span className="inline-block w-24 border-b border-slate-400 align-middle" />
-                  </div>
+              <div className="p-4 flex flex-col justify-between min-h-[148px] bg-white text-center">
+                <div className="space-y-0.5 text-slate-700 text-left">
                   <div>
                     Name:{' '}
                     <strong className="text-[#0B1F3A]">
@@ -1130,10 +1123,13 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                     </strong>
                   </div>
                 </div>
+                <div className="mt-10 border-t border-slate-500 pt-1.5">
+                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Co-applicant</div>
+                </div>
               </div>
 
-              <div className="p-4 flex flex-col justify-between items-center text-center min-h-[130px] bg-[#FAF8F3]/60">
-                <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">
+              <div className="p-4 flex flex-col justify-between items-center text-center min-h-[148px] bg-[#FAF8F3]/60">
+                <div className="font-bold text-[#0B1F3A] uppercase text-[10px]">
                   For Golden Leaf Finance Limited
                 </div>
                 <img
@@ -1141,9 +1137,9 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                   alt="Golden Leaf Finance Official Seal"
                   className="w-16 h-16 object-contain my-1 pointer-events-none select-none"
                 />
-                <div className="text-xs text-slate-700">
-                  Authorised Signatory:{' '}
-                  <strong className="text-[#0B1F3A]">{docData.authorisedOfficerName}</strong>
+                <div className="w-full border-t border-slate-500 pt-1.5 text-xs text-slate-700">
+                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Authorised By</div>
+                  <div className="text-[10px] text-slate-500">Golden Leaf Finance</div>
                 </div>
               </div>
             </div>

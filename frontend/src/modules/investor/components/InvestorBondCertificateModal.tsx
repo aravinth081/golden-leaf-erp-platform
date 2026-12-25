@@ -56,8 +56,8 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
 
   const includeSeal = sealMode !== 'non-seal';
   const sigRightSubText = includeSeal
-    ? 'For Goldenleaf Finance (Official Seal)'
-    : 'For Goldenleaf Finance';
+    ? 'Golden Leaf Finance (Official Seal)'
+    : 'Golden Leaf Finance';
 
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
   const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
@@ -192,11 +192,11 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
           rightBold: true,
         },
       ],
-      sigLeftTitle: 'Investor / Capital Contributor',
+      sigLeftTitle: 'Customer',
       sigLeftSub: investor.fullName,
       sigCenterTitle: 'Verified By (Corporate Governance)',
       sigCenterSub: 'Golden Leaf Finance — Head Office',
-      sigRightTitle: 'Authorized Signatory',
+      sigRightTitle: 'Authorised By',
       sigRightSub: sigRightSubText,
       includeSeal,
       termsHeading: 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:',
@@ -560,9 +560,9 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
             </div>
 
             {/* Signatures */}
-            <div className="sig-row flex items-end justify-between mt-14 pt-6 text-center text-xs font-sans">
+            <div className="sig-row flex items-end justify-between mt-16 pt-7 text-center text-xs font-sans">
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Investor / Capital Contributor</p>
+                <p className="font-semibold text-[#0B1F3A]">Customer</p>
                 <p className="text-[10px] text-[#64748B]">{investor.fullName}</p>
               </div>
 
@@ -577,10 +577,10 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                   <img
                     src={OFFICIAL_SEAL_URL}
                     alt="Golden Leaf Finance Official Seal"
-                    className="absolute -top-[76px] left-1/2 -translate-x-1/2 w-20 h-20 object-contain pointer-events-none select-none drop-shadow-xs"
+                    className="absolute -top-[78px] left-1/2 -translate-x-1/2 w-[74px] h-[74px] object-contain pointer-events-none select-none drop-shadow-xs"
                   />
                 )}
-                <p className="font-semibold text-[#0B1F3A]">Authorized Signatory</p>
+                <p className="font-semibold text-[#0B1F3A]">Authorised By</p>
                 <p className="text-[10px] text-[#64748B]">{sigRightSubText}</p>
               </div>
             </div>

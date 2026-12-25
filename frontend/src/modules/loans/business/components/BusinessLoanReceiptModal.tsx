@@ -11,6 +11,7 @@ import {
   type BusinessLoanRecord,
   type BusinessLoanCollectionRecord,
 } from '../../../../types/businessLoan.types';
+import { OFFICIAL_SEAL_URL } from '../../../../utils/officialSealDataUrl';
 
 interface BusinessLoanReceiptModalProps {
   isOpen: boolean;
@@ -143,6 +144,33 @@ export const BusinessLoanReceiptModal: React.FC<BusinessLoanReceiptModalProps> =
                 <strong className="text-gray-900 font-mono">
                   ₹{loan.pendingOutstandingBalance.toLocaleString('en-IN')}.00
                 </strong>
+              </div>
+            </div>
+
+            {/* Official Three-Column Signature Section */}
+            <div className="pt-4 border-t border-gray-300 grid grid-cols-3 gap-3 items-end text-center text-[10px]">
+              <div className="pt-10">
+                <div className="border-t border-gray-500 pt-1">
+                  <strong className="text-[#0B1F3A] block font-bold">Customer</strong>
+                  <span className="text-[9px] text-gray-500 truncate block">{loan.customerName}</span>
+                </div>
+              </div>
+              <div className="pt-10">
+                <div className="border-t border-gray-500 pt-1">
+                  <strong className="text-[#0B1F3A] block font-bold">Branch Manager</strong>
+                  <span className="text-[9px] text-gray-500 truncate block">{loan.branchName}</span>
+                </div>
+              </div>
+              <div className="flex flex-col items-center">
+                <img
+                  src={OFFICIAL_SEAL_URL}
+                  alt="Golden Leaf Finance Official Seal"
+                  className="w-14 h-14 object-contain mb-0.5 pointer-events-none select-none"
+                />
+                <div className="w-full border-t border-gray-500 pt-1">
+                  <strong className="text-[#0B1F3A] block font-bold">Authorised By</strong>
+                  <span className="text-[9px] text-gray-500 block">Golden Leaf Finance</span>
+                </div>
               </div>
             </div>
 

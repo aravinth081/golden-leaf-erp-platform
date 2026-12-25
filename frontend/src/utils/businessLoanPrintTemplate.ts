@@ -54,29 +54,37 @@ function renderSignatureBlock(loan: BusinessLoanRecord, headingNote?: string, ma
     mapped?.sanctionDate ||
     (loan.bmSanctionedAt ? loan.bmSanctionedAt.slice(0, 10) : String(loan.createdAt || '').slice(0, 10));
   const coApplicantName = mapped?.coApplicant1Name || loan.coApplicant?.fullName || 'None';
-  const authName = mapped?.authorisedOfficerName || loan.bmSanctionedBy || loan.cmReviewedBy || 'Authorized Signatory';
 
   return `
     ${headingNote ? `<p class="sig-note">${escapeHtml(headingNote)}</p>` : ''}
     <div class="sig-grid">
-      <div class="sig-card">
-        <div class="sig-role">Applicant</div>
-        <div class="sig-meta">Signature / Thumb: _______________</div>
-        <div class="sig-name">Name: ${escapeHtml(loan.customerName)}</div>
-        <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
+      <div class="sig-card" style="text-align:center;">
+        <div style="text-align:left;">
+          <div class="sig-name">Name: ${escapeHtml(loan.customerName)}</div>
+          <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
+        </div>
+        <div style="margin-top:34px;border-top:1px solid #475569;padding-top:5px;">
+          <div class="sig-role" style="margin-bottom:0;">Customer</div>
+        </div>
       </div>
-      <div class="sig-card">
-        <div class="sig-role">Co-applicant</div>
-        <div class="sig-meta">Signature / Thumb: _______________</div>
-        <div class="sig-name">Name: ${escapeHtml(coApplicantName)}</div>
-        <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
+      <div class="sig-card" style="text-align:center;">
+        <div style="text-align:left;">
+          <div class="sig-name">Name: ${escapeHtml(coApplicantName)}</div>
+          <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
+        </div>
+        <div style="margin-top:34px;border-top:1px solid #475569;padding-top:5px;">
+          <div class="sig-role" style="margin-bottom:0;">Co-applicant</div>
+        </div>
       </div>
       <div class="sig-card sig-card-auth">
         <div class="sig-role sig-role-auth">For Golden Leaf Finance Limited</div>
         <div class="sig-seal-wrap">
           <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
         </div>
-        <div class="sig-name sig-name-auth">Authorised Signatory: ${escapeHtml(authName)}</div>
+        <div style="width:100%;border-top:1px solid #475569;padding-top:5px;">
+          <div class="sig-role" style="margin-bottom:0;">Authorised By</div>
+          <div class="sig-meta">Golden Leaf Finance</div>
+        </div>
       </div>
     </div>
   `;

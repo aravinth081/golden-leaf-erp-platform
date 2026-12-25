@@ -138,7 +138,7 @@ export const SANCTION_TEMPLATE_METADATA: DefaultSanctionTemplate = {
     foreclosureCharges: '4% of the principal outstanding amount + GST for standard accounts. For Micro & Small tagged applications – Nil charge',
     lockInDays: 180,
     partPaymentCharges: '4% of Principal Loan Outstanding + GST as applicable',
-    authorisedOfficer: 'Authorized Admin',
+    authorisedOfficer: 'Authorised By — Golden Leaf Finance',
     authorisedOfficerEmpId: '—',
   },
 

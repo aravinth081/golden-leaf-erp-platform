@@ -18,6 +18,7 @@ import {
 } from '../types/goldLoan.types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { fetchLiveIndiaGoldRate } from './goldRateLiveService';
+import { matchBranchId } from './creditManagerService';
 import {
   DEFAULT_INDIA_DUTY_PERCENT,
   deriveCaratRatesFrom22K,
@@ -661,10 +662,20 @@ export class GoldLoanService {
     });
   }
 
-  // Branch Manager Approval (after CM / Appraiser completes appraisal) -> forwards to Admin Final Approval
-  public approveByBranchManager(loanId: string, bmName: string): GoldLoanRecord {
+  // Branch Manager First-Level Verification (after CM / Appraiser completes appraisal) -> forwards to Admin
+  public approveByBranchManager(
+    loanId: string,
+    bmName: string,
+    actorBranchId?: string | null
+  ): GoldLoanRecord {
     const loan = this.getLoanById(loanId);
     if (!loan) throw new Error('Loan not found');
+    if (loan.status !== 'APPRAISED_AWAITING_VAULT') {
+      throw new Error('Only applications awaiting Branch Manager verification can be verified at this stage.');
+    }
+    if (actorBranchId && actorBranchId !== 'all' && !matchBranchId(actorBranchId, loan.branchId)) {
+      throw new Error('Branch mismatch: only the Branch Manager assigned to this loan branch can verify it.');
+    }
 
     const now = new Date().toLocaleString('en-IN');
     return this.updateLoan(loanId, {
@@ -676,28 +687,71 @@ export class GoldLoanService {
         isBranchManagerVaultLocked: true,
         branchManagerName: bmName,
         branchManagerSignedAt: now,
+        branchManagerBranchId: loan.branchId,
       },
       status: 'BM_APPROVED_PENDING_ADMIN',
       updatedAt: now,
     });
   }
 
-  // Admin Final Approval -> marks Ready to Disposal for Branch Manager
+  // Admin Verification & Approval -> returns application back to the same Branch Manager for Final Approval
   public approveByAdminFinal(loanId: string, adminName: string): GoldLoanRecord {
     const loan = this.getLoanById(loanId);
     if (!loan) throw new Error('Loan not found');
+    if (loan.status !== 'BM_APPROVED_PENDING_ADMIN') {
+      throw new Error('Loan must complete Branch Manager verification before Admin approval.');
+    }
 
     const now = new Date().toLocaleString('en-IN');
     return this.updateLoan(loanId, {
-      status: 'READY_FOR_DISPOSAL',
+      status: 'ADMIN_APPROVED_PENDING_BM_FINAL',
       adminApprovedByName: adminName,
       adminApprovedAt: now,
       updatedAt: now,
     });
   }
 
-  // Branch Manager Disposal / Disbursement Release after Admin Final Approval
-  public disburseGoldLoan(loanId: string, utr: string, actorName: string): GoldLoanRecord {
+  // Same Branch Manager Final Approval (after Admin Verification & Approval) -> proceeds to Distribution
+  public approveByBranchManagerFinal(
+    loanId: string,
+    bmName: string,
+    actorBranchId?: string | null
+  ): GoldLoanRecord {
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+    if (loan.status !== 'ADMIN_APPROVED_PENDING_BM_FINAL') {
+      throw new Error('Final Approval can only be performed by the Branch Manager after Admin approval.');
+    }
+    const targetBranch = loan.dualCustodySignoff?.branchManagerBranchId || loan.branchId;
+    if (actorBranchId && actorBranchId !== 'all' && !matchBranchId(actorBranchId, targetBranch)) {
+      throw new Error('Branch mismatch: application must be final-approved by the same branch Manager who verified it.');
+    }
+
+    const now = new Date().toLocaleString('en-IN');
+    return this.updateLoan(loanId, {
+      status: 'READY_FOR_DISPOSAL',
+      bmFinalApprovedByName: bmName,
+      bmFinalApprovedAt: now,
+      updatedAt: now,
+    });
+  }
+
+  // Gold Loan Distribution / Disbursement Release after Branch Manager Final Approval
+  public disburseGoldLoan(
+    loanId: string,
+    utr: string,
+    actorName: string,
+    actorBranchId?: string | null
+  ): GoldLoanRecord {
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+    if (loan.status !== 'READY_FOR_DISPOSAL' && loan.status !== 'VAULT_LOCKED_PENDING_UTR') {
+      throw new Error('Gold loan cannot be distributed before Branch Manager Final Approval.');
+    }
+    if (actorBranchId && actorBranchId !== 'all' && !matchBranchId(actorBranchId, loan.branchId)) {
+      throw new Error('Branch mismatch: only the assigned Branch Manager can distribute this Gold Loan.');
+    }
+
     return this.updateLoan(loanId, {
       status: 'ACTIVE_IN_VAULT',
       adminUtrReference: utr,

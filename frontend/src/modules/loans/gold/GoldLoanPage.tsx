@@ -22,7 +22,7 @@ import {
 import { useAuthStore, useUIStore } from '../../../store';
 import { BranchSwitchPill } from '../../../components/layout/BranchSwitchPill';
 import { matchBranchId } from '../../../services/creditManagerService';
-import { type UserRole } from '../../../types';
+import { normalizeUserRole } from '../../../types';
 
 // Modals & Components
 import { CroGoldReferralForm } from './components/CroGoldReferralForm';
@@ -34,9 +34,17 @@ import { GoldLoanCustomerDetailsModal } from './components/GoldLoanCustomerDetai
 
 export const GoldLoanPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
-  const userRole = (currentUser?.customClaims?.role || 'admin') as UserRole;
+  const userRole = normalizeUserRole(currentUser?.customClaims?.role || 'admin');
   const { addToast, selectedBranchId } = useUIStore();
-  const activeBranchId = selectedBranchId || currentUser?.customClaims?.branchId || null;
+  const assignedBmBranchId =
+    currentUser?.customClaims?.homeBranchId ||
+    currentUser?.customClaims?.branchId ||
+    currentUser?.customClaims?.branchName ||
+    null;
+  const activeBranchId =
+    userRole === 'branch_manager'
+      ? assignedBmBranchId
+      : selectedBranchId || currentUser?.customClaims?.branchId || null;
 
   // If user is strictly a CRO / Collection Agent: render 3-Field Referral View Only
   if (userRole === 'collection_agent') {
@@ -52,6 +60,8 @@ export const GoldLoanPage: React.FC = () => {
   // Modals state
   const [isRateModalOpen, setIsRateModalOpen] = useState(false);
   const [isAppraisalModalOpen, setIsAppraisalModalOpen] = useState(false);
+  const [appraisalModalSessionKey, setAppraisalModalSessionKey] = useState(0);
+  const [submissionSuccessOpen, setSubmissionSuccessOpen] = useState(false);
   const [selectedReferralForAppraisal, setSelectedReferralForAppraisal] = useState<CroGoldReferral | null>(null);
   const [selectedLoanForPawnTicket, setSelectedLoanForPawnTicket] = useState<GoldLoanRecord | null>(null);
   const [selectedLoanForRedemption, setSelectedLoanForRedemption] = useState<GoldLoanRecord | null>(null);
@@ -128,16 +138,24 @@ export const GoldLoanPage: React.FC = () => {
   const rate18K = goldLoanService.getRateForPurity('18K');
   const allLoans = useMemo(() => {
     const loans = goldLoanService.getLoans();
+    if (userRole === 'branch_manager') {
+      if (!activeBranchId || activeBranchId === 'all') return [];
+      return loans.filter((l) => matchBranchId(activeBranchId, l.branchId));
+    }
     if (!activeBranchId || activeBranchId === 'all') return loans;
     return loans.filter((l) => matchBranchId(activeBranchId, l.branchId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBranchId, refreshKey]);
+  }, [activeBranchId, refreshKey, userRole]);
   const allReferrals = useMemo(() => {
     const refs = goldLoanService.getCroReferrals();
+    if (userRole === 'branch_manager') {
+      if (!activeBranchId || activeBranchId === 'all') return [];
+      return refs.filter((r) => matchBranchId(activeBranchId, r.branchId));
+    }
     if (!activeBranchId || activeBranchId === 'all') return refs;
     return refs.filter((r) => matchBranchId(activeBranchId, r.branchId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBranchId, refreshKey]);
+  }, [activeBranchId, refreshKey, userRole]);
   const vaultStats = useMemo(() => {
     const active = allLoans.filter(
       (l) => l.status === 'ACTIVE_IN_VAULT' || l.status.startsWith('OVERDUE')
@@ -197,9 +215,13 @@ export const GoldLoanPage: React.FC = () => {
   // Filtered Loans based on branch & search query
   const filteredLoans = useMemo(() => {
     const searched = goldLoanService.searchLoans(searchQuery);
+    if (userRole === 'branch_manager') {
+      if (!activeBranchId || activeBranchId === 'all') return [];
+      return searched.filter((l) => matchBranchId(activeBranchId, l.branchId));
+    }
     if (!activeBranchId || activeBranchId === 'all') return searched;
     return searched.filter((l) => matchBranchId(activeBranchId, l.branchId));
-  }, [searchQuery, refreshKey, activeBranchId]);
+  }, [searchQuery, refreshKey, activeBranchId, userRole]);
 
   // Tab 1: Referrals filtered
   const filteredReferrals = useMemo(() => {
@@ -250,15 +272,15 @@ export const GoldLoanPage: React.FC = () => {
   const handleBranchManagerApprove = (loanId: string) => {
     try {
       const bmName = currentUser?.displayName || 'Branch Manager';
-      goldLoanService.approveByBranchManager(loanId, bmName);
+      goldLoanService.approveByBranchManager(loanId, bmName, activeBranchId);
       addToast({
         type: 'success',
-        title: 'Approved by Branch Manager',
-        message: 'Gold loan forwarded to Admin for Final Approval.',
+        title: 'Verified by Branch Manager',
+        message: 'Gold loan forwarded to Admin for verification and approval.',
       });
       handleRefresh();
     } catch (e: any) {
-      addToast({ type: 'error', title: 'Approval Failed', message: e.message });
+      addToast({ type: 'error', title: 'Verification Failed', message: e.message });
     }
   };
 
@@ -268,8 +290,23 @@ export const GoldLoanPage: React.FC = () => {
       goldLoanService.approveByAdminFinal(loanId, adminName);
       addToast({
         type: 'success',
-        title: 'Admin Final Approval Complete',
-        message: 'Gold loan is now Ready to Disposal in Branch Manager role.',
+        title: 'Approved by Admin',
+        message: 'Returned to the Branch Manager for Final Approval.',
+      });
+      handleRefresh();
+    } catch (e: any) {
+      addToast({ type: 'error', title: 'Admin Approval Failed', message: e.message });
+    }
+  };
+
+  const handleBranchManagerFinalApprove = (loanId: string) => {
+    try {
+      const bmName = currentUser?.displayName || 'Branch Manager';
+      goldLoanService.approveByBranchManagerFinal(loanId, bmName, activeBranchId);
+      addToast({
+        type: 'success',
+        title: 'Final Approval Complete',
+        message: 'Gold loan is now Ready to Disposal for distribution.',
       });
       handleRefresh();
     } catch (e: any) {
@@ -287,7 +324,8 @@ export const GoldLoanPage: React.FC = () => {
       goldLoanService.disburseGoldLoan(
         utrModalLoan.id,
         utrNumber.trim(),
-        currentUser?.displayName || 'Administrator'
+        currentUser?.displayName || 'Branch Manager',
+        activeBranchId
       );
       addToast({
         type: 'success',
@@ -332,6 +370,13 @@ export const GoldLoanPage: React.FC = () => {
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
             Pending Admin Approval
+          </span>
+        );
+      case 'ADMIN_APPROVED_PENDING_BM_FINAL':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+            Pending BM Final Approval
           </span>
         );
       case 'READY_FOR_DISPOSAL':
@@ -452,6 +497,7 @@ export const GoldLoanPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setSelectedReferralForAppraisal(null);
+                setAppraisalModalSessionKey((k) => k + 1);
                 setIsAppraisalModalOpen(true);
               }}
               className="h-10 px-4 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap"
@@ -757,6 +803,7 @@ export const GoldLoanPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setSelectedReferralForAppraisal(null);
+                  setAppraisalModalSessionKey((k) => k + 1);
                   setIsAppraisalModalOpen(true);
                 }}
                 className="h-9 px-3.5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap self-start sm:self-auto shadow-xs"
@@ -827,6 +874,7 @@ export const GoldLoanPage: React.FC = () => {
                               type="button"
                               onClick={() => {
                                 setSelectedReferralForAppraisal(r);
+                                setAppraisalModalSessionKey((k) => k + 1);
                                 setIsAppraisalModalOpen(true);
                               }}
                               className="px-3 py-1.5 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-[11px] font-bold transition-all shadow-2xs cursor-pointer"
@@ -1035,12 +1083,26 @@ export const GoldLoanPage: React.FC = () => {
                                   className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   <CheckCircle2 size={12} />
-                                  <span>Final Approve</span>
+                                  <span>Verify &amp; Approve</span>
+                                </button>
+                              )}
+
+                              {loan.status === 'ADMIN_APPROVED_PENDING_BM_FINAL' &&
+                                userRole === 'branch_manager' &&
+                                matchBranchId(activeBranchId, loan.branchId) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBranchManagerFinalApprove(loan.id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#163359] text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  <CheckCircle2 size={12} className="text-[#F5D061]" />
+                                  <span>Final Approval</span>
                                 </button>
                               )}
 
                               {(loan.status === 'READY_FOR_DISPOSAL' || loan.status === 'VAULT_LOCKED_PENDING_UTR') &&
-                                userRole === 'branch_manager' && (
+                                userRole === 'branch_manager' &&
+                                matchBranchId(activeBranchId, loan.branchId) && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1290,16 +1352,73 @@ export const GoldLoanPage: React.FC = () => {
       />
 
       {/* 2. Full Gold Appraisal & Vault Pledge Modal */}
-      <GoldLoanAppraisalModal
-        isOpen={isAppraisalModalOpen}
-        onClose={() => setIsAppraisalModalOpen(false)}
-        initialReferral={selectedReferralForAppraisal}
-        onSuccess={(newLoan) => {
-          setIsAppraisalModalOpen(false);
-          handleRefresh();
-          setSelectedLoanForPawnTicket(newLoan);
-        }}
-      />
+      {isAppraisalModalOpen && (
+        <GoldLoanAppraisalModal
+          key={appraisalModalSessionKey}
+          isOpen={isAppraisalModalOpen}
+          onClose={() => {
+            setIsAppraisalModalOpen(false);
+            setSelectedReferralForAppraisal(null);
+          }}
+          initialReferral={selectedReferralForAppraisal}
+          onSuccess={() => {
+            setIsAppraisalModalOpen(false);
+            setSelectedReferralForAppraisal(null);
+            handleRefresh();
+            setSubmissionSuccessOpen(true);
+          }}
+        />
+      )}
+
+      {/* 2.5 Application Submitted Success Popup */}
+      {submissionSuccessOpen && (() => {
+        const successPopup = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gold-appraisal-submitted-title"
+            onClick={() => setSubmissionSuccessOpen(false)}
+            className="fixed inset-0 z-[9999] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl w-full max-w-md shadow-[0_32px_80px_-16px_rgba(11,31,58,0.45)] border border-emerald-200 overflow-hidden animate-fade-in"
+            >
+              <div className="px-5 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#132C52] to-[#1B3A6B] text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 size={20} className="text-emerald-400 shrink-0" />
+                  <h3 id="gold-appraisal-submitted-title" className="text-sm font-extrabold tracking-tight">
+                    Application Submitted
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubmissionSuccessOpen(false)}
+                  aria-label="Close submission confirmation"
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white cursor-pointer transition-colors"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="p-5 space-y-4">
+                <p className="text-sm text-slate-700 font-medium leading-relaxed">
+                  Appraisal successfully submitted for Branch Manager approval.
+                </p>
+                <div className="flex justify-end pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setSubmissionSuccessOpen(false)}
+                    className="px-5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#163359] text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(successPopup, document.body) : successPopup;
+      })()}
 
       {/* 3. Official Pawn Ticket & Pledge Receipt Modal (Sample 12 Part A) */}
       <GoldLoanPawnTicketModal

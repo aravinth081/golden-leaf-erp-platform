@@ -2670,6 +2670,7 @@ export function getBranchLoanPortfolioSummary(branchId?: string | null): BranchL
     (g) =>
       g.status === 'APPRAISED_AWAITING_VAULT' ||
       g.status === 'BM_APPROVED_PENDING_ADMIN' ||
+      g.status === 'ADMIN_APPROVED_PENDING_BM_FINAL' ||
       g.status === 'READY_FOR_DISPOSAL' ||
       g.status === 'VAULT_LOCKED_PENDING_UTR'
   ).length;

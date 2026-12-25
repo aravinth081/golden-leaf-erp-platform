@@ -76,23 +76,55 @@ async function runTests(): Promise<void> {
   assert.equal(appraised.dualCustodySignoff.isCreditManagerAppraised, true);
   assert.equal(appraised.dualCustodySignoff.isBranchManagerVaultLocked, false);
 
-  // Stage 2: Branch Manager approves -> Pending Admin Final Approval
-  const bmApproved = svc.approveByBranchManager(appraised.id, 'BM Kumar');
-  assert.equal(bmApproved.status, 'BM_APPROVED_PENDING_ADMIN', 'BM approval moves loan to Pending Admin Final Approval');
+  // Stage 2: Same Branch Manager first-level verification -> Pending Admin Approval
+  // Different branch's BM must be blocked
+  assert.throws(
+    () => svc.approveByBranchManager(appraised.id, 'BM Other', 'BR-02'),
+    /Branch mismatch/
+  );
+  // Distribution before Admin + BM Final Approval must be blocked
+  assert.throws(
+    () => svc.disburseGoldLoan(appraised.id, 'UTR111', 'BM Kumar', 'BR-01'),
+    /Final Approval/
+  );
+
+  const bmApproved = svc.approveByBranchManager(appraised.id, 'BM Kumar', 'BR-01');
+  assert.equal(bmApproved.status, 'BM_APPROVED_PENDING_ADMIN', 'BM verification moves loan to Pending Admin Approval');
   assert.equal(bmApproved.dualCustodySignoff.isBranchManagerVaultLocked, true);
   assert.equal(bmApproved.dualCustodySignoff.branchManagerName, 'BM Kumar');
+  assert.equal(bmApproved.dualCustodySignoff.branchManagerBranchId, 'BR-01');
 
-  // Stage 3: Admin gives Final Approval -> Ready to Disposal for Branch Manager
+  // Stage 3: Admin Verification & Approval -> Returns to SAME Branch Manager for Final Approval
   const adminApproved = svc.approveByAdminFinal(bmApproved.id, 'Admin Aravinth');
-  assert.equal(adminApproved.status, 'READY_FOR_DISPOSAL', 'Admin final approval moves loan to Ready to Disposal');
+  assert.equal(
+    adminApproved.status,
+    'ADMIN_APPROVED_PENDING_BM_FINAL',
+    'Admin verification returns loan to same Branch Manager for Final Approval'
+  );
   assert.equal(adminApproved.adminApprovedByName, 'Admin Aravinth');
+  assert.equal(adminApproved.branchId, 'BR-01');
 
-  // Stage 4: Branch Manager executes Disposal -> Active in Vault
-  const disposed = svc.disburseGoldLoan(adminApproved.id, 'UTR99887766', 'BM Kumar');
-  assert.equal(disposed.status, 'ACTIVE_IN_VAULT', 'Disposal moves loan to ACTIVE_IN_VAULT');
+  // Different branch's BM cannot Final Approve, and Distribution is still blocked before BM Final Approval
+  assert.throws(
+    () => svc.approveByBranchManagerFinal(adminApproved.id, 'BM Other', 'BR-02'),
+    /Branch mismatch/
+  );
+  assert.throws(
+    () => svc.disburseGoldLoan(adminApproved.id, 'UTR111', 'BM Kumar', 'BR-01'),
+    /Final Approval/
+  );
+
+  // Stage 4: Same Branch Manager Final Approval -> Ready to Disposal for Gold Loan Distribution
+  const bmFinalApproved = svc.approveByBranchManagerFinal(adminApproved.id, 'BM Kumar', 'BR-01');
+  assert.equal(bmFinalApproved.status, 'READY_FOR_DISPOSAL', 'Same BM Final Approval moves loan to Ready to Disposal');
+  assert.equal(bmFinalApproved.bmFinalApprovedByName, 'BM Kumar');
+
+  // Stage 5: Gold Loan Distribution -> Active in Vault
+  const disposed = svc.disburseGoldLoan(bmFinalApproved.id, 'UTR99887766', 'BM Kumar', 'BR-01');
+  assert.equal(disposed.status, 'ACTIVE_IN_VAULT', 'Distribution moves loan to ACTIVE_IN_VAULT');
   assert.equal(disposed.adminUtrReference, 'UTR99887766');
 
-  // UI Role & Label Guards
+  // UI Role, Fresh Form, & Submission Popup Guards
   const appraisalModalSrc = readSrc('modules/loans/gold/components/GoldLoanAppraisalModal.tsx');
   assert.equal(
     appraisalModalSrc.includes('Sanction & Lock Gold in Safe Vault'),
@@ -109,15 +141,34 @@ async function runTests(): Promise<void> {
     true,
     'Appraisal modal defaults BM sign-off to false'
   );
+  assert.equal(
+    appraisalModalSrc.includes('createEmptyOrnamentRow') &&
+      appraisalModalSrc.includes('resetAppraisalForm') &&
+      !appraisalModalSrc.includes('Solid hallmark 22K, hook intact') &&
+      !appraisalModalSrc.includes('useState<number | string>(180000)'),
+    true,
+    'New Gold Appraisal form opens completely fresh & empty without sample/stale entries'
+  );
 
   const pageSrc = readSrc('modules/loans/gold/GoldLoanPage.tsx');
   assert.equal(pageSrc.includes('Pending BM Approval'), true);
   assert.equal(pageSrc.includes('Pending Admin Approval'), true);
+  assert.equal(pageSrc.includes('Pending BM Final Approval'), true);
   assert.equal(pageSrc.includes('Ready to Disposal'), true);
   assert.equal(pageSrc.includes("userRole === 'branch_manager'"), true);
   assert.equal(pageSrc.includes("userRole === 'admin'"), true);
-  assert.equal(pageSrc.includes('Final Approve'), true);
+  assert.equal(pageSrc.includes('Verify &amp; Approve'), true);
+  assert.equal(pageSrc.includes('Final Approval'), true);
   assert.equal(pageSrc.includes('Approve (BM)'), true);
+  const appraisalBlock = pageSrc.match(/<GoldLoanAppraisalModal[\s\S]*?\/>/)?.[0] || '';
+  assert.equal(
+    pageSrc.includes('Application Submitted') &&
+      pageSrc.includes('Appraisal successfully submitted for Branch Manager approval.') &&
+      appraisalBlock.includes('setSubmissionSuccessOpen(true)') &&
+      !appraisalBlock.includes('setSelectedLoanForPawnTicket'),
+    true,
+    'Submission displays Application Submitted confirmation popup and never opens Sanction/Pawn Ticket on submit'
+  );
 
   const pawnTicketSrc = readSrc('modules/loans/gold/components/GoldLoanPawnTicketModal.tsx');
   assert.equal(

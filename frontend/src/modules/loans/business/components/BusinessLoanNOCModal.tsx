@@ -146,26 +146,31 @@ export const BusinessLoanNOCModal: React.FC<BusinessLoanNOCModalProps> = ({
             </div>
 
             {/* Signature & Seal Block */}
-            <div className="pt-6 border-t-2 border-[#0B1F3A] flex items-center justify-between text-center">
-              <div>
-                <div className="text-[10px] font-bold text-gray-500 mb-6">Customer Signature</div>
-                <strong className="text-gray-800 block text-xs">{loan.customerName}</strong>
+            <div className="pt-6 border-t-2 border-[#0B1F3A] grid grid-cols-1 sm:grid-cols-3 gap-4 items-end text-center">
+              <div className="pt-14">
+                <div className="border-t border-slate-500 pt-1.5">
+                  <div className="text-[11px] font-bold text-[#0B1F3A]">Customer</div>
+                  <strong className="text-slate-500 block text-[10px] font-medium">{loan.customerName}</strong>
+                </div>
+              </div>
+
+              <div className="pt-14">
+                <div className="border-t border-slate-500 pt-1.5">
+                  <div className="text-[11px] font-bold text-[#0B1F3A]">Branch Manager</div>
+                  <strong className="text-slate-500 block text-[10px] font-medium">{pre?.bmVerifiedBy || 'Branch Manager'}</strong>
+                </div>
               </div>
 
               <div className="flex flex-col items-center text-center">
                 <img
                   src={OFFICIAL_SEAL_URL}
                   alt="Golden Leaf Finance Official Seal"
-                  className="w-24 h-24 object-contain pointer-events-none select-none"
+                  className="w-20 h-20 object-contain mb-1 pointer-events-none select-none"
                 />
-                <span className="text-[9px] font-mono text-slate-500 mt-0.5">
-                  {new Date().toLocaleDateString('en-IN')}
-                </span>
-              </div>
-
-              <div>
-                <div className="text-[10px] font-bold text-gray-500 mb-6">Authorized Signatory</div>
-                <strong className="text-[#0B1F3A] block text-xs">For Goldenleaf Finance Limited</strong>
+                <div className="w-full border-t border-slate-500 pt-1.5">
+                  <div className="text-[11px] font-bold text-[#0B1F3A]">Authorised By</div>
+                  <strong className="text-slate-500 block text-[10px] font-medium">Golden Leaf Finance</strong>
+                </div>
               </div>
             </div>
           </div>

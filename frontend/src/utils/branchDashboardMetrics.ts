@@ -109,7 +109,9 @@ export function computeLiveBranchDashboardMetrics(
     (l) =>
       l &&
       matchesTargetBranch(branch, l.branchId, l.branchName) &&
-      (l.status === 'APPRAISED_AWAITING_VAULT' || l.status === 'BM_APPROVED_PENDING_ADMIN')
+      (l.status === 'APPRAISED_AWAITING_VAULT' ||
+        l.status === 'BM_APPROVED_PENDING_ADMIN' ||
+        l.status === 'ADMIN_APPROVED_PENDING_BM_FINAL')
   );
   const pendingLoansCount =
     pendingGroupApps.length + pendingBizLoans.length + pendingGoldLoans.length;

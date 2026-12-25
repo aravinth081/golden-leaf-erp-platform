@@ -26,17 +26,18 @@ export type GoldRepaymentScheme =
   | 'Monthly EMI';
 
 export type GoldLoanStatus =
-  | 'PENDING_APPRAISAL'          // Referral received from CRO, awaiting branch walk-in
-  | 'APPRAISED_AWAITING_VAULT'   // Appraised by Credit Manager / Appraiser, pending Branch Manager approval
-  | 'BM_APPROVED_PENDING_ADMIN'  // Approved by Branch Manager, pending Admin final approval
-  | 'READY_FOR_DISPOSAL'         // Approved by Admin, ready for Branch Manager disposal
-  | 'VAULT_LOCKED_PENDING_UTR'   // Legacy ready-for-disposal status
-  | 'ACTIVE_IN_VAULT'            // Disposed / Disbursed, ornaments held in safe vault
-  | 'OVERDUE_NOTICE_1'           // 1st Reminder Notice sent
-  | 'OVERDUE_NOTICE_2'           // 2nd Reminder Notice sent
-  | 'AUCTION_INTIMATION'         // Final Auction Intimation Notice generated
-  | 'RENEWED_REPLEDGED'          // Settled previous interest, re-pledged under fresh account
-  | 'REDEEMED_PACKET_RELEASED';  // Full principal + interest paid, packet handed back to borrower
+  | 'PENDING_APPRAISAL'             // Referral received from CRO, awaiting branch walk-in
+  | 'APPRAISED_AWAITING_VAULT'      // Appraised by Credit Manager / Appraiser, pending Branch Manager verification
+  | 'BM_APPROVED_PENDING_ADMIN'     // Verified by Branch Manager, pending Admin verification & approval
+  | 'ADMIN_APPROVED_PENDING_BM_FINAL' // Approved by Admin, returned to same Branch Manager for Final Approval
+  | 'READY_FOR_DISPOSAL'            // Final approved by Branch Manager, ready for Gold Loan distribution
+  | 'VAULT_LOCKED_PENDING_UTR'      // Legacy ready-for-disposal status
+  | 'ACTIVE_IN_VAULT'               // Disposed / Disbursed, ornaments held in safe vault
+  | 'OVERDUE_NOTICE_1'              // 1st Reminder Notice sent
+  | 'OVERDUE_NOTICE_2'              // 2nd Reminder Notice sent
+  | 'AUCTION_INTIMATION'            // Final Auction Intimation Notice generated
+  | 'RENEWED_REPLEDGED'             // Settled previous interest, re-pledged under fresh account
+  | 'REDEEMED_PACKET_RELEASED';     // Full principal + interest paid, packet handed back to borrower
 
 export type GoldRateSourceMode = 'AUTO_LIVE' | 'MANUAL';
 
@@ -108,6 +109,7 @@ export interface DualCustodyVaultSignoff {
   isBranchManagerVaultLocked: boolean;
   branchManagerName?: string;
   branchManagerSignedAt?: string;
+  branchManagerBranchId?: string;
 }
 
 export interface GoldInterestPaymentRecord {
@@ -200,9 +202,11 @@ export interface GoldLoanRecord {
   // Dual-Custody Vault Verification
   dualCustodySignoff: DualCustodyVaultSignoff;
 
-  // Admin Final Approval & Disposal
+  // Admin Approval & Branch Manager Final Approval / Disposal
   adminApprovedAt?: string;
   adminApprovedByName?: string;
+  bmFinalApprovedAt?: string;
+  bmFinalApprovedByName?: string;
   adminUtrReference?: string;
   disbursedAt?: string;
   disbursedByAdminName?: string;

@@ -192,16 +192,25 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
           <div class="statement">
             "I, <strong>${loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No. <strong>${loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all <strong>${totals.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight: <strong>${totals.totalGrossWeightGrams.toFixed(3)}g</strong> / Net Gold: <strong>${totals.totalNetWeightGrams.toFixed(3)}g</strong>) from Sealed Packet No. <strong>${loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
           </div>
-          <div class="sig-grid">
+          <div class="sig-grid" style="grid-template-columns: repeat(3, 1fr);">
             <div class="sig-card">
-              <span class="meta-label">Borrower Signature on Ornament Delivery</span>
-              <div style="border-bottom: 1px dashed #94A3B8; margin: auto 0; font-style: italic; color: #94A3B8; font-size: 9px;">Sign Above</div>
-              <strong>${loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}</strong>
+              <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
+                <span class="meta-label" style="display: block; color: #0B1F3A;">Customer</span>
+                <strong style="font-size: 10px; color: #64748B; font-weight: 600;">${loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}</strong>
+              </div>
+            </div>
+            <div class="sig-card">
+              <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
+                <span class="meta-label" style="display: block; color: #0B1F3A;">Branch Manager</span>
+                <strong style="font-size: 10px; color: #64748B; font-weight: 600;">${loan.redemption?.releasedByBranchManager || 'Branch Manager'}</strong>
+              </div>
             </div>
             <div class="sig-card" style="border: 2px solid #0B1F3A; background: #FFFDF7;">
-              <span class="meta-label" style="color: #0B1F3A;">Branch Manager Release Sign & Vault Stamp</span>
-              <img src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" style="width: 66px; height: 66px; object-fit: contain; margin: 2px auto; display: block;" />
-              <strong style="color: #0B1F3A;">${loan.redemption?.releasedByBranchManager || 'Branch Manager'}</strong>
+              <img src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" style="width: 64px; height: 64px; object-fit: contain; margin: 2px auto; display: block;" />
+              <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
+                <span class="meta-label" style="display: block; color: #0B1F3A;">Authorised By</span>
+                <strong style="font-size: 10px; color: #64748B; font-weight: 600;">Golden Leaf Finance</strong>
+              </div>
             </div>
           </div>
           <div class="footer">
@@ -481,28 +490,37 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                   <strong className="font-mono">{loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-4 border-t-2 border-[#0B1F3A] text-center">
-                  <div className="border border-slate-300 rounded-xl p-3 min-h-[142px] flex flex-col justify-between bg-slate-50/50">
-                    <span className="text-[9px] font-bold uppercase text-slate-500">
-                      Borrower Signature on Ornament Delivery
-                    </span>
-                    <strong className="text-[#0B1F3A] truncate">
-                      {loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}
-                    </strong>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t-2 border-[#0B1F3A] text-center">
+                  <div className="border border-slate-300 rounded-xl p-3 min-h-[142px] flex flex-col justify-end bg-slate-50/50">
+                    <div className="border-t border-slate-500 pt-1.5">
+                      <span className="text-[11px] font-bold text-[#0B1F3A] block">Customer</span>
+                      <strong className="text-[10px] text-slate-500 truncate block font-medium">
+                        {loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-300 rounded-xl p-3 min-h-[142px] flex flex-col justify-end bg-slate-50/50">
+                    <div className="border-t border-slate-500 pt-1.5">
+                      <span className="text-[11px] font-bold text-[#0B1F3A] block">Branch Manager</span>
+                      <strong className="text-[10px] text-slate-500 truncate block font-medium">
+                        {loan.redemption?.releasedByBranchManager || 'Branch Manager'}
+                      </strong>
+                    </div>
                   </div>
 
                   <div className="border-2 border-[#0B1F3A] rounded-xl p-3 min-h-[142px] flex flex-col justify-between bg-[#FFFDF7]">
-                    <span className="text-[9px] font-bold uppercase text-[#0B1F3A]">
-                      Branch Manager Release Sign & Vault Stamp
-                    </span>
                     <img
                       src={OFFICIAL_SEAL_URL}
                       alt="Golden Leaf Finance Official Seal"
-                      className="w-20 h-20 object-contain mx-auto my-1 pointer-events-none select-none"
+                      className="w-18 h-18 object-contain mx-auto my-auto pointer-events-none select-none"
                     />
-                    <strong className="text-[#0B1F3A] truncate">
-                      {loan.redemption?.releasedByBranchManager || 'Branch Manager'}
-                    </strong>
+                    <div className="border-t border-slate-500 pt-1.5">
+                      <span className="text-[11px] font-bold text-[#0B1F3A] block">Authorised By</span>
+                      <strong className="text-[10px] text-slate-500 truncate block font-medium">
+                        Golden Leaf Finance
+                      </strong>
+                    </div>
                   </div>
                 </div>
               </div>

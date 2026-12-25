@@ -285,9 +285,9 @@ export const RelievingLetterModal: React.FC<RelievingLetterModalProps> = ({
                   {record.stage3.approvedBy || 'Authorized Signatory'}
                 </div>
                 <div className="font-bold text-[#0B1F3A] uppercase tracking-wide text-[11px] pt-1">
-                  Approved &amp; Issued By — Admin
+                  Authorised By — Golden Leaf Finance
                 </div>
-                <div className="text-[10px] text-slate-500">Authorized Signatory (Official Seal)</div>
+                <div className="text-[10px] text-slate-500">Golden Leaf Finance (Official Seal)</div>
               </div>
             </div>
           </div>

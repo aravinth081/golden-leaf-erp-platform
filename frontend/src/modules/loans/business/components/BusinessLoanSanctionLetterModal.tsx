@@ -722,31 +722,34 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 </p>
               </div>
               <div className="border border-gray-300 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-gray-300 text-xs">
-                <div className="p-3.5 flex flex-col justify-between min-h-[120px] bg-white">
-                  <strong className="text-[11px] uppercase text-[#0B1F3A]">Applicant</strong>
-                  <div className="space-y-1 text-gray-700 mt-3">
-                    <div>Signature / Thumb: _______________</div>
+                <div className="p-3.5 flex flex-col justify-between min-h-[138px] bg-white text-center">
+                  <div className="space-y-0.5 text-gray-700 text-left">
                     <div>Name: <strong className="text-[#0B1F3A]">{mappedSanction.applicantName}</strong></div>
                     <div>Date: <strong>{mappedSanction.sanctionDate}</strong></div>
                   </div>
+                  <div className="mt-10 border-t border-gray-500 pt-1.5">
+                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">Customer</strong>
+                  </div>
                 </div>
-                <div className="p-3.5 flex flex-col justify-between min-h-[120px] bg-white">
-                  <strong className="text-[11px] uppercase text-[#0B1F3A]">Co-applicant</strong>
-                  <div className="space-y-1 text-gray-700 mt-3">
-                    <div>Signature / Thumb: _______________</div>
+                <div className="p-3.5 flex flex-col justify-between min-h-[138px] bg-white text-center">
+                  <div className="space-y-0.5 text-gray-700 text-left">
                     <div>Name: <strong className="text-[#0B1F3A]">{mappedSanction.coApplicant1Name || 'None'}</strong></div>
                     <div>Date: <strong>{mappedSanction.sanctionDate}</strong></div>
                   </div>
+                  <div className="mt-10 border-t border-gray-500 pt-1.5">
+                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">Co-applicant</strong>
+                  </div>
                 </div>
-                <div className="p-3.5 flex flex-col justify-between items-center text-center min-h-[120px] bg-[#FFFDF7]">
-                  <strong className="text-[11px] uppercase text-[#0B1F3A]">For Golden Leaf Finance Limited</strong>
+                <div className="p-3.5 flex flex-col justify-between items-center text-center min-h-[138px] bg-[#FFFDF7]">
+                  <strong className="text-[10px] uppercase text-[#0B1F3A]">For Golden Leaf Finance Limited</strong>
                   <img
                     src={OFFICIAL_SEAL_URL}
                     alt="Golden Leaf Finance Official Seal"
                     className="w-16 h-16 object-contain my-1 pointer-events-none select-none"
                   />
-                  <div className="text-gray-700">
-                    Authorised Signatory: <strong className="text-[#0B1F3A]">{mappedSanction.authorisedOfficerName}</strong>
+                  <div className="w-full border-t border-gray-500 pt-1.5">
+                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">Authorised By</strong>
+                    <span className="text-[10px] text-gray-500">Golden Leaf Finance</span>
                   </div>
                 </div>
               </div>

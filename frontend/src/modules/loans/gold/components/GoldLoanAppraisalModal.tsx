@@ -83,6 +83,22 @@ const compressImage = (file: File): Promise<string> => {
   });
 };
 
+const createFreshPacketSerial = (): string =>
+  `GLF-PKT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+const createEmptyOrnamentRow = (rate22K: number): GoldAppraisalItem => ({
+  id: `ITEM-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+  ornamentType: 'Chain',
+  quantity: 1,
+  grossWeightGrams: '' as unknown as number,
+  stoneDeductionGrams: '' as unknown as number,
+  netWeightGrams: 0,
+  caratPurity: '22K',
+  ratePerGram: rate22K,
+  eligibleMarketValue: 0,
+  conditionRemarks: '',
+});
+
 export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   isOpen,
   onClose,
@@ -282,50 +298,91 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   const [referringEmployeeId, setReferringEmployeeId] = useState(initialReferral?.employeeId || '');
   const [legalOwnershipDeclared, setLegalOwnershipDeclared] = useState(true);
 
-  // Ornament Appraisal Rows
-  const [items, setItems] = useState<GoldAppraisalItem[]>([
-    {
-      id: 'ITEM-1',
-      ornamentType: 'Thali Chain',
-      quantity: 1,
-      grossWeightGrams: 24.8,
-      stoneDeductionGrams: 0.8,
-      netWeightGrams: 24.0,
-      caratPurity: '22K',
-      ratePerGram: rateMaster.daily22KRatePerGram,
-      eligibleMarketValue: Math.round(24.0 * rateMaster.daily22KRatePerGram),
-      conditionRemarks: 'Solid hallmark 22K, hook intact',
-    },
-    {
-      id: 'ITEM-2',
-      ornamentType: 'Bangles',
-      quantity: 2,
-      grossWeightGrams: 16.5,
-      stoneDeductionGrams: 0.5,
-      netWeightGrams: 16.0,
-      caratPurity: '22K',
-      ratePerGram: rateMaster.daily22KRatePerGram,
-      eligibleMarketValue: Math.round(16.0 * rateMaster.daily22KRatePerGram),
-      conditionRemarks: 'Good wearable condition',
-    },
+  // Ornament Appraisal Rows (starts with one fresh empty row — never pre-populates old/demo entries)
+  const [items, setItems] = useState<GoldAppraisalItem[]>(() => [
+    createEmptyOrnamentRow(rateMaster.daily22KRatePerGram),
   ]);
 
   // Loan Scheme & Financials
   const [repaymentScheme, setRepaymentScheme] = useState<GoldRepaymentScheme>('Monthly Interest Servicing');
   const [tenureMonths, setTenureMonths] = useState<number | ''>(12);
-  const [sanctionedAmount, setSanctionedAmount] = useState<number | string>(180000);
+  const [sanctionedAmount, setSanctionedAmount] = useState<number | string>('');
   const [interestRateAnnual, setInterestRateAnnual] = useState<number | ''>(12.0); // 1% per month
   const [appraiserFee, setAppraiserFee] = useState<number>(500);
 
   // Tamper-Proof Packet & Vault Slot
-  const [packetSerialNo, setPacketSerialNo] = useState(`GLF-PKT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`);
+  const [packetSerialNo, setPacketSerialNo] = useState(() => createFreshPacketSerial());
   const [safeNo, setSafeNo] = useState('SAFE-01');
-  const [rackNo, setRackNo] = useState('RACK-B');
-  const [traySlot, setTraySlot] = useState('TRAY-04');
+  const [rackNo, setRackNo] = useState('RACK-A');
+  const [traySlot, setTraySlot] = useState('');
 
   // Dual-Custody Sign-offs: Credit Manager / Appraiser signs on appraisal submit; Branch Manager approves afterwards
   const [isCmSigned, setIsCmSigned] = useState(true);
   const [isBmSigned, setIsBmSigned] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const resetAppraisalForm = React.useCallback(
+    (referral?: CroGoldReferral | null, branchList?: DetailedBranch[]) => {
+      const targetList = branchList || branches;
+      const fresh22KRate = goldLoanService.getRateForPurity('22K');
+      setCustomerName(referral?.customerName || '');
+      setCustomerMobile(referral?.customerMobile || '');
+      setCustomerAddress('');
+      setAadhaarNumber('');
+      setPanNumber('');
+      setNomineeName('');
+      setNomineeRelation('Spouse');
+      setCroReferralId(referral?.id || '');
+      setReferringEmployeeId(referral?.employeeId || '');
+      setLegalOwnershipDeclared(true);
+      setOrnamentTrayPhoto(null);
+      setCustomerCounterPhoto(null);
+      setPreviewPhotoModal(null);
+      if (trayInputRef.current) trayInputRef.current.value = '';
+      if (counterInputRef.current) counterInputRef.current.value = '';
+      setItems([createEmptyOrnamentRow(fresh22KRate)]);
+      setRepaymentScheme('Monthly Interest Servicing');
+      setTenureMonths(12);
+      setSanctionedAmount('');
+      setInterestRateAnnual(12.0);
+      setAppraiserFee(500);
+      setPacketSerialNo(createFreshPacketSerial());
+      setSafeNo('SAFE-01');
+      setRackNo('RACK-A');
+      setTraySlot('');
+      setIsCmSigned(true);
+      setIsBmSigned(false);
+      setIsSubmitting(false);
+
+      const candidate =
+        referral?.branchId ||
+        (uiSelectedBranchId && uiSelectedBranchId !== 'all' ? uiSelectedBranchId : '') ||
+        currentUser?.customClaims?.branchId ||
+        currentUser?.customClaims?.homeBranchId ||
+        '';
+      setSelectedBranchId(resolveMatchedBranchId(candidate, targetList));
+    },
+    [
+      branches,
+      uiSelectedBranchId,
+      currentUser?.customClaims?.branchId,
+      currentUser?.customClaims?.homeBranchId,
+      resolveMatchedBranchId,
+    ]
+  );
+
+  // Ensure every open presents a completely clean form (and clear all entered data on close)
+  useEffect(() => {
+    if (isOpen) {
+      resetAppraisalForm(initialReferral, getStoredBranches());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialReferral?.id]);
+
+  const handleCloseModal = () => {
+    resetAppraisalForm(null, getStoredBranches());
+    onClose();
+  };
 
   // Recalculate all item rows cleanly whenever today's live/manual rate updates
   useEffect(() => {
@@ -381,7 +438,9 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
   // Auto-sync default sanctioned amount when eligible changes
   React.useEffect(() => {
-    if (numSanctioned > appraisalTotals.maxEligible || numSanctioned === 0) {
+    if (appraisalTotals.maxEligible <= 0) {
+      setSanctionedAmount('');
+    } else if (numSanctioned > appraisalTotals.maxEligible || numSanctioned === 0) {
       setSanctionedAmount(appraisalTotals.maxEligible);
     }
   }, [appraisalTotals.maxEligible]);
@@ -454,13 +513,14 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
   const handleCreateGoldLoan = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
 
     if (!selectedBranchId) {
       addToast({ type: 'error', title: 'Branch Required', message: 'Please select a Branch before submitting.' });
       return;
     }
 
-    if (!customerName || !customerMobile || !nomineeName) {
+    if (!customerName.trim() || !customerMobile.trim() || !nomineeName.trim()) {
       addToast({ type: 'error', title: 'Mandatory Fields Missing', message: 'Enter Borrower Name, Mobile, and Nominee details.' });
       return;
     }
@@ -490,69 +550,94 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
       return;
     }
 
+    const normalizedItems: GoldAppraisalItem[] = items
+      .filter((item) => (Number(item.netWeightGrams) || 0) > 0 || (Number(item.grossWeightGrams) || 0) > 0)
+      .map((item) => ({
+        ...item,
+        quantity: Math.max(1, Number(item.quantity) || 1),
+        grossWeightGrams: Number(item.grossWeightGrams) || 0,
+        stoneDeductionGrams: Number(item.stoneDeductionGrams) || 0,
+        netWeightGrams: Number(item.netWeightGrams) || 0,
+        eligibleMarketValue: Number(item.eligibleMarketValue) || 0,
+      }));
+
+    if (normalizedItems.length === 0) {
+      addToast({
+        type: 'error',
+        title: 'Appraisal Required',
+        message: 'Please enter valid gold ornament weight details before submitting.',
+      });
+      return;
+    }
+
     const chosenBranch = branches.find(
       (b) =>
         matchBranchId(selectedBranchId, b.id) ||
         (b.code ? matchBranchId(selectedBranchId, b.code) : false)
     );
 
-    const newLoan = goldLoanService.createGoldLoan({
-      branchId: chosenBranch?.id || selectedBranchId,
-      branchName: chosenBranch?.name || 'Main Branch',
-      customerName,
-      customerMobile,
-      customerAddress: customerAddress || 'Door 14, High Road, Chennai',
-      aadhaarNumber: aadhaarNumber || 'XXXX-XXXX-4512',
-      panNumber: panNumber || 'ABCDE1234F',
-      nomineeName,
-      nomineeRelationship: nomineeRelation,
-      legalOwnershipDeclared,
-      croReferralId: croReferralId || undefined,
-      referringEmployeeId: referringEmployeeId || undefined,
+    setIsSubmitting(true);
+    try {
+      const newLoan = goldLoanService.createGoldLoan({
+        branchId: chosenBranch?.id || selectedBranchId,
+        branchName: chosenBranch?.name || 'Main Branch',
+        customerName: customerName.trim(),
+        customerMobile,
+        customerAddress: customerAddress || 'Door 14, High Road, Chennai',
+        aadhaarNumber: aadhaarNumber || 'XXXX-XXXX-4512',
+        panNumber: panNumber || 'ABCDE1234F',
+        nomineeName: nomineeName.trim(),
+        nomineeRelationship: nomineeRelation,
+        legalOwnershipDeclared,
+        croReferralId: croReferralId || undefined,
+        referringEmployeeId: referringEmployeeId || undefined,
 
-      items,
-      totalQuantity: appraisalTotals.totalQty,
-      totalGrossWeightGrams: appraisalTotals.totalGross,
-      totalStoneDeductionGrams: appraisalTotals.totalStone,
-      totalNetWeightGrams: appraisalTotals.totalNet,
-      totalAppraisedEligibleValue: appraisalTotals.totalMarketVal,
+        items: normalizedItems,
+        totalQuantity: appraisalTotals.totalQty,
+        totalGrossWeightGrams: appraisalTotals.totalGross,
+        totalStoneDeductionGrams: appraisalTotals.totalStone,
+        totalNetWeightGrams: appraisalTotals.totalNet,
+        totalAppraisedEligibleValue: appraisalTotals.totalMarketVal,
 
-      liveOrnamentTrayPhotoUrl: ornamentTrayPhoto || undefined,
-      liveCustomerCounterPhotoUrl: customerCounterPhoto || undefined,
+        liveOrnamentTrayPhotoUrl: ornamentTrayPhoto || undefined,
+        liveCustomerCounterPhotoUrl: customerCounterPhoto || undefined,
 
-      maxEligibleLoanAmount: appraisalTotals.maxEligible,
-      sanctionedLoanAmount: finalSanctioned,
-      repaymentScheme,
-      tenureMonths: Math.max(1, toNumericValue(tenureMonths, 12)),
-      interestRateAnnual: toNumericValue(interestRateAnnual, 12),
-      monthlyInterestAmount: monthlyInterest,
-      appraiserFeeAmount: appraiserFee,
-      netDisbursedAmount: netDisbursal,
+        maxEligibleLoanAmount: appraisalTotals.maxEligible,
+        sanctionedLoanAmount: finalSanctioned,
+        repaymentScheme,
+        tenureMonths: Math.max(1, toNumericValue(tenureMonths, 12)),
+        interestRateAnnual: toNumericValue(interestRateAnnual, 12),
+        monthlyInterestAmount: monthlyInterest,
+        appraiserFeeAmount: appraiserFee,
+        netDisbursedAmount: netDisbursal,
 
-      tamperProofPacketSerialNo: packetSerialNo,
-      safeVaultLocation: {
-        safeNumber: safeNo,
-        rackCabinet: rackNo,
-        traySlot,
-      },
+        tamperProofPacketSerialNo: packetSerialNo,
+        safeVaultLocation: {
+          safeNumber: safeNo,
+          rackCabinet: rackNo,
+          traySlot: traySlot || 'TRAY-01',
+        },
 
-      status: 'APPRAISED_AWAITING_VAULT',
-      dualCustodySignoff: {
-        isCreditManagerAppraised: isCmSigned,
-        creditManagerName: isCmSigned ? currentUser?.displayName || 'Credit Manager' : undefined,
-        creditManagerSignedAt: isCmSigned ? new Date().toLocaleString('en-IN') : undefined,
-        isBranchManagerVaultLocked: false,
-      },
-    });
+        status: 'APPRAISED_AWAITING_VAULT',
+        dualCustodySignoff: {
+          isCreditManagerAppraised: isCmSigned,
+          creditManagerName: isCmSigned ? currentUser?.displayName || 'Credit Manager' : undefined,
+          creditManagerSignedAt: isCmSigned ? new Date().toLocaleString('en-IN') : undefined,
+          isBranchManagerVaultLocked: false,
+        },
+      });
 
-    addToast({
-      type: 'success',
-      title: 'Appraisal Submitted for BM Approval',
-      message: `Account ${newLoan.id} (${packetSerialNo}) appraised and forwarded to Branch Manager for approval.`,
-    });
-
-    onSuccess(newLoan);
-    onClose();
+      resetAppraisalForm(null, getStoredBranches());
+      onSuccess(newLoan);
+      onClose();
+    } catch (err: any) {
+      setIsSubmitting(false);
+      addToast({
+        type: 'error',
+        title: 'Submission Failed',
+        message: err?.message || 'Unable to submit gold appraisal for Branch Manager approval.',
+      });
+    }
   };
 
   if (!isOpen) return null;
@@ -599,7 +684,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCloseModal}
               className="p-2 rounded-xl hover:bg-white/10 text-gray-300 hover:text-white transition-all cursor-pointer"
             >
               <X size={20} />
@@ -1305,18 +1390,19 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
             <div className="pt-3 border-t border-gray-200 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-center"
+                onClick={handleCloseModal}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-center cursor-pointer"
               >
                 Cancel
               </button>
 
               <button
                 type="submit"
-                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#132c4e] text-white font-extrabold text-xs uppercase tracking-wider shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all min-h-[44px]"
+                disabled={isSubmitting}
+                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#132c4e] disabled:opacity-60 text-white font-extrabold text-xs uppercase tracking-wider shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all min-h-[44px]"
               >
                 <Check size={16} />
-                <span>Submit Appraisal for BM Approval</span>
+                <span>{isSubmitting ? 'Submitting...' : 'Submit Appraisal for BM Approval'}</span>
               </button>
             </div>
           </form>
