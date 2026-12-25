@@ -70,6 +70,12 @@ const sanitizeUser = (user: AuthUser | null): AuthUser | null => {
     if (clone.customClaims.branchName && !clone.customClaims.homeBranchName) {
       clone.customClaims.homeBranchName = clone.customClaims.branchName;
     }
+    if (clone.customClaims.role === 'branch_manager' && clone.customClaims.homeBranchId) {
+      clone.customClaims.branchId = clone.customClaims.homeBranchId;
+      if (clone.customClaims.homeBranchName) {
+        clone.customClaims.branchName = clone.customClaims.homeBranchName;
+      }
+    }
   }
 
   if (clone.displayName) {

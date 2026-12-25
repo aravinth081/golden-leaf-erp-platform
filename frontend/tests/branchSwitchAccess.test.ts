@@ -31,9 +31,9 @@ function runTests(): void {
   installMockStorage();
   let passed = 0;
 
-  // Test 1: Role helper grants all-branch switching to BM and CM, while keeping field officers scoped
+  // Test 1: Role helper grants all-branch switching to Admin, Area Mgr, HR & CM, while keeping BM and field officers branch-scoped
   {
-    assert.equal(canSwitchAllBranches('branch_manager'), true);
+    assert.equal(canSwitchAllBranches('branch_manager'), false);
     assert.equal(canSwitchAllBranches('credit_manager'), true);
     assert.equal(canSwitchAllBranches('admin'), true);
     assert.equal(canSwitchAllBranches('area_manager'), true);
@@ -43,7 +43,7 @@ function runTests(): void {
     passed++;
   }
 
-  // Test 2: Branch Manager can switch from assigned home branch to another branch & homeBranchId stays preserved
+  // Test 2: Branch Manager remains strictly locked to assigned branch (cannot switch branches)
   {
     const branches = getStoredBranches();
     assert.ok(branches.length >= 2, 'Expected at least 2 branches in system');
@@ -69,13 +69,11 @@ function runTests(): void {
     useAuthStore.getState().setUser(bmUser);
     assert.equal(useAuthStore.getState().getBranchId(), firstBranch.id);
 
-    const switched = useAuthStore.getState().switchActiveBranch(secondBranch.id, secondBranch.name);
-    assert.ok(switched, 'Branch Manager switchActiveBranch must succeed');
-    assert.equal(switched.branchId, secondBranch.id);
-    assert.equal(useAuthStore.getState().user?.customClaims?.branchId, secondBranch.id);
-    assert.equal(useAuthStore.getState().user?.customClaims?.branchName, secondBranch.name);
-    assert.equal(useAuthStore.getState().user?.customClaims?.homeBranchId, firstBranch.id);
-    assert.equal(useUIStore.getState().selectedBranchId, secondBranch.id);
+    const blocked = useAuthStore.getState().switchActiveBranch(secondBranch.id, secondBranch.name);
+    assert.equal(blocked, null, 'Branch Manager switchActiveBranch must be blocked');
+    assert.equal(useAuthStore.getState().user?.customClaims?.branchId, firstBranch.id);
+    assert.equal(useAuthStore.getState().user?.customClaims?.branchName, firstBranch.name);
+    assert.equal(useUIStore.getState().selectedBranchId, firstBranch.id);
     passed++;
   }
 
@@ -181,6 +179,7 @@ function runTests(): void {
   }
 
   console.log(`ALL ${passed} ALL-BRANCH SWITCH ACCESS TESTS PASSED`);
+  process.exit(0);
 }
 
 runTests();

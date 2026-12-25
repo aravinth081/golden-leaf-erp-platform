@@ -108,8 +108,9 @@ export function isCompanyWideRole(role: UserRole): boolean {
 
 /**
  * Determines whether the signed-in role has All-Branch Switch Access
- * (Admin, Area Manager, HR & Payroll Manager, Branch Manager, Credit Manager,
+ * (Admin, Area Manager, HR & Payroll Manager, Credit Manager,
  * or a Multi-Branch CRO assigned to 'ALL' / 'Corporate HQ').
+ * Branch Managers remain strictly scoped to their own assigned branch.
  */
 export function canSwitchAllBranches(
   role?: UserRole | string | null,
@@ -123,7 +124,6 @@ export function canSwitchAllBranches(
     normalized === 'super_admin' ||
     normalized === 'hr_payroll_manager' ||
     normalized === 'area_manager' ||
-    normalized === 'branch_manager' ||
     normalized === 'credit_manager'
   ) {
     return true;

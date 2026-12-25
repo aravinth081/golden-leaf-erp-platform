@@ -73,11 +73,14 @@ export const TopBar: React.FC = () => {
   const homeBranchId = user?.customClaims?.homeBranchId || user?.customClaims?.branchId;
   const homeBranchName = user?.customClaims?.homeBranchName || user?.customClaims?.branchName;
   const hasBranchSwitchAccess = canSwitchAllBranches(userRole, homeBranchId, homeBranchName);
-  const activeClaimBranchId = selectedBranchId || user?.customClaims?.branchId;
+  const activeClaimBranchId = hasBranchSwitchAccess
+    ? selectedBranchId || user?.customClaims?.branchId
+    : homeBranchId || user?.customClaims?.branchId;
   const isAllBranchesActive =
-    activeClaimBranchId === 'all' ||
-    selectedBranchId === 'all' ||
-    (!activeClaimBranchId && (userRole === 'admin' || userRole === 'area_manager'));
+    hasBranchSwitchAccess &&
+    (activeClaimBranchId === 'all' ||
+      selectedBranchId === 'all' ||
+      (!activeClaimBranchId && (userRole === 'admin' || userRole === 'area_manager')));
   const activeMatchedBranch = !isAllBranchesActive
     ? branches.find(
         (b) =>
