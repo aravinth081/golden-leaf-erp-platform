@@ -121,6 +121,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
   const [tenureUnits, setTenureUnits] = useState<number | ''>(100);
   const [interestRate, setInterestRate] = useState<number | ''>(24);
   const [interestType, setInterestType] = useState<'FLAT' | 'REDUCING'>('FLAT');
+  const [manualEmiInput, setManualEmiInput] = useState<string | null>(null);
   const [processingFeePercent, setProcessingFeePercent] = useState<number>(2.0); // 2%
   const [docCharges, setDocCharges] = useState<number>(1000);
   const [insuranceCharges, setInsuranceCharges] = useState<number>(800);
@@ -201,14 +202,25 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
       frequency: collectionFrequency,
       interestType,
     });
+    const isManualEmi = manualEmiInput !== null && manualEmiInput.trim() !== '';
+    const effectiveEmi = isManualEmi
+      ? Math.max(0, Math.round(Number(manualEmiInput) || 0))
+      : cycleResult.installmentAmount;
+    const effectiveTotalRepayable = isManualEmi
+      ? effectiveEmi * Math.max(1, toNumericValue(tenureUnits))
+      : cycleResult.totalPayable;
+    const effectiveTotalInterest = isManualEmi
+      ? Math.max(0, effectiveTotalRepayable - principal)
+      : cycleResult.totalInterest;
 
     return {
       procFee,
       totalDeductions,
       netDisbursal,
-      totalInterest: cycleResult.totalInterest,
-      totalRepayable: cycleResult.totalPayable,
-      exactEmi: cycleResult.installmentAmount,
+      totalInterest: effectiveTotalInterest,
+      totalRepayable: effectiveTotalRepayable,
+      exactEmi: effectiveEmi,
+      autoEmi: cycleResult.installmentAmount,
     };
   }, [
     requestedAmount,
@@ -219,6 +231,7 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     interestType,
     collectionFrequency,
     tenureUnits,
+    manualEmiInput,
   ]);
 
   // Convert number to words helper
@@ -984,13 +997,37 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                       ₹{calculations.netDisbursal.toLocaleString('en-IN')}.00
                     </strong>
                   </div>
-                  <div className="flex justify-between items-center text-[11px]">
+                  <div className="flex justify-between items-center text-[11px] gap-2">
                     <span className="text-gray-600">
                       Exact Installment ({collectionFrequency}):
                     </span>
-                    <strong className="text-[#0B1F3A] font-bold font-mono text-sm">
-                      ₹{calculations.exactEmi.toLocaleString('en-IN')}.00 {getCyclePerInstallmentSuffix(collectionFrequency)}
-                    </strong>
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative w-28">
+                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs font-bold text-[#0B1F3A]">₹</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={manualEmiInput !== null ? manualEmiInput : String(calculations.exactEmi)}
+                          onChange={(e) => setManualEmiInput(e.target.value)}
+                          onBlur={() => {
+                            if (manualEmiInput !== null && manualEmiInput.trim() === '') {
+                              setManualEmiInput(null);
+                            }
+                          }}
+                          aria-label="Manual Exact Installment"
+                          className="w-full h-7 pl-5 pr-2 rounded-lg border border-emerald-300 bg-white text-right font-bold font-mono text-xs text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37]"
+                        />
+                      </div>
+                      {manualEmiInput !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setManualEmiInput(null)}
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="flex justify-between items-center text-[10px] text-gray-600">
                     <span>Total Repayable: ₹{calculations.totalRepayable.toLocaleString('en-IN')}</span>

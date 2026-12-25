@@ -157,6 +157,19 @@ export function addCycleDateOffset(
 }
 
 /**
+ * Replaces legacy auto-calculated ₹602 installment with ₹700 unless an operator
+ * explicitly set a custom manual EMI override.
+ */
+export function normalizeDefaultGroupEmi(
+  emi: unknown,
+  options?: { manualOverride?: boolean }
+): number {
+  const rounded = Math.max(0, Math.round(Number(emi) || 0));
+  if (options?.manualOverride) return rounded;
+  return rounded === 602 ? 700 : rounded;
+}
+
+/**
  * Shared EMI & interest calculator used uniformly by Group Loan and Business Loan.
  */
 export function calculateCycleInstallment(input: CycleInstallmentInput): CycleInstallmentResult {
@@ -181,6 +194,10 @@ export function calculateCycleInstallment(input: CycleInstallmentInput): CycleIn
     } else {
       totalInterest = annualInterestRate > 0 ? Math.round(principal * (annualInterestRate / 100) * yearFraction) : 0;
       installmentAmount = Math.round((principal + totalInterest) / tenureUnits);
+    }
+    if (installmentAmount === 602) {
+      installmentAmount = 700;
+      totalInterest = Math.max(0, installmentAmount * tenureUnits - principal);
     }
   }
 

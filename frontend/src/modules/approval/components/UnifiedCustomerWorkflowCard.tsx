@@ -72,7 +72,8 @@ export interface UnifiedCustomerWorkflowCardProps {
     status: 'Approved' | 'Rejected',
     notes: string,
     amount: number,
-    tenor: number
+    tenor: number,
+    manualProposedEmi?: number
   ) => void;
   onStageFinalApprovalAction: (
     app: CreditApplicant,
@@ -175,6 +176,8 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
   });
   const [recAmountInput, setRecAmountInput] = useState<number | ''>(app.recommendedAmount || app.loanAmount || '');
   const [recTenorInput, setRecTenorInput] = useState<number | ''>(app.recommendedTenor || app.tenorWeeks || '');
+  const [recEmiInput, setRecEmiInput] = useState<number | ''>(app.proposedEmi || '');
+  const [isRecEmiManual, setIsRecEmiManual] = useState<boolean>(Boolean(app.manualEmiOverride));
   const [finalAmountInput, setFinalAmountInput] = useState<number | ''>(
     app.finalApprovedAmount || app.recommendedAmount || app.loanAmount || ''
   );
@@ -183,8 +186,10 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
   useEffect(() => {
     setRecAmountInput(app.recommendedAmount || app.loanAmount || '');
     setRecTenorInput(app.recommendedTenor || app.tenorWeeks || '');
+    setRecEmiInput(app.proposedEmi || '');
+    setIsRecEmiManual(Boolean(app.manualEmiOverride));
     setFinalAmountInput(app.finalApprovedAmount || app.recommendedAmount || app.loanAmount || '');
-  }, [app.id, app.recommendedAmount, app.loanAmount, app.recommendedTenor, app.tenorWeeks, app.finalApprovedAmount]);
+  }, [app.id, app.recommendedAmount, app.loanAmount, app.recommendedTenor, app.tenorWeeks, app.proposedEmi, app.manualEmiOverride, app.finalApprovedAmount]);
 
   // Automatically expand the next actionable stage when card opens
   useEffect(() => {
@@ -918,7 +923,7 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
                             <label className="text-[11px] font-bold text-slate-600 block mb-1">
                               Recommended Loan Amount (₹)
@@ -943,6 +948,37 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                               className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono font-bold text-[#0B1F3A] outline-none"
                             />
                           </div>
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[11px] font-bold text-slate-600">
+                                Installment EMI (₹ / {app.repaymentFrequency || 'Week'})
+                              </label>
+                              {isRecEmiManual && canAct && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsRecEmiManual(false);
+                                    setRecEmiInput(app.proposedEmi || '');
+                                  }}
+                                  className="text-[10px] font-bold text-amber-700 hover:underline cursor-pointer"
+                                >
+                                  Reset
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              type="number"
+                              min={0}
+                              value={recEmiInput}
+                              disabled={!canAct}
+                              onChange={(e) => {
+                                setRecEmiInput(parseEditableNumber(e.target.value));
+                                setIsRecEmiManual(true);
+                              }}
+                              placeholder={String(app.proposedEmi || '')}
+                              className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 focus:bg-white font-mono font-bold text-emerald-800 outline-none focus:border-[#D4AF37]"
+                            />
+                          </div>
                         </div>
 
                         {canAct && (
@@ -963,7 +999,10 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                                     'Approved',
                                     getRemarksValue('recommend'),
                                     toNumericValue(recAmountInput) || app.loanAmount,
-                                    toNumericValue(recTenorInput) || app.tenorWeeks
+                                    toNumericValue(recTenorInput) || app.tenorWeeks,
+                                    isRecEmiManual && toNumericValue(recEmiInput) > 0
+                                      ? toNumericValue(recEmiInput)
+                                      : undefined
                                   )
                                 }
                                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -978,7 +1017,10 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                                     'Rejected',
                                     getRemarksValue('recommend'),
                                     toNumericValue(recAmountInput) || app.loanAmount,
-                                    toNumericValue(recTenorInput) || app.tenorWeeks
+                                    toNumericValue(recTenorInput) || app.tenorWeeks,
+                                    isRecEmiManual && toNumericValue(recEmiInput) > 0
+                                      ? toNumericValue(recEmiInput)
+                                      : undefined
                                   )
                                 }
                                 className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"

@@ -14,7 +14,7 @@ import {
   saveMonitoredCustomers,
   type BranchCollectionGroup,
 } from './monitoringDataService';
-import { normalizeLoanCycle, type LoanCollectionCycle } from '../utils/loanCycleRules';
+import { normalizeDefaultGroupEmi, normalizeLoanCycle, type LoanCollectionCycle } from '../utils/loanCycleRules';
 
 export interface VerificationDocument {
   id: string;
@@ -53,6 +53,7 @@ export interface CreditApplicant {
   tenorWeeks: number;
   repaymentFrequency?: LoanCollectionCycle;
   proposedEmi: number;
+  manualEmiOverride?: boolean;
   loanPurpose: string;
   interestRateAnnual?: number;
   insuranceFee?: number;
@@ -994,13 +995,43 @@ class CreditManagerService {
     cachedGroups?: BranchCollectionGroup[]
   ): CreditApplicant {
     try {
+      const activeAmount = Number(app.recommendedAmount || app.loanAmount || 0);
+      const activeTenor = Number(app.recommendedTenor || app.tenorWeeks || 0);
+      const normalizedEmi = normalizeDefaultGroupEmi(app.proposedEmi, {
+        manualOverride: app.manualEmiOverride,
+      });
+      const fallbackTotalPayable =
+        normalizedEmi !== Number(app.proposedEmi || 0)
+          ? normalizedEmi * Math.max(1, activeTenor || 18)
+          : app.totalPayable;
+
+      if (app.manualEmiOverride) {
+        return {
+          ...app,
+          proposedEmi: normalizedEmi,
+          totalPayable: fallbackTotalPayable,
+        };
+      }
+
+      const baseApp: CreditApplicant =
+        normalizedEmi !== Number(app.proposedEmi || 0)
+          ? {
+              ...app,
+              proposedEmi: normalizedEmi,
+              totalPayable: fallbackTotalPayable,
+              ...(activeAmount > 0 && fallbackTotalPayable
+                ? { totalInterest: Math.max(0, fallbackTotalPayable - activeAmount) }
+                : {}),
+            }
+          : app;
+
       const groups = cachedGroups ?? getBranchCollectionGroups(app.branchId || null);
-      if (!Array.isArray(groups) || groups.length === 0) return app;
+      if (!Array.isArray(groups) || groups.length === 0) return baseApp;
 
       const candidates = [app.groupName, app.centerName]
         .map((v) => String(v || '').trim())
         .filter(Boolean);
-      if (candidates.length === 0) return app;
+      if (candidates.length === 0) return baseApp;
 
       const extractedCodes = candidates
         .map((c) => {
@@ -1034,13 +1065,14 @@ class CreditManagerService {
         }) || (gName && strippedNames.includes(gName));
       });
 
-      if (!matchedGroup) return app;
+      if (!matchedGroup) return baseApp;
 
-      const bmInstallment = Number(matchedGroup.installmentAmount || 0);
-      if (bmInstallment <= 0) return app;
+      const rawBmInstallment = Number(matchedGroup.installmentAmount || 0);
+      if (rawBmInstallment <= 0) return baseApp;
 
-      const activeAmount = Number(app.recommendedAmount || app.loanAmount || 0);
-      const activeTenor = Number(app.recommendedTenor || app.tenorWeeks || 0);
+      const bmInstallment = normalizeDefaultGroupEmi(rawBmInstallment, {
+        manualOverride: matchedGroup.manualEmiOverride,
+      });
 
       const matchesGroupPrincipal =
         !matchedGroup.loanAmount ||
@@ -1051,17 +1083,17 @@ class CreditManagerService {
         activeTenor === 0 ||
         Number(matchedGroup.tenorWeeks) === activeTenor;
 
-      if (!matchesGroupPrincipal || !matchesGroupTenor) return app;
+      if (!matchesGroupPrincipal || !matchesGroupTenor) return baseApp;
 
       const syncedEmi = Math.round(bmInstallment);
       const bmTotal = Number(matchedGroup.totalPayable || 0);
       const syncedTotalPayable =
-        bmTotal > 0 && matchesGroupTenor
+        bmTotal > 0 && matchesGroupTenor && bmInstallment === rawBmInstallment
           ? Math.round(bmTotal)
           : syncedEmi * Math.max(1, activeTenor || Number(matchedGroup.tenorWeeks) || 25);
 
       return {
-        ...app,
+        ...baseApp,
         proposedEmi: syncedEmi,
         totalPayable: syncedTotalPayable,
       };
@@ -1400,7 +1432,8 @@ class CreditManagerService {
     notes: string,
     recommendedAmount?: number,
     recommendedTenor?: number,
-    managerName = 'Credit Manager'
+    managerName = 'Credit Manager',
+    manualProposedEmi?: number
   ): CreditApplicant {
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
@@ -1422,6 +1455,10 @@ class CreditManagerService {
         const recAmt = recommendedAmount || app.loanAmount;
         const recTenor = recommendedTenor || app.tenorWeeks;
         const cycle = normalizeLoanCycle(app.repaymentFrequency || 'Weekly');
+        const hasManualEmi =
+          manualProposedEmi !== undefined &&
+          Number.isFinite(Number(manualProposedEmi)) &&
+          Number(manualProposedEmi) > 0;
         const draftUpdated: CreditApplicant = {
           ...app,
           recommendationStatus: status,
@@ -1430,6 +1467,17 @@ class CreditManagerService {
           recommendedTenor: recTenor,
           recommendedBy: managerName,
           recommendedAt: nowStamp,
+          ...(hasManualEmi
+            ? {
+                proposedEmi: Math.round(Number(manualProposedEmi)),
+                manualEmiOverride: true,
+                totalPayable: Math.round(Number(manualProposedEmi)) * Math.max(1, recTenor),
+                totalInterest: Math.max(
+                  0,
+                  Math.round(Number(manualProposedEmi)) * Math.max(1, recTenor) - recAmt
+                ),
+              }
+            : {}),
           ...(status !== 'Approved' ? { branchManagerApprovalStatus: 'Not Reached' as const } : {}),
           ...(status === 'Approved' && app.correctionStage === 'Loan Recommendation'
             ? { correctionRequested: false, correctionStage: undefined, correctionRemarks: undefined }
@@ -1446,6 +1494,9 @@ class CreditManagerService {
             : {}),
           history: [historyEntry, ...existingHistory],
         };
+        if (hasManualEmi) {
+          return draftUpdated;
+        }
         const synced = this.resolveApplicantWithBmGroupPlan(draftUpdated);
         if (synced.proposedEmi !== draftUpdated.proposedEmi) {
           return synced;
@@ -1453,7 +1504,7 @@ class CreditManagerService {
         const changedTerms =
           (recommendedAmount && recommendedAmount !== app.loanAmount) ||
           (recommendedTenor && recommendedTenor !== app.tenorWeeks);
-        if (changedTerms) {
+        if (changedTerms && !app.manualEmiOverride) {
           const calc = calculateGroupLoanFees(recAmt, recTenor, app.interestRateAnnual, cycle);
           return {
             ...draftUpdated,
@@ -1630,9 +1681,38 @@ class CreditManagerService {
     const cleanId = id.trim();
     this.applicants = this.applicants.map(app => {
       if (app.id === cleanId || app.customerId === cleanId) {
+        const hasEmiPatch =
+          'proposedEmi' in updates &&
+          updates.proposedEmi !== undefined &&
+          Number.isFinite(Number(updates.proposedEmi)) &&
+          Number(updates.proposedEmi) > 0;
+        const nextTenor = Math.max(
+          1,
+          Number(updates.tenorWeeks ?? app.recommendedTenor ?? app.tenorWeeks ?? 25)
+        );
+        const nextPrincipal = Math.max(
+          0,
+          Number(updates.loanAmount ?? app.recommendedAmount ?? app.loanAmount ?? 0)
+        );
+        const patchedEmi = hasEmiPatch ? Math.round(Number(updates.proposedEmi)) : undefined;
         return {
           ...app,
           ...updates,
+          ...(hasEmiPatch && patchedEmi !== undefined
+            ? {
+                proposedEmi: patchedEmi,
+                manualEmiOverride: updates.manualEmiOverride ?? true,
+                totalPayable: updates.totalPayable ?? patchedEmi * nextTenor,
+                ...(nextPrincipal > 0
+                  ? {
+                      totalInterest: Math.max(
+                        0,
+                        (updates.totalPayable ?? patchedEmi * nextTenor) - nextPrincipal
+                      ),
+                    }
+                  : {}),
+              }
+            : {}),
           id: app.id,
           customerId: app.customerId,
           history: [
@@ -1702,10 +1782,11 @@ class CreditManagerService {
         customerVerificationStatus: existing.customerVerificationStatus !== 'Pending' ? existing.customerVerificationStatus : (applicantData.customerVerificationStatus || existing.customerVerificationStatus),
         kycStatus: existing.kycStatus !== 'Pending' ? existing.kycStatus : (applicantData.kycStatus || existing.kycStatus),
       };
-      this.applicants[existingIndex] = mergedApplicant;
+      const syncedMerged = this.resolveApplicantWithBmGroupPlan(mergedApplicant);
+      this.applicants[existingIndex] = syncedMerged;
       this.applicants = this.deduplicateApplicants(this.applicants);
       this.saveState();
-      return mergedApplicant;
+      return syncedMerged;
     }
 
     const numericSuffixes = this.applicants
@@ -1763,7 +1844,10 @@ class CreditManagerService {
       loanProduct: applicantData.loanProduct || 'Weekly Micro-Loan (JLG)',
       tenorWeeks: applicantData.tenorWeeks || 25,
       repaymentFrequency: normalizeLoanCycle(applicantData.repaymentFrequency || 'Weekly'),
-      proposedEmi: applicantData.proposedEmi || 1400,
+      proposedEmi: normalizeDefaultGroupEmi(applicantData.proposedEmi || 1400, {
+        manualOverride: applicantData.manualEmiOverride,
+      }),
+      manualEmiOverride: applicantData.manualEmiOverride,
       loanPurpose: applicantData.loanPurpose || 'Business development / livestock',
       interestRateAnnual: applicantData.interestRateAnnual,
       insuranceFee: applicantData.insuranceFee,
@@ -1868,30 +1952,25 @@ class CreditManagerService {
    * eligible for Branch Manager review. Optionally filtered by branchId.
    */
   public getApplicationsForBranchManagerApproval(branchId?: string): CreditApplicant[] {
-    return this.applicants.filter(app => {
-      // Only show applications where Credit Manager completed all stages:
-      // - Customer verified
-      // - KYC verified  
-      // - Documents verified
-      // - Recommendation approved
-      // - Final CM approval approved
-      const cmComplete =
-        app.customerVerificationStatus === 'Verified' &&
-        app.kycStatus === 'Verified' &&
-        app.documentStatus === 'Verified' &&
-        app.recommendationStatus === 'Approved' &&
-        app.finalApprovalStatus === 'Approved';
+    const groups = getBranchCollectionGroups(null);
+    return this.applicants
+      .filter(app => {
+        const cmComplete =
+          app.customerVerificationStatus === 'Verified' &&
+          app.kycStatus === 'Verified' &&
+          app.documentStatus === 'Verified' &&
+          app.recommendationStatus === 'Approved' &&
+          app.finalApprovalStatus === 'Approved';
 
-      if (!cmComplete) return false;
+        if (!cmComplete) return false;
 
-      // Branch isolation (supports normalized IDs like 'b1' <-> 'BR-01', and 'all')
-      if (branchId && branchId !== 'all') {
-        if (!matchBranchId(branchId, app.branchId)) return false;
-      }
+        if (branchId && branchId !== 'all') {
+          if (!matchBranchId(branchId, app.branchId)) return false;
+        }
 
-      // Only show pending BM applications
-      return app.branchManagerApprovalStatus === 'Pending';
-    });
+        return app.branchManagerApprovalStatus === 'Pending';
+      })
+      .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
   }
 
   /**
@@ -1899,35 +1978,41 @@ class CreditManagerService {
    * For the "All" tab view. Optionally filtered by branchId.
    */
   public getBranchManagerQueue(branchId?: string): CreditApplicant[] {
-    return this.applicants.filter(app => {
-      const cmComplete =
-        app.customerVerificationStatus === 'Verified' &&
-        app.kycStatus === 'Verified' &&
-        app.documentStatus === 'Verified' &&
-        app.recommendationStatus === 'Approved' &&
-        app.finalApprovalStatus === 'Approved';
+    const groups = getBranchCollectionGroups(null);
+    return this.applicants
+      .filter(app => {
+        const cmComplete =
+          app.customerVerificationStatus === 'Verified' &&
+          app.kycStatus === 'Verified' &&
+          app.documentStatus === 'Verified' &&
+          app.recommendationStatus === 'Approved' &&
+          app.finalApprovalStatus === 'Approved';
 
-      if (!cmComplete) return false;
+        if (!cmComplete) return false;
 
-      if (branchId && branchId !== 'all') {
-        if (!matchBranchId(branchId, app.branchId)) return false;
-      }
+        if (branchId && branchId !== 'all') {
+          if (!matchBranchId(branchId, app.branchId)) return false;
+        }
 
-      return app.branchManagerApprovalStatus !== 'Not Reached';
-    });
+        return app.branchManagerApprovalStatus !== 'Not Reached';
+      })
+      .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
   }
 
   /**
    * Get Branch Manager approval history (approved + rejected). Optionally filtered by branchId.
    */
   public getBranchManagerApprovalHistory(branchId?: string): CreditApplicant[] {
-    return this.applicants.filter(app => {
-      if (branchId && branchId !== 'all') {
-        if (!matchBranchId(branchId, app.branchId)) return false;
-      }
+    const groups = getBranchCollectionGroups(null);
+    return this.applicants
+      .filter(app => {
+        if (branchId && branchId !== 'all') {
+          if (!matchBranchId(branchId, app.branchId)) return false;
+        }
 
-      return app.branchManagerApprovalStatus === 'Approved' || app.branchManagerApprovalStatus === 'Rejected';
-    });
+        return app.branchManagerApprovalStatus === 'Approved' || app.branchManagerApprovalStatus === 'Rejected';
+      })
+      .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
   }
 
   /**
@@ -1939,24 +2024,41 @@ class CreditManagerService {
     id: string,
     remarks: string,
     managerName: string,
-    branchId: string
+    branchId: string,
+    manualProposedEmi?: number
   ): CreditApplicant {
+    const groups = getBranchCollectionGroups(null);
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
+        const resolved = this.resolveApplicantWithBmGroupPlan(app, groups);
+        const tenor = Math.max(1, Number(resolved.recommendedTenor || resolved.tenorWeeks || 25));
+        const principal = Math.max(0, Number(resolved.recommendedAmount || resolved.loanAmount || 0));
+        const hasManual =
+          manualProposedEmi !== undefined &&
+          Number.isFinite(Number(manualProposedEmi)) &&
+          Number(manualProposedEmi) > 0;
+        const finalEmi = hasManual ? Math.round(Number(manualProposedEmi)) : resolved.proposedEmi;
+        const finalTotalPayable = hasManual
+          ? finalEmi * tenor
+          : resolved.totalPayable || finalEmi * tenor;
         const historyItem = {
           date: new Date().toLocaleString(),
           event: 'Branch Manager Sanctioned',
           remarks: `Branch Manager (${managerName}): ${remarks}. Forwarded for Admin Final Approval & Transaction Release.`,
         };
         return {
-          ...app,
+          ...resolved,
+          proposedEmi: finalEmi,
+          totalPayable: finalTotalPayable,
+          ...(principal > 0 ? { totalInterest: Math.max(0, finalTotalPayable - principal) } : {}),
+          ...(hasManual ? { manualEmiOverride: true } : {}),
           branchManagerApprovalStatus: 'Approved' as const,
           branchManagerRemarks: remarks,
           branchManagerApprovedBy: managerName,
           branchManagerApprovedAt: new Date().toLocaleString(),
           branchManagerBranchId: branchId,
           adminApprovalStatus: 'Pending' as const,
-          history: [historyItem, ...(app.history || [])],
+          history: [historyItem, ...(resolved.history || [])],
         };
       }
       return app;
@@ -1996,16 +2098,19 @@ class CreditManagerService {
    * Stage 4 (Final Admin Queue): BM-approved Group Loan applications awaiting Admin Final Approval & TXN.
    */
   public getApplicationsForAdminFinalApproval(branchId?: string): CreditApplicant[] {
-    return this.applicants.filter((app) => {
-      if (branchId && branchId !== 'all' && !matchBranchId(branchId, app.branchId)) {
-        return false;
-      }
-      return (
-        app.branchManagerApprovalStatus === 'Approved' &&
-        app.adminApprovalStatus !== 'Approved' &&
-        app.adminApprovalStatus !== 'Rejected'
-      );
-    });
+    const groups = getBranchCollectionGroups(null);
+    return this.applicants
+      .filter((app) => {
+        if (branchId && branchId !== 'all' && !matchBranchId(branchId, app.branchId)) {
+          return false;
+        }
+        return (
+          app.branchManagerApprovalStatus === 'Approved' &&
+          app.adminApprovalStatus !== 'Approved' &&
+          app.adminApprovalStatus !== 'Rejected'
+        );
+      })
+      .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
   }
 
   /**
@@ -2022,6 +2127,7 @@ class CreditManagerService {
       disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
       remarks?: string;
       adminName: string;
+      manualProposedEmi?: number;
     }
   ): CreditApplicant {
     const existing = this.getApplicantById(id);
@@ -2031,9 +2137,17 @@ class CreditManagerService {
     const principal = existing.recommendedAmount || existing.loanAmount || 25000;
     const tenor = existing.recommendedTenor || existing.tenorWeeks || 25;
     const feeBreakdown = calculateGroupLoanFees(principal, tenor, existing.interestRateAnnual, cycle);
-    const installmentAmount = existing.proposedEmi || feeBreakdown.weeklyEMI;
-    const resolvedTotalPayable =
-      existing.totalPayable && existing.totalPayable > 0
+    const hasManualEmi =
+      params.manualProposedEmi !== undefined &&
+      Number.isFinite(Number(params.manualProposedEmi)) &&
+      Number(params.manualProposedEmi) > 0;
+    const installmentAmount = hasManualEmi
+      ? Math.round(Number(params.manualProposedEmi))
+      : existing.proposedEmi || feeBreakdown.weeklyEMI;
+    const manualEmiOverride = hasManualEmi ? true : existing.manualEmiOverride;
+    const resolvedTotalPayable = hasManualEmi
+      ? installmentAmount * Math.max(1, tenor)
+      : existing.totalPayable && existing.totalPayable > 0
         ? Math.round(existing.totalPayable)
         : existing.proposedEmi
           ? Math.round(existing.proposedEmi * tenor)
@@ -2058,6 +2172,7 @@ class CreditManagerService {
       principalAmount: principal,
       netDisbursedAmount: feeBreakdown.netDisbursement || principal,
       installmentAmount,
+      manualEmiOverride,
       tenorUnits: tenor,
       utrNumber: params.utrNumber.trim(),
       disbursementMode: params.disbursementMode,
@@ -2090,6 +2205,7 @@ class CreditManagerService {
       principalAmount: principal,
       totalPayable: resolvedTotalPayable,
       installmentAmount,
+      manualEmiOverride,
       tenorUnits: tenor,
       repaymentFrequency: cycle,
       collectionDay: matchingBmGroup?.collectionDay,
@@ -2137,6 +2253,9 @@ class CreditManagerService {
       if (app.id === id) {
         return {
           ...app,
+          proposedEmi: installmentAmount,
+          totalPayable: resolvedTotalPayable,
+          ...(manualEmiOverride ? { manualEmiOverride } : {}),
           adminApprovalStatus: 'Approved' as const,
           adminApprovedBy: params.adminName,
           adminApprovedAt: approvedAtLabel,

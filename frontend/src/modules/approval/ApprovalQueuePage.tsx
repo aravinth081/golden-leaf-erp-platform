@@ -328,9 +328,20 @@ export const ApprovalQueuePage: React.FC = () => {
     action: 'Approved' | 'Rejected';
   }>({ isOpen: false, app: null, action: 'Approved' });
   const [remarksInput, setRemarksInput] = useState('');
+  const [bmEmiInput, setBmEmiInput] = useState<string>('');
+  const [isBmEmiManual, setIsBmEmiManual] = useState<boolean>(false);
 
   // View Details Modal
   const [viewDetailsApp, setViewDetailsApp] = useState<CreditApplicant | null>(null);
+  const [detailEmiInput, setDetailEmiInput] = useState<string>('');
+
+  useEffect(() => {
+    if (viewDetailsApp) {
+      setDetailEmiInput(String(viewDetailsApp.proposedEmi || ''));
+    } else {
+      setDetailEmiInput('');
+    }
+  }, [viewDetailsApp]);
 
   // Sanction Letter Modal State
   const [sanctionModalApp, setSanctionModalApp] = useState<CreditApplicant | null>(null);
@@ -559,12 +570,42 @@ export const ApprovalQueuePage: React.FC = () => {
   const handleOpenActionModal = useCallback((app: CreditApplicant, action: 'Approved' | 'Rejected') => {
     setModalState({ isOpen: true, app, action });
     setRemarksInput('');
+    setBmEmiInput(app.proposedEmi ? String(app.proposedEmi) : '');
+    setIsBmEmiManual(Boolean(app.manualEmiOverride));
   }, []);
+
+  const handleSaveDetailEmi = useCallback(() => {
+    if (!viewDetailsApp) return;
+    const parsedEmi = Math.round(Number(detailEmiInput) || 0);
+    if (!Number.isFinite(parsedEmi) || parsedEmi <= 0) {
+      addToast({ type: 'warning', title: 'Invalid EMI Amount', message: 'Enter a valid Installment EMI greater than 0.' });
+      return;
+    }
+    const updated = creditManagerService.updateApplicant(viewDetailsApp.id, {
+      proposedEmi: parsedEmi,
+      manualEmiOverride: true,
+    });
+    setViewDetailsApp(updated);
+    setRefreshKey((k) => k + 1);
+    addToast({
+      type: 'success',
+      title: 'Installment EMI Updated',
+      message: `${updated.customerName}'s installment EMI updated to ₹${parsedEmi.toLocaleString('en-IN')}.`,
+    });
+  }, [viewDetailsApp, detailEmiInput, addToast]);
 
   const handleExecuteAction = useCallback(() => {
     if (!modalState.app) return;
     const { action, app } = modalState;
     const remarks = remarksInput.trim();
+    const parsedManualEmi =
+      action === 'Approved' && isBmEmiManual && bmEmiInput.trim() !== ''
+        ? Math.round(Number(bmEmiInput) || 0)
+        : undefined;
+    if (action === 'Approved' && isBmEmiManual && (!parsedManualEmi || parsedManualEmi <= 0)) {
+      addToast({ type: 'warning', title: 'Invalid EMI Amount', message: 'Enter a valid Installment EMI greater than 0 or reset to auto.' });
+      return;
+    }
 
     // Validation: reject requires remarks
     if (action === 'Rejected' && !remarks) {
@@ -578,7 +619,7 @@ export const ApprovalQueuePage: React.FC = () => {
 
     // Execute via service
     if (action === 'Approved') {
-      creditManagerService.branchManagerApprove(app.id, finalRemarks, managerName, branchId);
+      creditManagerService.branchManagerApprove(app.id, finalRemarks, managerName, branchId, parsedManualEmi);
     } else {
       creditManagerService.branchManagerReject(app.id, finalRemarks, managerName, branchId);
     }
@@ -611,7 +652,7 @@ export const ApprovalQueuePage: React.FC = () => {
     // Reset state & trigger re-render
     setModalState({ isOpen: false, app: null, action: 'Approved' });
     setRefreshKey(k => k + 1);
-  }, [modalState, remarksInput, currentUser, activeBranchId, addToast]);
+  }, [modalState, remarksInput, bmEmiInput, isBmEmiManual, currentUser, activeBranchId, addToast]);
 
   // ─── Tab config ───
   const tabConfig: { key: ApprovalTabKey; icon: React.ComponentType<{ size?: number }>; label: string }[] = [
@@ -1073,6 +1114,41 @@ export const ApprovalQueuePage: React.FC = () => {
                     <span className="text-gray-500">Tenor:</span>
                     <strong className="text-[#0B1F3A]">{modalState.app.recommendedTenor || modalState.app.tenorWeeks} weeks</strong>
                   </div>
+                  <div className="flex justify-between items-center gap-3">
+                    <span className="text-gray-500">Installment EMI ({modalState.app.repaymentFrequency || 'Weekly'}):</span>
+                    {modalState.action === 'Approved' ? (
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative w-28">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-emerald-700">₹</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={bmEmiInput}
+                            onChange={(e) => {
+                              setBmEmiInput(e.target.value);
+                              setIsBmEmiManual(true);
+                            }}
+                            aria-label="Manual Installment EMI"
+                            className="w-full h-8 pl-5 pr-2 rounded-lg border border-emerald-300 bg-white text-right font-mono font-extrabold text-emerald-800 focus:outline-none focus:border-[#D4AF37]"
+                          />
+                        </div>
+                        {isBmEmiManual && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsBmEmiManual(false);
+                              setBmEmiInput(String(modalState.app?.proposedEmi || ''));
+                            }}
+                            className="text-[10px] font-bold px-1.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <strong className="text-[#0B1F3A]">₹{modalState.app.proposedEmi.toLocaleString('en-IN')}</strong>
+                    )}
+                  </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">Recommended By:</span>
                     <strong className="text-blue-700">{modalState.app.recommendedBy || 'Credit Manager'}</strong>
@@ -1218,7 +1294,30 @@ export const ApprovalQueuePage: React.FC = () => {
                     <div><span className="text-gray-400 block text-[10px] uppercase">Applied Amount</span><strong className="text-emerald-700">₹{viewDetailsApp.loanAmount.toLocaleString('en-IN')}</strong></div>
                     <div><span className="text-gray-400 block text-[10px] uppercase">Recommended Amount</span><strong className="text-emerald-700">₹{(viewDetailsApp.recommendedAmount || viewDetailsApp.loanAmount).toLocaleString('en-IN')}</strong></div>
                     <div><span className="text-gray-400 block text-[10px] uppercase">Tenor</span><strong>{viewDetailsApp.recommendedTenor || viewDetailsApp.tenorWeeks} {viewDetailsApp.repaymentFrequency === 'Daily' ? 'days' : viewDetailsApp.repaymentFrequency === 'Monthly' ? 'months' : 'weeks'}</strong></div>
-                    <div><span className="text-gray-400 block text-[10px] uppercase">Installment EMI</span><strong>₹{viewDetailsApp.proposedEmi.toLocaleString('en-IN')} ({viewDetailsApp.repaymentFrequency || 'Weekly'})</strong></div>
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase mb-0.5">
+                        Installment EMI ({viewDetailsApp.repaymentFrequency || 'Weekly'})
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          value={detailEmiInput}
+                          onChange={(e) => setDetailEmiInput(e.target.value)}
+                          aria-label="Edit Installment EMI"
+                          className="w-24 h-7 px-2 rounded-lg border border-slate-200 bg-white font-mono font-bold text-[#0B1F3A] text-xs focus:outline-none focus:border-[#D4AF37]"
+                        />
+                        {Number(detailEmiInput) !== Number(viewDetailsApp.proposedEmi) && Number(detailEmiInput) > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleSaveDetailEmi}
+                            className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     <div><span className="text-gray-400 block text-[10px] uppercase">Net Disbursal</span><strong className="text-emerald-700">₹{(viewDetailsApp.netDisbursement || viewDetailsApp.recommendedAmount || viewDetailsApp.loanAmount).toLocaleString('en-IN')}</strong></div>
                   </div>
                 </div>

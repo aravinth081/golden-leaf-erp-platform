@@ -6,18 +6,24 @@
 
 declare const process: any;
 
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   addBranchCollectionGroup,
   getBranchCollectionGroups,
   getBranchAssignableEmployees,
   getLoanDisbursementTransactions,
+  getMonitoredCollections,
   getMonitoredLoans,
+  updateBranchCollectionGroup,
+  updateMonitoredLoanInstallment,
   type BranchCollectionGroup,
 } from '../src/services/monitoringDataService';
 import { calculateGroupLoanFees } from '../src/services/groupLoanSlabService';
 import {
   LOAN_COLLECTION_CYCLES,
   calculateCycleInstallment,
+  normalizeDefaultGroupEmi,
 } from '../src/utils/loanCycleRules';
 import { generateBusinessLoanSchedule } from '../src/utils/businessLoanSchedule';
 import { creditManagerService } from '../src/services/creditManagerService';
@@ -28,6 +34,34 @@ import type { BusinessLoanRecord } from '../src/types/businessLoan.types';
 
 let passed = 0;
 let failed = 0;
+
+if (typeof (globalThis as any).localStorage === 'undefined') {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => store.clear(),
+  };
+  (globalThis as any).localStorage = storage;
+  (globalThis as any).window = {
+    localStorage: storage,
+    dispatchEvent: () => true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  (globalThis as any).CustomEvent = class PolyfillCustomEvent extends Event {
+    detail: any;
+    constructor(type: string, init?: { detail?: any }) {
+      super(type);
+      this.detail = init?.detail;
+    }
+  };
+}
 
 function assert(cond: boolean, name: string) {
   if (cond) {
@@ -468,5 +502,155 @@ assert(
   'Disbursed MonitoredLoan activates with ₹700 weekly installment & ₹12,600 balance for Field Collection'
 );
 
+// [6/6] Global ₹602 -> ₹700 replacement + Manual EMI Editability across ALL roles
+const slab10k18w = calculateGroupLoanFees(10000, 18, undefined, 'Weekly');
+const cycle10k18w = calculateCycleInstallment({
+  principal: 10000,
+  tenureUnits: 18,
+  annualInterestRate: 24,
+  frequency: 'Weekly',
+  interestType: 'FLAT',
+});
+assert(
+  slab10k18w.weeklyEMI === 700 &&
+    slab10k18w.totalPayable === 12600 &&
+    slab10k18w.totalInterest === 2600 &&
+    cycle10k18w.installmentAmount === 700 &&
+    normalizeDefaultGroupEmi(602) === 700 &&
+    normalizeDefaultGroupEmi(602, { manualOverride: true }) === 602,
+  '₹10,000 / 18 Weeks auto-calculates ₹700 (not ₹602) while preserving explicit manual overrides'
+);
+
+// Stale ₹602 application without matching BM group normalizes to ₹700 across BM & Admin queues
+const orphanStaleApp = creditManagerService.addApplicant({
+  customerId: 'GLF-C-99602',
+  customerName: 'STALE 602 CHECK',
+  phone: '9876599602',
+  aadhaarNumber: '996021234567',
+  branchId: 'BR-6805',
+  centerName: 'Gobi Center',
+  groupName: 'UNLINKED-GROUP-602',
+  loanAmount: 10000,
+  tenorWeeks: 18,
+  repaymentFrequency: 'Weekly',
+  proposedEmi: 602,
+});
+assert(
+  orphanStaleApp.proposedEmi === 700,
+  'Registration / addApplicant automatically normalizes stale ₹602 EMI to ₹700'
+);
+
+creditManagerService.updateCustomerVerification(orphanStaleApp.id, 'Verified', 'OK', 'CM Kumar');
+creditManagerService.updateKycVerification(orphanStaleApp.id, 'Verified', 'OK', 'CM Kumar');
+for (const doc of orphanStaleApp.documents) {
+  creditManagerService.updateDocumentStatus(orphanStaleApp.id, doc.id, 'verified', 'OK', 'CM Kumar');
+}
+const recManual = creditManagerService.updateLoanRecommendation(
+  orphanStaleApp.id,
+  'Approved',
+  'CM manual EMI edit',
+  10000,
+  18,
+  'CM Kumar',
+  725
+);
+assert(
+  recManual.proposedEmi === 725 && recManual.manualEmiOverride === true,
+  'Credit Manager Stage 4 manual EMI edit persists ₹725'
+);
+
+creditManagerService.finalizeCustomerApproval(orphanStaleApp.id, 'Approved', 'OK', 'CM Kumar');
+const manualBmQueueItem = creditManagerService.getApplicationsForBranchManagerApproval('BR-6805').find((a) => a.id === orphanStaleApp.id);
+assert(manualBmQueueItem?.proposedEmi === 725, 'BM Approval queue reflects CM manual EMI ₹725');
+
+const bmManual = creditManagerService.branchManagerApprove(orphanStaleApp.id, 'Sanctioned', 'BM manual EMI edit', 'BR-6805', 750);
+const manualAdminQueueItem = creditManagerService.getApplicationsForAdminFinalApproval('BR-6805').find((a) => a.id === orphanStaleApp.id);
+assert(
+  bmManual.proposedEmi === 750 && manualAdminQueueItem?.proposedEmi === 750,
+  'BM manual EMI edit (₹750) persists into Admin Final Approval queue'
+);
+
+const adminDisbursed = creditManagerService.adminFinalApproveAndDisburse(orphanStaleApp.id, {
+  utrNumber: 'UTR-MANUAL-780',
+  disbursementMode: 'NEFT',
+  adminName: 'Super Admin',
+  manualProposedEmi: 780,
+});
+const manualLoan = getMonitoredLoans('BR-6805').find((l) => l.customerId === 'GLF-C-99602');
+assert(
+  adminDisbursed.proposedEmi === 780 && manualLoan?.weeklyAmount === 780 && manualLoan?.manualEmiOverride === true,
+  'Admin Final Approval manual EMI edit (₹780) persists onto active MonitoredLoan'
+);
+
+// Live MonitoredLoan manual EMI update (used by Admin Loan Details & Collection scheduled demand edit)
+const updatedLiveLoan = manualLoan
+  ? updateMonitoredLoanInstallment(manualLoan.id, 740, { manualOverride: true })
+  : null;
+const syncedCollections = getMonitoredCollections('BR-6805').filter(
+  (c) => c.loanId === manualLoan?.id && c.status !== 'collected'
+);
+assert(
+  updatedLiveLoan?.weeklyAmount === 740 &&
+    updatedLiveLoan?.manualEmiOverride === true &&
+    (syncedCollections.length === 0 ||
+      syncedCollections.every((c) => (c.dueAmount ?? c.expectedAmount) === 740)),
+  'updateMonitoredLoanInstallment updates active loan weeklyAmount and unpaid collection demands to ₹740'
+);
+
+// Updating BM group installment syncs matching pending CRO/CM applicants
+addBranchCollectionGroup({
+  id: 'GRP-SYNC-602',
+  name: 'SYNC CHECK GROUP',
+  branchId: 'BR-6805',
+  branchName: 'GOBI MAIN BRANCH',
+  assignedEmployeeId: 'GLF-GOB-01',
+  assignedEmployeeName: 'Saravanan',
+  collectionFrequency: 'Weekly',
+  collectionDay: 'Thursday',
+  loanAmount: 10000,
+  tenorWeeks: 18,
+  installmentAmount: 700,
+});
+const syncApplicant = creditManagerService.addApplicant({
+  customerId: 'GLF-C-99760',
+  customerName: 'GROUP SYNC TEST',
+  phone: '9876599760',
+  aadhaarNumber: '997601234567',
+  branchId: 'BR-6805',
+  centerName: 'Gobi Center',
+  groupName: 'GRP-SYNC-602 (SYNC CHECK GROUP)',
+  loanAmount: 10000,
+  tenorWeeks: 18,
+  repaymentFrequency: 'Weekly',
+  proposedEmi: 602,
+});
+updateBranchCollectionGroup('GRP-SYNC-602', { installmentAmount: 760, manualEmiOverride: true });
+const refreshedSyncApplicant = creditManagerService.getApplicants().find((a) => a.id === syncApplicant.id);
+assert(
+  refreshedSyncApplicant?.proposedEmi === 760,
+  'updateBranchCollectionGroup syncs updated manual EMI ₹760 to matching pending CreditApplicant'
+);
+
+// Verify all 5 role UI modules expose manual EMI input / editing controls
+const srcRoot = path.resolve(process.cwd(), 'src');
+const registrationSrc = fs.readFileSync(path.join(srcRoot, 'modules/customer/CustomerRegistrationPage.tsx'), 'utf8');
+const cmCardSrc = fs.readFileSync(path.join(srcRoot, 'modules/approval/components/UnifiedCustomerWorkflowCard.tsx'), 'utf8');
+const bmQueueSrc = fs.readFileSync(path.join(srcRoot, 'modules/approval/ApprovalQueuePage.tsx'), 'utf8');
+const adminMonitorSrc = fs.readFileSync(path.join(srcRoot, 'modules/loan/LoanMonitoringPage.tsx'), 'utf8');
+const bizModalSrc = fs.readFileSync(path.join(srcRoot, 'modules/loans/business/components/BusinessLoanApplicationModal.tsx'), 'utf8');
+const weeklyCollSrc = fs.readFileSync(path.join(srcRoot, 'modules/collection/WeeklyCollectionPage.tsx'), 'utf8');
+
+assert(
+  registrationSrc.includes('registration-installment-emi-manual') &&
+    cmCardSrc.includes('recEmiInput') &&
+    bmQueueSrc.includes('bmEmiInput') &&
+    bmQueueSrc.includes('detailEmiInput') &&
+    adminMonitorSrc.includes('adminManualEmiInput') &&
+    adminMonitorSrc.includes('selectedLoanEmiInput') &&
+    bizModalSrc.includes('manualEmiInput') &&
+    weeklyCollSrc.includes('editingDueInput'),
+  'Manual EMI edit controls exist across CRO Registration, CM Stage 4, BM Approve/Details, Admin Approval/Details, Business Loan, and Weekly Collection'
+);
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
-if (failed > 0) process.exit(1);
+process.exit(failed > 0 ? 1 : 0);

@@ -994,7 +994,7 @@ export const GoldLoanPage: React.FC = () => {
                                 className="px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-[#0B1F3A] border border-slate-200/90 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                               >
                                 <Printer size={12} />
-                                <span>Ticket</span>
+                                <span>View Receipt</span>
                               </button>
 
                               {loan.status === 'APPRAISED_AWAITING_VAULT' && !cmSigned && userRole === 'credit_manager' && (

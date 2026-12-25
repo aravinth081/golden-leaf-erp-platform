@@ -29,6 +29,7 @@ import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   addCycleDateOffset,
+  normalizeDefaultGroupEmi,
   type LoanCollectionCycle,
 } from '../utils/loanCycleRules';
 import { filterByBranchIfScoped } from '../utils/croAccessScope';
@@ -118,6 +119,7 @@ export interface BranchCollectionGroup {
   tenorWeeks?: number;
   interestRateAnnual?: number;
   installmentAmount?: number;
+  manualEmiOverride?: boolean;
   totalInterest?: number;
   totalPayable?: number;
   netDisbursement?: number;
@@ -375,10 +377,29 @@ function readList<T>(key: string): T[] {
   return entry.list.slice() as T[]; // callers push/replace items in the returned array
 }
 
+function normalizeGroupEmiRecord(group: BranchCollectionGroup): BranchCollectionGroup {
+  if (!group || !group.installmentAmount || group.manualEmiOverride) return group;
+  const normalized = normalizeDefaultGroupEmi(group.installmentAmount, {
+    manualOverride: group.manualEmiOverride,
+  });
+  if (normalized === group.installmentAmount) return group;
+  const tenor = Math.max(1, Number(group.tenorWeeks || 18));
+  const principal = Math.max(0, Number(group.loanAmount || 0));
+  const totalPayable = normalized * tenor;
+  return {
+    ...group,
+    installmentAmount: normalized,
+    totalPayable,
+    ...(principal > 0 ? { totalInterest: Math.max(0, totalPayable - principal) } : {}),
+  };
+}
+
 export function getBranchCollectionGroups(branchId?: string | null): BranchCollectionGroup[] {
   let list: BranchCollectionGroup[] = [];
   try {
-    if (typeof window !== 'undefined' && window.localStorage) list = readList<BranchCollectionGroup>(GROUPS_STORAGE_KEY);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      list = readList<BranchCollectionGroup>(GROUPS_STORAGE_KEY).map(normalizeGroupEmiRecord);
+    }
   } catch (e) {
     console.warn('Error reading collection groups', e);
   }
@@ -473,12 +494,13 @@ export function updateBranchCollectionGroup(
   const index = all.findIndex((g) => g.id === groupId);
   if (index === -1) return null;
   const existing = all[index];
-  const updatedGroup: BranchCollectionGroup = {
+  const rawMerged: BranchCollectionGroup = {
     ...existing,
     ...patch,
     id: groupId,
     updatedAt: patch.updatedAt ?? new Date().toISOString(),
   };
+  const updatedGroup = normalizeGroupEmiRecord(rawMerged);
   all[index] = updatedGroup;
   saveBranchCollectionGroups(all);
 
@@ -496,6 +518,53 @@ export function updateBranchCollectionGroup(
     if (customerChanged) {
       saveMonitoredCustomers(updatedCusts);
     }
+  }
+
+  // Propagate group installment changes to non-manually-overridden Credit Manager applicants in the queue
+  if (
+    patch.installmentAmount !== undefined &&
+    updatedGroup.installmentAmount &&
+    updatedGroup.installmentAmount > 0
+  ) {
+    try {
+      const rawApps = localStorage.getItem('glf_credit_manager_applicants_v1');
+      if (rawApps) {
+        const parsedApps = JSON.parse(rawApps);
+        if (Array.isArray(parsedApps)) {
+          const gIdLower = updatedGroup.id.trim().toLowerCase();
+          const gNameLower = (updatedGroup.name || '').trim().toLowerCase();
+          let appChanged = false;
+          const nextApps = parsedApps.map((app: any) => {
+            if (!app || app.manualEmiOverride) return app;
+            const grpTok = String(app.groupName || '').trim().toLowerCase();
+            const ctrTok = String(app.centerName || '').trim().toLowerCase();
+            const matches =
+              (gIdLower && (grpTok.includes(gIdLower) || ctrTok.includes(gIdLower))) ||
+              (gNameLower && (grpTok.includes(gNameLower) || ctrTok.includes(gNameLower)));
+            if (!matches) return app;
+            const tenor = Math.max(1, Number(app.recommendedTenor || app.tenorWeeks || updatedGroup.tenorWeeks || 25));
+            const principal = Math.max(0, Number(app.recommendedAmount || app.loanAmount || updatedGroup.loanAmount || 0));
+            const totalPayable =
+              updatedGroup.totalPayable && updatedGroup.tenorWeeks === tenor
+                ? Math.round(updatedGroup.totalPayable)
+                : Math.round(updatedGroup.installmentAmount! * tenor);
+            appChanged = true;
+            return {
+              ...app,
+              proposedEmi: Math.round(updatedGroup.installmentAmount!),
+              totalPayable,
+              ...(principal > 0 ? { totalInterest: Math.max(0, totalPayable - principal) } : {}),
+            };
+          });
+          if (appChanged) {
+            localStorage.setItem('glf_credit_manager_applicants_v1', JSON.stringify(nextApps));
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('glf_credit_manager_updated'));
+            }
+          }
+        }
+      }
+    } catch {}
   }
 
   return updatedGroup;
@@ -983,6 +1052,7 @@ export interface MonitoredLoan {
   paidAmount: number;
   outstandingAmount: number;
   weeklyAmount: number;
+  manualEmiOverride?: boolean;
   tenorWeeks: number;
   weeksCompleted: number;
   startDate: string;
@@ -1016,15 +1086,119 @@ const SEED_LOANS: MonitoredLoan[] = [];
 
 const LOAN_STORAGE_KEY = 'glf_monitored_loans_master';
 
+function normalizeLoanEmiRecord(loan: MonitoredLoan): MonitoredLoan {
+  if (!loan || loan.manualEmiOverride) return loan;
+  const normalized = normalizeDefaultGroupEmi(loan.weeklyAmount, {
+    manualOverride: loan.manualEmiOverride,
+  });
+  if (normalized === loan.weeklyAmount) return loan;
+  const deltaPerWeek = normalized - Number(loan.weeklyAmount || 0);
+  const unpaidCount = Array.isArray(loan.schedule)
+    ? loan.schedule.filter((s) => s.status !== 'Paid').length
+    : Math.max(0, Number(loan.tenorWeeks || 0) - Number(loan.weeksCompleted || 0));
+  const nextSchedule = Array.isArray(loan.schedule)
+    ? loan.schedule.map((s) =>
+        s.status === 'Paid' ? s : { ...s, expectedAmount: normalized }
+      )
+    : loan.schedule;
+  return {
+    ...loan,
+    weeklyAmount: normalized,
+    outstandingAmount: Math.max(0, Math.round(Number(loan.outstandingAmount || 0) + unpaidCount * deltaPerWeek)),
+    schedule: nextSchedule,
+  };
+}
+
 export function getMonitoredLoans(branchId?: string | null): MonitoredLoan[] {
   let list: MonitoredLoan[] = [];
   try {
-    list = readList<MonitoredLoan>(LOAN_STORAGE_KEY);
+    list = readList<MonitoredLoan>(LOAN_STORAGE_KEY).map(normalizeLoanEmiRecord);
   } catch (e) {
     console.warn('Error reading loan records', e);
   }
 
   return filterByBranchIfScoped(list.filter(Boolean), branchId);
+}
+
+/**
+ * Updates an active/disbursed loan's scheduled installment EMI manually
+ * across MonitoredLoan, its unpaid schedule items, LoanDisbursementTransactions,
+ * and uncollected CollectionRecords.
+ */
+export function updateMonitoredLoanInstallment(
+  loanId: string,
+  newInstallmentAmount: number,
+  options?: { manualOverride?: boolean }
+): MonitoredLoan | null {
+  const cleanAmount = Math.max(0, Math.round(Number(newInstallmentAmount) || 0));
+  if (cleanAmount <= 0) return null;
+  const allLoans = getMonitoredLoans('all');
+  const idx = allLoans.findIndex((l) => l.id === loanId);
+  if (idx === -1) return null;
+
+  const existing = allLoans[idx];
+  const oldAmount = Math.max(0, Number(existing.weeklyAmount || 0));
+  const delta = cleanAmount - oldAmount;
+  const unpaidScheduleCount = Array.isArray(existing.schedule)
+    ? existing.schedule.filter((s) => s.status !== 'Paid').length
+    : Math.max(0, Number(existing.tenorWeeks || 0) - Number(existing.weeksCompleted || 0));
+
+  const updatedLoan: MonitoredLoan = {
+    ...existing,
+    weeklyAmount: cleanAmount,
+    manualEmiOverride: options?.manualOverride !== false,
+    outstandingAmount: Math.max(0, Math.round(Number(existing.outstandingAmount || 0) + unpaidScheduleCount * delta)),
+    schedule: Array.isArray(existing.schedule)
+      ? existing.schedule.map((s) =>
+          s.status === 'Paid' ? s : { ...s, expectedAmount: cleanAmount }
+        )
+      : existing.schedule,
+  };
+  allLoans[idx] = updatedLoan;
+  saveMonitoredLoans(allLoans);
+
+  // Sync matching unpaid collection records for this loanId
+  try {
+    const rawCols = readLocalMonitoredCollections();
+    let colChanged = false;
+    const nextCols = rawCols.map((c) => {
+      if (!c || c.loanId !== loanId) return c;
+      if (c.status === 'collected' || Number(c.collectedAmount || 0) >= cleanAmount) return c;
+      colChanged = true;
+      const pendingAmount = Math.max(0, cleanAmount - Number(c.collectedAmount || 0));
+      return {
+        ...c,
+        expectedAmount: cleanAmount,
+        dueAmount: cleanAmount,
+        pendingAmount,
+        manualEmiOverride: true,
+      };
+    });
+    if (colChanged) {
+      saveMonitoredCollections(nextCols);
+    }
+  } catch {}
+
+  // Sync matching transaction ledger entry
+  try {
+    const txns = getLoanDisbursementTransactions('all');
+    let txnChanged = false;
+    const nextTxns = txns.map((t) => {
+      if (t.id === existing.disbursementTransactionId || `LN-${(t.applicationId || '').replace(/^APP-/, '')}` === loanId) {
+        txnChanged = true;
+        return { ...t, installmentAmount: cleanAmount, manualEmiOverride: true };
+      }
+      return t;
+    });
+    if (txnChanged) {
+      localStorage.setItem(TXN_STORAGE_KEY, JSON.stringify(nextTxns));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('glf-loan-transactions-updated'));
+      }
+    }
+  } catch {}
+
+  return updatedLoan;
 }
 
 export function saveMonitoredLoans(loans: MonitoredLoan[]): void {
@@ -1176,6 +1350,7 @@ export interface MonitoredCollection {
   installment?: string;
   expectedAmount: number;
   dueAmount?: number;
+  manualEmiOverride?: boolean;
   collectedAmount: number;
   pendingAmount: number;
   regularCollectedAmount?: number;
@@ -1252,18 +1427,32 @@ function getDeletedCollectionIdsSet(): Set<string> {
   }
 }
 
+function normalizeCollectionEmiRecord(col: MonitoredCollection): MonitoredCollection {
+  if (!col || col.manualEmiOverride) return col;
+  const rawDue = Number(col.dueAmount || col.expectedAmount || 0);
+  const normalizedDue = normalizeDefaultGroupEmi(rawDue, { manualOverride: col.manualEmiOverride });
+  if (normalizedDue === rawDue) return col;
+  const collected = Number(col.collectedAmount || 0);
+  return {
+    ...col,
+    expectedAmount: normalizedDue,
+    ...(col.dueAmount !== undefined ? { dueAmount: normalizedDue } : {}),
+    pendingAmount: col.status === 'collected' ? 0 : Math.max(0, normalizedDue - collected),
+  };
+}
+
 function readLocalMonitoredCollections(): MonitoredCollection[] {
   try {
     const deletedIds = getDeletedCollectionIdsSet();
     if (typeof window !== 'undefined' && window.localStorage) {
-      const list = readList<MonitoredCollection>(COLLECTION_STORAGE_KEY);
+      const list = readList<MonitoredCollection>(COLLECTION_STORAGE_KEY).map(normalizeCollectionEmiRecord);
       return deletedIds.size > 0 ? list.filter((c) => c && !deletedIds.has(c.id)) : list;
     }
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(COLLECTION_STORAGE_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+      const list = Array.isArray(parsed) ? parsed.filter(Boolean).map(normalizeCollectionEmiRecord) : [];
       return deletedIds.size > 0 ? list.filter((c: any) => c && !deletedIds.has(c.id)) : list;
     }
   } catch (e) {
@@ -2306,6 +2495,7 @@ export interface LoanDisbursementTransaction {
   principalAmount: number;
   netDisbursedAmount: number;
   installmentAmount: number;
+  manualEmiOverride?: boolean;
   tenorUnits: number;
   utrNumber: string;
   disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
@@ -2366,7 +2556,13 @@ export function getLoanDisbursementTransactions(branchId?: string | null): LoanD
       });
   }
 
-  const sorted = [...list].sort((a, b) => (b.disbursedAt || '').localeCompare(a.disbursedAt || ''));
+  const sorted = [...list]
+    .map((t) => {
+      if (!t || t.manualEmiOverride) return t;
+      const norm = normalizeDefaultGroupEmi(t.installmentAmount, { manualOverride: t.manualEmiOverride });
+      return norm !== t.installmentAmount ? { ...t, installmentAmount: norm } : t;
+    })
+    .sort((a, b) => (b.disbursedAt || '').localeCompare(a.disbursedAt || ''));
   if (!branchId || branchId === 'all') return sorted;
   const target = branchId.trim().toLowerCase();
   return sorted.filter(
@@ -2435,6 +2631,7 @@ export function upsertDisbursedMonitoredLoan(params: {
   principalAmount: number;
   totalPayable: number;
   installmentAmount: number;
+  manualEmiOverride?: boolean;
   tenorUnits: number;
   repaymentFrequency: LoanCollectionCycle;
   collectionDay?: string;
@@ -2445,6 +2642,13 @@ export function upsertDisbursedMonitoredLoan(params: {
 }): MonitoredLoan {
   const startDate = params.startDate || new Date().toISOString().slice(0, 10);
   const count = Math.max(1, Math.round(params.tenorUnits || 1));
+  const resolvedInstallment = normalizeDefaultGroupEmi(params.installmentAmount, {
+    manualOverride: params.manualEmiOverride,
+  });
+  const resolvedTotalPayable =
+    resolvedInstallment !== Math.round(params.installmentAmount)
+      ? resolvedInstallment * count
+      : Math.round(params.totalPayable || params.principalAmount);
 
   const resolveWeeklyDueDate = (weekNum: number): string => {
     if (params.repaymentFrequency !== 'Weekly' || !params.collectionDay) {
@@ -2470,7 +2674,7 @@ export function upsertDisbursedMonitoredLoan(params: {
     return {
       week: idx + 1,
       dueDate,
-      expectedAmount: Math.round(params.installmentAmount),
+      expectedAmount: resolvedInstallment,
       status: idx === 0 ? 'Pending' : 'Upcoming',
     };
   });
@@ -2485,8 +2689,9 @@ export function upsertDisbursedMonitoredLoan(params: {
     repaymentFrequency: params.repaymentFrequency,
     principalAmount: Math.round(params.principalAmount),
     paidAmount: 0,
-    outstandingAmount: Math.round(params.totalPayable || params.principalAmount),
-    weeklyAmount: Math.round(params.installmentAmount),
+    outstandingAmount: resolvedTotalPayable,
+    weeklyAmount: resolvedInstallment,
+    manualEmiOverride: params.manualEmiOverride,
     tenorWeeks: count,
     weeksCompleted: 0,
     startDate,

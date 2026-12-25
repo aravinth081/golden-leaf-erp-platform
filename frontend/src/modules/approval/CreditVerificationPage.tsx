@@ -486,7 +486,8 @@ export const CreditVerificationPage: React.FC = () => {
     status: 'Approved' | 'Rejected',
     notes: string,
     amount: number,
-    tenor: number
+    tenor: number,
+    manualProposedEmi?: number
   ) => {
     if (!requireManagerRole()) return;
     if (status === 'Rejected' && !notes.trim()) {
@@ -499,7 +500,15 @@ export const CreditVerificationPage: React.FC = () => {
       (status === 'Approved'
         ? `Recommended ₹${amount.toLocaleString('en-IN')} / ${tenor} cycles by ${managerName}.`
         : 'Loan recommendation rejected.');
-    creditManagerService.updateLoanRecommendation(app.id, status, finalNotes, amount, tenor, managerName);
+    creditManagerService.updateLoanRecommendation(
+      app.id,
+      status,
+      finalNotes,
+      amount,
+      tenor,
+      managerName,
+      manualProposedEmi
+    );
 
     addToast({
       type: status === 'Approved' ? 'success' : 'error',

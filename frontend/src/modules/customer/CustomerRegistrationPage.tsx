@@ -512,6 +512,7 @@ const CustomerRegistrationPage: React.FC = () => {
     groupConsentVerified: false,
     officerRemarks: '',
   });
+  const [manualProposedEmi, setManualProposedEmi] = useState<string | null>(null);
 
   // Draft Auto-Save & Restore (survives accidental navigation to other sections)
   const draftUserKey = currentUser?.uid || (currentUser as any)?.id || currentUser?.email || 'default';
@@ -824,6 +825,7 @@ const CustomerRegistrationPage: React.FC = () => {
     clearAllDocumentUploads();
     setErrors({});
     setIsCustomTenor(false);
+    setManualProposedEmi(null);
     setMaxCompletedStep(-1);
     setCurrentStep(0);
     setDuplicateKycMatch(null);
@@ -1681,6 +1683,25 @@ const CustomerRegistrationPage: React.FC = () => {
     const matchesGroupTenor =
       !resolvedEnrollmentGroup?.tenorWeeks || Number(resolvedEnrollmentGroup.tenorWeeks) === weeks;
 
+    const hasManualEmi =
+      !isLockedToBmGroup &&
+      manualProposedEmi !== null &&
+      manualProposedEmi.trim() !== '';
+
+    if (hasManualEmi) {
+      const weeklyEMI = Math.max(0, Math.round(Number(manualProposedEmi) || 0));
+      const totalPayable = weeklyEMI * Math.max(1, weeks);
+      const totalInterest = Math.max(0, totalPayable - P);
+      return {
+        ...baseCalc,
+        weeklyEMI,
+        totalPayable,
+        totalInterest,
+        isBmGroupPlan: Boolean(bmInstallment > 0 && matchesGroupPrincipal && matchesGroupTenor),
+        isManualEmi: true,
+      };
+    }
+
     if (bmInstallment > 0 && matchesGroupPrincipal && matchesGroupTenor) {
       const weeklyEMI = Math.round(bmInstallment);
       const bmTotalPayable = Number(resolvedEnrollmentGroup?.totalPayable || 0);
@@ -1695,12 +1716,14 @@ const CustomerRegistrationPage: React.FC = () => {
         totalPayable,
         totalInterest,
         isBmGroupPlan: true,
+        isManualEmi: false,
       };
     }
 
     return {
       ...baseCalc,
       isBmGroupPlan: false,
+      isManualEmi: false,
     };
   }, [
     formData.requestedAmount,
@@ -1709,6 +1732,8 @@ const CustomerRegistrationPage: React.FC = () => {
     formData.interestRateAnnual,
     resolvedEnrollmentGroup,
     isCRE,
+    isLockedToBmGroup,
+    manualProposedEmi,
   ]);
 
   // Automatically adjust interest rate based on loan tenor weeks according to Admin Slabs
@@ -2060,6 +2085,7 @@ const CustomerRegistrationPage: React.FC = () => {
       });
       clearAllDocumentUploads();
       setErrors({});
+      setManualProposedEmi(null);
       setIsCustomTenor(false);
       setMaxCompletedStep(-1);
       setCurrentStep(0);
@@ -2114,6 +2140,7 @@ const CustomerRegistrationPage: React.FC = () => {
     });
     clearAllDocumentUploads();
     setErrors({});
+    setManualProposedEmi(null);
     setIsCustomTenor(
       Boolean(
         grp?.tenorWeeks &&
@@ -2183,6 +2210,11 @@ const CustomerRegistrationPage: React.FC = () => {
   ) => {
     setSelectedEnrollmentGroup(group);
     setEditingMember(member);
+    if (member.creditApplicant?.manualEmiOverride && member.creditApplicant?.proposedEmi) {
+      setManualProposedEmi(String(member.creditApplicant.proposedEmi));
+    } else {
+      setManualProposedEmi(null);
+    }
     const patch = buildEnrollmentFormPatchFromMember(member, group);
     lastLocEditRef.current = 'auto';
     setFormData((prev) => ({
@@ -2365,6 +2397,7 @@ const CustomerRegistrationPage: React.FC = () => {
         tenorWeeks: Number(formData.tenorWeeks) || 25,
         repaymentFrequency: normalizeLoanCycle(formData.repaymentFrequency || 'Weekly'),
         proposedEmi: loanCalculations.weeklyEMI,
+        manualEmiOverride: loanCalculations.isManualEmi,
         loanPurpose: formData.loanPurpose,
         interestRateAnnual: loanCalculations.interestRate,
         insuranceFee: loanCalculations.insuranceFee,
@@ -5090,6 +5123,84 @@ const CustomerRegistrationPage: React.FC = () => {
                       /* For CRE / CRO: Rate is auto-locked to institutional slabs and hidden from CRE view */
                       <input type="hidden" name="interestRateAnnual" value={formData.interestRateAnnual} />
                     )}
+                  </div>
+
+                  {/* Row 4: Installment EMI / Payable per Cycle (Manual Edit Supported) */}
+                  <div className="pt-5 border-t border-slate-200/70 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label
+                          htmlFor="registration-installment-emi-manual"
+                          className="text-xs font-bold text-[#0B1F3A] uppercase tracking-wider"
+                        >
+                          Installment EMI ({getCyclePerInstallmentSuffix((formData.repaymentFrequency || 'Weekly') as LoanCollectionCycle)}) (₹)
+                        </label>
+                        {!isLockedToBmGroup && loanCalculations.isManualEmi && (
+                          <button
+                            type="button"
+                            onClick={() => setManualProposedEmi(null)}
+                            className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 cursor-pointer"
+                          >
+                            Reset to Auto
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-emerald-700 pointer-events-none">
+                          ₹
+                        </span>
+                        <input
+                          id="registration-installment-emi-manual"
+                          type="number"
+                          min={0}
+                          readOnly={isLockedToBmGroup}
+                          disabled={isLockedToBmGroup}
+                          value={
+                            loanCalculations.isManualEmi
+                              ? manualProposedEmi ?? ''
+                              : String(loanCalculations.weeklyEMI || '')
+                          }
+                          onChange={(e) => setManualProposedEmi(e.target.value)}
+                          onBlur={() => {
+                            if (manualProposedEmi !== null && manualProposedEmi.trim() === '') {
+                              setManualProposedEmi(null);
+                            }
+                          }}
+                          placeholder="e.g. 700"
+                          className={`w-full h-[46px] pl-8 pr-4 rounded-xl border text-base font-bold font-manrope tabular-nums focus:outline-none focus:ring-1 shadow-sm ${
+                            isLockedToBmGroup
+                              ? 'bg-slate-100 border-slate-200 text-slate-700 cursor-not-allowed'
+                              : 'bg-white border-emerald-300 text-emerald-800 hover:border-emerald-400 focus:border-[#D4AF37] focus:ring-[#D4AF37]'
+                          }`}
+                        />
+                      </div>
+                      <span className="text-[10.5px] text-slate-500">
+                        {isLockedToBmGroup
+                          ? 'Synced & locked to BM Group plan'
+                          : 'Auto-calculated by slab; edit manually to customize installment EMI'}
+                      </span>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-[#0B1F3A] text-white grid grid-cols-3 gap-2 text-center shadow-xs">
+                      <div className="border-r border-white/10 pr-2">
+                        <span className="text-[9.5px] uppercase tracking-wider text-slate-300 block">Principal</span>
+                        <span className="text-sm font-black font-manrope tabular-nums text-white mt-0.5 block">
+                          ₹{loanCalculations.principal.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="border-r border-white/10 px-2">
+                        <span className="text-[9.5px] uppercase tracking-wider text-slate-300 block">Total Payable</span>
+                        <span className="text-sm font-black font-manrope tabular-nums text-[#F5D061] mt-0.5 block">
+                          ₹{loanCalculations.totalPayable.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="pl-2">
+                        <span className="text-[9.5px] uppercase tracking-wider text-emerald-300 block">EMI</span>
+                        <span className="text-sm font-black font-manrope tabular-nums text-emerald-300 mt-0.5 block">
+                          ₹{loanCalculations.weeklyEMI.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </motion.div>

@@ -39,6 +39,7 @@ import {
   getMonitoredLoans,
   getLoanDisbursementTransactions,
   refreshMonitoringDataFromCloud,
+  updateMonitoredLoanInstallment,
   type MonitoredLoan,
   type LoanDisbursementTransaction,
 } from '../../services/monitoringDataService';
@@ -107,10 +108,21 @@ export const LoanMonitoringPage: React.FC = () => {
     return matched ? `${matched.name} (${matched.code || matched.id})` : selectedBranchId;
   }, [selectedBranchId]);
   const [selectedLoan, setSelectedLoan] = useState<MonitoredLoan | null>(null);
+  const [selectedLoanEmiInput, setSelectedLoanEmiInput] = useState<string>('');
   const [approvalTarget, setApprovalTarget] = useState<AdminApprovalTarget | null>(null);
   const [utrInput, setUtrInput] = useState('');
   const [disbursementMode, setDisbursementMode] = useState<'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter'>('NEFT');
   const [adminRemarks, setAdminRemarks] = useState('');
+  const [adminManualEmiInput, setAdminManualEmiInput] = useState<string>('');
+  const [isAdminEmiManual, setIsAdminEmiManual] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (selectedLoan) {
+      setSelectedLoanEmiInput(selectedLoan.weeklyAmount ? String(selectedLoan.weeklyAmount) : '');
+    } else {
+      setSelectedLoanEmiInput('');
+    }
+  }, [selectedLoan]);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
@@ -176,6 +188,12 @@ export const LoanMonitoringPage: React.FC = () => {
     setUtrInput(`UTR${Date.now().toString().slice(-8)}`);
     setDisbursementMode('NEFT');
     setAdminRemarks('Final Admin approval & bank disbursement verified.');
+    const initialEmi =
+      target.kind === 'group'
+        ? target.applicant.proposedEmi || 0
+        : target.loan.exactEmiPerPeriod || 0;
+    setAdminManualEmiInput(initialEmi > 0 ? String(initialEmi) : '');
+    setIsAdminEmiManual(target.kind === 'group' ? Boolean(target.applicant.manualEmiOverride) : false);
   };
 
   const handleConfirmAdminDisbursement = (e: React.FormEvent) => {
@@ -186,6 +204,14 @@ export const LoanMonitoringPage: React.FC = () => {
       addToast({ type: 'warning', title: 'UTR Required', message: 'Enter UTR / Transaction Reference before releasing.' });
       return;
     }
+    const parsedAdminEmi =
+      isAdminEmiManual && adminManualEmiInput.trim() !== ''
+        ? Math.round(Number(adminManualEmiInput) || 0)
+        : undefined;
+    if (isAdminEmiManual && (!parsedAdminEmi || parsedAdminEmi <= 0)) {
+      addToast({ type: 'warning', title: 'Invalid EMI Amount', message: 'Enter a valid Installment EMI greater than 0.' });
+      return;
+    }
 
     if (approvalTarget.kind === 'group') {
       const updated = creditManagerService.adminFinalApproveAndDisburse(approvalTarget.applicant.id, {
@@ -193,6 +219,7 @@ export const LoanMonitoringPage: React.FC = () => {
         disbursementMode,
         remarks: adminRemarks.trim(),
         adminName: adminActorName,
+        manualProposedEmi: parsedAdminEmi,
       });
       addToast({
         type: 'success',
@@ -201,6 +228,15 @@ export const LoanMonitoringPage: React.FC = () => {
       });
     } else {
       const bizMode = disbursementMode === 'Bank Transfer' || disbursementMode === 'Cash Counter' ? 'NEFT' : disbursementMode;
+      if (parsedAdminEmi) {
+        const tenor = Math.max(1, Number(approvalTarget.loan.totalInstallmentsCount || approvalTarget.loan.tenureUnits || 1));
+        const totalRepayable = parsedAdminEmi * tenor;
+        businessLoanService.updateApplication(approvalTarget.loan.id, {
+          exactEmiPerPeriod: parsedAdminEmi,
+          totalRepayableAmount: totalRepayable,
+          totalInterestPayable: Math.max(0, totalRepayable - (approvalTarget.loan.sanctionedAmount || 0)),
+        });
+      }
       const updated = businessLoanService.disburseByAdmin(
         approvalTarget.loan.id,
         cleanUtr,
@@ -1421,6 +1457,40 @@ export const LoanMonitoringPage: React.FC = () => {
 
                         <div>
                           <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
+                            Installment EMI (₹ {approvalTarget.kind === 'group' ? getCyclePerInstallmentSuffix(approvalTarget.applicant.repaymentFrequency || 'Weekly') : getCyclePerInstallmentSuffix(approvalTarget.loan.collectionFrequency)})
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={1}
+                              value={adminManualEmiInput}
+                              onChange={(e) => {
+                                setAdminManualEmiInput(e.target.value);
+                                setIsAdminEmiManual(true);
+                              }}
+                              className="w-full h-10 px-3 rounded-xl border border-emerald-300 bg-emerald-50/40 font-mono font-bold text-emerald-900 focus:bg-white focus:outline-none focus:border-[#D4AF37]"
+                            />
+                            {isAdminEmiManual && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsAdminEmiManual(false);
+                                  const orig =
+                                    approvalTarget.kind === 'group'
+                                      ? approvalTarget.applicant.proposedEmi || 0
+                                      : approvalTarget.loan.exactEmiPerPeriod || 0;
+                                  setAdminManualEmiInput(orig > 0 ? String(orig) : '');
+                                }}
+                                className="px-2.5 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
                             UTR / Transaction Ref *
                           </label>
                           <input
@@ -1718,11 +1788,42 @@ export const LoanMonitoringPage: React.FC = () => {
                             <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                               Weekly Installment
                             </div>
-                            <div className="font-bold text-[#0B1F3A] text-sm font-manrope tabular-nums">
-                              {fmt(selectedLoan.weeklyAmount)} / wk
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={1}
+                                value={selectedLoanEmiInput}
+                                onChange={(e) => setSelectedLoanEmiInput(e.target.value)}
+                                aria-label="Edit Weekly Installment"
+                                className="w-24 h-7 px-2 rounded-lg border border-slate-300 bg-white font-bold text-[#0B1F3A] text-sm font-manrope tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                              />
+                              {Number(selectedLoanEmiInput) > 0 &&
+                                Number(selectedLoanEmiInput) !== Number(selectedLoan.weeklyAmount) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextEmi = Math.round(Number(selectedLoanEmiInput) || 0);
+                                      const updated = updateMonitoredLoanInstallment(selectedLoan.id, nextEmi, {
+                                        manualOverride: true,
+                                      });
+                                      if (updated) {
+                                        setSelectedLoan(updated);
+                                        reloadAdminWorkspace();
+                                        addToast({
+                                          type: 'success',
+                                          title: 'Installment Updated',
+                                          message: `Loan ${updated.id} weekly installment updated to ₹${nextEmi.toLocaleString('en-IN')}.`,
+                                        });
+                                      }
+                                    }}
+                                    className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Save
+                                  </button>
+                                )}
                             </div>
                             <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                              Scheduled weekly EMI
+                              Scheduled installment (editable)
                             </div>
                           </div>
 

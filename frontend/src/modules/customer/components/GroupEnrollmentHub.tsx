@@ -378,6 +378,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
             tenorWeeks: parsedTenor,
             interestRateAnnual: feeSummary.interestRate,
             installmentAmount: finalPayable,
+            manualEmiOverride: newGroupIsManualPayable,
             totalInterest: finalTotalInterest,
             totalPayable: finalTotalPayable,
             ...(parsedAmount > 0 ? { netDisbursement: feeSummary.netDisbursement } : {}),

@@ -55,6 +55,7 @@ import {
   saveMonitoredCollections,
   getBranchCollectionGroups,
   refreshMonitoringDataFromCloud,
+  updateMonitoredLoanInstallment,
   type BranchCollectionGroup,
   type MonitoredCustomer,
   type MonitoredLoan,
@@ -542,6 +543,15 @@ export const WeeklyCollectionPage: React.FC = () => {
   const [remarks, setRemarks] = useState('');
   const [collectError, setCollectError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [editingDueInput, setEditingDueInput] = useState('');
+  const [isEditingDue, setIsEditingDue] = useState(false);
+
+  useEffect(() => {
+    if (selectedBorrower) {
+      setEditingDueInput(String(selectedBorrower.dueAmount || ''));
+      setIsEditingDue(false);
+    }
+  }, [selectedBorrower]);
 
   // PDF Preview Modal States
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
@@ -2910,11 +2920,78 @@ export const WeeklyCollectionPage: React.FC = () => {
               <div className="p-4 sm:p-6 space-y-4 text-xs font-body overflow-y-auto flex-1 custom-scrollbar">
                 {/* Ledger Snapshot Card */}
                 <div className="p-3.5 bg-[#F8F9FA] rounded-[12px] space-y-2 border border-[#E5E7EB]">
-                  <div className="flex justify-between items-center text-xs">
+                  <div className="flex justify-between items-center text-xs gap-2">
                     <span className="text-gray-500 font-medium">Weekly Scheduled Demand:</span>
-                    <strong className="text-[#0B1F3A] font-bold text-sm">
-                      ₹{selectedBorrower.dueAmount.toLocaleString('en-IN')}
-                    </strong>
+                    {(isAdminRole || isBranchManagerRole) && isEditingDue ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          value={editingDueInput}
+                          onChange={(e) => setEditingDueInput(e.target.value)}
+                          aria-label="Edit Weekly Scheduled Demand"
+                          className="w-24 h-7 px-2 rounded-lg border border-emerald-300 bg-white text-right font-bold text-[#0B1F3A] text-xs focus:outline-none focus:border-[#D4AF37]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextDue = Math.round(Number(editingDueInput) || 0);
+                            if (nextDue <= 0) return;
+                            const updated = updateMonitoredLoanInstallment(selectedBorrower.loanId, nextDue, {
+                              manualOverride: true,
+                            });
+                            if (updated) {
+                              const nextPending = Math.max(0, nextDue - (selectedBorrower.collectedAmount || 0));
+                              setSelectedBorrower({
+                                ...selectedBorrower,
+                                dueAmount: nextDue,
+                                pendingAmount: nextPending,
+                              });
+                              setCollectAmount(String(nextPending > 0 ? nextPending : nextDue));
+                              setDataRev((r) => r + 1);
+                              addToast({
+                                type: 'success',
+                                title: 'Scheduled Demand Updated',
+                                message: `${selectedBorrower.customerName} scheduled installment updated to ₹${nextDue.toLocaleString('en-IN')}.`,
+                              });
+                            }
+                            setIsEditingDue(false);
+                          }}
+                          className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsEditingDue(false);
+                            setEditingDueInput(String(selectedBorrower.dueAmount || ''));
+                          }}
+                          className="px-1.5 py-1 rounded-md bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <strong className="text-[#0B1F3A] font-bold text-sm">
+                          ₹{selectedBorrower.dueAmount.toLocaleString('en-IN')}
+                        </strong>
+                        {(isAdminRole || isBranchManagerRole) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDueInput(String(selectedBorrower.dueAmount || ''));
+                              setIsEditingDue(true);
+                            }}
+                            className="p-1 rounded hover:bg-slate-200 text-slate-500 hover:text-[#0B1F3A] cursor-pointer"
+                            title="Edit scheduled installment amount manually"
+                          >
+                            <Edit3 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-gray-500 font-medium">Already Collected This Week:</span>
