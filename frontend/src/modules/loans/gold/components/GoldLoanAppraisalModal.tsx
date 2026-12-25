@@ -12,6 +12,12 @@ import {
   AlertTriangle, Upload, Eye, Loader2, Cloud
 } from 'lucide-react';
 import { goldLoanService, GOLD_RATE_UPDATED_EVENT } from '../../../../services/goldLoanService';
+import {
+  fetchBranchesFromSupabase,
+  getStoredBranches,
+  type DetailedBranch,
+} from '../../../../services/branchService';
+import { matchBranchId } from '../../../../services/creditManagerService';
 import { uploadImage } from '../../../../services/cloudinary';
 import {
   type GoldLoanRecord,
@@ -83,9 +89,42 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   onSuccess,
   initialReferral,
 }) => {
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId: uiSelectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
   const [rateRevision, setRateRevision] = useState(0);
+  const [branches, setBranches] = useState<DetailedBranch[]>(() => getStoredBranches());
+
+  const resolveMatchedBranchId = React.useCallback(
+    (candidate?: string, branchList: DetailedBranch[] = branches): string => {
+      if (!candidate || candidate === 'all') return '';
+      const matched = branchList.find(
+        (b) =>
+          matchBranchId(candidate, b.id) ||
+          (b.code ? matchBranchId(candidate, b.code) : false) ||
+          matchBranchId(candidate, b.name)
+      );
+      return matched ? matched.id : '';
+    },
+    [branches]
+  );
+
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(() => {
+    const stored = getStoredBranches();
+    const candidate =
+      initialReferral?.branchId ||
+      (uiSelectedBranchId && uiSelectedBranchId !== 'all' ? uiSelectedBranchId : '') ||
+      currentUser?.customClaims?.branchId ||
+      currentUser?.customClaims?.homeBranchId ||
+      '';
+    if (!candidate || candidate === 'all') return '';
+    const matched = stored.find(
+      (b) =>
+        matchBranchId(candidate, b.id) ||
+        (b.code ? matchBranchId(candidate, b.code) : false) ||
+        matchBranchId(candidate, b.name)
+    );
+    return matched ? matched.id : '';
+  });
 
   useEffect(() => {
     const handleRateUpdate = () => setRateRevision((r) => r + 1);
@@ -95,10 +134,42 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
+    const localList = getStoredBranches();
+    setBranches(localList);
+
+    const candidate =
+      initialReferral?.branchId ||
+      (uiSelectedBranchId && uiSelectedBranchId !== 'all' ? uiSelectedBranchId : '') ||
+      currentUser?.customClaims?.branchId ||
+      currentUser?.customClaims?.homeBranchId ||
+      '';
+    if (candidate) {
+      const resolved = resolveMatchedBranchId(candidate, localList);
+      if (resolved) setSelectedBranchId(resolved);
+    }
+
+    void fetchBranchesFromSupabase()
+      .then((liveList) => {
+        if (!active || !Array.isArray(liveList) || liveList.length === 0) return;
+        setBranches(liveList);
+        if (candidate) {
+          const resolvedLive = resolveMatchedBranchId(candidate, liveList);
+          if (resolvedLive) setSelectedBranchId(resolvedLive);
+        }
+      })
+      .catch(() => {
+        // Keep stored branches on offline fallback
+      });
+
     void goldLoanService.ensureDailyGoldRateSynced().then((res) => {
       if (res.updated) setRateRevision((r) => r + 1);
     });
-  }, [isOpen]);
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, initialReferral?.branchId, uiSelectedBranchId, currentUser?.customClaims?.branchId, currentUser?.customClaims?.homeBranchId, resolveMatchedBranchId]);
 
   const rateMaster = useMemo(() => goldLoanService.getRateMaster(), [rateRevision, isOpen]);
 
@@ -384,6 +455,11 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   const handleCreateGoldLoan = (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!selectedBranchId) {
+      addToast({ type: 'error', title: 'Branch Required', message: 'Please select a Branch before submitting.' });
+      return;
+    }
+
     if (!customerName || !customerMobile || !nomineeName) {
       addToast({ type: 'error', title: 'Mandatory Fields Missing', message: 'Enter Borrower Name, Mobile, and Nominee details.' });
       return;
@@ -414,7 +490,15 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
       return;
     }
 
+    const chosenBranch = branches.find(
+      (b) =>
+        matchBranchId(selectedBranchId, b.id) ||
+        (b.code ? matchBranchId(selectedBranchId, b.code) : false)
+    );
+
     const newLoan = goldLoanService.createGoldLoan({
+      branchId: chosenBranch?.id || selectedBranchId,
+      branchName: chosenBranch?.name || 'Main Branch',
       customerName,
       customerMobile,
       customerAddress: customerAddress || 'Door 14, High Road, Chennai',
@@ -617,6 +701,23 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                     onChange={(e) => setPanNumber(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))}
                     className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg font-mono text-xs font-bold uppercase"
                   />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Branch *</label>
+                  <select
+                    required
+                    value={selectedBranchId}
+                    onChange={(e) => setSelectedBranchId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-[#0B1F3A]"
+                  >
+                    <option value="">-- Select Branch --</option>
+                    {branches.map((branch) => (
+                      <option key={branch.id} value={branch.id}>
+                        {branch.name}
+                        {branch.code ? ` (${branch.code})` : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
