@@ -3,9 +3,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Save, RotateCcw, Eye, EyeOff, UserCog, Filter, Lock, Unlock, Trash2, CheckCircle, X } from 'lucide-react';
 import { DataTable, Badge, Avatar, SearchInput } from '../../components/ui';
 import type { Column } from '../../components/ui';
-import { ROLE_LABELS } from '../../types';
+import { ROLE_LABELS, normalizeUserRole } from '../../types';
 import type { Employee } from '../../types';
 import { getEmployees, createEmployee, updateEmployeeStatus, hardDeleteEmployee, restoreEmployee } from '../../services/employeeService';
+import { getStoredBranches } from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
 import { useAuthStore, useUIStore } from '../../store';
 
 const ResetPasswordPage: React.FC = () => {
@@ -29,12 +31,41 @@ const ResetPasswordPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const { addToast } = useUIStore();
   const user = useAuthStore(s => s.user);
+  const rawRole = user?.customClaims?.role || (user as any)?.role;
+  const isBranchManager = normalizeUserRole(rawRole) === 'branch_manager';
+  const bmBranchClaim = user?.customClaims?.homeBranchId || user?.customClaims?.branchId || (user as any)?.branchId || '';
+  const bmBranchNameClaim = user?.customClaims?.homeBranchName || user?.customClaims?.branchName || (user as any)?.branchName || '';
+  const matchedBmBranch = React.useMemo(() => {
+    if (!isBranchManager) return undefined;
+    const allBranches = getStoredBranches();
+    const claim = bmBranchClaim || bmBranchNameClaim;
+    if (!claim) return undefined;
+    return allBranches.find(
+      (b) => matchBranchId(claim, b.id) || (b.code ? matchBranchId(claim, b.code) : false) || matchBranchId(claim, b.name)
+    );
+  }, [isBranchManager, bmBranchClaim, bmBranchNameClaim]);
 
   const fetchEmployees = async () => {
     setIsLoading(true);
     try {
       const data = await getEmployees();
-      setEmployees(data);
+      if (isBranchManager) {
+        const branchTargetId = matchedBmBranch?.id || bmBranchClaim;
+        const scoped = branchTargetId
+          ? data.filter((emp: any) => {
+              const empBranch = emp?.branchId || emp?.homeBranchId || emp?.branchName || '';
+              if (!empBranch) return false;
+              return (
+                matchBranchId(branchTargetId, empBranch) ||
+                (matchedBmBranch?.code ? matchBranchId(matchedBmBranch.code, empBranch) : false) ||
+                (matchedBmBranch?.name ? matchBranchId(matchedBmBranch.name, empBranch) : false)
+              );
+            })
+          : [];
+        setEmployees(scoped);
+      } else {
+        setEmployees(data);
+      }
     } catch (error) {
       console.error("Failed to fetch employees:", error);
       addToast({ type: 'error', title: 'Error', message: 'Failed to load employees.' });
@@ -103,7 +134,7 @@ const ResetPasswordPage: React.FC = () => {
         email: email,
         phone: '', // Optional for this form
         role: 'collection_agent', // Default
-        branchId: '1', // Default
+        branchId: isBranchManager ? (matchedBmBranch?.id || bmBranchClaim || '1') : '1', // Default
         password: formData.newPassword,
       }, user?.customClaims?.companyId || 'default');
 

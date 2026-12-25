@@ -56,24 +56,49 @@ const getSessionStorageSafe = (): Storage | undefined => {
   return undefined;
 };
 
+const readSessionAuthUser = (): { role: string; homeBranch: string | null } | null => {
+  try {
+    const storage = getSessionStorageSafe();
+    if (!storage) return null;
+    const rawAuth = storage.getItem('glf-session-auth') || storage.getItem('glf_user_session');
+    if (!rawAuth) return null;
+    const parsed = JSON.parse(rawAuth);
+    const user = parsed?.state?.user || parsed?.user || parsed;
+    if (!user) return null;
+    const role = String(user?.customClaims?.role || user?.role || '').toLowerCase();
+    const claimBranch =
+      user?.customClaims?.homeBranchId ||
+      user?.customClaims?.branchId ||
+      user?.branchId;
+    return {
+      role,
+      homeBranch: claimBranch && String(claimBranch).trim() ? String(claimBranch).trim() : null,
+    };
+  } catch {
+    return null;
+  }
+};
+
 const readSessionSelectedBranchId = (): string | null => {
   try {
     const storage = getSessionStorageSafe();
     if (!storage) return null;
+
+    const authSession = readSessionAuthUser();
+    // Branch Manager is strictly locked to their assigned branch; ignore tampered/stale selectedBranchId
+    if (authSession?.role === 'branch_manager') {
+      return authSession.homeBranch;
+    }
+
     const saved = storage.getItem(SELECTED_BRANCH_STORAGE_KEY);
     if (saved && saved.trim()) return saved.trim();
 
-    const rawAuth = storage.getItem('glf-session-auth') || storage.getItem('glf_user_session');
-    if (rawAuth) {
-      const parsed = JSON.parse(rawAuth);
-      const user = parsed?.state?.user || parsed?.user || parsed;
-      const role = String(user?.customClaims?.role || user?.role || '').toLowerCase();
-      const claimBranch = user?.customClaims?.branchId || user?.branchId;
-      if (role === 'admin' || role === 'area_manager') {
-        return claimBranch && String(claimBranch).trim() ? String(claimBranch).trim() : 'all';
+    if (authSession) {
+      if (authSession.role === 'admin' || authSession.role === 'area_manager') {
+        return authSession.homeBranch || 'all';
       }
-      if (claimBranch && String(claimBranch).trim()) {
-        return String(claimBranch).trim();
+      if (authSession.homeBranch) {
+        return authSession.homeBranch;
       }
     }
   } catch {
@@ -144,7 +169,13 @@ export const useUIStore = create<UIStore>()((set, get) => {
     // Selected branch
     selectedBranchId: initialBranchId,
     setSelectedBranchId: (branchId) => {
-      const normalized = branchId && branchId.trim() ? branchId.trim() : null;
+      let normalized = branchId && branchId.trim() ? branchId.trim() : null;
+      if (normalized !== null) {
+        const authSession = readSessionAuthUser();
+        if (authSession?.role === 'branch_manager' && authSession.homeBranch) {
+          normalized = authSession.homeBranch;
+        }
+      }
       writeSessionSelectedBranchId(normalized);
       set({ selectedBranchId: normalized });
     },

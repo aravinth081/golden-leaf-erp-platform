@@ -742,6 +742,14 @@ export const EmployeeListPage: React.FC = () => {
   };
 
   const handleSelectEnrolledCandidate = (emp: PDFEmployee) => {
+    if (isAdminOrSuperAdminRole(emp.role)) {
+      addToast({
+        type: 'info',
+        title: 'Administrative Exemption',
+        message: 'Admin and Super Admin accounts cannot be reassigned via Employee Assignment.',
+      });
+      return;
+    }
     setSelectedAssignId(emp.id);
     setAssignForm(buildInitialAssignmentForm(emp));
   };
@@ -1665,7 +1673,7 @@ export const EmployeeListPage: React.FC = () => {
                   onSubmit={handleAssignModalSubmit}
                   className="p-5 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 text-xs font-sans"
                 >
-                  {!selectedAssignEmployee ? (
+                  {!selectedAssignEmployee || isAdminOrSuperAdminRole(selectedAssignEmployee.role) ? (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <label className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
@@ -1847,7 +1855,11 @@ export const EmployeeListPage: React.FC = () => {
                       </button>
                       <button
                         type="submit"
-                        disabled={!selectedAssignEmployee || isSavingAssign}
+                        disabled={
+                          !selectedAssignEmployee ||
+                          isAdminOrSuperAdminRole(selectedAssignEmployee.role) ||
+                          isSavingAssign
+                        }
                         className="h-10 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs shadow-sm cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {isSavingAssign && (

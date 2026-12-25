@@ -114,7 +114,13 @@ export const CreditDashboard: React.FC = () => {
 
   useEffect(() => {
     loadData(true);
-    void refreshMonitoringDataFromCloud(false);
+    const syncCloud = () => {
+      void Promise.allSettled([
+        refreshMonitoringDataFromCloud(false),
+        creditManagerService.syncFromSupabase(),
+      ]).then(() => loadData(true));
+    };
+    syncCloud();
     const unsubscribe = creditManagerService.subscribe(() => {
       loadData(true);
     });
@@ -130,11 +136,17 @@ export const CreditDashboard: React.FC = () => {
     window.addEventListener('storage', handleStorage);
     window.addEventListener('glf_credit_manager_updated', handleCustomUpdate);
     window.addEventListener('glf-collection-groups-updated', handleCustomUpdate);
+    window.addEventListener('glf-customers-updated', handleCustomUpdate);
+    window.addEventListener('glf-loans-updated', handleCustomUpdate);
+    window.addEventListener('focus', syncCloud);
     return () => {
       unsubscribe();
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('glf_credit_manager_updated', handleCustomUpdate);
       window.removeEventListener('glf-collection-groups-updated', handleCustomUpdate);
+      window.removeEventListener('glf-customers-updated', handleCustomUpdate);
+      window.removeEventListener('glf-loans-updated', handleCustomUpdate);
+      window.removeEventListener('focus', syncCloud);
     };
   }, [loadData]);
 

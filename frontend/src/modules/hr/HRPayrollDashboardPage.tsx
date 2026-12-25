@@ -51,6 +51,7 @@ import {
   clearHRMockData,
   purgeLegacyMockData,
 } from '../../services/hrPayrollService';
+import { fetchStaffUsersFromSupabase } from '../../services/staffService';
 import { MakerCheckerViolationError } from '../../services/makerCheckerService';
 import type {
   SalaryRevision,
@@ -258,6 +259,23 @@ export const HRPayrollDashboardPage: React.FC = () => {
 
   useEffect(() => {
     refreshData();
+    void fetchStaffUsersFromSupabase().then(() => refreshData()).catch(() => {});
+    const onLiveHrUpdate = () => refreshData();
+    const events = [
+      'glf_hr_cloud_synced',
+      'glf-employees-updated',
+      'glf-staff-updated',
+      'glf-storage-sync',
+      'storage',
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, onLiveHrUpdate);
+    }
+    return () => {
+      for (const evt of events) {
+        window.removeEventListener(evt, onLiveHrUpdate);
+      }
+    };
   }, []);
 
   useEffect(() => {

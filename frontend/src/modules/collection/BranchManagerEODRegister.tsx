@@ -182,14 +182,17 @@ export const BranchManagerEODRegister: React.FC = () => {
   const hasBranchSwitchAccess = canSwitchAllBranches(userRole);
 
   const branches = useMemo<DetailedBranch[]>(() => getStoredBranches(), []);
+  const assignedBranchId = user?.customClaims?.homeBranchId || user?.customClaims?.branchId;
   const defaultBranchId = useMemo(
     () =>
-      (globalSelectedBranchId && globalSelectedBranchId !== 'all' ? globalSelectedBranchId : '') ||
-      getBranchId() ||
-      user?.customClaims?.branchId ||
+      (!hasBranchSwitchAccess && assignedBranchId
+        ? assignedBranchId
+        : (globalSelectedBranchId && globalSelectedBranchId !== 'all' ? globalSelectedBranchId : '') ||
+          getBranchId() ||
+          assignedBranchId) ||
       branches[0]?.id ||
       'BR-001',
-    [globalSelectedBranchId, getBranchId, user?.customClaims?.branchId, branches]
+    [hasBranchSwitchAccess, assignedBranchId, globalSelectedBranchId, getBranchId, branches]
   );
 
   const [selectedBranchId, setSelectedBranchId] = useState<string>(defaultBranchId);
@@ -201,7 +204,9 @@ export const BranchManagerEODRegister: React.FC = () => {
   );
 
   useEffect(() => {
-    const active = globalSelectedBranchId || user?.customClaims?.branchId;
+    const active = !hasBranchSwitchAccess
+      ? assignedBranchId
+      : globalSelectedBranchId || user?.customClaims?.branchId;
     if (active && active !== 'all' && active !== selectedBranchId) {
       setSelectedBranchId(active);
       if (!isAdminView) {
@@ -1211,7 +1216,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                       </option>
                     ))}
                   </select>
-                ) : (
+                ) : hasBranchSwitchAccess ? (
                   <select
                     value={selectedBranchId}
                     onChange={(e) => setSelectedBranchId(e.target.value)}
@@ -1223,6 +1228,10 @@ export const BranchManagerEODRegister: React.FC = () => {
                       </option>
                     ))}
                   </select>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-bold text-[#0B1F3A] border border-slate-200">
+                    {resolvedBranchName}
+                  </div>
                 )}
               </div>
             </div>

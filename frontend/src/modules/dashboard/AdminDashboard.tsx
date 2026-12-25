@@ -592,6 +592,11 @@ export const AdminDashboard: React.FC = () => {
     window.addEventListener('glf-collections-updated', handleLiveSync);
     window.addEventListener('glf-collection-groups-updated', handleLiveSync);
     window.addEventListener('glf-branches-updated', handleLiveSync);
+    window.addEventListener('glf-attendance-updated', handleLiveSync);
+    window.addEventListener('glf-attendance-synced', handleLiveSync);
+    window.addEventListener('glf-credit-manager-updated', handleLiveSync);
+    window.addEventListener('glf-business-loans-updated', handleLiveSync);
+    window.addEventListener('glf-gold-loans-updated', handleLiveSync);
     window.addEventListener('glf-branch-switched', handleBranchSwitched);
     window.addEventListener('storage', handleLiveSync);
     const interval = setInterval(() => void loadDashboardData(false, true), 60000);
@@ -601,6 +606,11 @@ export const AdminDashboard: React.FC = () => {
       window.removeEventListener('glf-collections-updated', handleLiveSync);
       window.removeEventListener('glf-collection-groups-updated', handleLiveSync);
       window.removeEventListener('glf-branches-updated', handleLiveSync);
+      window.removeEventListener('glf-attendance-updated', handleLiveSync);
+      window.removeEventListener('glf-attendance-synced', handleLiveSync);
+      window.removeEventListener('glf-credit-manager-updated', handleLiveSync);
+      window.removeEventListener('glf-business-loans-updated', handleLiveSync);
+      window.removeEventListener('glf-gold-loans-updated', handleLiveSync);
       window.removeEventListener('glf-branch-switched', handleBranchSwitched);
       window.removeEventListener('storage', handleLiveSync);
       clearInterval(interval);

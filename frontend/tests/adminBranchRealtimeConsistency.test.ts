@@ -21,21 +21,37 @@ function installMockStorage(): void {
   };
   (globalThis as any).localStorage = mkStore();
   (globalThis as any).sessionStorage = mkStore();
+  (globalThis as any).window = {
+    localStorage: (globalThis as any).localStorage,
+    dispatchEvent: () => true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  (globalThis as any).CustomEvent = class PolyfillCustomEvent extends Event {
+    detail: any;
+    constructor(type: string, init?: { detail?: any }) {
+      super(type);
+      this.detail = init?.detail;
+    }
+  };
 }
 
 installMockStorage();
 
 import { useAuthStore } from '../src/store/authStore';
 import { useUIStore } from '../src/store/uiStore';
+import { computeLiveBranchDashboardMetrics } from '../src/utils/branchDashboardMetrics';
 import {
   getInitialDashboardStats,
   getInitialTodayCollectionStats,
   getBranchPerformanceData,
 } from '../src/services/dashboardService';
+import { getStoredBranches } from '../src/services/branchService';
 import {
   getMonitoredCustomers,
   getMonitoredLoans,
   getMonitoredCollections,
+  saveMonitoredCollections,
 } from '../src/services/monitoringDataService';
 
 let passed = 0;
@@ -228,6 +244,59 @@ function runTests(): void {
     assert.ok(
       colMonSrc.includes('refreshMonitoringDataFromCloud(false)'),
       'CollectionMonitoringPage must sync real-time cloud updates'
+    );
+    passed++;
+  }
+
+  // Test 5: Live BranchDashboard metrics builder aggregates collections, loans, attendance & CRO performance
+  {
+    const branches = getStoredBranches();
+    const karurBranch = branches.find((b) => b.id === 'BR-1004') || branches[0];
+    assert.ok(karurBranch, 'Expected branch record for live dashboard metrics check');
+
+    const dtNow = new Date();
+    const todayIso = `${dtNow.getFullYear()}-${String(dtNow.getMonth() + 1).padStart(2, '0')}-${String(dtNow.getDate()).padStart(2, '0')}`;
+    saveMonitoredCollections([
+      {
+        id: 'COL-LIVE-1',
+        customerId: 'CUS-1',
+        customerName: 'Karur Live Client',
+        branchId: karurBranch.id,
+        branchName: karurBranch.name,
+        areaRoute: 'Karur North',
+        groupName: 'Karur Gold Group',
+        loanId: 'LN-KARUR-1',
+        expectedAmount: 1400,
+        dueAmount: 1400,
+        collectedAmount: 1400,
+        pendingAmount: 0,
+        agentName: 'Suresh CRO',
+        agentId: 'CRO-101',
+        date: todayIso,
+        time: '10:15 AM',
+        status: 'collected',
+        paymentMode: 'Cash',
+        receiptNumber: 'REC-LIVE-1',
+      },
+    ]);
+
+    const metrics = computeLiveBranchDashboardMetrics(karurBranch, todayIso);
+    assert.equal(metrics.todayCollection, 1400);
+    assert.ok(metrics.disbursedCount >= 1 && metrics.totalDisbursedAmount > 0);
+    assert.ok(metrics.totalCustomers >= 1);
+    assert.equal(metrics.agentPerformanceList.length, 1);
+    assert.equal(metrics.agentPerformanceList[0].agentName, 'Suresh CRO');
+    assert.equal(metrics.totalAgentCollected, 1400);
+
+    const branchDashSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/modules/dashboard/BranchDashboard.tsx'),
+      'utf-8'
+    );
+    assert.ok(
+      branchDashSrc.includes('computeLiveBranchDashboardMetrics') &&
+        branchDashSrc.includes('subscribeToLiveCollectionUpdates') &&
+        branchDashSrc.includes('refreshMonitoringDataFromCloud'),
+      'BranchDashboard must compute live KPI metrics and subscribe to real-time updates'
     );
     passed++;
   }

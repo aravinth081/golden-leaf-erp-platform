@@ -53,6 +53,20 @@ export const FDListPage: React.FC = () => {
   const hasBranchSwitchAccess = canSwitchAllBranches(role);
   const branches = useMemo(() => getStoredBranches(), []);
   const userBranchId = useMemo(() => {
+    if (!hasBranchSwitchAccess) {
+      const assignedBranch =
+        user?.customClaims?.homeBranchId ||
+        user?.customClaims?.branchId ||
+        user?.customClaims?.homeBranchName ||
+        user?.customClaims?.branchName;
+      if (assignedBranch) {
+        const matched = branches.find(
+          (b) => matchBranchId(assignedBranch, b.id) || matchBranchId(assignedBranch, b.code) || matchBranchId(assignedBranch, b.name)
+        );
+        return matched?.id || assignedBranch;
+      }
+      return undefined;
+    }
     const rawBranch = selectedBranchId || user?.customClaims?.branchId;
     if (rawBranch === 'all') return undefined;
     if (rawBranch) {
@@ -60,7 +74,7 @@ export const FDListPage: React.FC = () => {
       return matched?.id || rawBranch;
     }
     return isAdmin ? undefined : user?.customClaims?.branchId;
-  }, [selectedBranchId, user?.customClaims?.branchId, branches, isAdmin]);
+  }, [hasBranchSwitchAccess, selectedBranchId, user?.customClaims, branches, isAdmin]);
 
   const [activeTab, setActiveTab] = useState<TabKey>('active');
   const [fds, setFDs] = useState<FixedDeposit[]>(() => {
@@ -262,6 +276,7 @@ export const FDListPage: React.FC = () => {
   };
 
   return (
+    <>
     <div className="space-y-6 animate-fade-in pb-12">
       {/* Page Title & Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -719,6 +734,7 @@ export const FDListPage: React.FC = () => {
           </div>
         </div>
       </div>
+    </div>
 
       {/* Booking Form Modal */}
       {isBookingOpen && (
@@ -784,7 +800,7 @@ export const FDListPage: React.FC = () => {
           }}
         />
       )}
-    </div>
+    </>
   );
 };
 

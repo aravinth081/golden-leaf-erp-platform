@@ -23,11 +23,22 @@ import {
   Tooltip, ResponsiveContainer
 } from 'recharts';
 import {
-  getStoredBranches, type DetailedBranch
+  fetchBranchesFromSupabase,
+  getStoredBranches,
+  type DetailedBranch
 } from '../../services/branchService';
 import { useAuthStore, useUIStore } from '../../store';
 import { canSwitchAllBranches } from '../../types';
-import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
+import { creditManagerService, normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
+import { businessLoanService } from '../../services/businessLoanService';
+import { goldLoanService } from '../../services/goldLoanService';
+import { fetchGPSAttendanceFromSupabase } from '../../services/gpsAttendanceService';
+import { fetchAttendanceCheckInsFromSupabase } from '../../services/attendanceGateService';
+import {
+  refreshMonitoringDataFromCloud,
+  subscribeToLiveCollectionUpdates,
+} from '../../services/monitoringDataService';
+import { computeLiveBranchDashboardMetrics } from '../../utils/branchDashboardMetrics';
 
 export const BranchDashboardPage: React.FC = () => {
   const { branchId } = useParams<{ branchId: string }>();
@@ -76,6 +87,49 @@ export const BranchDashboardPage: React.FC = () => {
   });
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [liveTick, setLiveTick] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    const syncCloud = async () => {
+      try {
+        await Promise.allSettled([
+          refreshMonitoringDataFromCloud(false),
+          fetchBranchesFromSupabase(),
+          fetchGPSAttendanceFromSupabase(),
+          fetchAttendanceCheckInsFromSupabase(),
+          creditManagerService.syncFromSupabase(),
+          businessLoanService.syncFromSupabase(),
+          goldLoanService.syncFromSupabase(),
+        ]);
+        if (active) setLiveTick((t) => t + 1);
+      } catch {
+        // Ignore offline fallback
+      }
+    };
+    void syncCloud();
+
+    const bump = () => setLiveTick((t) => t + 1);
+    const unsubCol = subscribeToLiveCollectionUpdates(bump);
+    const events = [
+      'glf-collections-updated',
+      'glf-loans-updated',
+      'glf-customers-updated',
+      'glf-branches-updated',
+      'glf-attendance-updated',
+      'glf-attendance-synced',
+      'glf-credit-manager-updated',
+      'glf-business-loans-updated',
+      'glf-gold-loans-updated',
+      'storage',
+    ];
+    for (const evt of events) window.addEventListener(evt, bump);
+    return () => {
+      active = false;
+      unsubCol();
+      for (const evt of events) window.removeEventListener(evt, bump);
+    };
+  }, []);
 
   useEffect(() => {
     const list = getStoredBranches();
@@ -161,7 +215,24 @@ export const BranchDashboardPage: React.FC = () => {
     );
   }
 
-  const b = selectedBranch;
+  void liveTick;
+  const live = computeLiveBranchDashboardMetrics(selectedBranch);
+  const b: DetailedBranch = {
+    ...selectedBranch,
+    todayCollection: live.todayCollection,
+    pendingCollection: live.pendingDueAmount,
+    pendingLoans: live.pendingLoansCount,
+    totalLoanApplications: live.totalLoanApplications,
+    totalCollectionAmount: live.totalDisbursedAmount,
+    activeLoans: live.disbursedCount,
+    presentEmployees: live.presentEmployees,
+    totalEmployees: live.totalEmployees,
+    attendancePercentage: live.attendanceRate,
+    agentPerformance: live.agentPerformanceList,
+    pendingLoansList: live.pendingLoansList,
+    disbursedLoansList: live.disbursedLoansList,
+    attendanceRecords: live.attendanceRecords,
+  };
 
   return (
     <motion.div

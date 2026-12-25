@@ -4,6 +4,7 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X, Calculator, CheckCircle2, DollarSign, Calendar,
   Shield, User, Upload, ArrowRight, ArrowLeft,
@@ -298,8 +299,8 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm overflow-y-auto">
+  const modalContent = (
+    <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 !m-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/65 backdrop-blur-sm overflow-y-auto">
       <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col overflow-hidden border border-[#D4AF37]/40 animate-fade-in my-auto">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 bg-[#0B1F3A] text-white shrink-0">
@@ -1424,4 +1425,6 @@ export const FDBookingModal: React.FC<FDBookingModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

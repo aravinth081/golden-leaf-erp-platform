@@ -5,7 +5,7 @@
 // Fonts: Plus Jakarta Sans (Primary UI & Labels), Manrope (Tabular Numerics)
 // ──────────────────────────────────────────────────
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Wallet, Clock, CreditCard, UserCheck, Users,
@@ -21,11 +21,24 @@ import { motion } from 'framer-motion';
 import { useAuthStore, useUIStore } from '../../store';
 import { canSwitchAllBranches } from '../../types';
 import {
+  fetchBranchesFromSupabase,
   getStoredBranches,
   type DetailedBranch,
   type BranchAgentPerformance,
 } from '../../services/branchService';
-import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
+import { creditManagerService, normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
+import { businessLoanService } from '../../services/businessLoanService';
+import { fetchAttendanceCheckInsFromSupabase } from '../../services/attendanceGateService';
+import { goldLoanService } from '../../services/goldLoanService';
+import { fetchGPSAttendanceFromSupabase } from '../../services/gpsAttendanceService';
+import {
+  refreshMonitoringDataFromCloud,
+  subscribeToLiveCollectionUpdates,
+} from '../../services/monitoringDataService';
+import {
+  computeLiveBranchDashboardMetrics,
+  type LiveBranchDashboardMetrics,
+} from '../../utils/branchDashboardMetrics';
 
 // Bar Chart Colors strictly matching Reference Image 2:
 // Bar 1: Coral Red, Bar 2: Slate Grey, Bar 3: Salmon Light Coral, Bar 4: Warm Orange, Bar 5: Cornflower Blue
@@ -216,7 +229,27 @@ export const BranchDashboard: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isBranchDropdownOpen, focusedBranchIndex, branches]);
 
-  const loadData = (silent = true) => {
+  const [liveMetrics, setLiveMetrics] = useState<LiveBranchDashboardMetrics | null>(() => {
+    try {
+      return currentBranch ? computeLiveBranchDashboardMetrics(currentBranch) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const refreshLiveMetricsForBranch = useCallback((branchTarget: DetailedBranch | null) => {
+    if (!branchTarget) {
+      setLiveMetrics(null);
+      return;
+    }
+    try {
+      setLiveMetrics(computeLiveBranchDashboardMetrics(branchTarget));
+    } catch (err) {
+      console.warn('Live branch metrics computation warning:', err);
+    }
+  }, []);
+
+  const loadData = useCallback((silent = true) => {
     try {
       if (!silent) setIsLoading(true);
       setLoadError(null);
@@ -229,7 +262,7 @@ export const BranchDashboard: React.FC = () => {
 
       let target: DetailedBranch | undefined;
 
-      // 1. If user is strictly single-branch scoped (e.g. CRO), lock to login branch
+      // 1. If user is strictly single-branch scoped (e.g. BM / CRO), lock to login branch
       if (isBranchScoped) {
         const claim = userBranchClaim || userBranchNameClaim;
         if (claim) {
@@ -243,7 +276,7 @@ export const BranchDashboard: React.FC = () => {
           target = list.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805'))) || list[0];
         }
       } else {
-        // 2. All-Branch Switch roles (Admin, Area Mgr, HR, BM, CM): follow active selectedBranchId or active claim
+        // 2. All-Branch Switch roles (Admin, Area Mgr, HR, CM): follow active selectedBranchId or active claim
         const preferred = selectedBranchId || userBranchClaim || userBranchNameClaim;
         if (preferred) {
           target = list.find(
@@ -262,6 +295,7 @@ export const BranchDashboard: React.FC = () => {
 
       if (target) {
         setCurrentBranch(target);
+        refreshLiveMetricsForBranch(target);
         if (selectedBranchId !== target.id) {
           setSelectedBranchId(target.id);
         }
@@ -279,14 +313,63 @@ export const BranchDashboard: React.FC = () => {
     } finally {
       if (!silent) setIsLoading(false);
     }
-  };
+  }, [user, selectedBranchId, setSelectedBranchId, refreshLiveMetricsForBranch]);
 
   useEffect(() => {
     loadData(true);
-  }, [user, user?.customClaims?.branchId, user?.customClaims?.role, selectedBranchId]);
+  }, [loadData]);
 
-  // Immediate branch switching across entire platform
+  // Pull live cloud data (collections, loans, attendance, approvals) + listen to real-time updates
+  useEffect(() => {
+    let active = true;
+    const syncRemote = async () => {
+      try {
+        await Promise.allSettled([
+          refreshMonitoringDataFromCloud(false),
+          fetchBranchesFromSupabase(),
+          fetchGPSAttendanceFromSupabase(),
+          fetchAttendanceCheckInsFromSupabase(),
+          creditManagerService.syncFromSupabase(),
+          businessLoanService.syncFromSupabase(),
+          goldLoanService.syncFromSupabase(),
+        ]);
+        if (active) loadData(true);
+      } catch {
+        // Graceful fallback to local cached metrics
+      }
+    };
+    void syncRemote();
+
+    const handleLiveUpdate = () => loadData(true);
+    const unsubCollections = subscribeToLiveCollectionUpdates(handleLiveUpdate);
+    const liveEvents = [
+      'glf-collections-updated',
+      'glf-loans-updated',
+      'glf-customers-updated',
+      'glf-branches-updated',
+      'glf-collection-groups-updated',
+      'glf-attendance-updated',
+      'glf-attendance-synced',
+      'glf-credit-manager-updated',
+      'glf-business-loans-updated',
+      'glf-gold-loans-updated',
+      'storage',
+    ];
+    for (const evt of liveEvents) {
+      window.addEventListener(evt, handleLiveUpdate);
+    }
+    return () => {
+      active = false;
+      unsubCollections();
+      for (const evt of liveEvents) {
+        window.removeEventListener(evt, handleLiveUpdate);
+      }
+    };
+  }, [loadData]);
+
+  // Immediate branch switching across entire platform (disabled for Branch Manager / scoped roles)
   const handleBranchChange = (newId: string) => {
+    if (isBranchScoped) return;
     const found = branches.find((b) => b.id === newId);
     if (found) {
       setCurrentBranch(found);
@@ -337,29 +420,27 @@ export const BranchDashboard: React.FC = () => {
     );
   }
 
-  // 1. Collection Today (actual branch value)
-  const todayCollection = currentBranch.todayCollection ?? 0;
+  const live = liveMetrics ?? computeLiveBranchDashboardMetrics(currentBranch);
 
-  // 2. Pending Loans (actual pending loan count and amount)
-  const pendingLoansList = currentBranch.pendingLoansList || [];
-  const pendingLoansCount = pendingLoansList.length > 0
-    ? pendingLoansList.length
-    : (currentBranch.pendingLoans ?? 0);
-  const totalPendingAmount = pendingLoansList.reduce((sum, l) => sum + (l.amount || 0), 0);
+  // 1. Collection Today (live real-time branch collections)
+  const todayCollection = live.todayCollection;
 
-  // 3. Loan Disbursed (actual disbursed loan count and amount)
-  const disbursedList = currentBranch.disbursedLoansList || [];
-  const totalDisbursedAmount = disbursedList.reduce((sum, l) => sum + (l.sanctionedAmount || 0), 0);
-  const disbursedCount = disbursedList.length;
+  // 2. Pending Loans (live pending group, business & gold loans awaiting approval)
+  const pendingLoansCount = live.pendingLoansCount;
+  const totalPendingAmount = live.totalPendingAmount;
 
-  // 4. Attendance (actual employee present and total counts)
-  const presentEmployees = currentBranch.presentEmployees ?? 0;
-  const totalEmployees = currentBranch.totalEmployees ?? 0;
-  const attendanceRate = currentBranch.attendancePercentage ?? 0;
+  // 3. Loan Disbursed (live active/disbursed branch loans)
+  const totalDisbursedAmount = live.totalDisbursedAmount;
+  const disbursedCount = live.disbursedCount;
 
-  // 5. Customer Relationship Officer (CRO) Performance (actual CRO records)
-  const agentPerformanceList: BranchAgentPerformance[] = currentBranch.agentPerformance || [];
-  const totalAgentCollected = agentPerformanceList.reduce((sum, a) => sum + (a.collectedAmount || 0), 0);
+  // 4. Attendance (live GPS + Gate check-ins vs active branch staff)
+  const presentEmployees = live.presentEmployees;
+  const totalEmployees = live.totalEmployees;
+  const attendanceRate = live.attendanceRate;
+
+  // 5. Customer Relationship Officer (CRO) Performance (live branch CRO activity & collections)
+  const agentPerformanceList: BranchAgentPerformance[] = live.agentPerformanceList;
+  const totalAgentCollected = live.totalAgentCollected;
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4 sm:space-y-5 font-jakarta pb-16 pr-1">
@@ -511,8 +592,22 @@ export const BranchDashboard: React.FC = () => {
         <div className="px-4 py-2 sm:px-6 sm:py-2.5 bg-[#F8FAFC] rounded-b-2xl border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5 text-[11.5px] sm:text-xs font-jakarta text-[#64748B]">
           <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
             <span className="font-semibold text-[#0B1F3A]">
-              Current Branch: <strong className="text-[#0B1F3A] font-bold">{currentBranch.name}</strong>
+              {isBranchScoped ? 'Assigned Branch:' : 'Current Branch:'}{' '}
+              <strong className="text-[#0B1F3A] font-bold">{currentBranch.name}</strong>
             </span>
+            {isBranchScoped && (user?.email || (user as any)?.username || user?.displayName) && (
+              <>
+                <span className="hidden sm:inline text-slate-300">•</span>
+                <span className="flex items-center gap-1 font-medium">
+                  Assigned Username:{' '}
+                  <strong className="text-[#0B1F3A] font-semibold font-mono">
+                    {user?.email?.includes('@')
+                      ? user.email.split('@')[0]
+                      : (user as any)?.username || user?.displayName}
+                  </strong>
+                </span>
+              </>
+            )}
             <span className="hidden sm:inline text-slate-300">•</span>
             <span className="flex items-center gap-1 font-medium">
               <MapPin size={12} className="text-[#D4AF37]" />
@@ -907,7 +1002,7 @@ export const BranchDashboard: React.FC = () => {
               iconBox: 'bg-amber-50 border-amber-200/90 text-amber-700 group-hover:bg-amber-100 group-hover:border-amber-300 group-hover:text-amber-900 group-hover:shadow-xs',
               topGradient: 'from-amber-400 via-[#D4AF37] to-amber-600',
               glowColor: 'bg-amber-400/15',
-              badge: currentBranch.totalCustomers ? `${currentBranch.totalCustomers} Customers` : undefined,
+              badge: live.totalCustomers > 0 ? `${live.totalCustomers} Customers` : undefined,
               badgeClass: 'bg-amber-50 text-amber-800 border-amber-200/70',
               actionText: 'Browse Directory',
               path: '/customers',

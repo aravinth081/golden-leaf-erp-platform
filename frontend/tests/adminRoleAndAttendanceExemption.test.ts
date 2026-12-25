@@ -369,8 +369,9 @@ async function main() {
   check(
     empPageSrc.includes('{!isAdminOrSuperAdminRole(emp.role) && (') &&
       empPageSrc.includes('{editingEmployee && !isAdminOrSuperAdminRole(editingEmployee.role) && (') &&
+      empPageSrc.includes('{!selectedAssignEmployee || isAdminOrSuperAdminRole(selectedAssignEmployee.role) ? (') &&
       empPageSrc.includes("if (isAdminOrSuperAdminRole(empOrBranchId.role)) {\n        return 'All Branches';"),
-    'EmployeeListPage removes Assign button + Modal 2 for Admin/Super Admin rows while keeping View & All Branches'
+    'EmployeeListPage removes Assign button + Modal 1/Modal 2 selection for Admin/Super Admin rows while keeping View & All Branches'
   );
 
   check(

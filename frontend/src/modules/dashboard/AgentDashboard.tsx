@@ -13,14 +13,25 @@ import {
   Banknote, Calendar, ArrowRight, ShieldCheck
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
-import { getTodayCheckInRecord } from '../../services/attendanceGateService';
+import {
+  fetchAttendanceCheckInsFromSupabase,
+  getTodayCheckInRecord,
+} from '../../services/attendanceGateService';
+import {
+  fetchGPSAttendanceFromSupabase,
+  getAllGPSRecords,
+  getTodayStr,
+} from '../../services/gpsAttendanceService';
 import {
   getMonitoredCollections,
   getBranchCollectionGroups,
   getMonitoredCustomers,
   getMonitoredLoans,
   refreshMonitoringDataFromCloud,
+  saveMonitoredCollections,
+  subscribeToLiveCollectionUpdates,
   type BranchCollectionGroup,
+  type MonitoredCollection,
 } from '../../services/monitoringDataService';
 import {
   getCyclePerInstallmentSuffix,
@@ -37,13 +48,16 @@ import { Avatar } from '../../components/ui/Avatar';
 
 interface FieldStop {
   id: string;
+  customerId?: string;
   customer: string;
   phone: string;
   loanId: string;
   center: string;
   group: string;
+  branchName?: string;
   address: string;
   amount: number;
+  collectedAmount: number;
   installmentNo: string;
   status: 'pending' | 'collected';
 }
@@ -68,6 +82,7 @@ export const AgentDashboard: React.FC = () => {
   const [filterTab, setFilterTab] = useState<'all' | 'pending' | 'collected'>('all');
   const [collectingStop, setCollectingStop] = useState<FieldStop | null>(null);
   const [collectMode, setCollectMode] = useState<'Cash' | 'UPI'>('UPI');
+  const [attendanceTick, setAttendanceTick] = useState<number>(0);
 
   // Load genuine field stops & BM-created Collection Groups from live sync
   useEffect(() => {
@@ -103,15 +118,23 @@ export const AgentDashboard: React.FC = () => {
       const todayCols = filterCollectionsForActor(rawTodayCols, allBranchGroups, currentUser, branchCustomers);
       const mappedStops: FieldStop[] = (todayCols || []).map((c) => {
         const matchedGroup = findGroupPlan(c.groupId, c.groupName);
+        const dueAmt = c.expectedAmount || c.dueAmount || c.collectedAmount || matchedGroup?.installmentAmount || 0;
+        const paidAmt =
+          c.status === 'collected'
+            ? Number(c.collectedAmount || dueAmt)
+            : Number(c.collectedAmount || 0);
         return {
           id: c.id,
+          customerId: c.customerId,
           customer: c.customerName,
           phone: c.customerPhone || '—',
           loanId: c.loanId,
           center: c.areaRoute || 'Center Route',
           group: c.groupName || 'Group',
+          branchName: c.branchName,
           address: c.geoLocation || `${c.branchName}`,
-          amount: c.expectedAmount || c.dueAmount || c.collectedAmount || matchedGroup?.installmentAmount || 0,
+          amount: dueAmt,
+          collectedAmount: paidAmt,
           installmentNo: c.installment || 'Installment',
           status: c.status === 'collected' ? 'collected' : 'pending',
         };
@@ -169,13 +192,16 @@ export const AgentDashboard: React.FC = () => {
         );
         mappedStops.push({
           id: `SCH-${cust.id}`,
+          customerId: cust.id,
           customer: cust.name,
           phone: cust.phone || '—',
           loanId: loan?.id || cust.activeLoanId || 'Pending Disbursal',
           center: cust.centerName || matchedGroup?.name || 'Center Route',
           group: cust.groupName || matchedGroup?.name || 'Group',
+          branchName: cust.branchName,
           address: cust.address || cust.branchName || userBranchClaim,
           amount: dueAmount,
+          collectedAmount: 0,
           installmentNo: `${String(nextWeek).padStart(2, '0')} / ${tenor}`,
           status: 'pending',
         });
@@ -185,26 +211,47 @@ export const AgentDashboard: React.FC = () => {
     };
 
     const handleFocus = () => {
-      void refreshMonitoringDataFromCloud(false);
+      void Promise.allSettled([
+        refreshMonitoringDataFromCloud(false),
+        fetchGPSAttendanceFromSupabase(),
+        fetchAttendanceCheckInsFromSupabase(),
+      ]).then(() => setAttendanceTick((t) => t + 1));
+    };
+
+    const handleAttendanceSync = () => {
+      setAttendanceTick((t) => t + 1);
     };
 
     syncFieldState();
-    void refreshMonitoringDataFromCloud(false);
+    void Promise.allSettled([
+      refreshMonitoringDataFromCloud(false),
+      fetchGPSAttendanceFromSupabase(),
+      fetchAttendanceCheckInsFromSupabase(),
+    ]).then(() => {
+      syncFieldState();
+      setAttendanceTick((t) => t + 1);
+    });
+    const unsubCol = subscribeToLiveCollectionUpdates(syncFieldState);
     window.addEventListener('glf-collection-groups-updated', syncFieldState);
     window.addEventListener('glf-collections-updated', syncFieldState);
     window.addEventListener('glf-loans-updated', syncFieldState);
     window.addEventListener('glf-customers-updated', syncFieldState);
+    window.addEventListener('glf-attendance-updated', handleAttendanceSync);
+    window.addEventListener('glf-attendance-synced', handleAttendanceSync);
     window.addEventListener('storage', syncFieldState);
     window.addEventListener('focus', handleFocus);
     return () => {
+      unsubCol();
       window.removeEventListener('glf-collection-groups-updated', syncFieldState);
       window.removeEventListener('glf-collections-updated', syncFieldState);
       window.removeEventListener('glf-loans-updated', syncFieldState);
       window.removeEventListener('glf-customers-updated', syncFieldState);
+      window.removeEventListener('glf-attendance-updated', handleAttendanceSync);
+      window.removeEventListener('glf-attendance-synced', handleAttendanceSync);
       window.removeEventListener('storage', syncFieldState);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [userBranchClaim, ownEmployeeId, ownDisplayName]);
+  }, [userBranchClaim, ownEmployeeId, ownDisplayName, currentUser]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -217,12 +264,35 @@ export const AgentDashboard: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [collectingStop]);
 
-  const todayCheckIn = getTodayCheckInRecord(currentUser);
+  void attendanceTick;
+  const gateCheckIn = getTodayCheckInRecord(currentUser);
+  const gpsCheckInToday = (() => {
+    const todayIso = getTodayStr();
+    return getAllGPSRecords().find((r) => {
+      if (r.date !== todayIso) return false;
+      const empId = String(r.employeeId || '').trim().toLowerCase();
+      const empName = String(r.employeeName || '').trim().toLowerCase();
+      return (
+        (ownEmployeeId && empId === ownEmployeeId) ||
+        (ownDisplayName && empName === ownDisplayName)
+      );
+    });
+  })();
+  const todayCheckInTime =
+    gateCheckIn?.check_in_time ||
+    gpsCheckInToday?.customTime ||
+    (gpsCheckInToday?.punchInTime
+      ? new Date(gpsCheckInToday.punchInTime).toLocaleTimeString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        })
+      : undefined);
 
   // Computed metrics
   const totalTarget = stops.reduce((sum, s) => sum + s.amount, 0);
-  const totalCollected = stops.filter(s => s.status === 'collected').reduce((sum, s) => sum + s.amount, 0);
-  const totalPending = stops.filter(s => s.status === 'pending').reduce((sum, s) => sum + s.amount, 0);
+  const totalCollected = stops.reduce((sum, s) => sum + s.collectedAmount, 0);
+  const totalPending = Math.max(0, totalTarget - totalCollected);
   const completedCount = stops.filter(s => s.status === 'collected').length;
   const pendingCount = stops.filter(s => s.status === 'pending').length;
   const progressPct = totalTarget > 0 ? Math.round((totalCollected / totalTarget) * 100) : 0;
@@ -235,14 +305,91 @@ export const AgentDashboard: React.FC = () => {
 
   const handleConfirmCollection = () => {
     if (!collectingStop) return;
+    const todayIso = getTodayStr();
+    const nowTime = new Date().toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const existingCols = getMonitoredCollections(null, 'all');
+    const isScheduledStop = collectingStop.id.startsWith('SCH-');
+    let nextCols: MonitoredCollection[];
+    if (!isScheduledStop && existingCols.some((c) => c.id === collectingStop.id)) {
+      nextCols = existingCols.map((c) =>
+        c.id === collectingStop.id
+          ? {
+              ...c,
+              status: 'collected',
+              collectedAmount: collectingStop.amount,
+              pendingAmount: 0,
+              paymentMode: collectMode,
+              date: c.date && /^\d{4}-\d{2}-\d{2}/.test(c.date) ? c.date : todayIso,
+              time: nowTime,
+              agentName: c.agentName || currentUser?.displayName || 'Field Officer',
+              agentId: c.agentId || (currentUser as any)?.employeeId || currentUser?.uid,
+            }
+          : c
+      );
+    } else {
+      const newRec: MonitoredCollection = {
+        id: `COL-${Date.now()}`,
+        customerId: collectingStop.customerId || collectingStop.id.replace(/^SCH-/, ''),
+        customerName: collectingStop.customer,
+        customerPhone: collectingStop.phone,
+        branchId: userBranchClaim,
+        branchName: collectingStop.branchName || userBranchClaim,
+        areaRoute: collectingStop.center,
+        groupName: collectingStop.group,
+        loanId: collectingStop.loanId,
+        installment: collectingStop.installmentNo,
+        expectedAmount: collectingStop.amount,
+        dueAmount: collectingStop.amount,
+        collectedAmount: collectingStop.amount,
+        pendingAmount: 0,
+        agentName: currentUser?.displayName || 'Field Officer',
+        agentId: (currentUser as any)?.employeeId || currentUser?.uid,
+        date: todayIso,
+        time: nowTime,
+        status: 'collected',
+        paymentMode: collectMode,
+        receiptNumber: `RCP-${Math.floor(100000 + Math.random() * 900000)}`,
+        geoLocation: collectingStop.address,
+      };
+      nextCols = [newRec, ...existingCols];
+    }
+    saveMonitoredCollections(nextCols);
 
-    setStops(prev => prev.map(s => s.id === collectingStop.id ? { ...s, status: 'collected' } : s));
+    setStops(prev =>
+      prev.map(s =>
+        s.id === collectingStop.id
+          ? { ...s, status: 'collected', collectedAmount: s.amount }
+          : s
+      )
+    );
     addToast({
       type: 'success',
       title: 'EMI Collected',
       message: `₹${collectingStop.amount.toLocaleString('en-IN')} successfully collected from ${collectingStop.customer} via ${collectMode}!`,
     });
     setCollectingStop(null);
+  };
+
+  const handleUndoCollection = (stop: FieldStop) => {
+    const existingCols = getMonitoredCollections(null, 'all');
+    const updatedCols = existingCols.map((c) =>
+      c.id === stop.id || (stop.loanId && c.loanId === stop.loanId && c.customerId === stop.customerId && c.status === 'collected')
+        ? {
+            ...c,
+            status: 'pending' as const,
+            collectedAmount: 0,
+            pendingAmount: Number(c.dueAmount ?? c.expectedAmount ?? stop.amount),
+          }
+        : c
+    );
+    saveMonitoredCollections(updatedCols);
+    setStops((prev) =>
+      prev.map((s) => (s.id === stop.id ? { ...s, status: 'pending', collectedAmount: 0 } : s))
+    );
   };
 
   return (
@@ -267,8 +414,8 @@ export const AgentDashboard: React.FC = () => {
           <div className="flex items-center gap-3">
             <div className="text-right hidden sm:block">
               <span className="text-[10px] text-gray-400 uppercase font-bold tracking-wider block">Today's Shift</span>
-              <span className={`text-xs font-bold flex items-center justify-end gap-1 ${todayCheckIn ? 'text-emerald-400' : 'text-amber-400'}`}>
-                {todayCheckIn ? <CheckCircle2 size={13} /> : <Clock size={13} />} {todayCheckIn ? `Checked In: ${todayCheckIn.check_in_time}` : 'Not Checked In'}
+              <span className={`text-xs font-bold flex items-center justify-end gap-1 ${todayCheckInTime ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {todayCheckInTime ? <CheckCircle2 size={13} /> : <Clock size={13} />} {todayCheckInTime ? `Checked In: ${todayCheckInTime}` : 'Not Checked In'}
               </span>
             </div>
           </div>
@@ -637,7 +784,7 @@ export const AgentDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                setStops(prev => prev.map(s => s.id === stop.id ? { ...s, status: 'pending' } : s));
+                                handleUndoCollection(stop);
                                 addToast({ type: 'info', title: 'Status Updated', message: `Marked ${stop.customer} as Pending.` });
                               }}
                               className="text-xs text-gray-400 hover:text-red-500 underline"

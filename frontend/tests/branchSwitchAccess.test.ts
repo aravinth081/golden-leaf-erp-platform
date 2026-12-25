@@ -178,6 +178,101 @@ function runTests(): void {
     passed++;
   }
 
+  // Test 7: Branch Manager cannot tamper selectedBranchId via UI store state or bypass assigned branch on logout/login
+  {
+    const branches = getStoredBranches();
+    const firstBranch = branches[0];
+    const secondBranch = branches[1];
+
+    const bmUser: AuthUser = {
+      uid: 'bm-uid-tamper',
+      employeeId: 'EMP-BM-02',
+      email: 'karur.bm@goldenleaf.in',
+      displayName: 'Karur BM',
+      photoURL: null,
+      phoneNumber: null,
+      emailVerified: true,
+      customClaims: {
+        role: 'branch_manager',
+        branchId: firstBranch.id,
+        branchName: firstBranch.name,
+        homeBranchId: firstBranch.id,
+        homeBranchName: firstBranch.name,
+        companyId: 'default',
+      },
+    };
+
+    useAuthStore.getState().setUser(bmUser);
+    useUIStore.getState().setSelectedBranchId(secondBranch.id);
+    assert.equal(
+      useUIStore.getState().selectedBranchId,
+      firstBranch.id,
+      'Branch Manager UI store selectedBranchId must reject switching to another branch'
+    );
+    useUIStore.getState().setSelectedBranchId('all');
+    assert.equal(
+      useUIStore.getState().selectedBranchId,
+      firstBranch.id,
+      'Branch Manager UI store selectedBranchId must reject "all"'
+    );
+    assert.equal(useAuthStore.getState().getBranchId(), firstBranch.id);
+
+    useAuthStore.getState().logout();
+    assert.equal(useUIStore.getState().selectedBranchId, null);
+    passed++;
+  }
+
+  // Test 8: Verify BM-accessible modules remove other-branch selectors/leaks and display assigned branch + username safely
+  {
+    const eodContent = fs.readFileSync(
+      path.resolve(__dirname, '../src/modules/collection/BranchManagerEODRegister.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      eodContent.includes('hasBranchSwitchAccess ?') && eodContent.includes('assignedBranchId'),
+      'BranchManagerEODRegister must gate Archive branch dropdown behind hasBranchSwitchAccess and lock assignedBranchId'
+    );
+
+    const sanctionContent = fs.readFileSync(
+      path.resolve(__dirname, '../src/modules/loan/SanctionLetterPage.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      sanctionContent.includes('isBranchManager') && sanctionContent.includes('lockedBranchId'),
+      'SanctionLetterPage must scope applicants & hide all-branch selector for Branch Manager'
+    );
+
+    const resetPwdContent = fs.readFileSync(
+      path.resolve(__dirname, '../src/modules/employee/ResetPasswordPage.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      resetPwdContent.includes('isBranchManager') && resetPwdContent.includes('matchedBmBranch'),
+      'ResetPasswordPage must scope employee directory strictly to BM assigned branch'
+    );
+
+    const branchDashContent = fs.readFileSync(
+      path.resolve(__dirname, '../src/modules/dashboard/BranchDashboard.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      branchDashContent.includes('if (isBranchScoped) return;') &&
+        branchDashContent.includes('Assigned Branch:') &&
+        branchDashContent.includes('Assigned Username:'),
+      'BranchDashboard must block branch change and display Assigned Branch + Assigned Username when branch-scoped'
+    );
+
+    const fdListContent = fs.readFileSync(
+      path.resolve(__dirname, '../src/modules/fd/FDListPage.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      fdListContent.includes('if (!hasBranchSwitchAccess)'),
+      'FDListPage must resolve userBranchId from assigned homeBranchId when !hasBranchSwitchAccess'
+    );
+    passed++;
+  }
+
   console.log(`ALL ${passed} ALL-BRANCH SWITCH ACCESS TESTS PASSED`);
   process.exit(0);
 }

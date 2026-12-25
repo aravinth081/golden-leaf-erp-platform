@@ -4,6 +4,7 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Plus, Trash2, Camera, ShieldCheck, Scale,
@@ -100,7 +101,6 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   }, [isOpen]);
 
   const rateMaster = useMemo(() => goldLoanService.getRateMaster(), [rateRevision, isOpen]);
-  const pendingReferrals = goldLoanService.getCroReferrals().filter((r) => r.status === 'PENDING');
 
   // Live Verification Photos State (Manual Upload, Cloudinary Cloud Hosting & Preview)
   const [ornamentTrayPhoto, setOrnamentTrayPhoto] = useState<string | null>(null);
@@ -381,19 +381,6 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
     setItems(updated);
   };
 
-  // Pull from referral queue
-  const handlePullReferral = (ref: CroGoldReferral) => {
-    setCustomerName(ref.customerName);
-    setCustomerMobile(ref.customerMobile);
-    setCroReferralId(ref.id);
-    setReferringEmployeeId(ref.employeeId);
-    addToast({
-      type: 'success',
-      title: 'Referral Loaded',
-      message: `Pulled ${ref.customerName} (Referred by ${ref.employeeId}).`,
-    });
-  };
-
   const handleCreateGoldLoan = (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -486,9 +473,9 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
   if (!isOpen) return null;
 
-  return (
+  const modalContent = (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+      <div className="fixed inset-0 z-[9999] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
         <motion.div
           initial={{ opacity: 0, scale: 0.98, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -534,28 +521,6 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
               <X size={20} />
             </button>
           </div>
-
-          {/* Quick Pull from CRO Referral Queue Bar */}
-          {pendingReferrals.length > 0 && (
-            <div className="px-6 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 overflow-x-auto text-xs">
-              <span className="text-amber-900 font-bold shrink-0">
-                Incoming CRO Referrals ({pendingReferrals.length}):
-              </span>
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {pendingReferrals.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => handlePullReferral(r)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100/70 text-[#0B1F3A] font-bold text-[11px] shrink-0 transition-all cursor-pointer flex items-center gap-1 shadow-2xs"
-                  >
-                    <span>{r.customerName}</span>
-                    <span className="text-[10px] text-gray-500 font-mono">({r.customerMobile.slice(-4)})</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Form Body */}
           <form onSubmit={handleCreateGoldLoan} className="p-5 sm:p-6 overflow-y-auto space-y-5 grow">
@@ -1289,4 +1254,6 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
       </div>
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

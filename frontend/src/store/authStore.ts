@@ -164,13 +164,13 @@ export const useAuthStore = create<AuthStore>()(
           if (prevUser) {
             void markUserOffline(prevUser);
           }
-          useUIStore.getState().setSelectedBranchId(null);
           try {
             sessionStorage.removeItem('glf_user_session');
             sessionStorage.removeItem('glf-session-auth');
           } catch (e) {
             console.warn('Failed to remove session user:', e);
           }
+          useUIStore.getState().setSelectedBranchId(null);
         }
         set({
           user,
@@ -301,10 +301,13 @@ export const useAuthStore = create<AuthStore>()(
         return normalizeUserRole(currentRole) === normalizeUserRole(role);
       },
 
-      getBranchId: () =>
-        get().user?.customClaims?.branchId ||
-        useUIStore.getState().selectedBranchId ||
-        undefined,
+      getBranchId: () => {
+        const u = get().user;
+        if (u?.customClaims?.role === 'branch_manager') {
+          return u.customClaims.homeBranchId || u.customClaims.branchId || undefined;
+        }
+        return u?.customClaims?.branchId || useUIStore.getState().selectedBranchId || undefined;
+      },
     }),
     {
       name: 'glf-session-auth',

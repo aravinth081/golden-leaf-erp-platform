@@ -9,20 +9,41 @@ import {
   FileText, Search, Building, User, ChevronRight, Home, ChevronDown, X
 } from 'lucide-react';
 import { SanctionLetterViewer } from './components/SanctionLetterViewer';
-import { creditManagerService, type CreditApplicant } from '../../services/creditManagerService';
+import { creditManagerService, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
 import { getStoredBranches } from '../../services/branchService';
 import { getMonitoredLoans } from '../../services/monitoringDataService';
 import { type SanctionLetterRecord } from '../../types/sanctionLetter.types';
+import { useAuthStore } from '../../store';
+import { normalizeUserRole } from '../../types';
 
 export const SanctionLetterPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const requestedLoanId = searchParams.get('loanId') || searchParams.get('id');
+  const currentUser = useAuthStore((s) => s.user);
+  const rawRole = currentUser?.customClaims?.role || (currentUser as any)?.role;
+  const isBranchManager = normalizeUserRole(rawRole) === 'branch_manager';
 
   const branches = useMemo(() => getStoredBranches(), []);
+  const assignedBranch = useMemo(() => {
+    if (!isBranchManager) return undefined;
+    const claim =
+      currentUser?.customClaims?.homeBranchId ||
+      currentUser?.customClaims?.branchId ||
+      currentUser?.customClaims?.homeBranchName ||
+      currentUser?.customClaims?.branchName;
+    if (!claim) return undefined;
+    return branches.find(
+      (b) => matchBranchId(claim, b.id) || (b.code ? matchBranchId(claim, b.code) : false) || matchBranchId(claim, b.name)
+    );
+  }, [isBranchManager, currentUser?.customClaims, branches]);
+
+  const lockedBranchId = isBranchManager
+    ? assignedBranch?.id || currentUser?.customClaims?.homeBranchId || currentUser?.customClaims?.branchId || ''
+    : '';
 
   // Search and Filter States
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedBranchId, setSelectedBranchId] = useState('all');
+  const [selectedBranchId, setSelectedBranchId] = useState(() => (isBranchManager && lockedBranchId ? lockedBranchId : 'all'));
 
   // Load applicants from creditManagerService and active/disbursed loans
   const allApplicants = useMemo(() => {
@@ -54,18 +75,31 @@ export const SanctionLetterPage: React.FC = () => {
       // Ignore
     }
 
-    return list;
-  }, []);
+    if (!isBranchManager) return list;
+    if (!lockedBranchId) return [];
+    return list.filter(
+      (app) =>
+        matchBranchId(lockedBranchId, app.branchId) ||
+        (assignedBranch?.code ? matchBranchId(assignedBranch.code, app.branchId) : false) ||
+        (assignedBranch?.name ? matchBranchId(assignedBranch.name, app.branchId) : false)
+    );
+  }, [isBranchManager, lockedBranchId, assignedBranch]);
 
   const [selectedApplicantId, setSelectedApplicantId] = useState<string>(() => {
-    if (requestedLoanId) return requestedLoanId;
+    if (requestedLoanId && (!isBranchManager || allApplicants.some((a) => a.id === requestedLoanId))) {
+      return requestedLoanId;
+    }
     return allApplicants[0]?.id || '';
   });
 
   // Filtered applicants
   const filteredApplicants = useMemo(() => {
+    const effectiveBranchFilter = isBranchManager ? lockedBranchId : selectedBranchId;
     return allApplicants.filter((app) => {
-      const matchesBranch = selectedBranchId === 'all' || app.branchId === selectedBranchId;
+      const matchesBranch =
+        effectiveBranchFilter === 'all' ||
+        matchBranchId(effectiveBranchFilter, app.branchId) ||
+        app.branchId === effectiveBranchFilter;
       const term = searchTerm.toLowerCase().trim();
       const matchesSearch =
         !term ||
@@ -75,7 +109,7 @@ export const SanctionLetterPage: React.FC = () => {
         app.phone.includes(term);
       return matchesBranch && matchesSearch;
     });
-  }, [allApplicants, selectedBranchId, searchTerm]);
+  }, [allApplicants, isBranchManager, lockedBranchId, selectedBranchId, searchTerm]);
 
   // Keep selected applicant valid when filter changes
   useEffect(() => {
@@ -230,22 +264,31 @@ export const SanctionLetterPage: React.FC = () => {
             )}
           </div>
 
-          <div className="relative w-full sm:w-auto min-w-[230px]">
-            <Building size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#D4AF37] pointer-events-none" />
-            <select
-              value={selectedBranchId}
-              onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="w-full h-9 appearance-none pl-8 pr-8 bg-slate-50 border border-slate-200 hover:border-slate-300 focus:border-[#D4AF37] focus:bg-white rounded-xl text-xs font-semibold text-[#0B1F3A] outline-none cursor-pointer transition-all"
-            >
-              <option value="all">All Operating Branches</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-          </div>
+          {isBranchManager ? (
+            <div className="h-9 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-[#0B1F3A] inline-flex items-center gap-2 shrink-0">
+              <Building size={14} className="text-[#D4AF37] shrink-0" />
+              <span>
+                {assignedBranch ? `${assignedBranch.name} (${assignedBranch.code})` : lockedBranchId || 'Assigned Branch'}
+              </span>
+            </div>
+          ) : (
+            <div className="relative w-full sm:w-auto min-w-[230px]">
+              <Building size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#D4AF37] pointer-events-none" />
+              <select
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="w-full h-9 appearance-none pl-8 pr-8 bg-slate-50 border border-slate-200 hover:border-slate-300 focus:border-[#D4AF37] focus:bg-white rounded-xl text-xs font-semibold text-[#0B1F3A] outline-none cursor-pointer transition-all"
+              >
+                <option value="all">All Operating Branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            </div>
+          )}
         </div>
 
         {/* Quick Horizontal Scroller of Available System Applicants */}

@@ -4,6 +4,7 @@
 // ──────────────────────────────────────────────────
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, CheckCircle2, AlertTriangle, Printer, RotateCcw,
@@ -305,9 +306,9 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
     onOpenNOC(updated);
   };
 
-  return (
+  const modalContent = (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+      <div className="fixed inset-0 z-[9999] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
         <motion.div
           initial={{ opacity: 0, scale: 0.98, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -1321,4 +1322,6 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
       </div>
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
