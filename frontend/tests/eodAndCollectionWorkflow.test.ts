@@ -10,12 +10,14 @@ const fs = require('fs');
 const path = require('path');
 
 import {
+  addDaysToYmd,
   checkNextBusinessDaySheetStatus,
   computeBmEodLiveSnapshot,
   computeMultiTierInsuranceTotal,
   createDefaultBusinessInsuranceTiers,
   createDefaultGroupInsuranceTiers,
   EMPTY_BM_DENOMINATIONS,
+  getNextPendingBmEodDate,
   saveBmEodRegister,
 } from '../src/services/bmEodRegisterService';
 import {
@@ -43,6 +45,33 @@ function assert(cond: boolean, name: string) {
 }
 
 function main() {
+  if (typeof (globalThis as any).localStorage === 'undefined') {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+    };
+    (globalThis as any).localStorage = storage;
+    (globalThis as any).window = {
+      localStorage: storage,
+      dispatchEvent: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    (globalThis as any).CustomEvent = class PolyfillCustomEvent extends Event {
+      detail: any;
+      constructor(type: string, init?: { detail?: any }) {
+        super(type);
+        this.detail = init?.detail;
+      }
+    };
+  }
   console.log('\n=== EOD Multi-Tier Insurance, Day-1 Guard, Date Filtering & Group-First Tests ===\n');
 
   const nowDt = new Date();
@@ -199,17 +228,19 @@ function main() {
 
   groupTiers[0].memberCount = 5;
   groupTiers[0].perMemberAmount = 250; // 1,250
+  groupTiers[0].manualAmount = 200; // +200 => 1,450
   groupTiers[1].memberCount = 3;
   groupTiers[1].perMemberAmount = 350; // 1,050
   bizTiers[0].memberCount = 2;
   bizTiers[0].perMemberAmount = 500; // 1,000
+  bizTiers[1].manualAmount = 450; // direct manual box entry without member multiplier => +450
   const calc = computeMultiTierInsuranceTotal(groupTiers, bizTiers);
   assert(
-    calc.groupTotal === 2300 &&
-      calc.businessTotal === 1000 &&
-      calc.totalInsurance === 3300 &&
+    calc.groupTotal === 2500 &&
+      calc.businessTotal === 1450 &&
+      calc.totalInsurance === 3950 &&
       calc.totalMembers === 10,
-    `Multi-tier insurance sums Group (₹${calc.groupTotal}) + Business (₹${calc.businessTotal}) = ₹${calc.totalInsurance}`
+    `Multi-tier insurance sums Group (₹${calc.groupTotal}) + Business (₹${calc.businessTotal}) including 3rd manual box = ₹${calc.totalInsurance}`
   );
 
   // 5. Save BM EOD Register & check next-day collection sheet opening indicator
@@ -256,7 +287,7 @@ function main() {
 
   const nextSheet = checkNextBusinessDaySheetStatus('BR-TEST', '2026-12-16');
   assert(
-    savedEod.insuranceDocFeesTotal === 3300 &&
+    savedEod.insuranceDocFeesTotal === 3950 &&
       nextSheet.isOpened === true &&
       nextSheet.nextBusinessDate === '2026-12-17' &&
       nextSheet.nextBusinessWeekday === 'Thursday' &&
@@ -289,10 +320,71 @@ function main() {
   );
   assert(
     bmEodSrc.includes('Multi-Tier Insurance / Doc Fee Slots') &&
+      bmEodSrc.includes('manualAmount') &&
+      bmEodSrc.includes('getNextPendingBmEodDate') &&
+      bmEodSrc.includes('ensureSequentialEodDate') &&
       bmEodSrc.includes('Next-Day Collection Sheet Status') &&
       bmEodSrc.includes('Admin Verification View (Read-Only') &&
       dailyClosingSrc.includes('isAdminVerificationOnly'),
-    'BM EOD includes 5+3 Insurance tiers, Next-Day Sheet check & Read-Only Admin EOD verification across EOD pages'
+    'BM EOD includes 5+3 Insurance tiers with manual 3rd box, sequential EOD date guard, Next-Day Sheet check & Read-Only Admin verification'
+  );
+
+  // 7. Sequential Pending EOD Date Resolution (Dec 24 closed -> missed Dec 25 -> Dec 26 login must open Dec 25 first)
+  const seqDec24Closed = [
+    {
+      ...savedEod,
+      id: 'SEQ-DEC24',
+      branchId: 'BR-SEQ',
+      eodDate: '2026-12-24',
+      status: 'COMPLETED' as const,
+    },
+    {
+      ...savedEod,
+      id: 'SEQ-DRAFT26',
+      branchId: 'BR-SEQ',
+      eodDate: '2026-12-26',
+      status: 'DRAFT_STARTED' as const,
+    },
+  ];
+  const onDec26BeforeClosing25 = getNextPendingBmEodDate('BR-SEQ', '2026-12-26', {
+    registers: seqDec24Closed,
+  });
+  const onDec28MultiMissed = getNextPendingBmEodDate('BR-SEQ', '2026-12-28', {
+    registers: seqDec24Closed,
+  });
+  const seqDec25Closed = [
+    ...seqDec24Closed,
+    {
+      ...savedEod,
+      id: 'SEQ-DEC25',
+      branchId: 'BR-SEQ',
+      eodDate: '2026-12-25',
+      status: 'COMPLETED' as const,
+    },
+  ];
+  const onDec26AfterClosing25 = getNextPendingBmEodDate('BR-SEQ', '2026-12-26', {
+    registers: seqDec25Closed,
+  });
+  const seqDec26Closed = [
+    ...seqDec25Closed,
+    {
+      ...savedEod,
+      id: 'SEQ-DEC26',
+      branchId: 'BR-SEQ',
+      eodDate: '2026-12-26',
+      status: 'COMPLETED' as const,
+    },
+  ];
+  const onDec26AfterClosing26 = getNextPendingBmEodDate('BR-SEQ', '2026-12-26', {
+    registers: seqDec26Closed,
+  });
+  assert(
+    addDaysToYmd('2026-12-24', 1) === '2026-12-25' &&
+      onDec26BeforeClosing25 === '2026-12-25' &&
+      onDec28MultiMissed === '2026-12-25' &&
+      onDec26AfterClosing25 === '2026-12-26' &&
+      onDec26AfterClosing26 === '2026-12-26',
+    'Sequential EOD never skips Dec 25 on Dec 26/28 login, unlocks Dec 26 only after Dec 25 closes, and keeps Dec 26 locked once closed'
   );
   assert(
     loanMonSrc.includes('selectedBranchLabel') &&

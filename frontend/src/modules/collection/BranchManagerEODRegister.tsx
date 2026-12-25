@@ -9,7 +9,7 @@
 //   6. Staff Attendance Check-Out Alert Bar & Final EOD Closure
 // ──────────────────────────────────────────────────
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -63,6 +63,7 @@ import {
   createDefaultGroupInsuranceTiers,
   EMPTY_BM_DENOMINATIONS,
   getAdminConsolidatedEodBoard,
+  getNextPendingBmEodDate,
   getPendingBranchCheckoutsForDate,
   getStoredBmEodRegisters,
   saveBmEodRegister,
@@ -194,13 +195,21 @@ export const BranchManagerEODRegister: React.FC = () => {
   const [selectedBranchId, setSelectedBranchId] = useState<string>(defaultBranchId);
   const [adminBranchFilter, setAdminBranchFilter] = useState<string>('all');
 
+  const hasManuallySelectedDateRef = useRef<boolean>(false);
+  const [eodDate, setEodDate] = useState<string>(() =>
+    isAdminView ? getTodayStr() : getNextPendingBmEodDate(defaultBranchId)
+  );
+
   useEffect(() => {
     const active = globalSelectedBranchId || user?.customClaims?.branchId;
     if (active && active !== 'all' && active !== selectedBranchId) {
       setSelectedBranchId(active);
+      if (!isAdminView) {
+        hasManuallySelectedDateRef.current = false;
+        setEodDate(getNextPendingBmEodDate(active));
+      }
     }
-  }, [globalSelectedBranchId, user?.customClaims?.branchId, selectedBranchId]);
-  const [eodDate, setEodDate] = useState<string>(getTodayStr());
+  }, [globalSelectedBranchId, user?.customClaims?.branchId, selectedBranchId, isAdminView]);
   const [activeView, setActiveView] = useState<'register' | 'archive'>(() =>
     isAdminView ? 'archive' : 'register'
   );
@@ -245,7 +254,7 @@ export const BranchManagerEODRegister: React.FC = () => {
 
   // Step 6: Attendance Checkout & Notes
   const [attendanceSummary, setAttendanceSummary] = useState<BMEodAttendanceSummary>(() =>
-    getPendingBranchCheckoutsForDate(defaultBranchId, getTodayStr())
+    getPendingBranchCheckoutsForDate(defaultBranchId, eodDate)
   );
   const [attendanceFollowUpAcknowledged, setAttendanceFollowUpAcknowledged] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
@@ -388,6 +397,15 @@ export const BranchManagerEODRegister: React.FC = () => {
           syncBmEodRegistersFromSupabase(),
         ]);
         if (active) {
+          if (!isAdminView) {
+            const pendingDate = getNextPendingBmEodDate(selectedBranchId);
+            if ((!hasManuallySelectedDateRef.current || eodDate > pendingDate) && pendingDate !== eodDate) {
+              hasManuallySelectedDateRef.current = false;
+              setEodDate(pendingDate);
+              setBoardRefreshTick((t) => t + 1);
+              return;
+            }
+          }
           loadForBranchAndDate(selectedBranchId, eodDate, false);
           setBoardRefreshTick((t) => t + 1);
         }
@@ -495,7 +513,32 @@ export const BranchManagerEODRegister: React.FC = () => {
     return Math.min(100, Math.round((collectedAmount / expectedCollectionAmount) * 100));
   }, [collectedAmount, expectedCollectionAmount]);
 
+  const nextPendingEodDate = useMemo(
+    () => (isAdminView ? '' : getNextPendingBmEodDate(selectedBranchId)),
+    [isAdminView, selectedBranchId, savedRegisters, registerStatus, boardRefreshTick]
+  );
+
+  const ensureSequentialEodDate = useCallback(
+    (targetDate: string): boolean => {
+      if (isAdminView || !targetDate) return true;
+      const earliestPending = getNextPendingBmEodDate(selectedBranch?.id || selectedBranchId);
+      if (targetDate > earliestPending) {
+        const pendingDisp = formatAttendanceDateDisplay(earliestPending).dateDisplay;
+        setEodDate(earliestPending);
+        hasManuallySelectedDateRef.current = false;
+        setFeedbackBanner({
+          type: 'error',
+          text: `Pending EOD for ${pendingDisp} (${earliestPending}) must be closed first before opening ${targetDate}.`,
+        });
+        return false;
+      }
+      return true;
+    },
+    [isAdminView, selectedBranch?.id, selectedBranchId]
+  );
+
   const handleStartEod = () => {
+    if (!ensureSequentialEodDate(eodDate)) return;
     const nowIso = new Date().toISOString();
     setEodStarted(true);
     setStartedAt((prev) => prev || nowIso);
@@ -618,7 +661,7 @@ export const BranchManagerEODRegister: React.FC = () => {
   const handleUpdateInsuranceTier = (
     loanType: 'group' | 'business',
     id: string,
-    field: 'memberCount' | 'perMemberAmount',
+    field: 'memberCount' | 'perMemberAmount' | 'manualAmount',
     rawValue: string
   ) => {
     const cleanVal = parseEodWholeNumber(rawValue);
@@ -641,6 +684,7 @@ export const BranchManagerEODRegister: React.FC = () => {
   };
 
   const handleCompleteEod = () => {
+    if (!ensureSequentialEodDate(eodDate)) return;
     if (!eodStarted) {
       setFeedbackBanner({ type: 'error', text: 'Please click "Start EOD" in Step 1 first.' });
       return;
@@ -669,16 +713,24 @@ export const BranchManagerEODRegister: React.FC = () => {
     setRegisterStatus('COMPLETED');
     setClosedAt(completed.closedAt);
 
+    const todayYmd = getTodayStr();
     const nextDt = new Date(`${eodDate}T00:00:00`);
+    let advancedToPendingNextDay = false;
     if (!Number.isNaN(nextDt.getTime())) {
       nextDt.setDate(nextDt.getDate() + 1);
       const nextYmd = `${nextDt.getFullYear()}-${String(nextDt.getMonth() + 1).padStart(2, '0')}-${String(nextDt.getDate()).padStart(2, '0')}`;
-      setEodDate(nextYmd);
+      if (nextYmd <= todayYmd) {
+        hasManuallySelectedDateRef.current = false;
+        setEodDate(nextYmd);
+        advancedToPendingNextDay = true;
+      }
     }
 
     setFeedbackBanner({
       type: 'success',
-      text: `EOD Closure Completed for ${completed.dateDisplay} (${completed.dayOfWeek}) • Next day's EOD is now ready.`,
+      text: advancedToPendingNextDay
+        ? `EOD Closure Completed for ${completed.dateDisplay} (${completed.dayOfWeek}) • Next pending EOD date is now active.`
+        : `EOD Closure Completed for ${completed.dateDisplay} (${completed.dayOfWeek}) • Today's EOD is sealed.`,
     });
   };
 
@@ -1320,6 +1372,10 @@ export const BranchManagerEODRegister: React.FC = () => {
                       const nextId = e.target.value;
                       const chosen = branches.find((b) => b.id === nextId);
                       setSelectedBranchId(nextId);
+                      if (!isAdminView) {
+                        hasManuallySelectedDateRef.current = false;
+                        setEodDate(getNextPendingBmEodDate(nextId));
+                      }
                       switchActiveBranch(nextId, chosen?.name);
                     }}
                     className="text-xs font-semibold border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 text-[#0B1F3A]"
@@ -1340,7 +1396,14 @@ export const BranchManagerEODRegister: React.FC = () => {
                 <input
                   type="date"
                   value={eodDate}
-                  onChange={(e) => setEodDate(e.target.value)}
+                  max={isAdminView ? undefined : nextPendingEodDate || getTodayStr()}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    if (!nextVal) return;
+                    if (!ensureSequentialEodDate(nextVal)) return;
+                    hasManuallySelectedDateRef.current = true;
+                    setEodDate(nextVal);
+                  }}
                   className="text-xs font-semibold border border-slate-200 rounded-xl px-3 py-2 bg-white text-[#0B1F3A]"
                 />
 
@@ -1606,7 +1669,7 @@ export const BranchManagerEODRegister: React.FC = () => {
                             Multi-Tier Insurance / Doc Fee Slots
                           </div>
                           <p className="text-[11px] text-slate-500">
-                            Enter Members &amp; Per-Member Insurance per loan tier (defaults to 0 if none disbursed)
+                            Enter Members, Per-Member Fee &amp; Manual Insurance per loan tier (defaults to 0 if none disbursed)
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold tabular-nums">
@@ -1615,102 +1678,91 @@ export const BranchManagerEODRegister: React.FC = () => {
                       </div>
 
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                        {/* Group Loans (5 slots) */}
-                        <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
-                          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A] border-b border-slate-100 pb-1.5">
-                            <span>Group Loans (5 Slots)</span>
-                            <span className="text-emerald-700 tabular-nums">
-                              {fmtINR(multiTierTotals.groupTotal)}
-                            </span>
-                          </div>
-                          {groupInsuranceTiers.map((tier) => {
-                            const sub = tier.memberCount * tier.perMemberAmount;
-                            return (
-                              <div key={tier.id} className="grid grid-cols-12 items-center gap-2 text-xs">
-                                <span className="col-span-4 font-bold text-[#0B1F3A]">{tier.label}</span>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  pattern="[0-9]*"
-                                  disabled={isAdminView}
-                                  aria-label={`${tier.label} members`}
-                                  placeholder=""
-                                  value={tier.memberCount === 0 ? '' : tier.memberCount}
-                                  onChange={(e) =>
-                                    handleUpdateInsuranceTier('group', tier.id, 'memberCount', e.target.value)
-                                  }
-                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
-                                />
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  pattern="[0-9]*"
-                                  disabled={isAdminView}
-                                  aria-label={`${tier.label} fee per member`}
-                                  placeholder=""
-                                  value={tier.perMemberAmount === 0 ? '' : tier.perMemberAmount}
-                                  onChange={(e) =>
-                                    handleUpdateInsuranceTier('group', tier.id, 'perMemberAmount', e.target.value)
-                                  }
-                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
-                                />
-                                <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
-                                  {fmtINR(sub)}
-                                </span>
+                        {(
+                          [
+                            {
+                              title: 'Group Loans (5 Slots)',
+                              loanType: 'group' as const,
+                              tiers: groupInsuranceTiers,
+                              cardTotal: multiTierTotals.groupTotal,
+                              showLegend: false,
+                            },
+                            {
+                              title: 'Business Loans (3 Slots)',
+                              loanType: 'business' as const,
+                              tiers: businessInsuranceTiers,
+                              cardTotal: multiTierTotals.businessTotal,
+                              showLegend: true,
+                            },
+                          ] as const
+                        ).map((section) => (
+                          <div key={section.loanType} className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+                            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A] border-b border-slate-100 pb-1.5">
+                              <span>{section.title}</span>
+                              <span className="text-emerald-700 tabular-nums">
+                                {fmtINR(section.cardTotal)}
+                              </span>
+                            </div>
+                            {section.tiers.map((tier) => {
+                              const manualAmt = Number(tier.manualAmount || 0);
+                              const sub = tier.memberCount * tier.perMemberAmount + manualAmt;
+                              return (
+                                <div
+                                  key={tier.id}
+                                  className="grid grid-cols-[minmax(84px,1.15fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(48px,auto)] items-center gap-1.5 text-xs"
+                                >
+                                  <span className="font-bold text-[#0B1F3A]">{tier.label}</span>
+                                  {(
+                                    [
+                                      {
+                                        field: 'memberCount' as const,
+                                        value: tier.memberCount,
+                                        label: `${tier.label} members`,
+                                        title: 'Members',
+                                      },
+                                      {
+                                        field: 'perMemberAmount' as const,
+                                        value: tier.perMemberAmount,
+                                        label: `${tier.label} fee per member`,
+                                        title: 'Fee / Member (₹)',
+                                      },
+                                      {
+                                        field: 'manualAmount' as const,
+                                        value: manualAmt,
+                                        label: `${tier.label} manual insurance amount`,
+                                        title: 'Manual Insurance Amount (₹)',
+                                      },
+                                    ] as const
+                                  ).map((col) => (
+                                    <input
+                                      key={col.field}
+                                      type="text"
+                                      inputMode="numeric"
+                                      pattern="[0-9]*"
+                                      disabled={isAdminView}
+                                      aria-label={col.label}
+                                      title={col.title}
+                                      placeholder=""
+                                      value={col.value === 0 ? '' : col.value}
+                                      onChange={(e) =>
+                                        handleUpdateInsuranceTier(section.loanType, tier.id, col.field, e.target.value)
+                                      }
+                                      className="px-2 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                                    />
+                                  ))}
+                                  <span className="text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
+                                    {fmtINR(sub)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                            {section.showLegend && (
+                              <div className="pt-2 text-[10px] text-slate-500">
+                                Columns: <strong className="text-[#0B1F3A]">Slot | Members | Fee / Member (₹) | Manual Ins (₹) | Subtotal</strong>
                               </div>
-                            );
-                          })}
-                        </div>
-
-                        {/* Business Loans (3 slots) */}
-                        <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
-                          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A] border-b border-slate-100 pb-1.5">
-                            <span>Business Loans (3 Slots)</span>
-                            <span className="text-emerald-700 tabular-nums">
-                              {fmtINR(multiTierTotals.businessTotal)}
-                            </span>
+                            )}
                           </div>
-                          {businessInsuranceTiers.map((tier) => {
-                            const sub = tier.memberCount * tier.perMemberAmount;
-                            return (
-                              <div key={tier.id} className="grid grid-cols-12 items-center gap-2 text-xs">
-                                <span className="col-span-4 font-bold text-[#0B1F3A]">{tier.label}</span>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  pattern="[0-9]*"
-                                  disabled={isAdminView}
-                                  aria-label={`${tier.label} members`}
-                                  placeholder=""
-                                  value={tier.memberCount === 0 ? '' : tier.memberCount}
-                                  onChange={(e) =>
-                                    handleUpdateInsuranceTier('business', tier.id, 'memberCount', e.target.value)
-                                  }
-                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
-                                />
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  pattern="[0-9]*"
-                                  disabled={isAdminView}
-                                  aria-label={`${tier.label} fee per member`}
-                                  placeholder=""
-                                  value={tier.perMemberAmount === 0 ? '' : tier.perMemberAmount}
-                                  onChange={(e) =>
-                                    handleUpdateInsuranceTier('business', tier.id, 'perMemberAmount', e.target.value)
-                                  }
-                                  className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-center text-sm font-bold text-[#0B1F3A] tabular-nums focus:outline-none focus:border-[#D4AF37]"
-                                />
-                                <span className="col-span-2 text-right font-extrabold text-emerald-700 tabular-nums text-[11px]">
-                                  {fmtINR(sub)}
-                                </span>
-                              </div>
-                            );
-                          })}
-                          <div className="pt-2 text-[10px] text-slate-500">
-                            Columns: <strong className="text-[#0B1F3A]">Slot | Members | Fee / Member (₹) | Subtotal</strong>
-                          </div>
-                        </div>
+                        ))}
                       </div>
                     </div>
                   </div>

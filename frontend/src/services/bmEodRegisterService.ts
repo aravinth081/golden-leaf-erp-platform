@@ -126,6 +126,7 @@ export interface BMEodInsuranceTierRow {
   loanType: 'group' | 'business';
   memberCount: number;
   perMemberAmount: number;
+  manualAmount?: number;
 }
 
 export function createDefaultGroupInsuranceTiers(): BMEodInsuranceTierRow[] {
@@ -135,6 +136,7 @@ export function createDefaultGroupInsuranceTiers(): BMEodInsuranceTierRow[] {
     loanType: 'group',
     memberCount: 0,
     perMemberAmount: 0,
+    manualAmount: 0,
   }));
 }
 
@@ -145,6 +147,7 @@ export function createDefaultBusinessInsuranceTiers(): BMEodInsuranceTierRow[] {
     loanType: 'business',
     memberCount: 0,
     perMemberAmount: 0,
+    manualAmount: 0,
   }));
 }
 
@@ -162,9 +165,10 @@ export function computeMultiTierInsuranceTotal(
       (acc, r) => {
         const members = Math.max(0, Math.round(Number(r?.memberCount) || 0));
         const perMem = Math.max(0, Math.round(Number(r?.perMemberAmount) || 0));
+        const manualAmt = Math.max(0, Math.round(Number(r?.manualAmount) || 0));
         return {
           members: acc.members + members,
-          amount: acc.amount + members * perMem,
+          amount: acc.amount + members * perMem + manualAmt,
         };
       },
       { members: 0, amount: 0 }
@@ -394,10 +398,21 @@ export function getStoredBmEodRegisters(branchId?: string | null): BMEodRegister
 
   if (branchId && branchId !== 'all') {
     const norm = branchId.trim().toLowerCase();
+    const matchedBranch = getStoredBranches().find(
+      (b) =>
+        b.id.trim().toLowerCase() === norm ||
+        b.code.trim().toLowerCase() === norm ||
+        b.name.trim().toLowerCase() === norm
+    );
+    const validTokens = new Set(
+      [norm, matchedBranch?.id, matchedBranch?.code, matchedBranch?.name]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .map((v) => v.trim().toLowerCase())
+    );
     list = list.filter(
       (r) =>
-        (r.branchId || '').trim().toLowerCase() === norm ||
-        (r.branchName || '').trim().toLowerCase() === norm
+        validTokens.has((r.branchId || '').trim().toLowerCase()) ||
+        validTokens.has((r.branchName || '').trim().toLowerCase())
     );
   }
 
@@ -406,6 +421,68 @@ export function getStoredBmEodRegisters(branchId?: string | null): BMEodRegister
     if (d !== 0) return d;
     return (b.updatedAt || b.startedAt || '').localeCompare(a.updatedAt || a.startedAt || '');
   });
+}
+
+export function addDaysToYmd(ymd: string, deltaDays: number): string {
+  const clean = normalizeCollectionDateToYmd(ymd) || getTodayStr();
+  const [y, m, d] = clean.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+/**
+ * Resolves the earliest pending BM EOD date up to `todayYmd` in continuous
+ * day-by-day sequence without skipping missed login days:
+ * - If COMPLETED EOD records exist (<= today), next pending = lastClosedDate + 1 day (capped at today if already closed today).
+ * - If no COMPLETED EOD exists yet, uses the earliest incomplete draft <= today, else today.
+ */
+export function getNextPendingBmEodDate(
+  branchId: string,
+  todayYmd: string = getTodayStr(),
+  overrides?: { registers?: BMEodRegisterRecord[] }
+): string {
+  const safeToday = normalizeCollectionDateToYmd(todayYmd) || getTodayStr();
+  let registers: BMEodRegisterRecord[];
+  if (overrides?.registers) {
+    const norm = (branchId || '').trim().toLowerCase();
+    registers =
+      norm && norm !== 'all'
+        ? overrides.registers.filter(
+            (r) =>
+              (r.branchId || '').trim().toLowerCase() === norm ||
+              (r.branchName || '').trim().toLowerCase() === norm
+          )
+        : overrides.registers;
+  } else {
+    registers = getStoredBmEodRegisters(branchId);
+  }
+
+  const completedDates = registers
+    .filter((r) => r.status === 'COMPLETED' && Boolean(r.eodDate))
+    .map((r) => normalizeCollectionDateToYmd(r.eodDate) || r.eodDate.slice(0, 10))
+    .filter((d) => Boolean(d) && d <= safeToday)
+    .sort();
+
+  if (completedDates.length > 0) {
+    const latestCompleted = completedDates[completedDates.length - 1];
+    const nextDay = addDaysToYmd(latestCompleted, 1);
+    return nextDay <= safeToday ? nextDay : safeToday;
+  }
+
+  const pendingDraftDates = registers
+    .filter((r) => r.status !== 'COMPLETED' && Boolean(r.eodDate))
+    .map((r) => normalizeCollectionDateToYmd(r.eodDate) || r.eodDate.slice(0, 10))
+    .filter((d) => Boolean(d) && d <= safeToday)
+    .sort();
+
+  if (pendingDraftDates.length > 0) {
+    return pendingDraftDates[0];
+  }
+
+  return safeToday;
 }
 
 function writeStoredBmEodRegisters(records: BMEodRegisterRecord[]): void {
