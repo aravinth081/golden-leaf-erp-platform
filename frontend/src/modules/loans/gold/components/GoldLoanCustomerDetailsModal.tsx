@@ -16,15 +16,17 @@ import {
   Lock,
   Printer,
   FileDown,
-  Calendar,
+  FileText,
   DollarSign,
   Edit2,
   Check,
   Scale,
-  Sparkles,
 } from 'lucide-react';
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import { goldLoanService } from '../../../../services/goldLoanService';
+import { getStoredBranches } from '../../../../services/branchService';
+import { mapGoldLoanToSanctionRecord } from '../../../../utils/sanctionLetterMapper';
+import { SanctionLetterModal } from '../../../loan/components/SanctionLetterModal';
 import { generateGoldLoanPawnTicketPDF } from '../../../../utils/pdfLazy';
 import {
   computeEffectiveLtvPercent,
@@ -54,6 +56,7 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
   const [isEditingSanction, setIsEditingSanction] = useState(false);
   const [editSanctionVal, setEditSanctionVal] = useState<string>('');
   const [isSavingSanction, setIsSavingSanction] = useState(false);
+  const [isSanctionModalOpen, setIsSanctionModalOpen] = useState(false);
 
   if (!isOpen || !loan) return null;
 
@@ -457,6 +460,16 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              {/* Official Sanction Letter */}
+              <button
+                type="button"
+                onClick={() => setIsSanctionModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-[#0B1F3A] border border-amber-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+              >
+                <FileText size={14} className="text-[#9A7209]" />
+                <span>Sanction Letter</span>
+              </button>
+
               {/* Pawn Ticket */}
               {onOpenPawnTicket && (
                 <button
@@ -511,5 +524,15 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
     </AnimatePresence>
   );
 
-  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+  const modalPortal = typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+  return (
+    <>
+      {modalPortal}
+      <SanctionLetterModal
+        isOpen={isSanctionModalOpen}
+        onClose={() => setIsSanctionModalOpen(false)}
+        loanData={mapGoldLoanToSanctionRecord(loan, getStoredBranches())}
+      />
+    </>
+  );
 };

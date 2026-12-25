@@ -6,7 +6,7 @@ import type { EODSettlementRecord } from '../services/eodService';
 import type { GoldLoanRecord } from '../types/goldLoan.types';
 import type { Investor } from '../types/investor.types';
 import type { FixedDeposit, FDCustomer } from '../types/fd.types';
-import { numberToWords } from './fdCalculations';
+import { computeFDBondTotalAmount, numberToWords } from './fdCalculations';
 import { formatFDTenure, formatInvestorTenure } from './tenureFormat';
 import { computeEffectiveLtvPercent, computeGoldLoanTotals, resolveGoldLoanCustodianNames } from './goldLoanCalculations';
 
@@ -3540,6 +3540,7 @@ export function buildFDBondPDFDoc(
   const issueDate = new Date(fd.bondIssuedAt || fd.createdAt || Date.now()).toLocaleDateString('en-IN');
   const fullAddress = formatBondAddress(investor?.address, 'Registered Depositor Address on File');
   const tenureLabel = formatFDTenure(fd);
+  const bondTotalAmount = computeFDBondTotalAmount(fd);
 
   return buildGoldBondCertificatePDFDoc({
     documentTitle: `Official ${certTitle}`,
@@ -3595,7 +3596,11 @@ export function buildFDBondPDFDoc(
       {
         leftLabel: 'Registered Nominee',
         leftValue: `${fd.nominee?.fullName || 'On File'} (${fd.nominee?.relationship || 'Nominee'})`,
-        fullSpanValue: true,
+        rightLabel: 'Total Amount',
+        rightValue: `Rs. ${bondTotalAmount.toLocaleString('en-IN')}`,
+        rightColor: [140, 104, 8],
+        rightBold: true,
+        rightBg: [250, 246, 237],
       },
     ],
     sigLeftTitle: 'Depositor / Customer',

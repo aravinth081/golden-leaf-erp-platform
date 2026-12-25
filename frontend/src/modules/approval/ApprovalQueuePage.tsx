@@ -26,6 +26,7 @@ import {
 import { BranchCollectionGroupsPanel } from '../collection/components/BranchCollectionGroupsPanel';
 import { SanctionLetterModal } from '../loan/components/SanctionLetterModal';
 import { type SanctionLetterRecord } from '../../types/sanctionLetter.types';
+import { mapCreditApplicantToSanctionRecord } from '../../utils/sanctionLetterMapper';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 
 // ─── Audit Log Helper ───
@@ -347,65 +348,15 @@ export const ApprovalQueuePage: React.FC = () => {
   const [sanctionModalApp, setSanctionModalApp] = useState<CreditApplicant | null>(null);
 
   const getSanctionLetterData = useCallback((app: CreditApplicant): Partial<SanctionLetterRecord> => {
-    const loanAmt = app.recommendedAmount || app.loanAmount || 100000;
-    const docCharges = Math.round(loanAmt * 0.02);
-    const gst = Math.round(docCharges * 0.18);
-    const lifeIns = Math.round(loanAmt * 0.008);
-    const genIns = 300;
-    const totalDeductions = docCharges + gst + lifeIns + genIns;
-    const net = loanAmt - totalDeductions;
-    const branchObj = branches.find((b) => matchBranchId(b.id, app.branchId));
-
+    const mapped = mapCreditApplicantToSanctionRecord(app, branches);
     return {
-      loanAccountNo: app.sanctionLetterNo || `GLF-SAN-${app.id.replace(/[^0-9]/g, '').padStart(4, '0')}`,
-      applicationFormNo: app.id,
-      applicationDate: app.appliedDate || '30/07/2025',
-      sanctionDate: app.approvedAt ? app.approvedAt.slice(0, 10) : new Date().toLocaleDateString('en-IN'),
-      place: branchObj ? `${branchObj.city.toUpperCase()} GLFL` : 'GOLDEN LEAF GLFL',
-      branchName: branchObj ? branchObj.name : app.branchId || currentUser?.customClaims?.branchName || 'Assigned Branch',
-      branchCode: app.branchId,
-      applicantName: app.customerName,
-      applicantPhone: app.phone,
-      applicantAddress: app.address,
-      applicantPan: app.panNumber || 'ABCDE1234F',
-      applicantAadhaarMasked: app.aadhaarNumber,
-      coApplicant1Name: app.fatherOrSpouseName || 'Co-Applicant',
-      coApplicant1Relation: 'Spouse / Co-Borrower',
-      coApplicant2Name: app.nomineeName || 'None',
-      coApplicant2Relation: app.nomineeRelation || 'Nominee',
-      loanProduct: app.loanProduct || 'Vyapaar Vriddhi Loan / Business Loan',
-      loanPurpose: app.loanPurpose || 'RETAIL TRADE & WORKING CAPITAL',
-      fixedRoi: 24.5,
-      loanAmount: loanAmt,
-      tenureMonths: 24,
-      numberOfEmis: 24,
-      tentativeEmiAmount: app.proposedEmi || Math.round(loanAmt / 20),
-      documentationCharges: docCharges,
-      gstOnCharges: gst,
-      lifeInsurancePremium: lifeIns,
-      generalInsurancePremium: genIns,
-      stampDutyCharges: 0,
-      totalChargesDeducted: totalDeductions,
-      existingLoanForeclosureAmount: 0,
-      netDisbursementAmount: net,
-      repaymentMode: 'NACH (National Automated Clearing House)',
-      repaymentFrequency: 'Monthly',
-      emiDueDate: 3,
-      moratorium: 'NO (Not Applicable)',
-      penalChargesText: '2% per month of the unpaid EMI or Rs. 300 whichever is higher',
-      chequeBounceChargesText: '7.5% of the EMI outstanding + GST (minimum Rs. 400 + GST; maximum Rs. 1000 + GST)',
-      swapChargesText: 'INR 500/- + GST as applicable',
-      foreclosureChargesText: '4% of the principal outstanding amount + GST. For Micro & small tagged applications – Nil charge',
-      foreclosureLockInDays: 180,
-      partPaymentChargesText: '4% of Principal Loan Outstanding + GST as applicable',
-      authorisedOfficerName: app.approvedBy?.split(' (')[0] || 'Authorized Admin',
-      authorisedOfficerEmpId: 'GLF-OFFICER',
-      isElectronicallySigned: true,
-      eSignTimestamp: `${app.appliedDate || new Date().toLocaleDateString('en-GB')} 04:30 PM`,
-      eSignOtpReference: `OTP-${app.customerId?.replace(/[^0-9]/g, '').slice(0, 6) || 'SECURE'}`,
-      eSignSignerName: app.customerName,
+      ...mapped,
+      branchName:
+        mapped.branchName ||
+        currentUser?.customClaims?.branchName ||
+        'Assigned Branch',
     };
-  }, [branches]);
+  }, [branches, currentUser?.customClaims?.branchName]);
 
   // ─── Data from real service (Branch-Aware) ───
   const allBMQueue = useMemo(() => {

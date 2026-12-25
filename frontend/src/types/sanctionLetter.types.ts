@@ -76,4 +76,24 @@ export interface SanctionLetterRecord {
   eSignTimestamp?: string;
   eSignOtpReference?: string;
   eSignSignerName?: string;
+
+  // Dynamic Loan-Type Adaptations (Group / Business / Gold / Standard)
+  loanCategory?: 'group' | 'business' | 'gold' | 'standard';
+  tenureDisplay?: string;
+  roiBasis?: string;
+  aprPercent?: number;
+  gstRatePercent?: number;
+  dueDateText?: string;
+  bounceNoticeFeeText?: string;
+  undeliveredNoticeFeeText?: string;
+  auctionNoticeFeeText?: string;
+  recallNoticeFeeText?: string;
+  coolingOffDays?: number;
+  coolingOffFeeText?: string;
+  securityDescription?: string;
+  groupOrCoBorrowerLiability?: string;
+  grievanceOfficerContact?: string;
+  jurisdictionCity?: string;
+  totalPayableAmount?: number;
+  loanSpecificDetails?: { label: string; value: string }[];
 }

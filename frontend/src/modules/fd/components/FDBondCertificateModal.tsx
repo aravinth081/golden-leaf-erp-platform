@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { Printer, Download, X, Shield, Loader2, ShieldCheck, FileText } from 'lucide-react';
 import type { FixedDeposit, FDCustomer } from '../../../types/fd.types';
 import type { Investor } from '../../../types/investor.types';
-import { numberToWords } from '../../../utils/fdCalculations';
+import { computeFDBondTotalAmount, numberToWords } from '../../../utils/fdCalculations';
 import { formatFDTenure } from '../../../utils/tenureFormat';
 import { getCertificateTitleSetting } from '../../../services/fdService';
 import { generateFDBondPDF } from '../../../utils/pdfLazy';
@@ -81,6 +81,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
 
   const issueDate = new Date(fd.bondIssuedAt || fd.createdAt).toLocaleDateString('en-IN');
   const tenureLabel = formatFDTenure(fd);
+  const bondTotalAmount = computeFDBondTotalAmount(fd);
 
   const handleDownloadPDF = async () => {
     setIsDownloadingPdf(true);
@@ -144,7 +145,11 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
         {
           leftLabel: 'Registered Nominee',
           leftValue: `${fd.nominee.fullName} (${fd.nominee.relationship})`,
-          fullSpanValue: true,
+          rightLabel: 'Total Amount',
+          rightValue: `Rs. ${bondTotalAmount.toLocaleString('en-IN')}`,
+          rightColor: '#8C6808',
+          rightBold: true,
+          rightBg: '#FAF6ED',
         },
       ],
       sigLeftTitle: 'Depositor / Customer',
@@ -461,8 +466,12 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
                   </tr>
                   <tr>
                     <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Registered Nominee</td>
-                    <td colSpan={3} className="border border-[#C4A247] p-2">
+                    <td className="border border-[#C4A247] p-2">
                       {fd.nominee.fullName} ({fd.nominee.relationship})
+                    </td>
+                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Total Amount</td>
+                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono text-[#8C6808] bg-[#FAF6ED]">
+                      Rs. {bondTotalAmount.toLocaleString('en-IN')}
                     </td>
                   </tr>
                 </tbody>

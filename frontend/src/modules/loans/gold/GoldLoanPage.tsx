@@ -464,49 +464,58 @@ export const GoldLoanPage: React.FC = () => {
       </div>
 
       {/* ── Deep Navy Institutional Bullion Rate Banner ── */}
-      <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] rounded-2xl border border-[#0B1F3A] px-5 py-3.5 text-white shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="w-9 h-9 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/35 text-[#F5D061] flex items-center justify-center shrink-0">
-            <Coins size={16} />
+      <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] rounded-2xl border border-[#0B1F3A] px-5 py-3.5 text-white shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <span className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/35 text-[#F5D061] flex items-center justify-center shrink-0">
+            <Coins size={18} />
           </span>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200 whitespace-nowrap">
-            Today&apos;s 22K Gold Rate
-          </span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-500/20 text-sky-200 border border-sky-400/35 whitespace-nowrap">
-            {rateMaster.marketLocation || 'Gobichettipalayam, TN'}
-          </span>
-          {rateMaster.mode === 'MANUAL' ? (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/20 text-amber-200 border border-amber-400/35 whitespace-nowrap">
-              Manual
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              Live Auto
-            </span>
-          )}
-          {rateMaster.rateDate && (
-            <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/15 text-[10.5px] font-manrope font-semibold text-slate-200 tabular-nums whitespace-nowrap">
-              {rateMaster.rateDate}
-            </span>
-          )}
-          <span className="text-xl font-extrabold font-manrope text-[#F5D061] tabular-nums ml-1 whitespace-nowrap">
-            ₹{rateMaster.daily22KRatePerGram.toLocaleString('en-IN')}/g
-          </span>
-          <span className="px-2.5 py-0.5 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[10.5px] font-bold font-manrope text-[#F5D061] tabular-nums whitespace-nowrap">
-            Max {rateMaster.maxPermittedLtvPercent}% LTV
-          </span>
+
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200 whitespace-nowrap">
+                Today&apos;s 22K Gold Rate
+              </span>
+              <span className="text-xl leading-none font-extrabold font-manrope text-[#F5D061] tabular-nums whitespace-nowrap">
+                ₹{rateMaster.daily22KRatePerGram.toLocaleString('en-IN')}/g
+              </span>
+              {rateMaster.mode === 'MANUAL' ? (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/20 text-amber-200 border border-amber-400/35 whitespace-nowrap">
+                  Manual
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  Live Auto
+                </span>
+              )}
+              {rateMaster.rateDate && (
+                <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/15 text-[10.5px] font-manrope font-semibold text-slate-200 tabular-nums whitespace-nowrap">
+                  {rateMaster.rateDate}
+                </span>
+              )}
+              <span className="px-2.5 py-0.5 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[10.5px] font-bold font-manrope text-[#F5D061] tabular-nums whitespace-nowrap">
+                Max {rateMaster.maxPermittedLtvPercent}% LTV
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-300">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-500/20 text-sky-200 border border-sky-400/35 whitespace-nowrap">
+                {rateMaster.marketLocation || 'Gobichettipalayam, TN'}
+              </span>
+              <span className="text-slate-400">•</span>
+              <span className="font-medium text-slate-300">
+                {rateMaster.sourceLabel || 'Daily Rate'}
+              </span>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-[11px] font-manrope font-semibold text-white tabular-nums whitespace-nowrap">
+        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0 lg:justify-end">
+          <span className="h-8 px-3 rounded-xl bg-white/10 border border-white/15 text-[11px] font-manrope font-semibold text-white tabular-nums inline-flex items-center whitespace-nowrap">
             24K ₹{rate24K.toLocaleString('en-IN')}
           </span>
-          <span className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-[11px] font-manrope font-semibold text-white tabular-nums whitespace-nowrap">
+          <span className="h-8 px-3 rounded-xl bg-white/10 border border-white/15 text-[11px] font-manrope font-semibold text-white tabular-nums inline-flex items-center whitespace-nowrap">
             18K ₹{rate18K.toLocaleString('en-IN')}
-          </span>
-          <span className="text-[11px] font-medium text-slate-300 px-1 truncate max-w-[220px]">
-            {rateMaster.sourceLabel || 'Daily Rate'}
           </span>
           <button
             type="button"
@@ -514,7 +523,7 @@ export const GoldLoanPage: React.FC = () => {
             disabled={isSyncingLiveRate}
             title="Sync Live Online Gold Rate Now"
             aria-label="Sync Live Online Gold Rate Now"
-            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+            className="h-8 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
           >
             <RefreshCw
               size={12}

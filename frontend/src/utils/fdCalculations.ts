@@ -317,6 +317,36 @@ export function numberToWords(num: number): string {
   return output.trim();
 }
 
+/**
+ * Computes the Fixed Deposit Bond Total Amount by combining Principal Deposit Amount
+ * and interest calculated at Effective Interest Rate across the Deposit Tenure.
+ */
+export function computeFDBondTotalAmount(fd: {
+  principal?: number;
+  effectiveRate?: number;
+  tenureYears?: number;
+  tenureMonths?: number;
+  tenureDays?: number;
+  totalDays?: number;
+}): number {
+  const principal = Number(fd.principal || 0);
+  const effectiveRate = Number(fd.effectiveRate || 0);
+  const years = Number(fd.tenureYears || 0);
+  const months = Number(fd.tenureMonths || 0);
+  const days = Number(fd.tenureDays || 0);
+
+  let tenureInYears = years + months / 12 + days / 365;
+  if (tenureInYears <= 0 && Number(fd.totalDays || 0) > 0) {
+    tenureInYears = Number(fd.totalDays) / 365;
+  }
+  if (tenureInYears <= 0) {
+    tenureInYears = 1;
+  }
+
+  const interestAmount = Math.round(principal * (effectiveRate / 100) * tenureInYears);
+  return Math.round(principal + interestAmount);
+}
+
 export function generateInvestorId(seq: number): string {
   return `GLF-INV-${String(seq).padStart(4, '0')}`;
 }

@@ -4,10 +4,9 @@
 // ──────────────────────────────────────────────────
 
 import type { BusinessLoanRecord } from '../types/businessLoan.types';
+import type { SanctionLetterRecord } from '../types/sanctionLetter.types';
 import {
-  LOAN_TERMS_28_CLAUSES,
   ELECTRONIC_RECORD_DECLARATIONS,
-  DELINQUENT_HANDLING_CHARGES,
   SANCTION_TEMPLATE_METADATA,
 } from '../data/loanTermsData';
 import {
@@ -17,6 +16,12 @@ import {
   type BusinessLoanDocumentSection,
 } from './businessLoanSchedule';
 import { OFFICIAL_SEAL_DATA_URL } from './officialSealDataUrl';
+import { GOLDEN_LEAF_LOGO_DATA_URL } from './logoDataUrl';
+import { getStoredBranches } from '../services/branchService';
+import {
+  buildDynamicSanctionTermsClauses,
+  mapBusinessLoanToSanctionRecord,
+} from './sanctionLetterMapper';
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -29,13 +34,6 @@ export function escapeHtml(value: unknown): string {
 
 function formatINR(amount: number): string {
   return `₹${Math.round(amount || 0).toLocaleString('en-IN')}`;
-}
-
-function getFrequencyUnit(freq: BusinessLoanRecord['collectionFrequency'], plural = false): string {
-  if (freq === 'Daily') return plural ? 'Days' : 'Day';
-  if (freq === '15 Days') return plural ? '15-Day Cycles' : '15 Days';
-  if (freq === 'Weekly') return plural ? 'Weeks' : 'Week';
-  return plural ? 'Months' : 'Month';
 }
 
 function formatInstallmentStatus(status: BusinessInstallmentStatus): { label: string; cls: string } {
@@ -51,26 +49,34 @@ function formatInstallmentStatus(status: BusinessInstallmentStatus): { label: st
   }
 }
 
-function renderSignatureBlock(loan: BusinessLoanRecord, headingNote?: string): string {
+function renderSignatureBlock(loan: BusinessLoanRecord, headingNote?: string, mapped?: SanctionLetterRecord): string {
+  const sanctionDate =
+    mapped?.sanctionDate ||
+    (loan.bmSanctionedAt ? loan.bmSanctionedAt.slice(0, 10) : String(loan.createdAt || '').slice(0, 10));
+  const coApplicantName = mapped?.coApplicant1Name || loan.coApplicant?.fullName || 'None';
+  const authName = mapped?.authorisedOfficerName || loan.bmSanctionedBy || loan.cmReviewedBy || 'Authorized Signatory';
+
   return `
     ${headingNote ? `<p class="sig-note">${escapeHtml(headingNote)}</p>` : ''}
     <div class="sig-grid">
       <div class="sig-card">
-        <div class="sig-role">Borrower Acceptance Signature</div>
-        <div class="sig-line">Sign Above</div>
-        <div class="sig-name">${escapeHtml(loan.customerName)}</div>
+        <div class="sig-role">Applicant</div>
+        <div class="sig-meta">Signature / Thumb: _______________</div>
+        <div class="sig-name">Name: ${escapeHtml(loan.customerName)}</div>
+        <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
       </div>
       <div class="sig-card">
-        <div class="sig-role">Co-Applicant / Guarantor Signature</div>
-        <div class="sig-line">Sign Above</div>
-        <div class="sig-name">${escapeHtml(loan.coApplicant?.fullName || '—')}</div>
+        <div class="sig-role">Co-applicant</div>
+        <div class="sig-meta">Signature / Thumb: _______________</div>
+        <div class="sig-name">Name: ${escapeHtml(coApplicantName)}</div>
+        <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
       </div>
       <div class="sig-card sig-card-auth">
-        <div class="sig-role sig-role-auth">Authorized Signatory</div>
+        <div class="sig-role sig-role-auth">For Golden Leaf Finance Limited</div>
         <div class="sig-seal-wrap">
           <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
         </div>
-        <div class="sig-name sig-name-auth">For Goldenleaf Finance Limited</div>
+        <div class="sig-name sig-name-auth">Authorised Signatory: ${escapeHtml(authName)}</div>
       </div>
     </div>
   `;
@@ -78,7 +84,7 @@ function renderSignatureBlock(loan: BusinessLoanRecord, headingNote?: string): s
 
 function renderDocumentHeader(
   loan: BusinessLoanRecord,
-  badgeText: string,
+  _badgeText: string,
   subtitle: string
 ): string {
   const sanctionDate = loan.bmSanctionedAt
@@ -89,23 +95,20 @@ function renderDocumentHeader(
 
   return `
     <header class="doc-header">
-      <div class="doc-header-top">
-        <div>
-          <div class="brand-row">
-            <span class="brand-dot"></span>
-            <h1 class="brand-title">GOLDENLEAF FINANCE LIMITED</h1>
-          </div>
-          <p class="reg-line">${escapeHtml(SANCTION_TEMPLATE_METADATA.companyRegEn)}</p>
+      <div class="master-banner">
+        <div class="master-logo">
+          <img src="${GOLDEN_LEAF_LOGO_DATA_URL}" alt="Golden Leaf Finance Logo" />
+        </div>
+        <div class="master-company">
+          <h1 class="brand-title">GOLDEN LEAF FINANCE LIMITED</h1>
+          <p class="reg-line">Email: <strong>${escapeHtml(SANCTION_TEMPLATE_METADATA.contactEmail)}</strong></p>
           <p class="branch-line">
-            Reg. Office: Golden Leaf Towers, Anna Nagar East, Chennai - 600102 |
-            Branch: <strong>${escapeHtml(loan.branchName)}</strong> | Toll-Free: ${escapeHtml(
-    SANCTION_TEMPLATE_METADATA.customerCareNo
-  )}
+            ${escapeHtml(loan.branchName)} | ${escapeHtml(SANCTION_TEMPLATE_METADATA.companyRegEn)}
           </p>
         </div>
-        <div class="doc-meta-box">
-          <div class="doc-meta-badge">${escapeHtml(badgeText)}</div>
-          <div class="doc-meta-id">${escapeHtml(loan.id)}</div>
+        <div class="master-ref">
+          <div class="doc-meta-badge">LOAN SANCTION REFERENCE</div>
+          <div class="doc-meta-id">A/C: ${escapeHtml(loan.id)}</div>
           <div class="doc-meta-date">Date: ${escapeHtml(sanctionDate)}</div>
         </div>
       </div>
@@ -133,139 +136,113 @@ export function buildBusinessLoanPrintHtml(
   const section: BusinessLoanDocumentSection = options.section || 'all';
   const language: BusinessLoanDocLanguage = options.language || 'en';
   const schedule = generateBusinessLoanSchedule(loan, options.todayIso);
+  const branches = getStoredBranches();
+  const mapped = mapBusinessLoanToSanctionRecord(loan, branches) as SanctionLetterRecord;
+  const dynamicClauses = buildDynamicSanctionTermsClauses(mapped);
 
   const includeSanction = section === 'all' || section === 'sanction';
   const includeSchedule = section === 'all' || section === 'schedule';
   const includeTerms = section === 'all' || section === 'terms';
-
-  const unitSingular = getFrequencyUnit(loan.collectionFrequency, false);
-  const unitPlural = getFrequencyUnit(loan.collectionFrequency, true);
-  const utrDisplay = loan.adminDisbursementUtr
-    ? `${loan.disbursementMode || 'NEFT'} • ${loan.adminDisbursementUtr}`
-    : `${loan.disbursementMode || 'NEFT'} • PENDING DISBURSEMENT`;
 
   const sanctionSectionHtml = includeSanction
     ? `
       <section class="print-section">
         ${renderDocumentHeader(
           loan,
-          'SANCTION CUM KFS',
-          'Official Business Loan Sanction Letter & Key Fact Statement (KFS)'
+          'LOAN SANCTION REFERENCE',
+          'SCHEDULE OF CHARGES CUM SANCTION LETTER / MOST IMPORTANT DOCUMENT (MID)'
         )}
 
         <div class="borrower-box">
           <p>
-            <strong>To:</strong>
-            <strong class="navy">${escapeHtml(loan.customerName)}</strong>
-            (Proprietor / Owner of <strong>${escapeHtml(loan.businessName)}</strong>,
-            Shop Address: ${escapeHtml(loan.shopAddress)}, Mobile: ${escapeHtml(loan.primaryMobile)})
-            &amp; <strong>Co-Applicant / Guarantor:</strong>
-            ${escapeHtml(loan.coApplicant?.fullName || '—')}
-            (Relation: ${escapeHtml(loan.coApplicant?.relationship || '—')},
-            Mobile: ${escapeHtml(loan.coApplicant?.mobileNo || '—')}).
+            <strong>Terms applicable to ${escapeHtml(mapped.applicantName)}</strong>
+            (Application No: <strong>${escapeHtml(mapped.applicationFormNo)}</strong>)
           </p>
           <p class="borrower-sub">
-            We are pleased to confirm sanction of your Business Loan facility subject to the key financial terms,
-            repayment schedule, and master terms &amp; conditions set forth in this document pack.
+            <strong>Regulatory Notice and Voluntary Insurance:</strong> Insurance is not mandatory and is offered only to borrowers who voluntarily opt for it. If the loan is cancelled, the linked policy will be cancelled as per the insurer's terms. Golden Leaf Finance may receive facilitation fees as permitted under applicable RBI/IRDAI guidelines.
           </p>
+        </div>
+
+        <div class="section-label">SECTION 1: LOAN PARTICULARS AND SCHEDULE OF CHARGES</div>
+
+        <div class="dual-tables">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>Loan Details</th>
+                <th class="right">Particulars</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Name of Applicant</td><td class="right strong">${escapeHtml(mapped.applicantName)}</td></tr>
+              <tr><td>Co-applicant 1</td><td class="right">${escapeHtml(mapped.coApplicant1Name || 'None')}</td></tr>
+              <tr><td>Co-applicant 2</td><td class="right">${escapeHtml(mapped.coApplicant2Name || 'None')}</td></tr>
+              <tr><td>Loan Account Number</td><td class="right mono strong">${escapeHtml(mapped.loanAccountNo)}</td></tr>
+              <tr><td>Loan Product / Scheme</td><td class="right">${escapeHtml(mapped.loanProduct)}</td></tr>
+              <tr><td>Tenure</td><td class="right">${escapeHtml(mapped.tenureDisplay || `${mapped.tenureMonths} months`)}</td></tr>
+              <tr><td>Repayment Frequency</td><td class="right">${escapeHtml(mapped.repaymentFrequency)}</td></tr>
+              <tr><td>No. of Instalments</td><td class="right mono">${escapeHtml(mapped.numberOfEmis)}</td></tr>
+              <tr><td>Instalment Amount (EMI)</td><td class="right strong navy">${escapeHtml(formatINR(mapped.tentativeEmiAmount))}.00</td></tr>
+              <tr><td>Loan Purpose</td><td class="right">${escapeHtml(mapped.loanPurpose)}</td></tr>
+            </tbody>
+          </table>
+
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>Rate and Charges</th>
+                <th class="right">Amount (INR)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Rate of Interest (${escapeHtml(mapped.roiBasis || 'Fixed')}, reducing balance)</td><td class="right strong green">${escapeHtml(mapped.fixedRoi)}% p.a.</td></tr>
+              <tr><td>Annual Percentage Rate (APR)</td><td class="right strong">${escapeHtml(mapped.aprPercent ?? mapped.fixedRoi)}% p.a.</td></tr>
+              <tr><td class="strong navy">Loan Amount Sanctioned (A)</td><td class="right strong green">${escapeHtml(formatINR(mapped.loanAmount))}.00</td></tr>
+              <tr><td>Documentation and Enrolment Charges</td><td class="right mono">${escapeHtml(formatINR(mapped.documentationCharges))}.00</td></tr>
+              <tr><td>GST on Documentation (${escapeHtml(mapped.gstRatePercent ?? 0)}%)</td><td class="right mono">${escapeHtml(formatINR(mapped.gstOnCharges))}.00</td></tr>
+              <tr><td>Life Insurance Premium (optional)</td><td class="right mono">${escapeHtml(formatINR(mapped.lifeInsurancePremium))}.00</td></tr>
+              <tr><td>General Insurance Premium (optional)</td><td class="right mono">${escapeHtml(formatINR(mapped.generalInsurancePremium))}.00</td></tr>
+              <tr><td>Stamp Duty</td><td class="right mono">${escapeHtml(formatINR(mapped.stampDutyCharges))}.00</td></tr>
+              <tr><td class="strong red">Total Charges Deducted (B)</td><td class="right strong red">${escapeHtml(formatINR(mapped.totalChargesDeducted))}.00</td></tr>
+              <tr><td>Foreclosure of Existing Loan (C)</td><td class="right mono">${escapeHtml(formatINR(mapped.existingLoanForeclosureAmount))}.00</td></tr>
+              <tr><td class="emerald-bg strong">Net Disbursement (A &minus; B &minus; C)</td><td class="right emerald-bg strong green-lg">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</td></tr>
+            </tbody>
+          </table>
         </div>
 
         <table class="matrix-table">
           <thead>
             <tr>
-              <th>Business Loan Particulars</th>
-              <th class="right">Sanctioned Value</th>
-              <th>Repayment &amp; Deduction Summary</th>
-              <th class="right">Verified Figures</th>
+              <th style="width: 40%;">OTHER CHARGES AND LOAN TERMS — Term</th>
+              <th>Details</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td>Sanctioned Loan Principal</td>
-              <td class="right strong green">${escapeHtml(formatINR(loan.sanctionedAmount))}.00</td>
-              <td>Processing Fee</td>
-              <td class="right mono">${escapeHtml(formatINR(loan.processingFeeAmount))}.00</td>
-            </tr>
-            <tr>
-              <td>Document Charges</td>
-              <td class="right mono">${escapeHtml(formatINR(loan.documentChargesAmount))}.00</td>
-              <td>Mandatory Insurance Charges</td>
-              <td class="right mono">${escapeHtml(formatINR(loan.insuranceChargesAmount))}.00</td>
-            </tr>
-            <tr>
-              <td>Total Upfront Deductions</td>
-              <td class="right strong red">${escapeHtml(formatINR(loan.totalUpfrontDeductions))}.00</td>
-              <td class="emerald-bg strong">Net Disbursed Amount</td>
-              <td class="right emerald-bg strong green-lg">${escapeHtml(
-                formatINR(loan.netDisbursementAmount)
-              )}.00</td>
-            </tr>
-            <tr>
-              <td>Repayment Collection Mode</td>
-              <td class="right strong navy">${escapeHtml(loan.collectionFrequency.toUpperCase())} COLLECTION</td>
-              <td>Disbursement Bank &amp; UTR</td>
-              <td class="right mono">${escapeHtml(utrDisplay)}</td>
-            </tr>
-            <tr>
-              <td>Loan Tenure &amp; Installments</td>
-              <td class="right strong">${escapeHtml(loan.tenureUnits)} ${escapeHtml(
-        unitPlural
-      )} (${escapeHtml(schedule.rows.length)} EMIs)</td>
-              <td>Installment (EMI) Amount</td>
-              <td class="right strong navy-lg">${escapeHtml(formatINR(loan.exactEmiPerPeriod))}.00 / ${escapeHtml(
-        unitSingular
-      )}</td>
-            </tr>
-            <tr>
-              <td>Interest Rate &amp; Type</td>
-              <td class="right strong">${escapeHtml(loan.interestRateAnnual)}% p.a. (${escapeHtml(
-        loan.interestType
-      )})</td>
-              <td>Total Interest Payable</td>
-              <td class="right strong">${escapeHtml(formatINR(schedule.totalInterest))}.00</td>
-            </tr>
-            <tr>
-              <td>Installment Start / End Date</td>
-              <td class="right mono">${escapeHtml(loan.installmentStartDate)} to ${escapeHtml(
-        loan.installmentEndDate
-      )}</td>
-              <td>Total Repayable Amount</td>
-              <td class="right strong navy">${escapeHtml(formatINR(schedule.totalPayable))}.00</td>
-            </tr>
-            <tr>
-              <td>Originated CRO Employee ID</td>
-              <td class="right">${escapeHtml(loan.originatingCroName)} (${escapeHtml(
-        loan.originatingCroId
-      )})</td>
-              <td>Verified By Credit / Branch Manager</td>
-              <td class="right strong navy">${escapeHtml(
-                loan.bmSanctionedBy || loan.cmReviewedBy || 'Authorised Officer'
-              )}</td>
-            </tr>
+            <tr><td class="strong">Repayment Mode</td><td>${escapeHtml(mapped.repaymentMode)}</td></tr>
+            <tr><td class="strong">Due Date</td><td>${escapeHtml(mapped.dueDateText || 'As per schedule')}</td></tr>
+            <tr><td class="strong">Penal Charges for Delay</td><td>${escapeHtml(mapped.penalChargesText)}, on the overdue amount only</td></tr>
+            <tr><td class="strong">Cheque / Mandate Bounce</td><td>${escapeHtml(mapped.chequeBounceChargesText)}</td></tr>
+            <tr><td class="strong">Cheque / ECS Swap</td><td>${escapeHtml(mapped.swapChargesText)}</td></tr>
+            <tr><td class="strong">Lock-in Period</td><td>${escapeHtml(mapped.foreclosureLockInDays)} Days</td></tr>
+            <tr><td class="strong">Foreclosure and Part-payment</td><td>${escapeHtml(mapped.foreclosureChargesText)}</td></tr>
+            <tr><td class="strong">Overdue notice delivered, no publication</td><td>${escapeHtml(mapped.bounceNoticeFeeText || '₹750 + GST')}</td></tr>
+            <tr><td class="strong">Overdue notice undelivered, publication needed</td><td>${escapeHtml(mapped.undeliveredNoticeFeeText || '₹1,700 + GST')}</td></tr>
+            <tr><td class="strong">Auction notice (secured loans only)</td><td>${escapeHtml(mapped.auctionNoticeFeeText || 'Not applicable')}</td></tr>
+            <tr><td class="strong">Loan recall notice</td><td>${escapeHtml(mapped.recallNoticeFeeText || '₹200 + GST')}</td></tr>
           </tbody>
         </table>
 
         <div class="regulatory-box">
-          <div class="reg-heading">Mandatory Regulatory Terms Printed on Business Loan Sanction Letter:</div>
-          <p>
-            <strong>1. Official Printed Receipts Only:</strong> Borrowers must collect an official printed
-            Collection Receipt or Advance Collection Receipt from the Customer Relationship Officer (CRO) for every
-            installment payment made. Unreceipted cash handovers will not be credited.
-          </p>
-          <p>
-            <strong>2. 3-Step Pre-Closure Rule:</strong> Early loan closure requires CRO initiation, Branch Manager
-            zero-dues verification, and final Admin approval to issue the official Settlement Letter &amp; No Objection
-            Certificate (NOC).
-          </p>
-          <p>
-            <strong>3. Bank Transfer Audit:</strong> Approved funds are remitted directly to the borrower's verified
-            bank account (${escapeHtml(loan.customerBankName)}, A/C: ${escapeHtml(
-        loan.customerBankAccountNo
-      )}, IFSC: ${escapeHtml(loan.customerBankIfsc)}).
-          </p>
+          <strong>Statutory Note:</strong> Do not issue blank cheques. All cheques must be Account Payee only, in favour of <strong>Golden Leaf Finance Limited</strong>, quoting Loan Account No. <strong class="mono">${escapeHtml(mapped.loanAccountNo)}</strong>.
         </div>
 
-        ${renderSignatureBlock(loan)}
+        <div class="auth-seal-strip">
+          <div>
+            <div class="strong navy">SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED</div>
+            <div style="margin-top:4px;">Authorised Signatory: <strong>${escapeHtml(mapped.authorisedOfficerName)}</strong> &nbsp;|&nbsp; Emp ID: <strong class="mono">${escapeHtml(mapped.authorisedOfficerEmpId)}</strong> &nbsp;|&nbsp; Signature: _________________</div>
+          </div>
+          <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
+        </div>
       </section>
     `
     : '';
@@ -361,12 +338,7 @@ export function buildBusinessLoanPrintHtml(
     `
     : '';
 
-  const delinquentList =
-    language === 'ta'
-      ? DELINQUENT_HANDLING_CHARGES.ta.map((d) => ({ ...d, langLabel: 'TA' }))
-      : DELINQUENT_HANDLING_CHARGES.en.map((d) => ({ ...d, langLabel: 'EN' }));
-
-  const clausesHtml = LOAN_TERMS_28_CLAUSES.map((clause) => {
+  const clausesHtml = dynamicClauses.map((clause) => {
     if (language === 'bilingual') {
       return `
         <div class="clause-card">
@@ -409,97 +381,38 @@ export function buildBusinessLoanPrintHtml(
     .map(
       (dec) => `
       <div class="decl-item">
-        <span class="decl-num">${dec.clauseNo}</span>
+        <span class="decl-num">(${dec.clauseNo})</span>
         <p>${escapeHtml(dec.text)}</p>
       </div>
     `
     )
     .join('');
 
+  const explainedLang =
+    language === 'ta' ? 'Tamil (தமிழ்)' : language === 'bilingual' ? 'English & Tamil' : 'English';
+
   const termsSectionHtml = includeTerms
     ? `
       ${section === 'all' ? '<div class="page-break"></div>' : ''}
       <section class="print-section">
-        ${renderDocumentHeader(
-          loan,
-          `ESSENTIAL T&C (${LOAN_TERMS_28_CLAUSES.length} CLAUSES)`,
-          language === 'ta'
-            ? `வணிக கடன் முக்கிய விதிகள் மற்றும் நிபந்தனைகள் (${LOAN_TERMS_28_CLAUSES.length} சட்டப்பூர்வ பிரிவுகள்)`
-            : `Essential Terms & Conditions Applicable to Business Loan Facility (${LOAN_TERMS_28_CLAUSES.length} Clauses)`
-        )}
+        <div class="section-label">SECTION 2: SANCTION TERMS AND CONDITIONS</div>
+        <p style="margin:4px 0 8px 0; color:#475569; font-size:9.5px;">Governed by the Indian Contract Act, 1872 and applicable RBI directions.</p>
+        <p style="margin:0 0 8px 0;"><strong>Dear ${escapeHtml(mapped.applicantName)},</strong><br/>With reference to your loan application <strong>${escapeHtml(mapped.applicationFormNo)}</strong>, Golden Leaf Finance Limited is pleased to sanction your loan on the following terms.</p>
 
-        <div class="regulatory-box">
-          <div class="reg-heading">
-            ${
-              language === 'ta'
-                ? 'வணிக கடன் கட்டாய விதிகள் & தாமத கட்டண அட்டவணை:'
-                : 'Mandatory Business Loan Operating Covenants & Handling Charges:'
-            }
-          </div>
-          <p>
-            <strong>1. Official Receipt Verification:</strong> Installment repayments are recognized solely against an
-            official system-generated Goldenleaf Collection / Advance Receipt bearing Receipt Number.
-          </p>
-          <p>
-            <strong>2. Pre-Closure &amp; NOC Protocol:</strong> Complete early closure follows the 3-step maker-checker
-            cycle (CRO Request → Branch Manager Zero-Dues Check → Admin NOC Issuance).
-          </p>
-          <p>
-            <strong>3. Governing Law &amp; Grievance Redressal:</strong> Governed by Indian Contract Act, 1872 and RBI
-            Master Directions. Principal Nodal Officer contact: ${escapeHtml(
-              SANCTION_TEMPLATE_METADATA.contactEmail
-            )} / ${escapeHtml(SANCTION_TEMPLATE_METADATA.customerCareNo)}.
-          </p>
-        </div>
-
-        <table class="schedule-table charges-table">
-          <thead>
-            <tr>
-              <th class="center">Rule</th>
-              <th>Handling / Notice Charge Schedule</th>
-              <th class="right">Applicable Fee</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${delinquentList
-              .map(
-                (item) => `
-              <tr>
-                <td class="center mono">${item.rule}</td>
-                <td>${escapeHtml(item.description)}</td>
-                <td class="right strong">${escapeHtml(item.fee)}</td>
-              </tr>
-            `
-              )
-              .join('')}
-          </tbody>
-        </table>
-
-        <div class="section-label">
-          ${
-            language === 'ta'
-              ? 'பிரிவு A: 28 சட்டப்பூர்வ கடன் விதிகள் மற்றும் நிபந்தனைகள்'
-              : 'Section A: Standard Master Loan Terms & Conditions (Clauses 1 to 28)'
-          }
-        </div>
         <div class="clauses-wrap">
           ${clausesHtml}
         </div>
 
-        <div class="section-label">
-          ${
-            language === 'ta'
-              ? 'பிரிவு B: தகவல் தொழில்நுட்பச் சட்டம் 2000 - மின்னணு உறுதிமொழி'
-              : 'Section B: Information Technology Act, 2000 Electronic Declarations'
-          }
-        </div>
+        <div class="section-label" style="margin-top:10px;">SECTION 3: ELECTRONIC DECLARATIONS (IT ACT, 2000)</div>
         <div class="decl-box">
           ${declarationsHtml}
         </div>
 
+        <div class="section-label" style="margin-top:10px;">ACKNOWLEDGEMENT</div>
         ${renderSignatureBlock(
           loan,
-          'Declaration: I/We have read, understood in English/Tamil, and voluntarily accepted all 28 Terms & Conditions and the Repayment Schedule above.'
+          `Please read carefully before signing. I/We confirm receiving a copy of this Sanction Letter and the KFS, explained to me/us in ${explainedLang}.`,
+          mapped
         )}
       </section>
     `
@@ -909,6 +822,61 @@ export function buildBusinessLoanPrintHtml(
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .master-banner {
+      display: grid;
+      grid-template-columns: 74px 1fr 195px;
+      border: 1.5px solid #0B1F3A;
+      border-radius: 8px;
+      overflow: hidden;
+      align-items: stretch;
+    }
+    .master-logo {
+      padding: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-right: 1px solid #CBD5E1;
+      background: #FFFFFF;
+    }
+    .master-logo img {
+      width: 52px;
+      height: 52px;
+      object-fit: contain;
+    }
+    .master-company {
+      padding: 8px 12px;
+      background: #FAF8F3;
+      border-right: 1px solid #CBD5E1;
+    }
+    .master-ref {
+      padding: 8px 10px;
+      background: #0B1F3A;
+      color: #FFFFFF;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .master-ref .doc-meta-badge { color: #F5D061; background: transparent; padding: 0; }
+    .master-ref .doc-meta-id { color: #FFFFFF; }
+    .master-ref .doc-meta-date { color: #E2E8F0; }
+    .dual-tables {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .auth-seal-strip {
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      padding: 8px 12px;
+      background: #FAF8F3;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .sig-meta { font-size: 9px; color: #475569; margin: 4px 0; }
     .sig-name-auth { color: #0B1F3A; }
   </style>
 </head>

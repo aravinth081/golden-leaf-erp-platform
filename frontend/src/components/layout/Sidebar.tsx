@@ -12,7 +12,7 @@ import {
   Users, Key, FileText, ChevronDown, Grid,
   GitBranch, ShieldAlert, Activity, Settings,
   LogOut, CheckSquare, Lock, Printer, LayoutDashboard,
-  ShieldCheck, FileCheck, CreditCard, UserCheck, CheckCircle2,
+  ShieldCheck, FileCheck, CreditCard, CheckCircle2,
   Wallet, Clock, X, BarChart3, UserCog, MapPin,
   AlertTriangle, Calendar, Shield, Eye, Briefcase,
   Database, Server, ClipboardList, TrendingUp, Banknote, Coins,
@@ -24,6 +24,10 @@ import { getStoredBranches } from '../../services/branchService';
 import { matchBranchId } from '../../services/creditManagerService';
 import { Avatar } from '../ui/Avatar';
 import { preloadRoute, preloadPriorityRoutes } from '../../utils/lazyWithRetry';
+import {
+  getSidebarItemKey,
+  resolveActiveSidebarTarget,
+} from '../../utils/sidebarActiveState';
 const goldenLeafLogo = '/logo-icon.png';
 
 interface SubNavItem {
@@ -71,17 +75,6 @@ const navItems: NavItem[] = [
       { path: '/admin/loans?tab=approvals', label: 'Final Approval & TXN Release', roles: ['admin'] },
       { path: '/admin/loans', label: 'Group Loans & Disbursements', roles: ['admin'] },
       { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest Slabs', roles: ['admin'] },
-    ],
-  },
-  {
-    path: '/customers-menu',
-    label: 'Customers & Centers',
-    icon: <UserCheck size={20} />,
-    roles: ['admin'],
-    subItems: [
-      { path: '/customers', label: 'Manage Customers', roles: ['admin'] },
-      { path: '/client-search', label: 'Customer Search', roles: ['admin'] },
-      { path: '/locate-center', label: 'Locate Center', roles: ['admin'] },
       { path: '/collection-groups', label: 'Collection Groups', roles: ['admin'] },
     ],
   },
@@ -562,24 +555,30 @@ export const Sidebar: React.FC = () => {
     [syncNavigationPosition]
   );
 
+  const activeTarget = React.useMemo(
+    () =>
+      resolveActiveSidebarTarget(
+        filteredItems,
+        userRole,
+        isAdminSession,
+        location.pathname,
+        location.search
+      ),
+    [filteredItems, userRole, isAdminSession, location.pathname, location.search]
+  );
+
   // Auto-expand parent menu of current active route so sub-item is rendered in DOM
   React.useEffect(() => {
-    const parentItems = navItems.filter(item =>
-      item.subItems?.some(sub => {
-        const subPathOnly = sub.path.split('?')[0];
-        return location.pathname === subPathOnly || location.pathname.startsWith(subPathOnly + '/');
-      })
+    if (!activeTarget.parentKey) return;
+    const activeParent = filteredItems.find(
+      (item) => getSidebarItemKey(item) === activeTarget.parentKey && item.subItems && item.subItems.length > 0
     );
-    if (parentItems.length > 0) {
-      setExpandedMenus(prev => {
-        const next = { ...prev };
-        parentItems.forEach(p => {
-          next[p.path] = true;
-        });
-        return next;
-      });
+    if (activeParent) {
+      setExpandedMenus(prev => (
+        prev[activeParent.path] ? prev : { ...prev, [activeParent.path]: true }
+      ));
     }
-  }, [location.pathname]);
+  }, [activeTarget.parentKey, filteredItems]);
 
   // Synchronously ensure menu opens directly at the active section (both Mobile drawer and Desktop sidebar)
   React.useLayoutEffect(() => {
@@ -587,41 +586,7 @@ export const Sidebar: React.FC = () => {
     if (isOpen && navRef.current) {
       syncNavigationPosition(navRef.current);
     }
-  }, [isSidebarOpen, isSidebarCollapsed, isMobile, location.pathname, syncNavigationPosition]);
-
-  const UNIFIED_VERIFICATION_PATHS = [
-    '/verification/customer',
-    '/verification/kyc',
-    '/verification/docs',
-    '/verification/recommend',
-    '/verification/approval',
-  ];
-
-  // Check if a nav item or any of its sub-items is active
-  const isItemActive = (item: NavItem): boolean => {
-    if (
-      item.path === '/verification/customer' &&
-      UNIFIED_VERIFICATION_PATHS.includes(location.pathname)
-    ) {
-      return true;
-    }
-    if (location.pathname === item.path) return true;
-    if (item.subItems) {
-      return item.subItems.some((sub) => {
-        const subPathOnly = sub.path.split('?')[0];
-        return (
-          (sub.path === '/verification/customer' && UNIFIED_VERIFICATION_PATHS.includes(location.pathname)) ||
-          location.pathname === subPathOnly ||
-          location.pathname.startsWith(subPathOnly + '/')
-        );
-      });
-    }
-    // For items without sub-items, check prefix match (except parent-group paths)
-    if (!item.subItems && item.path !== '/client' && item.path !== '/collections' && item.path !== '/reports' && item.path !== '/admin/monitoring') {
-      return (location.pathname === item.path || location.pathname.startsWith(item.path + '/')) && item.path !== '/dashboard';
-    }
-    return false;
-  };
+  }, [isSidebarOpen, isSidebarCollapsed, isMobile, location.pathname, location.search, syncNavigationPosition]);
 
   const sidebarInnerContent = (
     <>
@@ -693,13 +658,10 @@ export const Sidebar: React.FC = () => {
           style={{ WebkitOverflowScrolling: 'touch' }}
         >
           {filteredItems.map((item) => {
-            const isActive = isItemActive(item);
+            const itemKey = getSidebarItemKey(item);
+            const isActive = activeTarget.parentKey === itemKey;
             const hasSubItems = Boolean(item.subItems && item.subItems.length > 0);
-            const hasActiveSubItem = Boolean(
-              item.subItems?.some(
-                sub => location.pathname === sub.path || location.pathname.startsWith(sub.path + '/')
-              )
-            );
+            const hasActiveSubItem = isActive && Boolean(activeTarget.subPath);
             const isExpanded = hasActiveSubItem || (expandedMenus[item.path] !== undefined ? expandedMenus[item.path] : isActive);
 
             return (
@@ -715,14 +677,14 @@ export const Sidebar: React.FC = () => {
                       'font-semibold text-sm font-body',
                       'transition-all duration-200 ease-out active:scale-[0.98]',
                       'group relative overflow-hidden',
-                      isExpanded || isActive
+                      isActive
                         ? 'text-[#FFFFFF] bg-[#C9A227]/15'
                         : 'text-[#D9E1EA] hover:bg-[#C9A227]/10 hover:text-[#FFFFFF]'
                     )}
                     title={isSidebarCollapsed && !isMobile ? item.label : undefined}
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <span className={clsx("relative z-10 flex-shrink-0 transition-colors duration-200", (isExpanded || isActive) ? "text-[#D4AF37]" : "text-[#D9E1EA] group-hover:text-[#FFFFFF]")}>
+                      <span className={clsx("relative z-10 flex-shrink-0 transition-colors duration-200", isActive ? "text-[#D4AF37]" : "text-[#D9E1EA] group-hover:text-[#FFFFFF]")}>
                         {item.icon}
                       </span>
                       {(!isSidebarCollapsed || isMobile) && (
@@ -797,14 +759,7 @@ export const Sidebar: React.FC = () => {
                               !(isAdminSession && sub.path === '/fixed-deposits/referral')
                           )
                           .map(sub => {
-                          const hasQuery = sub.path.includes('?');
-                          const currentFull = `${location.pathname}${location.search}`;
-                          const isSubActive =
-                            (sub.path === '/verification/customer' && UNIFIED_VERIFICATION_PATHS.includes(location.pathname)) ||
-                            (hasQuery
-                              ? currentFull === sub.path
-                              : (location.pathname === sub.path && !location.search.includes('view=today')) ||
-                                location.pathname.startsWith(sub.path + '/'));
+                          const isSubActive = isActive && activeTarget.subPath === sub.path;
                           return (
                             <NavLink
                               key={sub.path}

@@ -6,6 +6,7 @@ declare const __dirname: string;
 
 import { buildBondCertificatePrintHtml, type PrintBondData } from '../src/utils/bondPrintTemplate';
 import { buildFDBondPDFDoc } from '../src/utils/pdfGenerator';
+import { computeFDBondTotalAmount } from '../src/utils/fdCalculations';
 import type { FixedDeposit, FDCustomer } from '../src/types/fd.types';
 
 const fs = require('fs');
@@ -256,11 +257,29 @@ function main() {
     'Principal Deposit Amount',
     'Effective Interest Rate',
     'Maturity Instruction (SI)',
+    'Total Amount',
   ];
+
+  const expectedTotalAmount = computeFDBondTotalAmount(sampleFD);
+  assert(
+    expectedTotalAmount === 109500,
+    'computeFDBondTotalAmount adds Principal Deposit Amount + Effective Interest Rate cleanly (1,00,000 + 9.5% = 1,09,500)'
+  );
+  assert(
+    computeFDBondTotalAmount({ principal: 100000, effectiveRate: 9.0, tenureYears: 1, tenureMonths: 0, tenureDays: 0, totalDays: 365 }) === 109000,
+    'computeFDBondTotalAmount matches 1,00,000 @ 9.00% for 1 Year = 1,09,000'
+  );
 
   const fdPdfDoc = buildFDBondPDFDoc(sampleFD, sampleFDCustomer, 'Fixed Deposit (FD) Bond', { includeSeal: true });
   const fdPdfText = extractPdfContent(fdPdfDoc);
+  const fdNonSealPdfText = extractPdfContent(
+    buildFDBondPDFDoc(sampleFD, sampleFDCustomer, 'Fixed Deposit (FD) Bond', { includeSeal: false })
+  );
   assert(fdPdfDoc.getNumberOfPages() === 1, 'FD Bond PDF fits cleanly onto a single A4 page');
+  assert(
+    fdPdfText.includes('Rs. 1,09,500') && fdNonSealPdfText.includes('Rs. 1,09,500'),
+    'Both Seal and Non-Seal FD Bond PDFs include Total Amount = Rs. 1,09,500'
+  );
 
   for (const label of forbiddenLabels) {
     assert(!fdPdfText.includes(label), `FD Bond PDF completely omits removed label "${label}"`);
@@ -318,7 +337,11 @@ function main() {
       {
         leftLabel: 'Registered Nominee',
         leftValue: 'LAKSHMI PADMAVATI (Spouse)',
-        fullSpanValue: true,
+        rightLabel: 'Total Amount',
+        rightValue: 'Rs. 1,09,500',
+        rightColor: '#8C6808',
+        rightBold: true,
+        rightBg: '#FAF6ED',
       },
     ],
     sigLeftTitle: 'Depositor / Customer',
@@ -340,14 +363,15 @@ function main() {
     'FD print HTML centers Issue Date neatly below header with zero left/center meta placeholders'
   );
   assert(
-    fdPrintHtml.includes('<td colspan="3"') &&
+    fdPrintHtml.includes('Total Amount') &&
+      fdPrintHtml.includes('Rs. 1,09,500') &&
       !fdPrintHtml.includes('<td class="label-cell"></td>') &&
       !forbiddenLabels.some((lbl) => fdPrintHtml.includes(lbl)),
-    'FD print HTML renders full-span Registered Nominee row with zero empty cells and zero removed labels'
+    'FD print HTML renders Total Amount below Maturity Instruction (SI) with zero empty cells and zero removed labels'
   );
   assert(
-    modalSrc.includes('colSpan={3}') && modalSrc.includes('fullSpanValue: true'),
-    'FDBondCertificateModal renders Registered Nominee fullSpan/colSpan=3 row cleanly across Preview and Print'
+    modalSrc.includes('computeFDBondTotalAmount') && modalSrc.includes('Total Amount') && !modalSrc.includes('colSpan={3}'),
+    'FDBondCertificateModal renders Registered Nominee + Total Amount row cleanly across Preview and Print'
   );
   assert(
     !fdPdfText.includes('Registered Office / Branch') &&

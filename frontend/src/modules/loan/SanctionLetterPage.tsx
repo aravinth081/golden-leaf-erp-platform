@@ -9,10 +9,18 @@ import {
   FileText, Search, Building, User, ChevronRight, Home, ChevronDown, X
 } from 'lucide-react';
 import { SanctionLetterViewer } from './components/SanctionLetterViewer';
-import { creditManagerService, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
+import { creditManagerService, matchBranchId } from '../../services/creditManagerService';
 import { getStoredBranches } from '../../services/branchService';
 import { getMonitoredLoans } from '../../services/monitoringDataService';
+import { businessLoanService } from '../../services/businessLoanService';
+import { goldLoanService } from '../../services/goldLoanService';
 import { type SanctionLetterRecord } from '../../types/sanctionLetter.types';
+import {
+  mapBusinessLoanToSanctionRecord,
+  mapCreditApplicantToSanctionRecord,
+  mapGoldLoanToSanctionRecord,
+  mapMonitoredLoanToSanctionRecord,
+} from '../../utils/sanctionLetterMapper';
 import { useAuthStore } from '../../store';
 import { normalizeUserRole } from '../../types';
 
@@ -45,45 +53,116 @@ export const SanctionLetterPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBranchId, setSelectedBranchId] = useState(() => (isBranchManager && lockedBranchId ? lockedBranchId : 'all'));
 
-  // Load applicants from creditManagerService and active/disbursed loans
-  const allApplicants = useMemo(() => {
-    const list: CreditApplicant[] = [...creditManagerService.getApplicants()];
+  type SanctionLoanEntry = {
+    id: string;
+    customerId: string;
+    customerName: string;
+    branchId: string;
+    loanAmount: number;
+    recommendedAmount: number;
+    loanProduct: string;
+    phone: string;
+    loanCategory: 'group' | 'business' | 'gold' | 'standard';
+    sanctionRecord: Partial<SanctionLetterRecord>;
+  };
 
-    // Also include genuine loans from monitored loans
+  // Load applicants across Credit Queue, Monitored/Group Loans, Business Loans & Gold Loans
+  const allApplicants = useMemo(() => {
+    const entries: SanctionLoanEntry[] = [];
+    const seenIds = new Set<string>();
+
+    const pushEntry = (entry: SanctionLoanEntry) => {
+      if (!entry.id || seenIds.has(entry.id)) return;
+      seenIds.add(entry.id);
+      entries.push(entry);
+    };
+
+    for (const app of creditManagerService.getApplicants()) {
+      const rec = mapCreditApplicantToSanctionRecord(app, branches);
+      pushEntry({
+        id: app.id,
+        customerId: app.customerId,
+        customerName: app.customerName,
+        branchId: app.branchId,
+        loanAmount: app.loanAmount,
+        recommendedAmount: app.recommendedAmount || app.loanAmount,
+        loanProduct: rec.loanProduct || app.loanProduct,
+        phone: app.phone || '',
+        loanCategory: rec.loanCategory || 'standard',
+        sanctionRecord: rec,
+      });
+    }
+
+    try {
+      for (const bLoan of businessLoanService.getLoans()) {
+        const rec = mapBusinessLoanToSanctionRecord(bLoan, branches);
+        pushEntry({
+          id: bLoan.id,
+          customerId: bLoan.id,
+          customerName: bLoan.customerName,
+          branchId: bLoan.branchId,
+          loanAmount: bLoan.sanctionedAmount,
+          recommendedAmount: bLoan.sanctionedAmount,
+          loanProduct: rec.loanProduct || 'Business Loan',
+          phone: bLoan.primaryMobile || '',
+          loanCategory: 'business',
+          sanctionRecord: rec,
+        });
+      }
+    } catch {
+      // Ignore business loan load failure
+    }
+
+    try {
+      for (const gLoan of goldLoanService.getLoans()) {
+        const rec = mapGoldLoanToSanctionRecord(gLoan, branches);
+        pushEntry({
+          id: gLoan.id,
+          customerId: gLoan.id,
+          customerName: gLoan.customerName,
+          branchId: gLoan.branchId,
+          loanAmount: gLoan.sanctionedLoanAmount,
+          recommendedAmount: gLoan.sanctionedLoanAmount,
+          loanProduct: rec.loanProduct || 'Gold Loan',
+          phone: gLoan.customerMobile || '',
+          loanCategory: 'gold',
+          sanctionRecord: rec,
+        });
+      }
+    } catch {
+      // Ignore gold loan load failure
+    }
+
     try {
       const monitoredLoans = getMonitoredLoans(null);
       for (const loan of monitoredLoans) {
-        if (!list.some((a) => a.id === loan.id || a.sanctionLetterNo === loan.id)) {
-          list.push({
-            id: loan.id,
-            customerId: loan.customerId,
-            customerName: loan.customerName,
-            branchId: loan.branchId,
-            loanAmount: loan.principalAmount,
-            recommendedAmount: loan.principalAmount,
-            loanProduct: loan.planName,
-            status: loan.status === 'Active' || loan.status === 'Disbursed' ? 'Approved' : 'In Review',
-            appliedDate: loan.startDate,
-            phone: '',
-            address: `${loan.branchName || 'Branch Area'}`,
-            aadhaarNumber: 'XXXX-XXXX-XXXX',
-            proposedEmi: loan.weeklyAmount,
-          } as unknown as CreditApplicant);
-        }
+        const rec = mapMonitoredLoanToSanctionRecord(loan, branches);
+        pushEntry({
+          id: loan.id,
+          customerId: loan.customerId,
+          customerName: loan.customerName,
+          branchId: loan.branchId,
+          loanAmount: loan.principalAmount,
+          recommendedAmount: loan.principalAmount,
+          loanProduct: rec.loanProduct || loan.planName,
+          phone: '',
+          loanCategory: rec.loanCategory || 'group',
+          sanctionRecord: rec,
+        });
       }
-    } catch (e) {
-      // Ignore
+    } catch {
+      // Ignore monitored loan load failure
     }
 
-    if (!isBranchManager) return list;
+    if (!isBranchManager) return entries;
     if (!lockedBranchId) return [];
-    return list.filter(
+    return entries.filter(
       (app) =>
         matchBranchId(lockedBranchId, app.branchId) ||
         (assignedBranch?.code ? matchBranchId(assignedBranch.code, app.branchId) : false) ||
         (assignedBranch?.name ? matchBranchId(assignedBranch.name, app.branchId) : false)
     );
-  }, [isBranchManager, lockedBranchId, assignedBranch]);
+  }, [branches, isBranchManager, lockedBranchId, assignedBranch]);
 
   const [selectedApplicantId, setSelectedApplicantId] = useState<string>(() => {
     if (requestedLoanId && (!isBranchManager || allApplicants.some((a) => a.id === requestedLoanId))) {
@@ -122,85 +201,12 @@ export const SanctionLetterPage: React.FC = () => {
     }
   }, [filteredApplicants, selectedApplicantId]);
 
-  // Transform credit applicant to SanctionLetterRecord
-  const transformApplicantToRecord = (app: CreditApplicant): Partial<SanctionLetterRecord> => {
-    const loanAmt = app.recommendedAmount || app.loanAmount || 0;
-    const docCharges = Math.round(loanAmt * 0.02);
-    const gst = Math.round(docCharges * 0.18);
-    const lifeIns = Math.round(loanAmt * 0.008);
-    const genIns = loanAmt > 0 ? 300 : 0;
-    const totalDeductions = docCharges + gst + lifeIns + genIns;
-    const net = Math.max(0, loanAmt - totalDeductions);
-    const branch = branches.find((b) => b.id === app.branchId);
-
-    return {
-      loanAccountNo: app.sanctionLetterNo || app.id,
-      applicationFormNo: app.id,
-      applicationDate: app.appliedDate || new Date().toLocaleDateString('en-GB'),
-      sanctionDate: app.approvedAt ? app.approvedAt.slice(0, 10) : new Date().toLocaleDateString('en-GB'),
-      place: branch ? `${branch.city.toUpperCase()} GLFL` : 'CHENNAI GLFL',
-      branchName: branch ? branch.name : (app.branchId || 'Branch Office'),
-      branchCode: app.branchId,
-
-      applicantName: app.customerName,
-      applicantPhone: app.phone,
-      applicantAddress: app.address,
-      applicantPan: app.panNumber || 'Not provided',
-      applicantAadhaarMasked: app.aadhaarNumber,
-
-      coApplicant1Name: app.fatherOrSpouseName || 'None',
-      coApplicant1Relation: 'Co-Borrower',
-      coApplicant2Name: app.nomineeName || 'None',
-      coApplicant2Relation: app.nomineeRelation || 'Nominee',
-
-      loanProduct: app.loanProduct || 'Standard Loan / Vyapaar Vriddhi',
-      loanPurpose: app.loanPurpose || 'RETAIL TRADE & WORKING CAPITAL',
-      fixedRoi: 24.5,
-      loanAmount: loanAmt,
-      tenureMonths: 24,
-      numberOfEmis: 24,
-      tentativeEmiAmount: app.proposedEmi || (loanAmt > 0 ? Math.round(loanAmt / 20) : 0),
-
-      documentationCharges: docCharges,
-      gstOnCharges: gst,
-      lifeInsurancePremium: lifeIns,
-      generalInsurancePremium: genIns,
-      stampDutyCharges: 0,
-      totalChargesDeducted: totalDeductions,
-      existingLoanForeclosureAmount: 0,
-      netDisbursementAmount: net,
-
-      repaymentMode: 'NACH (National Automated Clearing House)',
-      repaymentFrequency: 'Monthly',
-      emiDueDate: 3,
-      moratorium: 'NO (Not Applicable)',
-
-      penalChargesText: '2% per month of the unpaid EMI or Rs. 300 whichever is higher',
-      chequeBounceChargesText: '7.5% of the EMI outstanding + GST (minimum Rs. 400 + GST; maximum Rs. 1000 + GST)',
-      swapChargesText: 'INR 500/- + GST as applicable',
-      foreclosureChargesText: '4% of the principal outstanding amount + GST. For Micro & small tagged applications – Nil charge',
-      foreclosureLockInDays: 180,
-      partPaymentChargesText: '4% of Principal Loan Outstanding + GST as applicable',
-
-      authorisedOfficerName: app.approvedBy?.split(' (')[0] || 'Authorized Admin',
-      authorisedOfficerEmpId: 'GLF-OFFICER',
-
-      isElectronicallySigned: true,
-      eSignTimestamp: `${app.appliedDate || new Date().toLocaleDateString('en-GB')} 04:30 PM`,
-      eSignOtpReference: `OTP-${app.customerId.replace(/[^0-9]/g, '').slice(0, 6) || 'SECURE'}`,
-      eSignSignerName: app.customerName,
-    };
-  };
-
   // Selected document data
   const activeRecord: Partial<SanctionLetterRecord> | null = useMemo(() => {
     if (!selectedApplicantId) return null;
     const found = allApplicants.find((a) => a.id === selectedApplicantId);
-    if (found) {
-      return transformApplicantToRecord(found);
-    }
-    return null;
-  }, [selectedApplicantId, allApplicants, branches]);
+    return found ? found.sanctionRecord : null;
+  }, [selectedApplicantId, allApplicants]);
 
   return (
     <div className="p-3 sm:p-5 lg:p-6 max-w-[1440px] mx-auto space-y-5 pb-16 font-sans text-[#0B1F3A]">
