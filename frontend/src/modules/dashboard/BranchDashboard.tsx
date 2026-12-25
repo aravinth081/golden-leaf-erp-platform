@@ -364,7 +364,7 @@ export const BranchDashboard: React.FC = () => {
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4 sm:space-y-5 font-jakarta pb-16 pr-1">
       {/* ── TOP HEADER CARD & LIVE STATUS BAR ── */}
-      <div className="bg-[#0B1F3A] rounded-2xl border border-[#243E66] shadow-[0_1px_3px_rgba(15,23,42,0.04)] relative z-10 overflow-hidden">
+      <div className="bg-[#0B1F3A] rounded-2xl border border-[#243E66] shadow-[0_1px_3px_rgba(15,23,42,0.04)] relative z-30">
         <div className="bg-[#0B1F3A] rounded-t-2xl px-4 py-3 sm:px-6 sm:py-3.5 border-b border-[#243E66] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
