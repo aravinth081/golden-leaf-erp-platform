@@ -101,8 +101,8 @@ export interface DefaultSanctionTemplate {
 export const SANCTION_TEMPLATE_METADATA: DefaultSanctionTemplate = {
   companyNameEn: 'Golden Leaf Finance Limited',
   companyNameTa: 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்',
-  companyRegEn: 'RBI Registered NBFC-ND | CIN: U65923TN2020PLC138942',
-  companyRegTa: 'ரிசர்வ் வங்கி பதிவுபெற்ற வங்கி சாரா நிதி நிறுவனம் | CIN: U65923TN2020PLC138942',
+  companyRegEn: 'RBI Registered NBFC-ND',
+  companyRegTa: 'ரிசர்வ் வங்கி பதிவுபெற்ற வங்கி சாரா நிதி நிறுவனம்',
   registeredOfficeEn: 'Golden Leaf Towers, No. 42, 2nd Avenue, Anna Nagar East, Chennai - 600102, Tamil Nadu, India',
   registeredOfficeTa: 'கோல்டன் லீஃப் டவர்ஸ், எண். 42, 2-வது அவென்யூ, அண்ணா நகர் கிழக்கு, சென்னை - 600102, தமிழ்நாடு, இந்தியா',
   contactEmail: 'thegoldenleaffinance@gmail.com',

@@ -677,163 +677,190 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               </span>
             </div>
 
-            {/* Dual Tables: Loan Details | Particulars AND Rate & Charges | Amount (INR) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4 items-stretch print:break-inside-avoid">
-              {/* Table 1: Loan Details */}
-              <div className="border border-slate-300 rounded-xl overflow-hidden flex flex-col">
-                <table className="w-full text-xs border-collapse flex-1">
-                  <thead>
-                    <tr className="bg-[#0B1F3A] text-white uppercase text-[10.5px] tracking-wider">
-                      <th className="py-2.5 px-3.5 text-left font-bold">Loan Details</th>
-                      <th className="py-2.5 px-3.5 text-right font-bold text-[#F5D061]">
-                        Particulars
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {[
-                      ['Name of Applicant', docData.applicantName, true],
-                      ['Co-applicant 1', docData.coApplicant1Name || '—', false],
-                      ['Co-applicant 2', docData.coApplicant2Name || 'None', false],
-                      ['Loan Account Number', docData.loanAccountNo, true],
-                      ['Loan Product / Scheme', docData.loanProduct, false],
-                      [
-                        'Tenure',
-                        docData.tenureDisplay || `${docData.tenureMonths} months`,
-                        false,
-                      ],
-                      ['Repayment Frequency', docData.repaymentFrequency, false],
-                      ['No. of Instalments', String(docData.numberOfEmis), false],
-                      [
-                        'Instalment Amount (EMI)',
-                        formatINR(docData.tentativeEmiAmount),
-                        true,
-                      ],
-                      ['Loan Purpose', docData.loanPurpose, false],
-                    ].map(([label, val, bold], idx) => (
-                      <tr
-                        key={String(label)}
-                        className={idx % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/45'}
-                      >
-                        <td className="py-2 px-3.5 text-slate-600 font-medium">
-                          {String(label)}
-                        </td>
-                        <td
-                          className={`py-2 px-3.5 text-right font-manrope tabular-nums ${
-                            bold
-                              ? 'font-bold text-[#0B1F3A]'
-                              : 'font-semibold text-slate-800'
-                          }`}
-                        >
-                          {String(val)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            {/* ── KEY HIGHLIGHTS STRIP (4-TILE KFS SUMMARY BAR) ── */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-2.5 sm:gap-3 print:break-inside-avoid">
+              <div className="rounded-xl border border-slate-200 bg-[#FAF8F3]/75 px-3.5 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Loan Sanctioned (A)
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-[#0B1F3A] font-manrope tabular-nums mt-0.5">
+                  {formatINR(docData.loanAmount)}
+                </div>
               </div>
+              <div className="rounded-xl border border-slate-200 bg-[#FAF8F3]/75 px-3.5 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Interest Rate / APR
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-emerald-700 font-manrope tabular-nums mt-0.5">
+                  {docData.fixedRoi}%{' '}
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    ({docData.aprPercent ?? docData.fixedRoi}% APR)
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-xl border border-rose-200/80 bg-rose-50/45 px-3.5 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                  Total Deductions (B + C)
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-rose-700 font-manrope tabular-nums mt-0.5">
+                  − {formatINR(docData.totalChargesDeducted + docData.existingLoanForeclosureAmount)}
+                </div>
+              </div>
+              <div className="rounded-xl border-2 border-emerald-500/70 bg-emerald-50/85 px-3.5 py-2.5">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">
+                  Net Disbursement (A − B − C)
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-emerald-900 font-manrope tabular-nums mt-0.5">
+                  {formatINR(docData.netDisbursementAmount)}
+                </div>
+              </div>
+            </div>
 
-              {/* Table 2: Rate and Charges */}
-              <div className="border border-slate-300 rounded-xl overflow-hidden flex flex-col">
-                <table className="w-full text-xs border-collapse flex-1">
-                  <thead>
-                    <tr className="bg-[#0B1F3A] text-white uppercase text-[10.5px] tracking-wider">
-                      <th className="py-2.5 px-3.5 text-left font-bold">Rate and Charges</th>
-                      <th className="py-2.5 px-3.5 text-right font-bold text-[#F5D061]">
-                        Amount (INR)
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    <tr className="bg-white">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">
-                        Rate of Interest ({docData.roiBasis || 'Fixed'}, reducing balance)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-bold text-emerald-700">
-                        {docData.fixedRoi}% p.a.
-                      </td>
-                    </tr>
-                    <tr className="bg-[#FAF8F3]/45">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">
-                        Annual Percentage Rate (APR)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-bold text-[#0B1F3A]">
-                        {docData.aprPercent ?? docData.fixedRoi}% p.a.
-                      </td>
-                    </tr>
-                    <tr className="bg-white">
-                      <td className="py-2 px-3.5 text-[#0B1F3A] font-bold">
-                        Loan Amount Sanctioned (A)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-extrabold text-emerald-800">
-                        {formatINR(docData.loanAmount)}
-                      </td>
-                    </tr>
-                    <tr className="bg-[#FAF8F3]/45">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">
-                        Documentation and Enrolment Charges
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
-                        {formatINR(docData.documentationCharges)}
-                      </td>
-                    </tr>
-                    <tr className="bg-white">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">
-                        GST on Documentation ({docData.gstRatePercent ?? 18}%)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
-                        {formatINR(docData.gstOnCharges)}
-                      </td>
-                    </tr>
-                    <tr className="bg-[#FAF8F3]/45">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">
-                        Life Insurance Premium (optional)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
-                        {formatINR(docData.lifeInsurancePremium)}
-                      </td>
-                    </tr>
-                    <tr className="bg-white">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">
-                        General Insurance Premium (optional)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
-                        {formatINR(docData.generalInsurancePremium)}
-                      </td>
-                    </tr>
-                    <tr className="bg-[#FAF8F3]/45">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">Stamp Duty</td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
-                        {formatINR(docData.stampDutyCharges)}
-                      </td>
-                    </tr>
-                    <tr className="bg-rose-50/55">
-                      <td className="py-2 px-3.5 text-rose-900 font-bold">
-                        Total Charges Deducted (B)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-bold text-rose-700">
-                        {formatINR(docData.totalChargesDeducted)}
-                      </td>
-                    </tr>
-                    <tr className="bg-white">
-                      <td className="py-2 px-3.5 text-slate-600 font-medium">
-                        Foreclosure of Existing Loan (C)
-                      </td>
-                      <td className="py-2 px-3.5 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
-                        {formatINR(docData.existingLoanForeclosureAmount)}
-                      </td>
-                    </tr>
-                    <tr className="bg-emerald-50/90 border-t-2 border-emerald-600">
-                      <td className="py-2.5 px-3.5 text-emerald-950 font-extrabold uppercase text-[11px]">
-                        Net Disbursement (A − B − C)
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-manrope tabular-nums font-extrabold text-sm text-emerald-900">
-                        {formatINR(docData.netDisbursementAmount)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+            {/* ── PART A: BORROWER & SANCTIONED FACILITY PROFILE (CLEAN 2-COL MATRIX) ── */}
+            <div className="border border-slate-300 rounded-xl overflow-hidden bg-white print:break-inside-avoid">
+              <div className="px-4 py-2.5 bg-[#FAF8F3] border-b border-slate-300 border-l-4 border-l-[#D4AF37] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
+                  Part A — Borrower &amp; Sanctioned Facility Profile
+                </span>
+                <span className="text-[10.5px] font-bold text-[#7A5A0B] font-manrope tabular-nums">
+                  A/C: {docData.loanAccountNo}
+                </span>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 divide-y divide-slate-200 text-xs">
+                {[
+                  ['Name of Applicant', docData.applicantName, true],
+                  ['Loan Account Number', docData.loanAccountNo, true],
+                  ['Co-applicant 1', docData.coApplicant1Name || '—', false],
+                  ['Co-applicant 2', docData.coApplicant2Name || 'None', false],
+                  ['Loan Product / Scheme', docData.loanProduct, false],
+                  ['Loan Purpose', docData.loanPurpose, false],
+                  ['Tenure', docData.tenureDisplay || `${docData.tenureMonths} months`, false],
+                  ['Repayment Frequency', docData.repaymentFrequency, false],
+                  ['No. of Instalments', String(docData.numberOfEmis), false],
+                  ['Instalment Amount (EMI)', formatINR(docData.tentativeEmiAmount), true],
+                ].map(([label, val, bold], idx) => (
+                  <div
+                    key={String(label)}
+                    className={`px-4 py-2.5 flex items-center justify-between gap-3 ${
+                      idx % 2 === 1 ? 'sm:border-l print:border-l border-slate-200' : ''
+                    } ${Math.floor(idx / 2) % 2 === 1 ? 'bg-slate-50/60' : 'bg-white'}`}
+                  >
+                    <span className="text-slate-500 font-medium">{String(label)}</span>
+                    <span
+                      className={`text-right font-manrope tabular-nums ${
+                        bold ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'
+                      }`}
+                    >
+                      {String(val)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* ── PART B: SCHEDULE OF INTEREST, FEES & DISBURSEMENT COMPUTATION ── */}
+            <div className="border border-slate-300 rounded-xl overflow-x-auto custom-scrollbar overscroll-x-contain bg-white print:break-inside-avoid">
+              <div className="px-4 py-2.5 bg-[#FAF8F3] border-b border-slate-300 border-l-4 border-l-[#0B1F3A] flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
+                  Part B — Rate of Interest, Charges &amp; Net Disbursement Computation
+                </span>
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                  Currency: INR (₹)
+                </span>
+              </div>
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100/90 border-b border-slate-300 text-slate-600 uppercase text-[10px] tracking-wider">
+                    <th className="py-2 px-4 text-left font-bold">Particulars</th>
+                    <th className="py-2 px-4 text-left font-bold">Basis / Applicability</th>
+                    <th className="py-2 px-4 text-right font-bold">Rate / Amount (INR)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  <tr className="bg-white">
+                    <td className="py-2 px-4 font-semibold text-slate-700">Rate of Interest</td>
+                    <td className="py-2 px-4 text-slate-500">
+                      {docData.roiBasis || 'Fixed'}, reducing balance
+                    </td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-bold text-emerald-700">
+                      {docData.fixedRoi}% p.a.
+                    </td>
+                  </tr>
+                  <tr className="bg-slate-50/55">
+                    <td className="py-2 px-4 font-semibold text-slate-700">Annual Percentage Rate (APR)</td>
+                    <td className="py-2 px-4 text-slate-500">Effective annualised cost of credit</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-bold text-[#0B1F3A]">
+                      {docData.aprPercent ?? docData.fixedRoi}% p.a.
+                    </td>
+                  </tr>
+                  <tr className="bg-[#FAF8F3]/75">
+                    <td className="py-2 px-4 font-bold text-[#0B1F3A]">Loan Amount Sanctioned (A)</td>
+                    <td className="py-2 px-4 text-slate-600 font-medium">Gross Approved Facility</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-extrabold text-emerald-800">
+                      {formatINR(docData.loanAmount)}
+                    </td>
+                  </tr>
+                  <tr className="bg-white">
+                    <td className="py-2 px-4 text-slate-700 font-medium">Documentation and Enrolment Charges</td>
+                    <td className="py-2 px-4 text-slate-500">One-time processing &amp; onboarding fee</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
+                      {formatINR(docData.documentationCharges)}
+                    </td>
+                  </tr>
+                  <tr className="bg-slate-50/55">
+                    <td className="py-2 px-4 text-slate-700 font-medium">GST on Documentation</td>
+                    <td className="py-2 px-4 text-slate-500">{docData.gstRatePercent ?? 18}% Statutory Tax</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
+                      {formatINR(docData.gstOnCharges)}
+                    </td>
+                  </tr>
+                  <tr className="bg-white">
+                    <td className="py-2 px-4 text-slate-700 font-medium">Life Insurance Premium</td>
+                    <td className="py-2 px-4 text-slate-500">Optional borrower credit shield</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
+                      {formatINR(docData.lifeInsurancePremium)}
+                    </td>
+                  </tr>
+                  <tr className="bg-slate-50/55">
+                    <td className="py-2 px-4 text-slate-700 font-medium">General Insurance Premium</td>
+                    <td className="py-2 px-4 text-slate-500">Optional asset / collateral cover</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
+                      {formatINR(docData.generalInsurancePremium)}
+                    </td>
+                  </tr>
+                  <tr className="bg-white">
+                    <td className="py-2 px-4 text-slate-700 font-medium">Stamp Duty</td>
+                    <td className="py-2 px-4 text-slate-500">Statutory agreement franking</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
+                      {formatINR(docData.stampDutyCharges)}
+                    </td>
+                  </tr>
+                  <tr className="bg-rose-50/60">
+                    <td className="py-2 px-4 font-bold text-rose-900">Total Charges Deducted (B)</td>
+                    <td className="py-2 px-4 text-rose-700/80 font-medium">Sum of upfront charges &amp; taxes</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-bold text-rose-700">
+                      {formatINR(docData.totalChargesDeducted)}
+                    </td>
+                  </tr>
+                  <tr className="bg-white">
+                    <td className="py-2 px-4 text-slate-700 font-medium">Foreclosure of Existing Loan (C)</td>
+                    <td className="py-2 px-4 text-slate-500">Prior loan settlement adjustment</td>
+                    <td className="py-2 px-4 text-right font-manrope tabular-nums font-medium text-[#0B1F3A]">
+                      {formatINR(docData.existingLoanForeclosureAmount)}
+                    </td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr className="bg-emerald-50/90 border-t-2 border-emerald-600">
+                    <td colSpan={2} className="py-2.5 px-4 text-emerald-950 font-extrabold uppercase text-[11px] tracking-wide">
+                      Net Disbursement Payable (A − B − C)
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-manrope tabular-nums font-extrabold text-sm text-emerald-900">
+                      {formatINR(docData.netDisbursementAmount)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
             </div>
 
             {/* Dynamic Loan-Type Specific Details (Gold Ornament/Vault, Business Shop/UTR, Group/Center) */}
