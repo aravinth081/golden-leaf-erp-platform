@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'framer-motion';
 import { router } from './routes/AppRouter';
 import { ToastContainer, ErrorBoundary } from './components/ui';
+import { SessionExpiredModal } from './components/security/SessionExpiredModal';
 import { useAuthListener } from './hooks/useAuthListener';
 import { fetchBranchesFromSupabase } from './services/branchService';
 import { goldLoanService } from './services/goldLoanService';
@@ -46,6 +47,7 @@ const AppInner: React.FC = () => {
     <>
       <RouterProvider router={router} />
       <ToastContainer />
+      <SessionExpiredModal onLoginAgain={() => void router.navigate('/login', { replace: true })} />
     </>
   );
 };

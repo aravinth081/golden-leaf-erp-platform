@@ -23,6 +23,7 @@ export const SessionTimeoutManager: React.FC = () => {
   const updateLastActivity = useAuthStore((s) => s.updateLastActivity);
   const logout = useAuthStore((s) => s.logout);
   const addToast = useUIStore((s) => s.addToast);
+  const setSessionExpiredModalOpen = useUIStore((s) => s.setSessionExpiredModalOpen);
 
   const [showWarningModal, setShowWarningModal] = useState<boolean>(false);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(120);
@@ -37,14 +38,9 @@ export const SessionTimeoutManager: React.FC = () => {
   const handleTimeoutLogout = useCallback(() => {
     setShowWarningModal(false);
     logout();
-    addToast({
-      type: 'warning',
-      title: 'Session Expired (பாதுகாப்பு அமர்வு முடிந்தது)',
-      message: 'Your session timed out due to 15 minutes of inactivity for security reasons. Please enter your credentials to log in again.',
-      duration: 5000,
-    });
+    setSessionExpiredModalOpen(true);
     navigate('/login', { replace: true });
-  }, [logout, addToast, navigate]);
+  }, [logout, setSessionExpiredModalOpen, navigate]);
 
   // Keep session alive
   const handleStayLoggedIn = useCallback(() => {
@@ -283,9 +279,6 @@ export const SessionTimeoutManager: React.FC = () => {
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
                   Your session has been idle for 13 minutes. To protect sensitive customer loan and collection records, your session will automatically terminate unless you confirm you are still working.
-                </p>
-                <p className="text-[11px] text-slate-500 font-medium">
-                  அமர்வு 15 நிமிடங்களில் காலாவதியாகும். தொடர்ந்து பணியாற்ற கீழே உள்ள பட்டனை அழுத்தவும்.
                 </p>
               </div>
 

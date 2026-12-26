@@ -176,6 +176,7 @@ export const useAuthStore = create<AuthStore>()(
           } catch (e) {
             console.warn('Failed to cache session user:', e);
           }
+          useUIStore.getState().setSessionExpiredModalOpen(false);
           void markUserOnline(user);
         } else {
           if (prevUser) {

@@ -38,6 +38,10 @@ interface UIStore {
   openModal: (modalId: string, data?: unknown) => void;
   closeModal: () => void;
 
+  // Session expiration prompt
+  isSessionExpiredModalOpen: boolean;
+  setSessionExpiredModalOpen: (open: boolean) => void;
+
   // Mobile
   isMobile: boolean;
   setIsMobile: (isMobile: boolean) => void;
@@ -201,6 +205,10 @@ export const useUIStore = create<UIStore>()((set, get) => {
     modalData: null,
     openModal: (modalId, data) => set({ activeModal: modalId, modalData: data }),
     closeModal: () => set({ activeModal: null, modalData: null }),
+
+    // Session expiration prompt
+    isSessionExpiredModalOpen: false,
+    setSessionExpiredModalOpen: (open) => set({ isSessionExpiredModalOpen: open }),
 
     // Mobile
     isMobile: isMobileInitial,
