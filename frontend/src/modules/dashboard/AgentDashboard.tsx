@@ -393,20 +393,20 @@ export const AgentDashboard: React.FC = () => {
   };
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6 font-body pb-12 pr-1">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6 font-body pb-12 max-w-full overflow-x-hidden">
       {/* Top Header Card */}
       <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7EB] shadow-[0_2px_10px_rgba(11,31,58,0.04)] overflow-hidden">
         <div className="bg-[#0B1F3A] px-4 sm:px-6 lg:px-8 py-4 sm:py-5 border-b border-[#E5E7EB]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-base font-bold text-white tracking-wide uppercase font-body">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <h1 className="text-sm sm:text-base font-bold text-white tracking-wide uppercase font-body leading-snug">
                 Customer Relationship Officer (CRO) Field Overview
               </h1>
-              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40">
+              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40 shrink-0">
                 Route Active
               </span>
             </div>
-            <p className="text-xs text-gray-300 mt-1 pl-4">
+            <p className="text-xs text-gray-300 mt-1 sm:pl-4">
               Assigned to: <strong className="text-white">{currentUser?.displayName || currentUser?.email?.split('@')[0] || 'Field Officer'}</strong> • Route: <span className="text-[#D4AF37] font-semibold">{stops[0]?.center || (currentUser?.customClaims?.branchId ? `Branch ${currentUser.customClaims.branchId} Route` : 'Daily Field Route')}</span>
             </p>
           </div>

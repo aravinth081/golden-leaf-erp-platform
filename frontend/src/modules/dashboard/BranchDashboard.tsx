@@ -530,7 +530,7 @@ export const BranchDashboard: React.FC = () => {
 
                 {/* Floating Menu with Clean SaaS Styling & Full Keyboard Navigation */}
                 {isBranchDropdownOpen && (
-                  <div className="absolute right-0 top-full mt-1.5 w-72 sm:w-80 bg-[#0B1F3A] border border-[#243E66] shadow-[0_20px_50px_rgba(0,0,0,0.65)] rounded-2xl overflow-hidden py-1.5 z-50 font-jakarta animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="absolute right-0 top-full mt-1.5 w-[min(288px,calc(100vw-24px))] sm:w-80 bg-[#0B1F3A] border border-[#243E66] shadow-[0_20px_50px_rgba(0,0,0,0.65)] rounded-2xl overflow-hidden py-1.5 z-50 font-jakarta animate-in fade-in slide-in-from-top-2 duration-150">
                     <div className="px-4 py-2 border-b border-white/[0.08] text-[10.5px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
                       <span>Select Branch</span>
                       <span className="text-[#D4AF37] text-[10px] font-semibold">{branches.length} Branches</span>

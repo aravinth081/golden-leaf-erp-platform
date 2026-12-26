@@ -115,9 +115,9 @@ export const AdminCollectionEditModal: React.FC<AdminCollectionEditModalProps> =
             exit={{ scale: 0.96, opacity: 0 }}
             transition={{ duration: 0.15 }}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl border border-[#E5E7EB] w-[min(94vw,460px)] overflow-hidden shadow-2xl relative z-10 font-body select-text"
+            className="bg-white rounded-2xl border border-[#E5E7EB] w-[min(94vw,460px)] max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl relative z-10 font-body select-text"
           >
-            <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between text-white border-b border-[#D4AF37]/30">
+            <div className="bg-[#0B1F3A] px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-2 shrink-0 text-white border-b border-[#D4AF37]/30">
               <div className="flex items-center gap-2.5">
                 <Edit3 size={17} className="text-[#D4AF37]" />
                 <div>
@@ -138,7 +138,7 @@ export const AdminCollectionEditModal: React.FC<AdminCollectionEditModalProps> =
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto custom-scrollbar overscroll-contain flex-1">
               <div className="p-3 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB] flex items-center justify-between">
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#64748B] block">

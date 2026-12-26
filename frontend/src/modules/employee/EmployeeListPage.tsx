@@ -2177,7 +2177,7 @@ export const EmployeeListPage: React.FC = () => {
                           No report records available.
                         </div>
                       ) : (
-                        <div className="border border-slate-200/90 rounded-xl overflow-hidden">
+                        <div className="border border-slate-200/90 rounded-xl overflow-x-auto custom-scrollbar overscroll-x-contain">
                           <table className="w-full text-left text-xs">
                             <thead>
                               <tr className="bg-[#FAF8F3] text-[#7A5A0B] font-semibold border-b border-[#E6D5A7]/60 text-[10.5px] uppercase tracking-[0.06em]">

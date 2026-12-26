@@ -2656,7 +2656,7 @@ export const AttendancePage: React.FC = () => {
                     </p>
                   </div>
                 ) : (
-                  <div className="border border-[#E2E8F0] rounded-2xl overflow-hidden">
+                  <div className="border border-[#E2E8F0] rounded-2xl overflow-x-auto custom-scrollbar overscroll-x-contain">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0]">
                         <tr>
@@ -2826,7 +2826,7 @@ export const AttendancePage: React.FC = () => {
                     </p>
                   </div>
                 ) : (
-                  <div className="border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-2xs">
+                  <div className="border border-[#E2E8F0] rounded-2xl overflow-x-auto custom-scrollbar overscroll-x-contain shadow-2xs">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-[#0B1F3A] text-white">
                         <tr>

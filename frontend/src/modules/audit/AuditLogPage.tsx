@@ -416,7 +416,7 @@ export const AuditLogPage: React.FC = () => {
                   <h4 className="text-[11px] font-bold text-[#0B1F3A] uppercase tracking-wider mb-2">
                     Field Mutation Diff
                   </h4>
-                  <div className="border border-[#E6D5A7]/80 rounded-xl overflow-hidden text-xs">
+                  <div className="border border-[#E6D5A7]/80 rounded-xl overflow-x-auto custom-scrollbar overscroll-x-contain text-xs">
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-[#FAF8F3] border-b border-[#E6D5A7]/70 text-[10px] text-[#0B1F3A]/80 font-bold uppercase tracking-wider">
                         <tr>

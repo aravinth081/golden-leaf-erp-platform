@@ -1129,10 +1129,10 @@ export const ReportsPage: React.FC = () => {
                   exit={{ opacity: 0, scale: 0.96 }}
                   transition={{ duration: 0.15 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[86dvh] flex flex-col overflow-hidden border border-slate-200/90 relative z-10 select-text"
+                  className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[88dvh] max-h-[92dvh] flex flex-col overflow-hidden border border-slate-200/90 relative z-10 select-text"
                 >
                   {/* Modal Header */}
-                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-5 py-4 flex items-center justify-between gap-3 border-b border-white/10 shrink-0">
+                  <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] px-3.5 sm:px-5 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 shrink-0">
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-white/10 border border-[#D4AF37]/40 flex items-center justify-center text-[#F5D061] shrink-0">
                         <FileText size={18} />

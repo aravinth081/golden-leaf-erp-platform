@@ -682,11 +682,11 @@ export const AdminDashboard: React.FC = () => {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15 }}
-      className="w-full space-y-5 font-sans text-[#0B1F3A] pb-16"
+      className="w-full max-w-full overflow-x-hidden space-y-5 font-sans text-[#0B1F3A] pb-16"
     >
 
       {/* ── 1. DASHBOARD HEADER CARD (Executive Banking Tier with Ambient Gold Glow) ── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#07172C] via-[#0B1F3A] to-[#12294A] px-5 sm:px-6 py-4 sm:py-5 border border-white/10 shadow-[0_8px_30px_rgba(11,31,58,0.18)] flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#07172C] via-[#0B1F3A] to-[#12294A] px-4 sm:px-6 py-4 sm:py-5 border border-white/10 shadow-[0_8px_30px_rgba(11,31,58,0.18)] flex flex-col md:flex-row md:items-center justify-between gap-4">
         {/* Subtle Ambient Radial Lighting */}
         <div className="absolute -top-24 -left-24 w-72 h-72 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -697,10 +697,10 @@ export const AdminDashboard: React.FC = () => {
             <Landmark size={21} strokeWidth={1.85} className="text-[#F5D061]" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-[22px] font-display font-bold text-white tracking-normal truncate">
+            <h1 className="text-lg sm:text-[22px] font-display font-bold text-white tracking-normal leading-snug">
               Executive Financial Dashboard
             </h1>
-            <p className="text-xs text-slate-300/90 mt-0.5 font-medium truncate">
+            <p className="text-xs text-slate-300/90 mt-0.5 font-medium leading-relaxed">
               Portfolio Health, Daily Collections, Regional Branches &amp; Workforce Readiness
             </p>
           </div>
@@ -1119,7 +1119,7 @@ export const AdminDashboard: React.FC = () => {
           {/* Warm Ivory Summary Meta Strip */}
           <div className="bg-[#FAF8F3] border-b border-[#E6D5A7]/60 px-5 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-[11.5px] flex-wrap">
             <span className="font-bold text-[#0B1F3A]">{currentMetricConfig.label}</span>
-            <div className="flex items-center gap-2.5 font-manrope tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 font-manrope tabular-nums">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-[#E6D5A7]/80 text-slate-600 font-medium">
                 Period Total: <strong className="text-[#0B1F3A] font-extrabold">{formatINR(periodTotal)}</strong>
               </span>

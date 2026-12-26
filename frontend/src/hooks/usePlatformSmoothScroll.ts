@@ -165,10 +165,47 @@ export function usePlatformSmoothScroll() {
       }
     };
 
+    // Smooth in-page anchor/section scrolling with sticky header clearance
+    const handleHashLinkClick = (e: MouseEvent) => {
+      const anchor = (e.target as Element | null)?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const href = anchor.getAttribute('href') || '';
+      if (href.length <= 1) return;
+      const targetId = decodeURIComponent(href.slice(1));
+      const target = document.getElementById(targetId);
+      if (!target) return;
+      e.preventDefault();
+      target.scrollIntoView({
+        behavior: scrollBehaviorFor(false, prefersReducedMotion()),
+        block: 'start',
+      });
+    };
+
+    // Keep focused inputs scrolled above mobile soft keyboard without interfering on desktop
+    const handleMobileInputFocus = (e: FocusEvent) => {
+      if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+      const el = e.target as Element | null;
+      if (!el || !isEditableElement(el)) return;
+      window.setTimeout(() => {
+        try {
+          el.scrollIntoView({
+            behavior: scrollBehaviorFor(false, prefersReducedMotion()),
+            block: 'center',
+          });
+        } catch {
+          // Safe fallback
+        }
+      }, 220);
+    };
+
     window.addEventListener('keydown', handleKeyDown, { passive: false });
+    document.addEventListener('click', handleHashLinkClick);
+    document.addEventListener('focusin', handleMobileInputFocus);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('click', handleHashLinkClick);
+      document.removeEventListener('focusin', handleMobileInputFocus);
     };
   }, []);
 }

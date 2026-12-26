@@ -184,9 +184,9 @@ export const TopBar: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] shadow-[0_1px_4px_rgba(11,31,58,0.03)] font-sans">
-      <div className="flex items-center justify-between h-16 px-4 sm:px-6 lg:px-8 xl:px-10">
+      <div className="flex items-center justify-between gap-2 h-16 px-2.5 sm:px-6 lg:px-8 xl:px-10">
         {/* Left section: Hamburger toggle & Mobile Logo & Global Search */}
-        <div className="flex items-center gap-3 flex-1 max-w-xl">
+        <div className="flex items-center gap-1.5 sm:gap-3 flex-1 min-w-0 max-w-xl">
           <button
             type="button"
             data-sidebar-toggle="true"
@@ -204,8 +204,8 @@ export const TopBar: React.FC = () => {
           </button>
 
           {/* Mobile Logo Brand Header */}
-          <div className="flex items-center gap-2 lg:hidden pl-0.5">
-            <div className="w-[36px] h-[36px] p-[1.5px] rounded-[10px] bg-gradient-to-b from-[#F5D061] via-[#D4AF37] to-[#8C6808] flex-shrink-0 shadow-sm flex items-center justify-center">
+          <div className="flex items-center gap-2 lg:hidden pl-0.5 min-w-0 shrink-0">
+            <div className="w-[34px] h-[34px] sm:w-[36px] sm:h-[36px] p-[1.5px] rounded-[10px] bg-gradient-to-b from-[#F5D061] via-[#D4AF37] to-[#8C6808] flex-shrink-0 shadow-sm flex items-center justify-center">
               <div className="w-full h-full bg-white rounded-[8px] overflow-hidden flex items-center justify-center">
                 <img
                   src={goldenLeafLogoUrl}
@@ -221,7 +221,7 @@ export const TopBar: React.FC = () => {
                 />
               </div>
             </div>
-            <div className="flex flex-col leading-none">
+            <div className="hidden min-[380px]:flex flex-col leading-none">
               <span className="font-display font-bold text-xs tracking-[0.06em] text-[#0B1F3A]">GOLDEN LEAF</span>
               <span className="font-body font-bold text-[8px] tracking-[0.22em] text-[#D4AF37]">FINANCE</span>
             </div>
@@ -258,7 +258,7 @@ export const TopBar: React.FC = () => {
         </div>
 
         {/* Right section: System Status & User Profile Trigger */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           {/* Operational Branch Context Switcher / Badge */}
           {hasBranchSwitchAccess && branches.length > 0 ? (
             <div className="relative" ref={branchMenuRef}>
@@ -271,14 +271,14 @@ export const TopBar: React.FC = () => {
                 aria-expanded={showBranchMenu}
                 aria-haspopup="listbox"
                 title="Switch Active Operating Branch"
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-[11px] font-bold transition-all cursor-pointer shadow-2xs ${
+                className={`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 min-h-[38px] sm:min-h-[34px] rounded-full border text-[11px] font-bold transition-all cursor-pointer shadow-2xs ${
                   showBranchMenu
                     ? 'bg-[#0B1F3A] text-white border-[#D4AF37] ring-2 ring-[#D4AF37]/30'
                     : 'bg-slate-50 hover:bg-amber-50/70 border-slate-200 hover:border-[#D4AF37]/60 text-[#0B1F3A]'
                 }`}
               >
                 <Building2 size={13} className="text-[#D4AF37] shrink-0" />
-                <span className="truncate max-w-[115px] sm:max-w-[185px]">
+                <span className="truncate max-w-[92px] min-[375px]:max-w-[120px] sm:max-w-[185px]">
                   {isAllBranchesActive
                     ? 'All Branches'
                     : activeMatchedBranch
@@ -295,7 +295,7 @@ export const TopBar: React.FC = () => {
                 <div
                   role="listbox"
                   aria-label="Switch Operating Branch"
-                  className="absolute right-0 mt-2 w-72 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-2 z-50"
+                  className="absolute right-0 mt-2 w-[min(288px,calc(100vw-24px))] sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-2 z-50"
                 >
                   <div className="px-2.5 py-2 border-b border-slate-100 flex items-center justify-between">
                     <div>
@@ -311,7 +311,7 @@ export const TopBar: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="max-h-72 overflow-y-auto py-1 space-y-1">
+                  <div className="max-h-72 overflow-y-auto custom-scrollbar overscroll-contain py-1 space-y-1">
                     <button
                       type="button"
                       role="option"

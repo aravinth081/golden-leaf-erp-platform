@@ -5,6 +5,7 @@
 import React, { useEffect } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MotionConfig } from 'framer-motion';
 import { router } from './routes/AppRouter';
 import { ToastContainer, ErrorBoundary } from './components/ui';
 import { useAuthListener } from './hooks/useAuthListener';
@@ -52,9 +53,11 @@ const AppInner: React.FC = () => {
 const App: React.FC = () => {
   return (
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <AppInner />
-      </QueryClientProvider>
+      <MotionConfig reducedMotion="user">
+        <QueryClientProvider client={queryClient}>
+          <AppInner />
+        </QueryClientProvider>
+      </MotionConfig>
     </ErrorBoundary>
   );
 };

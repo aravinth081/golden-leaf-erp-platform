@@ -11,6 +11,7 @@ import { TopBar } from '../components/layout/TopBar';
 import { SessionTimeoutManager } from '../components/security/SessionTimeoutManager';
 import { useUIStore } from '../store';
 import { usePlatformSmoothScroll } from '../hooks/usePlatformSmoothScroll';
+import { scrollBehaviorFor } from '../utils/scrollBehavior';
 
 export const AppLayout: React.FC = () => {
   const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
@@ -22,9 +23,23 @@ export const AppLayout: React.FC = () => {
   // Mount platform-wide natural mouse scroll and 4-way keyboard arrow navigation
   usePlatformSmoothScroll();
 
-  // Reset scroll position on route change
+  // Reset scroll position on route change, or smoothly scroll to target section hash
   useEffect(() => {
     try {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (location.hash && location.hash.length > 1) {
+        const targetId = decodeURIComponent(location.hash.slice(1));
+        const targetEl = document.getElementById(targetId);
+        if (targetEl) {
+          targetEl.scrollIntoView({
+            behavior: scrollBehaviorFor(false, reducedMotion),
+            block: 'start',
+          });
+          return;
+        }
+      }
       const mainEl = document.getElementById('main-content-scroll');
       if (mainEl) {
         mainEl.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -32,7 +47,7 @@ export const AppLayout: React.FC = () => {
     } catch {
       // Safe fallback
     }
-  }, [location.pathname]);
+  }, [location.pathname, location.hash]);
 
   // Responsive viewport detection
   useEffect(() => {
@@ -68,7 +83,7 @@ export const AppLayout: React.FC = () => {
       {/* Main content area */}
       <div
         className={clsx(
-          "transition-all duration-300 flex-1 h-[100dvh] flex flex-col min-w-0 overflow-hidden",
+          "transition-[margin-left] duration-300 flex-1 h-[100dvh] flex flex-col min-w-0 overflow-hidden",
           isMobile || isSidebarCollapsed ? "ml-0" : "ml-0 lg:ml-[260px]"
         )}
         style={{ marginLeft: isMobile ? 0 : sidebarWidth }}
@@ -78,7 +93,8 @@ export const AppLayout: React.FC = () => {
           id="main-content-scroll"
           tabIndex={-1}
           role="main"
-          className="px-2.5 sm:px-6 lg:px-8 xl:px-10 py-3 sm:py-6 w-full flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar min-h-0 min-w-0 outline-none overscroll-y-contain"
+          className="px-2.5 sm:px-6 lg:px-8 xl:px-10 py-3 sm:py-6 w-full flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar min-h-0 min-w-0 outline-none overscroll-y-contain scroll-pt-20"
+          style={{ WebkitOverflowScrolling: 'touch' }}
         >
           <div className="w-full max-w-[1600px] mx-auto">
             <Outlet />

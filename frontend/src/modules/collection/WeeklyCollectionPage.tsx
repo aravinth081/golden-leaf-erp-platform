@@ -3178,11 +3178,11 @@ export const WeeklyCollectionPage: React.FC = () => {
               exit={{ opacity: 0, scale: 0.95 }}
               transition={{ duration: 0.15 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl h-[85vh] flex flex-col overflow-hidden border border-slate-200 relative z-10 select-text"
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl h-[88dvh] max-h-[92dvh] flex flex-col overflow-hidden border border-slate-200 relative z-10 select-text"
             >
               {/* Modal Header */}
-              <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between border-b border-[#D4AF37]/30 rounded-t-2xl">
-                <div className="flex items-center gap-3">
+              <div className="bg-[#0B1F3A] px-3.5 sm:px-5 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#D4AF37]/30 rounded-t-2xl shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-white p-1 border border-[#D4AF37] flex items-center justify-center overflow-hidden">
                     <img
                       src="/pwa-512x512.png"
