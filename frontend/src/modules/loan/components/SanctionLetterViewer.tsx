@@ -7,7 +7,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Printer,
-  Globe,
   ShieldCheck,
   FileText,
   Edit3,
@@ -154,7 +153,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
   onClose,
   isModal = false,
 }) => {
-  const [language, setLanguage] = useState<DocumentLanguage>('en');
+  const language = 'en' as DocumentLanguage;
   const [activeSection, setActiveSection] = useState<DocumentViewSection>('all');
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
   const [clauseSearch, setClauseSearch] = useState('');
@@ -233,59 +232,12 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
       {/* ─── Top Control Toolbar (Hidden in Print) ─── */}
       <div className="print:hidden bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Language Switcher */}
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setLanguage('en')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                language === 'en'
-                  ? 'bg-[#0B1F3A] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#0B1F3A]'
-              }`}
-            >
-              <span
-                className={`px-1 py-0.2 rounded text-[9.5px] font-manrope font-extrabold leading-tight ${
-                  language === 'en' ? 'bg-[#D4AF37] text-[#0B1F3A]' : 'bg-slate-200 text-slate-700'
-                }`}
-              >
-                EN
-              </span>
-              <span>English</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('ta')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                language === 'ta'
-                  ? 'bg-[#0B1F3A] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#0B1F3A]'
-              }`}
-            >
-              <span
-                className={`px-1 py-0.2 rounded text-[9.5px] font-bold leading-tight ${
-                  language === 'ta' ? 'bg-[#D4AF37] text-[#0B1F3A]' : 'bg-slate-200 text-slate-700'
-                }`}
-              >
-                த
-              </span>
-              <span>தமிழ் (Tamil)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('bilingual')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                language === 'bilingual'
-                  ? 'bg-[#0B1F3A] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#0B1F3A]'
-              }`}
-            >
-              <Globe
-                size={13}
-                className={language === 'bilingual' ? 'text-[#D4AF37]' : 'text-slate-500'}
-              />
-              <span>Bilingual (இருமொழி)</span>
-            </button>
+          <div className="text-[11px] font-manrope tabular-nums font-semibold text-slate-500 flex items-center gap-2">
+            <span>
+              A/C: <strong className="text-[#0B1F3A]">{docData.loanAccountNo}</strong>
+            </span>
+            <span className="text-slate-300">•</span>
+            <span>{docData.sanctionDate}</span>
           </div>
 
           {/* Actions */}
@@ -768,19 +720,19 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                     const rowBg = idx % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/45';
                     return (
                       <tr key={row.lLabel} className={rowBg}>
-                        <td className="py-2 px-3.5 text-slate-600 font-medium">{row.lLabel}</td>
+                        <td className="py-2.5 px-3.5 text-slate-600 font-medium align-middle">{row.lLabel}</td>
                         <td
-                          className={`py-2 px-3.5 text-right font-manrope tabular-nums border-r border-slate-300 ${
+                          className={`py-2.5 px-3.5 text-right font-manrope tabular-nums border-r border-slate-300 align-middle whitespace-nowrap ${
                             row.lBold ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'
                           }`}
                         >
                           {row.lVal}
                         </td>
-                        <td className={`py-2 px-3.5 ${row.rBg || ''} ${row.rLabelClass || 'text-slate-600 font-medium'}`}>
+                        <td className={`py-2.5 px-3.5 align-middle ${row.rBg || ''} ${row.rLabelClass || 'text-slate-600 font-medium'}`}>
                           {row.rLabel}
                         </td>
                         <td
-                          className={`py-2 px-3.5 text-right font-manrope tabular-nums ${row.rBg || ''} ${
+                          className={`py-2.5 px-3.5 text-right font-manrope tabular-nums align-middle whitespace-nowrap ${row.rBg || ''} ${
                             row.rClass || 'font-medium text-[#0B1F3A]'
                           }`}
                         >
@@ -793,12 +745,15 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                 <tfoot>
                   <tr className="bg-emerald-50/95 border-t-2 border-emerald-600">
                     <td
-                      colSpan={3}
-                      className="py-2.5 px-3.5 text-emerald-950 font-extrabold uppercase text-[11px] tracking-wide"
+                      colSpan={2}
+                      className="py-2.5 px-3.5 text-xs font-semibold text-slate-600 bg-white border-r border-slate-300 align-middle"
                     >
+                      All figures in Indian Rupees (INR)
+                    </td>
+                    <td className="py-2.5 px-3.5 text-emerald-950 font-extrabold uppercase text-[11px] tracking-wide align-middle">
                       Net Disbursement Payable (A − B − C)
                     </td>
-                    <td className="py-2.5 px-3.5 text-right font-manrope tabular-nums font-extrabold text-sm text-emerald-900">
+                    <td className="py-2.5 px-3.5 text-right font-manrope tabular-nums font-extrabold text-sm text-emerald-900 align-middle whitespace-nowrap">
                       {formatINR(docData.netDisbursementAmount)}
                     </td>
                   </tr>

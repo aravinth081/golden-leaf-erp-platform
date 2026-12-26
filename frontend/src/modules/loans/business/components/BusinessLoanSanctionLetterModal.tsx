@@ -385,19 +385,19 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                         },
                       ].map((row, idx) => (
                         <tr key={row.lLabel} className={idx % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/45'}>
-                          <td className="py-1.5 px-3 text-slate-600 font-medium">{row.lLabel}</td>
+                          <td className="py-2 px-3 text-slate-600 font-medium align-middle">{row.lLabel}</td>
                           <td
-                            className={`py-1.5 px-3 text-right border-r border-slate-300 ${
+                            className={`py-2 px-3 text-right border-r border-slate-300 align-middle whitespace-nowrap ${
                               row.lBold ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'
                             }`}
                           >
                             {row.lVal}
                           </td>
-                          <td className={`py-1.5 px-3 ${row.rBg || ''} ${row.rLabelClass || 'text-slate-600'}`}>
+                          <td className={`py-2 px-3 align-middle ${row.rBg || ''} ${row.rLabelClass || 'text-slate-600'}`}>
                             {row.rLabel}
                           </td>
                           <td
-                            className={`py-1.5 px-3 text-right font-mono ${row.rBg || ''} ${
+                            className={`py-2 px-3 text-right font-mono align-middle whitespace-nowrap ${row.rBg || ''} ${
                               row.rClass || 'text-[#0B1F3A]'
                             }`}
                           >
@@ -409,12 +409,15 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                     <tfoot>
                       <tr className="bg-emerald-50/95 border-t-2 border-emerald-600">
                         <td
-                          colSpan={3}
-                          className="py-2 px-3 font-extrabold text-emerald-950 uppercase text-[11px]"
+                          colSpan={2}
+                          className="py-2 px-3 text-xs font-semibold text-slate-600 bg-white border-r border-slate-300 align-middle"
                         >
+                          All figures in Indian Rupees (INR)
+                        </td>
+                        <td className="py-2 px-3 font-extrabold text-emerald-950 uppercase text-[11px] align-middle">
                           Net Disbursement Payable (A − B − C)
                         </td>
-                        <td className="py-2 px-3 text-right font-extrabold text-emerald-900 font-mono">
+                        <td className="py-2 px-3 text-right font-extrabold text-emerald-900 font-mono align-middle whitespace-nowrap">
                           {formatINR(mappedSanction.netDisbursementAmount)}
                         </td>
                       </tr>

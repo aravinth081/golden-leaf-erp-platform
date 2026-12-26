@@ -246,8 +246,9 @@ export function buildBusinessLoanPrintHtml(
           </tbody>
           <tfoot>
             <tr>
-              <td colspan="3" class="emerald-bg strong" style="border-top:2px solid #059669;color:#064E3B;text-transform:uppercase;">Net Disbursement Payable (A &minus; B &minus; C)</td>
-              <td class="right emerald-bg strong green-lg mono" style="border-top:2px solid #059669;">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</td>
+              <td colspan="2" style="border-top:2px solid #059669;border-right:1px solid #CBD5E1;background:#FFFFFF;color:#475569;font-weight:600;">All figures in Indian Rupees (INR)</td>
+              <td class="emerald-bg strong" style="border-top:2px solid #059669;color:#064E3B;text-transform:uppercase;">Net Disbursement Payable (A &minus; B &minus; C)</td>
+              <td class="right emerald-bg strong green-lg mono" style="border-top:2px solid #059669;white-space:nowrap;">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</td>
             </tr>
           </tfoot>
         </table>
