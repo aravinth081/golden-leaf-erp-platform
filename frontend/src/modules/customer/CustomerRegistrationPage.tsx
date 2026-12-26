@@ -1673,9 +1673,8 @@ const CustomerRegistrationPage: React.FC = () => {
         ? normalizeLoanCycle(resolvedEnrollmentGroup.collectionFrequency)
         : 'Weekly';
     // For CRE: interest rate is strictly derived from policy slab (cannot override)
-    // For Admin/BM/CM: allow custom rate override if entered in formData.interestRateAnnual
-    const customRate = isCRE ? undefined : formData.interestRateAnnual;
-    const baseCalc = calculateGroupLoanFees(P, weeks, customRate, cycle);
+    // Admin-configured rate slabs apply automatically for all field & branch registrations (no employee override)
+    const baseCalc = calculateGroupLoanFees(P, weeks, undefined, cycle);
 
     const bmInstallment = Number(resolvedEnrollmentGroup?.installmentAmount || 0);
     const matchesGroupPrincipal =
@@ -1756,12 +1755,10 @@ const CustomerRegistrationPage: React.FC = () => {
       const weeks = Number(formData.tenorWeeks);
       if (weeks > 0) {
         const slab = getGroupLoanSlabForWeeks(weeks);
-        if (isCRE) {
-          setFormData(prev => ({
-            ...prev,
-            interestRateAnnual: String(slab.interestRate),
-          }));
-        }
+        setFormData(prev => ({
+          ...prev,
+          interestRateAnnual: String(slab.interestRate),
+        }));
       }
     };
     window.addEventListener('glf-group-loan-slabs-updated', handleSlabsUpdated);

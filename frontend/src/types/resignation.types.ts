@@ -23,6 +23,8 @@ export type ResignationStatus =
   | 'STAGE_2_APPROVED_STAGE_3_PENDING' // Stage 3: Awaiting Admin acceptance
   | 'STAGE_3_APPROVED_STAGE_4_PENDING' // Stage 4: Awaiting HR final check & relieving approval
   | 'PENDING_ADMIN_SINGLE_STEP'        // HR 1-Step: Applied by HR, awaiting Admin only
+  | 'RESIGNATION_APPROVED_NOTICE_PERIOD' // Approved with future effective relieving date (still on notice)
+  | 'SCHEDULED_RELIEVING'              // HR finalized with future effective relieving date (active until LWD)
   | 'FINAL_APPROVED_RELIEVED'          // Resignation approved & relieved (Stage 4 HR OR HR 1-Step Admin)
   | 'STAGE_3_APPROVED_RELIEVED'        // Legacy relieved status (preserved for backwards compatibility)
   | 'WITHDRAWN'                        // Withdrawn by employee before final relieving
@@ -133,6 +135,9 @@ export interface ResignationRecord {
 
   createdAt: string;
   updatedAt: string;
+  effectiveRelievingDate?: string;
+  scheduledRelievingApprovedAt?: string;
+  relievedTimestampIso?: string;
   withdrawnAt?: string;
   withdrawalReason?: string;
 }

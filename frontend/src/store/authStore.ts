@@ -139,18 +139,35 @@ export const useAuthStore = create<AuthStore>()(
         if (user) {
           const isNewUserLogin = !prevUser || prevUser.uid !== user.uid;
           const role = user.customClaims?.role;
-          if (isNewUserLogin && (role === 'admin' || role === 'area_manager')) {
+          if (
+            isNewUserLogin &&
+            (canSwitchAllBranches(
+              role,
+              user.customClaims?.homeBranchId || user.customClaims?.branchId,
+              user.customClaims?.homeBranchName || user.customClaims?.branchName
+            ) ||
+              role === 'admin' ||
+              role === 'area_manager' ||
+              role === 'hr_payroll_manager' ||
+              String(role) === 'super_admin')
+          ) {
+            const persistedScope = useUIStore.getState().selectedBranchId;
             const currentBranch = String(user.customClaims?.branchId || '').trim();
             const homeBranch = String(user.customClaims?.homeBranchId || '').trim();
-            // On fresh Admin/Area Manager login, default to consolidated All Branches view
-            if (!currentBranch || currentBranch === homeBranch) {
+            const targetScope =
+              persistedScope && persistedScope.trim()
+                ? persistedScope.trim()
+                : !currentBranch || currentBranch === homeBranch
+                  ? 'all'
+                  : currentBranch;
+            if (targetScope === 'all') {
               user.customClaims = {
                 ...user.customClaims,
                 branchId: 'all',
                 branchName: 'All Branches',
               };
             }
-            useUIStore.getState().setSelectedBranchId(user.customClaims?.branchId || 'all');
+            useUIStore.getState().setSelectedBranchId(targetScope);
           } else if (user.customClaims?.branchId) {
             useUIStore.getState().setSelectedBranchId(user.customClaims.branchId);
           }
@@ -229,6 +246,12 @@ export const useAuthStore = create<AuthStore>()(
           ? 'All Branches'
           : matched?.name || branchName || resolvedId;
 
+        const prevClaimBranch = String(current.customClaims?.branchId || '').trim().toLowerCase();
+        const prevSelected = String(useUIStore.getState().selectedBranchId || '').trim().toLowerCase();
+        const changed =
+          prevClaimBranch !== resolvedId.trim().toLowerCase() ||
+          prevSelected !== resolvedId.trim().toLowerCase();
+
         const nextUser: AuthUser = {
           ...current,
           customClaims: {
@@ -253,7 +276,7 @@ export const useAuthStore = create<AuthStore>()(
         useUIStore.getState().setSelectedBranchId(resolvedId);
         set({ user: nextUser, lastActivity: Date.now() });
 
-        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        if (changed && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
           window.dispatchEvent(
             new CustomEvent('glf-branch-switched', {
               detail: { branchId: resolvedId, branchName: resolvedName },
@@ -266,7 +289,11 @@ export const useAuthStore = create<AuthStore>()(
           );
         }
 
-        return { branchId: resolvedId, branchName: resolvedName };
+        return { branchId: resolvedId, branchName: resolvedName, changed } as {
+          branchId: string;
+          branchName: string;
+          changed?: boolean;
+        };
       },
 
       // Terminate active session and purge storage

@@ -34,6 +34,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
 
   const [principalAmount, setPrincipalAmount] = useState<number>(0);
   const [accruedInterestInput, setAccruedInterestInput] = useState<string>('');
+  const [closureType, setClosureType] = useState<'MATURITY_CLOSE' | 'PRECLOSE'>('MATURITY_CLOSE');
   const [isPawnTicketSurrendered, setIsPawnTicketSurrendered] = useState(true);
   const [isTrayPhotoMatched, setIsTrayPhotoMatched] = useState(true);
   const [borrowerAcknowledgedName, setBorrowerAcknowledgedName] = useState('');
@@ -43,6 +44,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
     if (!isOpen || !loan) return;
     setPrincipalAmount(Math.round(Number(loan.sanctionedLoanAmount) || 0));
     setAccruedInterestInput(String(computeDefaultAccruedInterest(loan)));
+    setClosureType('MATURITY_CLOSE');
     setBorrowerAcknowledgedName(loan.customerName || '');
     setIsPawnTicketSurrendered(true);
     setIsTrayPhotoMatched(true);
@@ -89,7 +91,10 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const parsedInterest = parseFloat(accruedInterestInput);
   const accruedInterestAmount =
     Number.isFinite(parsedInterest) && parsedInterest > 0 ? Math.round(parsedInterest) : 0;
-  const totalSettlement = principalAmount + accruedInterestAmount;
+  const preclosureChargePercent = closureType === 'PRECLOSE' ? 1 : 0;
+  const preclosureChargeAmount =
+    closureType === 'PRECLOSE' ? Math.round(principalAmount * 0.01) : 0;
+  const totalSettlement = principalAmount + accruedInterestAmount + preclosureChargeAmount;
   const isAlreadyRedeemed = loan.status === 'REDEEMED_PACKET_RELEASED';
 
   const handleInterestChange = (raw: string) => {
@@ -135,6 +140,9 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
     const updated = goldLoanService.redeemAndReleasePacket(loan.id, {
       principalPaid: principalAmount,
       accruedInterestPaid: accruedInterestAmount,
+      closureType,
+      preclosureChargePercent,
+      preclosureChargeAmount,
       branchManagerName: currentUser?.displayName || 'Branch Manager',
       borrowerSignatureName: borrowerAcknowledgedName.trim() || loan.customerName,
     });
@@ -184,8 +192,9 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
           <div style="text-align: center;">
             <span class="badge">PART B: GOLD ORNAMENT REDEMPTION & SAFE VAULT RELEASE ACKNOWLEDGMENT</span>
           </div>
-          <div class="meta-grid">
+          <div class="meta-grid" style="grid-template-columns: repeat(4, 1fr);">
             <div><span class="meta-label">Redemption Date</span><div class="meta-val">${loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}</div></div>
+            <div><span class="meta-label">Closure Type</span><div class="meta-val">${loan.redemption?.closureType === 'PRECLOSE' ? 'Preclose (1% Charge)' : 'Maturity Close (0% Charge)'}</div></div>
             <div><span class="meta-label">Total Amount Paid</span><div class="meta-val" style="color: #065F46;">₹${Number(loan.redemption?.totalSettledAmount || totalSettlement).toLocaleString('en-IN')}.00</div></div>
             <div><span class="meta-label">Receipt Number</span><div class="meta-val" style="font-family: monospace;">${loan.redemption?.receiptNo || 'REC-SETTLED'}</div></div>
           </div>
@@ -348,7 +357,83 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  {/* Closure Option Selector: Maturity Close vs Preclose */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setClosureType('MATURITY_CLOSE')}
+                      className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                        closureType === 'MATURITY_CLOSE'
+                          ? 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-sm'
+                          : 'bg-white text-[#0B1F3A] border-slate-200 hover:border-emerald-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wide">
+                          Maturity Close
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            closureType === 'MATURITY_CLOSE'
+                              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          }`}
+                        >
+                          No Charges (0%)
+                        </span>
+                      </div>
+                      <p
+                        className={`text-[10.5px] mt-1 ${
+                          closureType === 'MATURITY_CLOSE' ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        Standard closure on maturity — no pre-closure penalty deducted.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setClosureType('PRECLOSE')}
+                      className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                        closureType === 'PRECLOSE'
+                          ? 'bg-[#0B1F3A] text-white border-[#D4AF37] shadow-sm'
+                          : 'bg-white text-[#0B1F3A] border-slate-200 hover:border-amber-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wide">
+                          Preclose
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            closureType === 'PRECLOSE'
+                              ? 'bg-amber-400/20 text-[#F5D061] border border-[#D4AF37]/50'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          1% Preclosure Charges
+                        </span>
+                      </div>
+                      <p
+                        className={`text-[10.5px] mt-1 ${
+                          closureType === 'PRECLOSE' ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        1% pre-closure charges applicable (+₹{Math.round(principalAmount * 0.01).toLocaleString('en-IN')}) added to total settlement.
+                      </p>
+                    </button>
+                  </div>
+
+                  {closureType === 'PRECLOSE' && (
+                    <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-900 flex items-center justify-between gap-2 flex-wrap">
+                      <span>1% Pre-Closure Charges Applicable (1% on Sanctioned Principal)</span>
+                      <span className="font-mono font-black text-amber-950">
+                        + ₹{preclosureChargeAmount.toLocaleString('en-IN')}.00 added to Total
+                      </span>
+                    </div>
+                  )}
+
+                  <div className={`grid grid-cols-1 gap-3.5 ${closureType === 'PRECLOSE' ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
                     {/* Principal Amount */}
                     <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs">
                       <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -387,6 +472,21 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                       </span>
                     </div>
 
+                    {/* 1% Pre-Closure Charges (shown when Preclose is selected) */}
+                    {closureType === 'PRECLOSE' && (
+                      <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-3 shadow-2xs">
+                        <span className="block text-[10px] font-bold text-amber-900 uppercase tracking-wider mb-1">
+                          Preclose Charges (1%)
+                        </span>
+                        <div className="text-base font-black font-mono text-amber-950 tabular-nums">
+                          ₹{preclosureChargeAmount.toLocaleString('en-IN')}.00
+                        </div>
+                        <span className="block text-[10px] text-amber-800 mt-0.5">
+                          1% pre-closure applicable
+                        </span>
+                      </div>
+                    )}
+
                     {/* Total Settlement Payable */}
                     <div className="bg-[#0B1F3A] border border-[#D4AF37]/50 rounded-xl p-3 shadow-xs text-white flex flex-col justify-between">
                       <span className="block text-[10px] font-bold text-[#F5D061] uppercase tracking-wider mb-1">
@@ -396,7 +496,9 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                         ₹{totalSettlement.toLocaleString('en-IN')}.00
                       </div>
                       <span className="block text-[10px] text-slate-300 mt-0.5">
-                        Principal + Interest Closure
+                        {closureType === 'PRECLOSE'
+                          ? 'Principal + Interest + 1% Preclose'
+                          : 'Principal + Interest (No Charges)'}
                       </span>
                     </div>
                   </div>
@@ -462,11 +564,19 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[11px] bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-[11px] bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                   <div>
                     <span className="text-slate-500 block text-[9px] uppercase font-bold">Redemption Date</span>
                     <strong className="text-[#0B1F3A]">
                       {loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Closure Type</span>
+                    <strong className="text-[#0B1F3A]">
+                      {loan.redemption?.closureType === 'PRECLOSE'
+                        ? `Preclose (1%: ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
+                        : 'Maturity Close (0% Charge)'}
                     </strong>
                   </div>
                   <div>

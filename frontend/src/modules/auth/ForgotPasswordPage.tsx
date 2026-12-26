@@ -9,6 +9,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mail, ArrowLeft, CheckCircle, AlertTriangle } from 'lucide-react';
+import { isRelievedLockActive } from '../../services/employeeOffboardingSecurityService';
 
 const resetSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -28,10 +29,16 @@ export const ForgotPasswordPage: React.FC = () => {
     resolver: zodResolver(resetSchema),
   });
 
-  const onSubmit = async (_data: ResetForm) => {
+  const onSubmit = async (data: ResetForm) => {
     setIsSubmitting(true);
-    // Simulate instant dispatch
+    // Block any reset workflow execution for relieved accounts without leaking employment details publicly
+    const isRelieved = isRelievedLockActive({ email: data.email });
     setTimeout(() => {
+      if (isRelieved) {
+        setIsSuccess(true);
+        setIsSubmitting(false);
+        return;
+      }
       setIsSuccess(true);
       setIsSubmitting(false);
     }, 400);

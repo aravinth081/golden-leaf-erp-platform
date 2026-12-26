@@ -16,7 +16,7 @@ import {
   Wallet, Clock, X, BarChart3, UserCog, MapPin,
   AlertTriangle, Calendar, Shield, Eye, Briefcase,
   Database, Server, ClipboardList, TrendingUp, Banknote, Coins,
-  Landmark, Send, DollarSign, Building2
+  Landmark, Send, DollarSign, Building2, Percent
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
 import { canSwitchAllBranches, isAdminOrSuperAdminRole, normalizeUserRole, ROLE_LABELS, type UserRole } from '../../types';
@@ -28,6 +28,7 @@ import {
   getSidebarItemKey,
   resolveActiveSidebarTarget,
 } from '../../utils/sidebarActiveState';
+import { isDailyClosingEnabledForRole } from '../../utils/featureFlags';
 const goldenLeafLogo = '/logo-icon.png';
 
 interface SubNavItem {
@@ -79,6 +80,19 @@ const navItems: NavItem[] = [
     ],
   },
   {
+    path: '/admin/loans/rate-settings',
+    label: 'Loan Interest & Fee Settings',
+    icon: <Percent size={20} />,
+    roles: ['admin'],
+    subItems: [
+      { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest & Fees', roles: ['admin'] },
+      { path: '/admin/loans/gold-rate-slabs', label: 'Gold Loan Interest & Fees', roles: ['admin'] },
+      { path: '/admin/loans/business-rate-slabs', label: 'Business Loan Interest & Fees', roles: ['admin'] },
+      { path: '/admin/loans/rate-history', label: 'Rate Revision History', roles: ['admin'] },
+      { path: '/admin/loans/rate-audit-logs', label: 'Loan Configuration Audit Logs', roles: ['admin'] },
+    ],
+  },
+  {
     path: '/collections-menu',
     label: 'Collections & Closing',
     icon: <Wallet size={20} />,
@@ -113,6 +127,8 @@ const navItems: NavItem[] = [
     roles: ['admin'],
     subItems: [
       { path: '/employees', label: 'All Employees', roles: ['admin'] },
+      { path: '/employee-management/onboarding', label: 'Employee Onboarding', roles: ['admin'] },
+      { path: '/employee-management/offer-letters', label: 'Offer Letters', roles: ['admin'] },
       { path: '/admin/staff-profiles', label: 'Staff Profile Management', roles: ['admin'] },
       { path: '/admin/compensation', label: 'Fix Role & Staff Pay', roles: ['admin'] },
       { path: '/admin/roles-permissions', label: 'Roles & Permissions', roles: ['admin'] },
@@ -164,7 +180,6 @@ const navItems: NavItem[] = [
       { path: '/reports/outstanding', label: 'Outstanding Report', roles: ['admin'] },
       { path: '/reports/loan', label: 'Loan Report', roles: ['admin'] },
       { path: '/reports/employee', label: 'Employee Report', roles: ['admin'] },
-      { path: '/reports/attendance', label: 'Attendance Report', roles: ['admin'] },
       { path: '/reports/branch', label: 'Branch Report', roles: ['admin'] },
     ],
   },
@@ -186,25 +201,43 @@ const navItems: NavItem[] = [
   // ── HR & PAYROLL FINANCE MANAGER (COMPANY-WIDE) ──
   { path: '/dashboard', label: 'HR & Payroll Dashboard', icon: <LayoutDashboard size={20} />, roles: ['hr_payroll_manager'] },
   {
+    path: '/employee-management',
+    label: 'Employee Management',
+    icon: <Users size={20} />,
+    roles: ['hr_payroll_manager'],
+    subItems: [
+      { path: '/employee-management/directory', label: 'Employee Directory', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/master-kyc', label: 'Employee Master & KYC', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/offer-letters', label: 'Offer Letters (Track)', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/attendance-live', label: 'Live Attendance Dashboard', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/attendance-register', label: 'Daily Attendance Register', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/attendance-monthly', label: 'Monthly Attendance', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/attendance-corrections', label: 'Attendance Correction', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/shifts', label: 'Shift & Roster Management', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/leave', label: 'Leave Management', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/overtime', label: 'Overtime Management', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/documents', label: 'Employee Documents', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/performance', label: 'Employee Performance', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/exit', label: 'Exit & Offboarding', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/reports', label: 'Employee Reports', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/attendance-reports', label: 'Attendance Reports', roles: ['hr_payroll_manager'] },
+    ],
+  },
+  {
     path: '/hr-payroll',
     label: 'HR & Payroll Finance',
     icon: <DollarSign size={20} />,
     roles: ['hr_payroll_manager'],
     subItems: [
       { path: '/hr-payroll', label: 'Payroll Engine & NEFT', roles: ['hr_payroll_manager'] },
-      { path: '/employees', label: 'Employee Master & KYC', roles: ['hr_payroll_manager'] },
-      { path: '/attendance', label: 'Attendance, Leave & Exit', roles: ['hr_payroll_manager'] },
+      { path: '/hr-payroll?tab=ctc', label: 'Salary Structure & Revisions', roles: ['hr_payroll_manager'] },
+      { path: '/hr-payroll?tab=compliance', label: 'Payroll Approvals & Statutory', roles: ['hr_payroll_manager'] },
+      { path: '/hr-payroll?tab=exit', label: 'Full & Final Settlement Processing', roles: ['hr_payroll_manager'] },
     ],
   },
   {
-    path: '/customers',
-    label: 'Manage Customers',
-    icon: <Users size={20} />,
-    roles: ['hr_payroll_manager'],
-  },
-  {
     path: '/loans',
-    label: 'Loans',
+    label: 'Cross-Verification',
     icon: <Briefcase size={20} />,
     roles: ['hr_payroll_manager'],
     subItems: [
@@ -214,15 +247,9 @@ const navItems: NavItem[] = [
     ],
   },
   {
-    path: '/collections/daily',
-    label: 'Collections',
-    icon: <Wallet size={20} />,
-    roles: ['hr_payroll_manager'],
-  },
-  {
-    path: '/daily-closing',
-    label: 'Daily Closing',
-    icon: <Lock size={20} />,
+    path: '/customers',
+    label: 'Manage Customers',
+    icon: <Users size={20} />,
     roles: ['hr_payroll_manager'],
   },
   {
@@ -233,9 +260,6 @@ const navItems: NavItem[] = [
     subItems: [
       { path: '/reports/all', label: 'All Reports', roles: ['hr_payroll_manager'] },
       { path: '/reports/customer', label: 'Customer Report', roles: ['hr_payroll_manager'] },
-      { path: '/reports/collection', label: 'Collection Report', roles: ['hr_payroll_manager'] },
-      { path: '/reports/daily', label: 'Daily Overall Report', roles: ['hr_payroll_manager'] },
-      { path: '/reports/attendance', label: 'Attendance Report', roles: ['hr_payroll_manager'] },
     ],
   },
   { path: '/my-payslips', label: 'My Payslips', icon: <FileText size={20} />, roles: ['hr_payroll_manager'] },
@@ -289,7 +313,6 @@ const navItems: NavItem[] = [
       { path: '/reports/outstanding', label: 'Outstanding Report', roles: ['branch_manager'] },
       { path: '/reports/loan', label: 'Loan Report', roles: ['branch_manager'] },
       { path: '/reports/employee', label: 'Employee Report', roles: ['branch_manager'] },
-      { path: '/reports/attendance', label: 'Attendance Report', roles: ['branch_manager'] },
       { path: '/reports/branch', label: 'Branch Report', roles: ['branch_manager'] },
     ],
   },
@@ -367,6 +390,7 @@ export const Sidebar: React.FC = () => {
     '/collections-menu': true,
     '/collections-bm': true,
     '/branches': true,
+    '/employee-management': true,
     '/employees': true,
     '/admin/monitoring': true,
     '/reports': true,
@@ -461,6 +485,14 @@ export const Sidebar: React.FC = () => {
   const filteredItems = navItems.filter((item) => {
     if (!userRole || !item.roles.includes(userRole)) return false;
     if (isAdminSession && item.path === '/fixed-deposits/referral') return false;
+    if (
+      !isDailyClosingEnabledForRole(userRole) &&
+      (item.path === '/daily-closing' ||
+        item.path === '/total-group-closing' ||
+        item.path === '/collections/eod')
+    ) {
+      return false;
+    }
     return true;
   });
 
@@ -480,7 +512,13 @@ export const Sidebar: React.FC = () => {
       area_manager: ['monitoring', 'reports', 'branches'],
       collection_agent: ['demand/collection', 'collections', 'attendance'],
       recovery_officer: ['demand/collection', 'collections/late', 'attendance'],
-      hr_payroll_manager: ['hr-payroll', 'attendance', 'admin/compensation'],
+      hr_payroll_manager: [
+        'employee-management/overview',
+        'employee-management/directory',
+        'hr-attendance/live',
+        'hr-attendance/register',
+        'hr-payroll',
+      ],
       accountant: ['collections/closing', 'printing', 'reports'],
       auditor: ['audit-logs', 'reports', 'monitoring'],
     };

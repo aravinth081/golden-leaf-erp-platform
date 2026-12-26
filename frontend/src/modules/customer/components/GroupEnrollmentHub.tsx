@@ -126,6 +126,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
   const [newGroupId, setNewGroupId] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupPhone, setNewGroupPhone] = useState('');
+  const [newGroupBranchId, setNewGroupBranchId] = useState('');
   const [newGroupEmpId, setNewGroupEmpId] = useState('');
   const [newGroupDay, setNewGroupDay] = useState<CollectionWeekday | ''>('');
   const [newGroupFrequency, setNewGroupFrequency] = useState<LoanCollectionCycle>('Weekly');
@@ -206,15 +207,18 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
     };
   }, []);
 
+  const activeNewGroupBranchId =
+    branchId && branchId.trim().toLowerCase() !== 'all' ? branchId : newGroupBranchId;
+
   const branchEmployees = useMemo(
     () =>
-      getBranchAssignableEmployees(branchId, {
+      getBranchAssignableEmployees(activeNewGroupBranchId || '', {
         branches: getStoredBranches(),
         staffProfiles,
         includeAllBranchCROs: false,
         fieldOfficersOnly: true,
       }),
-    [branchId, staffProfiles]
+    [activeNewGroupBranchId, staffProfiles]
   );
 
   const selectedGroup = useMemo(() => {
@@ -272,7 +276,10 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
   }, [groups, clients, customers, applicants]);
 
   const handleOpenNewGroup = () => {
-    setNewGroupId(generateNextGroupId(branchId));
+    const isAllMode = !branchId || branchId.trim().toLowerCase() === 'all';
+    const initialPhysicalBranch = isAllMode ? '' : branchId;
+    setNewGroupBranchId(initialPhysicalBranch);
+    setNewGroupId(generateNextGroupId(initialPhysicalBranch || getStoredBranches()[0]?.id || 'BR-01'));
     setNewGroupName('');
     setNewGroupPhone('');
     setGroupIdError('');
@@ -357,12 +364,29 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
         ? Math.max(0, finalTotalPayable - parsedAmount)
         : feeSummary.totalInterest;
 
+    const targetBranchToken =
+      branchId && branchId.trim().toLowerCase() !== 'all' ? branchId : newGroupBranchId;
+    const storedBranches = getStoredBranches();
+    const targetBranch = storedBranches.find(
+      (b) =>
+        b.id.toLowerCase() === String(targetBranchToken || '').trim().toLowerCase() ||
+        (b.code || '').toLowerCase() === String(targetBranchToken || '').trim().toLowerCase()
+    );
+    if (!targetBranchToken || targetBranchToken.trim().toLowerCase() === 'all' || !targetBranch) {
+      addToast({
+        type: 'error',
+        title: 'Operating Branch Required',
+        message: 'Please select a physical operating branch for this new collection group.',
+      });
+      return;
+    }
+
     const created: BranchCollectionGroup = {
       id: trimmedId,
       name: trimmedName,
       ...(cleanPhone ? { groupPhone: cleanPhone } : {}),
-      branchId: branchId || 'BR-01',
-      branchName: branchName || 'Main Branch',
+      branchId: targetBranch.id,
+      branchName: targetBranch.name,
       ...(chosenEmp
         ? {
             assignedEmployeeId: chosenEmp.id,
@@ -437,6 +461,7 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                 const count = groupCountMap.get(g.id) ?? 0;
                 const freq = g.collectionFrequency || 'Weekly';
                 const metaParts = [
+                  !branchId || branchId.trim().toLowerCase() === 'all' ? g.branchName : null,
                   `${count} Member${count === 1 ? '' : 's'}`,
                   g.groupPhone ? `Tel: ${g.groupPhone}` : null,
                   g.loanAmount ? `₹${g.loanAmount.toLocaleString('en-IN')}` : null,
@@ -774,6 +799,34 @@ export const GroupEnrollmentHub: React.FC<GroupEnrollmentHubProps> = ({
                 onSubmit={handleCreateNewGroup}
                 className="p-5 space-y-4 overflow-y-auto custom-scrollbar"
               >
+                {(!branchId || branchId.trim().toLowerCase() === 'all') && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                      Physical Operating Branch *
+                    </label>
+                    <select
+                      required
+                      value={newGroupBranchId}
+                      onChange={(e) => {
+                        const nextBId = e.target.value;
+                        setNewGroupBranchId(nextBId);
+                        setNewGroupEmpId('');
+                        if (nextBId) {
+                          setNewGroupId(generateNextGroupId(nextBId));
+                        }
+                      }}
+                      className="w-full h-[40px] px-3 rounded-xl bg-amber-50/40 border border-amber-300 text-xs font-bold text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37]"
+                    >
+                      <option value="">-- Select Physical Branch for New Group --</option>
+                      {getStoredBranches().map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} {b.code ? `(${b.code})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">

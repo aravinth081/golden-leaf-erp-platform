@@ -15,6 +15,8 @@ import {
   getMonitoredCollections,
 } from './monitoringDataService';
 import { getStoredEODSettlements, type EODSettlementRecord } from './eodService';
+import { getAuthenticatedSessionRole } from '../utils/adminVisibility';
+import { isDailyClosingEnabledForRole } from '../utils/featureFlags';
 import {
   mergeEmployeeDirectory,
   doesEmployeeMatchBranch,
@@ -936,6 +938,10 @@ export async function fetchDailyBranchEODSnapshotsFromSupabase(
   force: boolean = false
 ): Promise<DailyBranchEODSnapshot[]> {
   const localSnaps = getStoredDailyBranchEODSnapshots();
+  const sessionRole = getAuthenticatedSessionRole();
+  if (sessionRole && !isDailyClosingEnabledForRole(sessionRole)) {
+    return localSnaps;
+  }
   if (!isSupabaseConfigured() || !supabase) {
     return localSnaps;
   }

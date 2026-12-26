@@ -19,13 +19,27 @@ import {
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../../store';
 import { getStoredBranches } from '../../../services/branchService';
-import { matchBranchId } from '../../../services/creditManagerService';
 import { type BranchCollectionGroup } from '../../../services/monitoringDataService';
 import { GroupEnrollmentHub } from '../../customer/components/GroupEnrollmentHub';
-import { canSwitchAllBranches } from '../../../types';
+import { canSwitchAllBranches, normalizeUserRole } from '../../../types';
 import { BranchSwitchPill } from '../../../components/layout/BranchSwitchPill';
+import {
+  formatBranchLabel,
+  isAllBranchesValue,
+  resolveEffectiveBranchId,
+} from '../../../utils/branchScope';
+import { HRGroupLoansView } from '../../hr/verification/HRGroupLoansView';
 
 export const GroupLoanWorkspacePage: React.FC = () => {
+  const currentUser = useAuthStore((s) => s.user);
+  const userRole = normalizeUserRole(currentUser?.customClaims?.role || (currentUser as any)?.role);
+  if (userRole === 'hr_payroll_manager') {
+    return <HRGroupLoansView />;
+  }
+  return <GroupLoanWorkspaceInner />;
+};
+
+const GroupLoanWorkspaceInner: React.FC = () => {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const selectedStoreBranchId = useUIStore((s) => s.selectedBranchId);
@@ -39,43 +53,46 @@ export const GroupLoanWorkspacePage: React.FC = () => {
 
   const { activeBranchId, activeBranchName } = useMemo(() => {
     const list = getStoredBranches();
-    const claimId = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
-    const claimName = currentUser?.customClaims?.branchName || (currentUser as any)?.branchName;
-    const targetToken =
-      canSwitch && selectedStoreBranchId && selectedStoreBranchId !== 'all'
-        ? selectedStoreBranchId
-        : claimId || claimName || (selectedStoreBranchId && selectedStoreBranchId !== 'all' ? selectedStoreBranchId : '');
-
-    const clean = (targetToken || '').trim().toLowerCase();
-    const matched = targetToken
-      ? list.find(
-          (b) =>
-            b.id.trim().toLowerCase() === clean ||
-            (b.code || '').trim().toLowerCase() === clean ||
-            b.name.trim().toLowerCase() === clean
-        ) ||
-        list.find(
-          (b) =>
-            matchBranchId(targetToken, b.id) ||
-            (b.code ? matchBranchId(targetToken, b.code) : false) ||
-            matchBranchId(targetToken, b.name)
-        )
-      : list[0];
-
+    const resolvedId = resolveEffectiveBranchId(selectedStoreBranchId, currentUser, list);
+    if (isAllBranchesValue(resolvedId)) {
+      return {
+        activeBranchId: 'all',
+        activeBranchName: 'All Branches',
+      };
+    }
+    const label = formatBranchLabel(
+      resolvedId || currentUser?.customClaims?.branchId || list[0]?.id,
+      currentUser?.customClaims?.branchName || list[0]?.name,
+      list
+    );
     return {
-      activeBranchId: matched?.id || claimId || list[0]?.id || 'BR-01',
-      activeBranchName: matched?.name || claimName || list[0]?.name || 'Assigned Branch',
+      activeBranchId: resolvedId || list[0]?.id || 'BR-01',
+      activeBranchName: label.name,
     };
-  }, [currentUser, selectedStoreBranchId, canSwitch]);
+  }, [currentUser, selectedStoreBranchId]);
 
   const [selectedGroup, setSelectedGroup] = useState<BranchCollectionGroup | null>(null);
   const [isRegistrationPanelOpen, setIsRegistrationPanelOpen] = useState<boolean>(true);
+  const addToast = useUIStore((s) => s.addToast);
 
   const handleOpenRegistration = (group?: BranchCollectionGroup | null, editClientId?: string) => {
     const targetGroup = group || selectedGroup;
+    if (isAllBranchesValue(activeBranchId) && !targetGroup && !editClientId) {
+      addToast({
+        type: 'warning',
+        title: 'Select Group or Operating Branch',
+        message: 'When viewing All Branches, please select a Collection Group or switch to a physical branch before onboarding.',
+      });
+      return;
+    }
     const params = new URLSearchParams();
     if (targetGroup?.id) {
       params.set('groupId', targetGroup.id);
+      if (targetGroup.branchId) {
+        params.set('branchId', targetGroup.branchId);
+      }
+    } else if (activeBranchId && !isAllBranchesValue(activeBranchId)) {
+      params.set('branchId', activeBranchId);
     }
     if (editClientId) {
       params.set('editClientId', editClientId);
@@ -104,7 +121,7 @@ export const GroupLoanWorkspacePage: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2.5">
             {canSwitch ? (
-              <BranchSwitchPill />
+              <BranchSwitchPill allowAllForAdmin pendingSource="group" />
             ) : (
               <div className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-white">
                 <Building2 size={13} className="text-[#D4AF37]" />

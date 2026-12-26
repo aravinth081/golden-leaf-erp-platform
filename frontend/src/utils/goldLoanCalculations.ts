@@ -202,6 +202,125 @@ export function computeDefaultAccruedInterest(
   return Math.max(0, Math.round((sanctioned * rate) / 100 / 12));
 }
 
+export interface GoldLoanAmortizationRow {
+  month: number;
+  openingBalance: number;
+  emiAmount: number;
+  principalComponent: number;
+  interestComponent: number;
+  closingBalance: number;
+}
+
+export interface GoldLoanReducingEmiSummary {
+  principal: number;
+  annualRatePercent: number;
+  tenureMonths: number;
+  monthlyEmi: number;
+  monthlyEmiRounded: number;
+  firstMonthInterest: number;
+  firstMonthPrincipal: number;
+  totalInterest: number;
+  totalRepayable: number;
+  effectiveAnnualRate: number;
+  effectiveMonthlyRate: number;
+  schedule: GoldLoanAmortizationRow[];
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Standard Monthly Reducing Balance EMI & Amortization Schedule calculator.
+ * As principal decreases each monthly installment, interest is recalculated on the
+ * remaining reducing principal balance: Interest_k = Balance_{k-1} * (R / 12 / 100).
+ */
+export function computeGoldLoanReducingEmi(
+  principalInput: unknown,
+  annualRatePercentInput: unknown = 12,
+  tenureMonthsInput: unknown = 12
+): GoldLoanReducingEmiSummary {
+  const principal = Math.max(0, Number(principalInput) || 0);
+  const annualRatePercent = Math.max(0, Number(annualRatePercentInput) || 0);
+  const tenureMonths = Math.max(1, Math.round(Number(tenureMonthsInput) || 12));
+
+  if (principal <= 0) {
+    return {
+      principal: 0,
+      annualRatePercent,
+      tenureMonths,
+      monthlyEmi: 0,
+      monthlyEmiRounded: 0,
+      firstMonthInterest: 0,
+      firstMonthPrincipal: 0,
+      totalInterest: 0,
+      totalRepayable: 0,
+      effectiveAnnualRate: 0,
+      effectiveMonthlyRate: 0,
+      schedule: [],
+    };
+  }
+
+  const r = annualRatePercent / 12 / 100;
+  let exactEmi = 0;
+  if (r === 0) {
+    exactEmi = round2(principal / tenureMonths);
+  } else {
+    const pow = Math.pow(1 + r, tenureMonths);
+    exactEmi = round2((principal * r * pow) / (pow - 1));
+  }
+
+  const schedule: GoldLoanAmortizationRow[] = [];
+  let balance = round2(principal);
+  let totalInterestAcc = 0;
+  let totalPaidAcc = 0;
+
+  for (let m = 1; m <= tenureMonths; m++) {
+    const openingBalance = balance;
+    const interestComponent = round2(openingBalance * r);
+    const isLast = m === tenureMonths;
+
+    let principalComponent = isLast ? round2(openingBalance) : round2(exactEmi - interestComponent);
+    if (principalComponent > openingBalance) principalComponent = round2(openingBalance);
+    const emiAmount = isLast ? round2(principalComponent + interestComponent) : exactEmi;
+    const closingBalance = isLast ? 0 : round2(Math.max(0, openingBalance - principalComponent));
+
+    totalInterestAcc = round2(totalInterestAcc + interestComponent);
+    totalPaidAcc = round2(totalPaidAcc + emiAmount);
+    balance = closingBalance;
+
+    schedule.push({
+      month: m,
+      openingBalance,
+      emiAmount,
+      principalComponent,
+      interestComponent,
+      closingBalance,
+    });
+  }
+
+  const effectiveAnnualRate =
+    principal > 0 && tenureMonths > 0
+      ? round2((totalInterestAcc / principal / (tenureMonths / 12)) * 100)
+      : 0;
+  const effectiveMonthlyRate = round2(effectiveAnnualRate / 12);
+
+  return {
+    principal,
+    annualRatePercent,
+    tenureMonths,
+    monthlyEmi: exactEmi,
+    monthlyEmiRounded: Math.round(exactEmi),
+    firstMonthInterest: schedule[0]?.interestComponent ?? 0,
+    firstMonthPrincipal: schedule[0]?.principalComponent ?? 0,
+    totalInterest: totalInterestAcc,
+    totalRepayable: totalPaidAcc,
+    effectiveAnnualRate,
+    effectiveMonthlyRate,
+    schedule,
+  };
+}
+
 /**
  * Heal and normalize a stored or newly created GoldLoanRecord.
  */
@@ -256,16 +375,48 @@ export function normalizeGoldLoanRecord(
 
   const rawRate = Number(raw?.interestRateAnnual);
   const interestRateAnnual = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 12.0;
+  const repaymentScheme = raw?.repaymentScheme || 'Monthly Interest Servicing';
+  const tenureMonths = Math.max(1, Math.round(Number(raw?.tenureMonths) || 12));
 
   let monthlyInterest = Math.round(Number(raw?.monthlyInterestAmount) || 0);
   if (monthlyInterest <= 0 && sanctioned > 0) {
     monthlyInterest = Math.round((sanctioned * (interestRateAnnual / 100)) / 12);
   }
 
-  const appraiserFeeAmount = Math.max(0, Math.round(Number(raw?.appraiserFeeAmount ?? 500) || 0));
+  const isReducingEmi = repaymentScheme === 'Monthly EMI';
+  const emiSummary = isReducingEmi && sanctioned > 0
+    ? computeGoldLoanReducingEmi(sanctioned, interestRateAnnual, tenureMonths)
+    : null;
+
+  const monthlyEmiAmount = emiSummary
+    ? emiSummary.monthlyEmi
+    : Number(raw?.monthlyEmiAmount) > 0
+    ? Number(raw.monthlyEmiAmount)
+    : undefined;
+  const totalInterestPayable = emiSummary
+    ? emiSummary.totalInterest
+    : Number(raw?.totalInterestPayable) > 0
+    ? Number(raw.totalInterestPayable)
+    : undefined;
+  const totalRepayableAmount = emiSummary
+    ? emiSummary.totalRepayable
+    : Number(raw?.totalRepayableAmount) > 0
+    ? Number(raw.totalRepayableAmount)
+    : undefined;
+  const interestCalculationMethod =
+    raw?.interestCalculationMethod || (isReducingEmi ? 'REDUCING_BALANCE' : 'INTEREST_ONLY');
+
+  const appraiserFeeAmount = Math.max(0, Math.round(Number(raw?.appraiserFeeAmount ?? 0) || 0));
+  const processingFeeAmount = Math.max(0, Math.round(Number(raw?.processingFeeAmount ?? 0) || 0));
+  const applicableTaxAmount = Math.max(0, Math.round(Number(raw?.applicableTaxAmount ?? 0) || 0));
+  const feeCollectionMethod = raw?.feeCollectionMethod || 'DEDUCTED_FROM_DISBURSEMENT';
   let netDisbursed = Math.round(Number(raw?.netDisbursedAmount) || 0);
   if (netDisbursed <= 0 && sanctioned > 0) {
-    netDisbursed = Math.max(0, sanctioned - appraiserFeeAmount);
+    const deducted =
+      feeCollectionMethod === 'DEDUCTED_FROM_DISBURSEMENT'
+        ? appraiserFeeAmount + processingFeeAmount + applicableTaxAmount
+        : 0;
+    netDisbursed = Math.max(0, sanctioned - deducted);
   }
 
   const safeVaultLocation = {
@@ -278,6 +429,14 @@ export function normalizeGoldLoanRecord(
     ...raw,
     status,
     items,
+    repaymentScheme,
+    tenureMonths,
+    interestRateAnnual,
+    monthlyInterestAmount: monthlyInterest,
+    monthlyEmiAmount,
+    totalInterestPayable,
+    totalRepayableAmount,
+    interestCalculationMethod,
     totalQuantity: totals.totalQuantity,
     totalGrossWeightGrams: totals.totalGrossWeightGrams,
     totalStoneDeductionGrams: totals.totalStoneDeductionGrams,
@@ -285,9 +444,13 @@ export function normalizeGoldLoanRecord(
     totalAppraisedEligibleValue: totals.totalAppraisedEligibleValue,
     maxEligibleLoanAmount: maxEligible,
     sanctionedLoanAmount: sanctioned,
-    interestRateAnnual,
-    monthlyInterestAmount: monthlyInterest,
     appraiserFeeAmount,
+    processingFeeAmount,
+    applicableTaxAmount,
+    feeCollectionMethod,
+    rateSlabId: raw?.rateSlabId,
+    rateSlabVersion: raw?.rateSlabVersion,
+    rateSlabName: raw?.rateSlabName,
     netDisbursedAmount: netDisbursed,
     safeVaultLocation,
     dualCustodySignoff,

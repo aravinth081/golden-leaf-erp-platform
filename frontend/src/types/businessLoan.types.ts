@@ -50,6 +50,7 @@ export interface BusinessLoanDocumentChecklist {
   applicantAndGuarantorPhotos: BusinessDocumentItem;
   personalKycProofs: BusinessDocumentItem; // Aadhaar & PAN front/back
   liveShopPhoto: BusinessDocumentItem;     // Live photo with owner & nameboard
+  homePhoto?: BusinessDocumentItem;        // Customer residential home photo (optional/legacy)
   businessProof: BusinessDocumentItem;     // MSME / GST / Trade License / Rental Deed / EB bill
   bankingProof: BusinessDocumentItem;      // Passbook / statement / cheque
 }
@@ -117,6 +118,8 @@ export interface BusinessLoanRecord {
   premisesType: BusinessPremisesType;
   monthlyRentAmount?: number;
   rentalAgreementUrl?: string;
+  homePhotoUrl?: string;
+  shopPhotoUrl?: string;
   businessVintageYears: number;
   shopAddress: string;
   gpsLocationTag?: string;
@@ -136,7 +139,14 @@ export interface BusinessLoanRecord {
   interestType: 'FLAT' | 'REDUCING';
   processingFeeAmount: number;
   documentChargesAmount: number;
+  combinedProcessingDocFeeAmount?: number;
+  applicableTaxAmount?: number;
+  feeCollectionMethod?: 'DEDUCTED_FROM_DISBURSEMENT' | 'COLLECTED_SEPARATELY' | 'FINANCED';
   insuranceChargesAmount: number;
+  insuranceConsentGiven?: boolean;
+  rateSlabId?: string;
+  rateSlabVersion?: number;
+  rateSlabName?: string;
   totalUpfrontDeductions: number;
   netDisbursementAmount: number; // Sanctioned - Deductions
   exactEmiPerPeriod: number; // per Day / Week / Month

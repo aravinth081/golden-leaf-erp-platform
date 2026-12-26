@@ -3,11 +3,14 @@
 // Validates auth + role before rendering
 // ──────────────────────────────────────────────────
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store';
 import { normalizeUserRole, type UserRole } from '../../types';
-import { PageSkeleton } from '../ui';
+import {
+  checkUserAccessEligibility,
+  purgeClientAuthSessionForRevokedUser,
+} from '../../services/employeeOffboardingSecurityService';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -24,9 +27,19 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 }) => {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isLoading = useAuthStore((s) => s.isLoading);
-  const hasUser = useAuthStore((s) => !!s.user);
-  const userRole = useAuthStore((s) => s.user?.customClaims?.role);
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const hasUser = Boolean(user);
+  const userRole = user?.customClaims?.role;
   const location = useLocation();
+  const accessCheck = user ? checkUserAccessEligibility(user) : { allowed: false, lockRecord: null, reasonCode: undefined };
+
+  useEffect(() => {
+    if (user && !accessCheck.allowed) {
+      purgeClientAuthSessionForRevokedUser(accessCheck.lockRecord || null);
+      logout();
+    }
+  }, [user, accessCheck.allowed, accessCheck.lockRecord, logout]);
 
   // Still checking auth state
   if (isLoading) {
@@ -39,6 +52,16 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           <p className="text-sm text-rich-silver font-body">Loading...</p>
         </div>
       </div>
+    );
+  }
+
+  // Relieved or revoked employee → block all protected access immediately
+  if (user && !accessCheck.allowed) {
+    return (
+      <Navigate
+        to={accessCheck.reasonCode === 'EMPLOYEE_RELIEVED' ? '/account-deactivated' : '/login'}
+        replace
+      />
     );
   }
 

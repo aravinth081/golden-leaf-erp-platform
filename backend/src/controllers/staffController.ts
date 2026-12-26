@@ -3,10 +3,26 @@
 // Admin Endpoints for Staff Provisioning & Management
 // ──────────────────────────────────────────────────
 
-import { Response } from 'express';
-import { AuthenticatedRequest } from '../middleware/authMiddleware';
+import type { Response } from 'express';
+import { AuthenticatedRequest, isBackendAdminRole } from '../middleware/authMiddleware';
+import { isEmployeeRelievedInRegistry } from './offboardingSecurityController';
 import { toStaffUserDTO, StaffUserRecord, StaffRoleEnum, StaffStatusEnum } from '../models/staffModel';
 import crypto from 'crypto';
+
+const BUILTIN_ADMIN_IDS = new Set([
+  'STF-001-ADMIN',
+  'EMP-ADM-001',
+  'STF-002-ADMIN-ARAVINTH',
+  'EMP-ADM-002',
+]);
+
+export function isStaffRecordAdmin(staff: Partial<StaffUserRecord> | null | undefined): boolean {
+  if (!staff) return false;
+  if (isBackendAdminRole(staff.role)) return true;
+  const idToken = String(staff.id || '').trim().toUpperCase();
+  const empIdToken = String(staff.employee_id || '').trim().toUpperCase();
+  return BUILTIN_ADMIN_IDS.has(idToken) || BUILTIN_ADMIN_IDS.has(empIdToken);
+}
 
 // In-Memory simulated DB store (synchronizes with SQL DB in production)
 const staffDatabase: StaffUserRecord[] = [];
@@ -104,10 +120,13 @@ export async function createStaff(req: AuthenticatedRequest, res: Response): Pro
     }
 
     const existingEmp = staffDatabase.find(
-      (s) => s.deleted_at === null && s.employee_id.toUpperCase() === cleanEmpId
+      (s) => s.employee_id.toUpperCase() === cleanEmpId
     );
-    if (existingEmp) {
-      res.status(409).json({ success: false, error: `Employee ID "${employeeId}" is already registered.` });
+    if (existingEmp || isEmployeeRelievedInRegistry({ employeeId: cleanEmpId })) {
+      res.status(409).json({
+        success: false,
+        error: `Employee ID "${employeeId}" already exists or belongs to a relieved employee record and cannot be reused.`,
+      });
       return;
     }
 
@@ -170,8 +189,14 @@ export async function createStaff(req: AuthenticatedRequest, res: Response): Pro
 export async function getStaffList(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
     const { search, role, status, page = '1', pageSize = '10' } = req.query;
+    const actorIsAdmin = isBackendAdminRole(req.user?.role);
 
     let filtered = staffDatabase.filter((s) => s.deleted_at === null);
+
+    // Non-Admin roles (including HR, BM, CM, CRO, etc.) must NEVER receive Admin profile details
+    if (!actorIsAdmin) {
+      filtered = filtered.filter((s) => !isStaffRecordAdmin(s));
+    }
 
     if (search && typeof search === 'string') {
       const q = search.trim().toLowerCase();
@@ -185,7 +210,11 @@ export async function getStaffList(req: AuthenticatedRequest, res: Response): Pr
     }
 
     if (role && typeof role === 'string' && role !== 'all') {
-      filtered = filtered.filter((s) => s.role === role);
+      if (!actorIsAdmin && isBackendAdminRole(role)) {
+        filtered = [];
+      } else {
+        filtered = filtered.filter((s) => s.role === role);
+      }
     }
 
     if (status && typeof status === 'string' && status !== 'all') {
@@ -220,9 +249,18 @@ export async function getStaffList(req: AuthenticatedRequest, res: Response): Pr
  * Get single profile
  */
 export async function getStaffById(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const { id } = req.params;
-  const staff = staffDatabase.find((s) => s.id === id && s.deleted_at === null);
-  if (!staff) {
+  const rawId = String(req.params.id || '').trim();
+  const normalizedId = rawId.toUpperCase();
+  const actorIsAdmin = isBackendAdminRole(req.user?.role);
+
+  const staff = staffDatabase.find(
+    (s) =>
+      s.deleted_at === null &&
+      (s.id === rawId || s.employee_id.toUpperCase() === normalizedId)
+  );
+
+  // Block direct access to Admin records via URL / UID / manually entered employee ID
+  if (!staff || (!actorIsAdmin && isStaffRecordAdmin(staff))) {
     res.status(404).json({ success: false, error: 'Staff profile not found.' });
     return;
   }
@@ -243,11 +281,30 @@ export async function updateStaff(req: AuthenticatedRequest, res: Response): Pro
     return;
   }
 
+  if (
+    staff.relieved_locked ||
+    staff.employment_status === 'RELIEVED' ||
+    isEmployeeRelievedInRegistry({ uid: staff.id, employeeId: staff.employee_id })
+  ) {
+    res.status(403).json({
+      success: false,
+      errorCode: 'RELIEVED_ACCOUNT_LOCKED',
+      error:
+        '403 Forbidden: Relieved employee records cannot be modified or reactivated via staff profile edit. Use an authorized rehire workflow.',
+    });
+    return;
+  }
+
+  const isTargetAdmin = isStaffRecordAdmin(staff);
   const normalizedExistingRole = String(staff.role || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
-  const isTargetAdmin =
-    normalizedExistingRole === 'ADMIN' ||
-    normalizedExistingRole === 'SUPER_ADMIN' ||
-    normalizedExistingRole === 'ADMINISTRATOR';
+
+  if (isTargetAdmin && !isBackendAdminRole(req.user?.role)) {
+    res.status(403).json({
+      success: false,
+      error: '403 Forbidden: Access to Admin profile records is restricted to Admin role only.',
+    });
+    return;
+  }
 
   if (isTargetAdmin) {
     if (role && String(role).trim().toUpperCase().replace(/[\s-]+/g, '_') !== normalizedExistingRole) {
@@ -277,6 +334,20 @@ export async function updateStaff(req: AuthenticatedRequest, res: Response): Pro
   res.json({ success: true, message: 'Profile updated successfully.', data: toStaffUserDTO(staff) });
 }
 
+function isStaffRelievedLocked(staff: StaffUserRecord): boolean {
+  return Boolean(
+    staff.relieved_locked ||
+      staff.employment_status === 'RELIEVED' ||
+      isEmployeeRelievedInRegistry({
+        uid: staff.id,
+        employeeId: staff.employee_id,
+        email: staff.email,
+        username: staff.username,
+        mobile: staff.mobile,
+      })
+  );
+}
+
 /**
  * PATCH /api/admin/staff/:id/status
  * Activate / Deactivate account
@@ -291,12 +362,23 @@ export async function updateStaffStatus(req: AuthenticatedRequest, res: Response
   }
 
   const staff = staffDatabase.find((s) => s.id === id && s.deleted_at === null);
-  if (!staff) {
+  if (!staff || (!isBackendAdminRole(req.user?.role) && isStaffRecordAdmin(staff))) {
     res.status(404).json({ success: false, error: 'Staff profile not found.' });
     return;
   }
 
+  if (status === 'active' && isStaffRelievedLocked(staff)) {
+    res.status(403).json({
+      success: false,
+      errorCode: 'RELIEVED_ACCOUNT_LOCKED',
+      error:
+        '403 Forbidden: Cannot reactivate a relieved employee account via status toggle. Formal authorized rehire is required.',
+    });
+    return;
+  }
+
   staff.status = status;
+  staff.account_status = status === 'inactive' ? 'DISABLED' : 'ACTIVE';
   staff.updated_at = new Date();
 
   res.json({
@@ -323,8 +405,17 @@ export async function resetPassword(req: AuthenticatedRequest, res: Response): P
   }
 
   const staff = staffDatabase.find((s) => s.id === id && s.deleted_at === null);
-  if (!staff) {
+  if (!staff || (!isBackendAdminRole(req.user?.role) && isStaffRecordAdmin(staff))) {
     res.status(404).json({ success: false, error: 'Staff profile not found.' });
+    return;
+  }
+
+  if (isStaffRelievedLocked(staff)) {
+    res.status(403).json({
+      success: false,
+      errorCode: 'RELIEVED_ACCOUNT_LOCKED',
+      error: '403 Forbidden: Password resets are blocked for relieved employees.',
+    });
     return;
   }
 
@@ -344,13 +435,22 @@ export async function resetPassword(req: AuthenticatedRequest, res: Response): P
 
 /**
  * DELETE /api/admin/staff/:id
- * Soft delete profile
+ * Soft delete profile (Preserves historical relieved records)
  */
 export async function deleteStaff(req: AuthenticatedRequest, res: Response): Promise<void> {
   const { id } = req.params;
   const staff = staffDatabase.find((s) => s.id === id && s.deleted_at === null);
-  if (!staff) {
+  if (!staff || (!isBackendAdminRole(req.user?.role) && isStaffRecordAdmin(staff))) {
     res.status(404).json({ success: false, error: 'Staff profile not found.' });
+    return;
+  }
+
+  if (isStaffRelievedLocked(staff)) {
+    res.status(403).json({
+      success: false,
+      errorCode: 'HISTORICAL_RECORD_PRESERVED',
+      error: '403 Forbidden: Historical relieved employee master records cannot be deleted.',
+    });
     return;
   }
 

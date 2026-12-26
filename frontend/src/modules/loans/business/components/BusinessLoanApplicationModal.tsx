@@ -23,17 +23,30 @@ import {
   type BusinessRepaymentFrequency,
 } from '../../../../types/businessLoan.types';
 import { useUIStore, useAuthStore } from '../../../../store';
+import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../../../services/branchService';
+import {
+  getAuthorizedBranchesForUser,
+  isAllBranchesValue,
+  resolvePhysicalOperatingBranchId,
+  findBranchByToken,
+} from '../../../../utils/branchScope';
 import { DobInput } from '../../../../components/ui';
 import { parseEditableInt, parseEditableNumber, toNumericValue } from '../../../../utils/numericInput';
 import { calculateAge, parseDobToDate } from '../../../../utils/dateUtils';
 import {
   LOAN_COLLECTION_CYCLES,
-  calculateCycleInstallment,
   getCycleDefaultTenure,
-  getCyclePerInstallmentSuffix,
   getCycleUnitLabel,
   addCycleDateOffset,
 } from '../../../../utils/loanCycleRules';
+import {
+  calculateLoanPricingFromSlab,
+  LOAN_RATE_CONFIG_UPDATED_EVENT,
+  markLoanRateSlabReferenced,
+  NO_AUTHORIZED_SLAB_ERROR,
+  resolveActiveRateSlab,
+  type RateTenureUnit,
+} from '../../../../services/loanRateConfigService';
 
 interface BusinessLoanApplicationModalProps {
   isOpen: boolean;
@@ -46,8 +59,36 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
   onClose,
   onSuccess,
 }) => {
-  const { addToast } = useUIStore();
+  const { addToast, selectedBranchId: uiSelectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
+
+  const [branches, setBranches] = useState<DetailedBranch[]>(() =>
+    getAuthorizedBranchesForUser(currentUser, getStoredBranches())
+  );
+  const [operatingBranchId, setOperatingBranchId] = useState<string>(() =>
+    resolvePhysicalOperatingBranchId(uiSelectedBranchId, currentUser, getStoredBranches())
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const localAuth = getAuthorizedBranchesForUser(currentUser, getStoredBranches());
+    setBranches(localAuth);
+    setOperatingBranchId(resolvePhysicalOperatingBranchId(uiSelectedBranchId, currentUser, localAuth));
+    void fetchBranchesFromSupabase().then((cloud) => {
+      if (!active || !Array.isArray(cloud) || cloud.length === 0) return;
+      const authorized = getAuthorizedBranchesForUser(currentUser, cloud);
+      setBranches(authorized);
+      setOperatingBranchId((prev) =>
+        prev && !isAllBranchesValue(prev)
+          ? prev
+          : resolvePhysicalOperatingBranchId(uiSelectedBranchId, currentUser, authorized)
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, uiSelectedBranchId, currentUser]);
 
   // Form State
   const [customerName, setCustomerName] = useState('');
@@ -116,16 +157,18 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
   const [hasExistingLoan, setHasExistingLoan] = useState(false);
   const [existingMonthlyEmi, setExistingMonthlyEmi] = useState<number>(0);
 
-  // Loan Terms
+  // Loan Terms (strictly Admin rate-slab driven; read-only interest & fees)
+  const [rateConfigVersion, setRateConfigVersion] = useState(0);
+  useEffect(() => {
+    const onConfigUpdate = () => setRateConfigVersion((v) => v + 1);
+    window.addEventListener(LOAN_RATE_CONFIG_UPDATED_EVENT, onConfigUpdate);
+    return () => window.removeEventListener(LOAN_RATE_CONFIG_UPDATED_EVENT, onConfigUpdate);
+  }, []);
+
   const [requestedAmount, setRequestedAmount] = useState<number | ''>(25000);
   const [collectionFrequency, setCollectionFrequency] = useState<BusinessRepaymentFrequency>('Daily');
   const [tenureUnits, setTenureUnits] = useState<number | ''>(100);
-  const [interestRate, setInterestRate] = useState<number | ''>(24);
-  const [interestType, setInterestType] = useState<'FLAT' | 'REDUCING'>('FLAT');
-  const [manualEmiInput, setManualEmiInput] = useState<string | null>(null);
-  const [processingFeePercent, setProcessingFeePercent] = useState<number>(2.0); // 2%
-  const [docCharges, setDocCharges] = useState<number>(1000);
-  const [insuranceCharges, setInsuranceCharges] = useState<number>(800);
+  const [insuranceConsentAccepted, setInsuranceConsentAccepted] = useState<boolean>(true);
 
   // Bank Account
   const [bankName, setBankName] = useState('State Bank of India');
@@ -188,51 +231,76 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     }
   };
 
-  // Calculations (shared rule engine across Daily / Weekly / 15 Days / Monthly)
-  const calculations = useMemo(() => {
-    const principal = typeof requestedAmount === 'number' ? requestedAmount : (parseFloat(String(requestedAmount)) || 0);
-    const rate = typeof interestRate === 'number' ? interestRate : (parseFloat(String(interestRate)) || 0);
-    const procFee = Math.round((principal * processingFeePercent) / 100);
-    const totalDeductions = procFee + docCharges + insuranceCharges;
-    const netDisbursal = Math.max(0, principal - totalDeductions);
+  // Resolve Admin-configured Business Loan Slab & Calculate Pricing (combined Processing & Doc Fee + separate Insurance Charge)
+  const resolvedTenureUnit: RateTenureUnit =
+    collectionFrequency === 'Daily' ? 'Days' : collectionFrequency === 'Weekly' ? 'Weeks' : 'Months';
+  const numericPrincipalForRate =
+    typeof requestedAmount === 'number' ? requestedAmount : parseFloat(String(requestedAmount)) || 0;
+  const numericTenureForRate = Math.max(1, toNumericValue(tenureUnits, 1));
 
-    const cycleResult = calculateCycleInstallment({
-      principal,
-      tenureUnits: toNumericValue(tenureUnits),
-      annualInterestRate: rate,
-      frequency: collectionFrequency,
-      interestType,
+  const matchedBizSlab = useMemo(
+    () =>
+      resolveActiveRateSlab({
+        product: 'BUSINESS',
+        tenure: numericTenureForRate,
+        tenureUnit: resolvedTenureUnit,
+        principal: numericPrincipalForRate,
+        repaymentFrequency: collectionFrequency,
+        branchId: operatingBranchId,
+      }),
+    [numericTenureForRate, resolvedTenureUnit, numericPrincipalForRate, collectionFrequency, operatingBranchId, rateConfigVersion]
+  );
+
+  const calculations = useMemo(() => {
+    if (!matchedBizSlab) {
+      return {
+        matched: false as const,
+        annualInterestRate: 0,
+        interestType: 'FLAT' as const,
+        processingAndDocFee: 0,
+        processingSplitInternal: 0,
+        documentationSplitInternal: 0,
+        insuranceCharge: 0,
+        applicableTaxes: 0,
+        totalDeductions: 0,
+        netDisbursal: 0,
+        totalInterest: 0,
+        totalRepayable: 0,
+        exactEmi: 0,
+      };
+    }
+
+    const pricing = calculateLoanPricingFromSlab({
+      slab: matchedBizSlab,
+      principal: numericPrincipalForRate,
+      tenure: numericTenureForRate,
+      tenureUnit: resolvedTenureUnit,
+      repaymentFrequency: collectionFrequency,
+      insuranceConsentGiven: insuranceConsentAccepted,
     });
-    const isManualEmi = manualEmiInput !== null && manualEmiInput.trim() !== '';
-    const effectiveEmi = isManualEmi
-      ? Math.max(0, Math.round(Number(manualEmiInput) || 0))
-      : cycleResult.installmentAmount;
-    const effectiveTotalRepayable = isManualEmi
-      ? effectiveEmi * Math.max(1, toNumericValue(tenureUnits))
-      : cycleResult.totalPayable;
-    const effectiveTotalInterest = isManualEmi
-      ? Math.max(0, effectiveTotalRepayable - principal)
-      : cycleResult.totalInterest;
 
     return {
-      procFee,
-      totalDeductions,
-      netDisbursal,
-      totalInterest: effectiveTotalInterest,
-      totalRepayable: effectiveTotalRepayable,
-      exactEmi: effectiveEmi,
-      autoEmi: cycleResult.installmentAmount,
+      matched: true as const,
+      annualInterestRate: pricing.annualInterestRate,
+      interestType: (matchedBizSlab.interestMethod === 'REDUCING_BALANCE' ? 'REDUCING' : 'FLAT') as 'FLAT' | 'REDUCING',
+      processingAndDocFee: pricing.processingAndDocFee,
+      processingSplitInternal: pricing.processingSplitInternal ?? pricing.processingAndDocFee,
+      documentationSplitInternal: pricing.documentationSplitInternal ?? 0,
+      insuranceCharge: pricing.insuranceCharge,
+      applicableTaxes: pricing.applicableTaxes,
+      totalDeductions: pricing.totalCharges,
+      netDisbursal: pricing.netDisbursement,
+      totalInterest: pricing.estimatedInterestAmount,
+      totalRepayable: pricing.totalAmountPayable,
+      exactEmi: pricing.installmentAmount,
     };
   }, [
-    requestedAmount,
-    processingFeePercent,
-    docCharges,
-    insuranceCharges,
-    interestRate,
-    interestType,
+    matchedBizSlab,
+    numericPrincipalForRate,
+    numericTenureForRate,
+    resolvedTenureUnit,
     collectionFrequency,
-    tenureUnits,
-    manualEmiInput,
+    insuranceConsentAccepted,
   ]);
 
   // Convert number to words helper
@@ -294,6 +362,27 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!operatingBranchId || isAllBranchesValue(operatingBranchId)) {
+      addToast({
+        type: 'error',
+        title: 'Operating Branch Required',
+        message: 'All Branches is a consolidated view. Please select a physical operating branch before creating a business loan.',
+      });
+      return;
+    }
+
+    const chosenBranch =
+      findBranchByToken(operatingBranchId, branches) ||
+      findBranchByToken(operatingBranchId, getStoredBranches());
+    if (!chosenBranch) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Branch Selected',
+        message: 'Please choose an authorized physical operating branch.',
+      });
+      return;
+    }
+
     if (!customerName || !primaryMobile || !businessName || !shopAddress) {
       addToast({
         type: 'error',
@@ -339,13 +428,23 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
       return;
     }
 
+    if (!matchedBizSlab || !calculations.matched) {
+      addToast({
+        type: 'error',
+        title: 'Rate Configuration Required',
+        message: NO_AUTHORIZED_SLAB_ERROR,
+      });
+      return;
+    }
+
     const numericTenureUnits = Math.max(1, toNumericValue(tenureUnits, 1));
     const startDate = new Date().toISOString().slice(0, 10);
     const endDate = addCycleDateOffset(startDate, collectionFrequency, numericTenureUnits);
+    markLoanRateSlabReferenced(matchedBizSlab.id);
 
     const newLoan = businessLoanService.createApplication({
-      branchId: currentUser?.customClaims?.branchId || 'BR-01',
-      branchName: currentUser?.customClaims?.branchName || 'Main Branch',
+      branchId: chosenBranch.id,
+      branchName: chosenBranch.name,
       customerName,
       fatherOrSpouseName,
       dob,
@@ -383,11 +482,18 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
       sanctionedAmount: typeof requestedAmount === 'number' ? requestedAmount : (parseFloat(String(requestedAmount)) || 10000),
       collectionFrequency,
       tenureUnits: numericTenureUnits,
-      interestRateAnnual: typeof interestRate === 'number' ? interestRate : (parseFloat(String(interestRate)) || 24),
-      interestType,
-      processingFeeAmount: calculations.procFee,
-      documentChargesAmount: docCharges,
-      insuranceChargesAmount: insuranceCharges,
+      interestRateAnnual: calculations.annualInterestRate,
+      interestType: calculations.interestType,
+      processingFeeAmount: calculations.processingSplitInternal,
+      documentChargesAmount: calculations.documentationSplitInternal,
+      combinedProcessingDocFeeAmount: calculations.processingAndDocFee,
+      applicableTaxAmount: calculations.applicableTaxes,
+      feeCollectionMethod: matchedBizSlab.feeCollectionMethod,
+      insuranceChargesAmount: calculations.insuranceCharge,
+      insuranceConsentGiven: insuranceConsentAccepted,
+      rateSlabId: matchedBizSlab.id,
+      rateSlabVersion: matchedBizSlab.version,
+      rateSlabName: matchedBizSlab.slabName,
       totalUpfrontDeductions: calculations.totalDeductions,
       netDisbursementAmount: calculations.netDisbursal,
       exactEmiPerPeriod: calculations.exactEmi,
@@ -530,6 +636,34 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">
+                      Operating Branch *
+                    </label>
+                    <select
+                      required
+                      value={operatingBranchId}
+                      onChange={(e) => setOperatingBranchId(e.target.value)}
+                      disabled={branches.length <= 1 && Boolean(operatingBranchId)}
+                      className={`w-full px-2.5 py-1.5 bg-gray-50 border rounded-lg font-bold text-[#0B1F3A] focus:bg-white focus:border-[#0B1F3A] outline-none ${
+                        !operatingBranchId && isAllBranchesValue(uiSelectedBranchId)
+                          ? 'border-amber-400 ring-1 ring-amber-300'
+                          : 'border-gray-200'
+                      }`}
+                    >
+                      <option value="">-- Select Physical Operating Branch --</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} {b.code ? `(${b.code})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {!operatingBranchId && isAllBranchesValue(uiSelectedBranchId) && (
+                      <p className="text-[10px] font-semibold text-amber-700 mt-1">
+                        Viewing All Branches — select the branch originating this Business Loan.
+                      </p>
+                    )}
+                  </div>
                   <div className="col-span-2 sm:col-span-1">
                     <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Customer Full Name *</label>
                     <input
@@ -960,37 +1094,57 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Interest Rate (% p.a.)</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      max="100"
-                      placeholder="e.g. 24"
-                      value={interestRate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setInterestRate(val === '' ? '' : parseFloat(val) || 0);
-                      }}
-                      onBlur={() => {
-                        if (interestRate === '' || isNaN(Number(interestRate))) {
-                          setInterestRate(24);
-                        }
-                      }}
-                      className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold text-blue-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Upfront Deductions (Fee + Doc + Ins)</label>
-                    <div className="px-2.5 py-1.5 bg-red-50 border border-red-200 rounded-lg text-red-800 font-bold font-mono">
-                      ₹{calculations.totalDeductions.toLocaleString('en-IN')}
-                    </div>
+                  <div className="col-span-2">
+                    {matchedBizSlab && calculations.matched ? (
+                      <div className="p-3 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] space-y-2 text-[11px]">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#7A5A0B] uppercase text-[10px]">
+                            Admin Rate Slab: {matchedBizSlab.slabName} (v{matchedBizSlab.version})
+                          </span>
+                          <span className="font-mono font-extrabold text-[#0B1F3A]">
+                            {calculations.annualInterestRate}% p.a. ({calculations.interestType}) • Read-Only
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 pt-1">
+                          <div>
+                            <span className="text-slate-500 block">Processing &amp; Documentation Fee</span>
+                            <strong className="font-mono text-[#0B1F3A]">
+                              ₹{calculations.processingAndDocFee.toLocaleString('en-IN')}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Insurance Charge</span>
+                            <strong className="font-mono text-[#0B1F3A]">
+                              ₹{calculations.insuranceCharge.toLocaleString('en-IN')}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Applicable Taxes</span>
+                            <strong className="font-mono text-[#0B1F3A]">
+                              ₹{calculations.applicableTaxes.toLocaleString('en-IN')}
+                            </strong>
+                          </div>
+                        </div>
+                        {matchedBizSlab.businessInsurance?.consentRequired && (
+                          <label className="inline-flex items-center gap-1.5 text-[10.5px] font-medium pt-1">
+                            <input
+                              type="checkbox"
+                              checked={insuranceConsentAccepted}
+                              onChange={(e) => setInsuranceConsentAccepted(e.target.checked)}
+                            />
+                            <span>Borrower consented to voluntary Insurance Charge disclosure</span>
+                          </label>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                        {NO_AUTHORIZED_SLAB_ERROR}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Auto-Calculated Output Box */}
+                {/* Auto-Calculated Read-Only Output Box */}
                 <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl space-y-1.5 text-xs">
                   <div className="flex justify-between items-center">
                     <span className="font-bold text-emerald-950 uppercase text-[10px]">Net Disbursement Payable:</span>
@@ -1000,35 +1154,11 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                   </div>
                   <div className="flex justify-between items-center text-[11px] gap-2">
                     <span className="text-gray-600">
-                      Exact Installment ({collectionFrequency}):
+                      Exact Installment ({collectionFrequency} · Read-Only):
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <div className="relative w-28">
-                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs font-bold text-[#0B1F3A]">₹</span>
-                        <input
-                          type="number"
-                          min={0}
-                          value={manualEmiInput !== null ? manualEmiInput : String(calculations.exactEmi)}
-                          onChange={(e) => setManualEmiInput(e.target.value)}
-                          onBlur={() => {
-                            if (manualEmiInput !== null && manualEmiInput.trim() === '') {
-                              setManualEmiInput(null);
-                            }
-                          }}
-                          aria-label="Manual Exact Installment"
-                          className="w-full h-7 pl-5 pr-2 rounded-lg border border-emerald-300 bg-white text-right font-bold font-mono text-xs text-[#0B1F3A] focus:outline-none focus:border-[#D4AF37]"
-                        />
-                      </div>
-                      {manualEmiInput !== null && (
-                        <button
-                          type="button"
-                          onClick={() => setManualEmiInput(null)}
-                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
-                        >
-                          Auto
-                        </button>
-                      )}
-                    </div>
+                    <strong className="font-mono font-bold text-[#0B1F3A]">
+                      ₹{calculations.exactEmi.toLocaleString('en-IN')}
+                    </strong>
                   </div>
                   <div className="flex justify-between items-center text-[10px] text-gray-600">
                     <span>Total Repayable: ₹{calculations.totalRepayable.toLocaleString('en-IN')}</span>

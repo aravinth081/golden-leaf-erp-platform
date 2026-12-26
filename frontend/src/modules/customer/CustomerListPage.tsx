@@ -25,6 +25,7 @@ import {
 } from '../../services/monitoringDataService';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import { uploadImage } from '../../services/cloudinary';
+import { normalizeUserRole } from '../../types';
 
 // ── CUSTOM MODULAR SAAS DROPDOWN (Eliminates ugly OS popups & yellow focus rings) ──
 interface CustomSelectOption {
@@ -354,6 +355,7 @@ const ModalSelect: React.FC<ModalSelectProps> = ({
 
 export const CustomerListPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  const isHRRole = normalizeUserRole(user?.customClaims?.role || (user as any)?.role) === 'hr_payroll_manager';
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const addToast = useUIStore((s) => s.addToast);
 
@@ -577,8 +579,12 @@ export const CustomerListPage: React.FC = () => {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // Open Add Customer Form
+  // Open Add Customer Form (strictly blocked for HR role)
   const handleOpenAdd = () => {
+    if (isHRRole) {
+      addToast({ type: 'warning', title: 'Read-Only Access', message: 'HR role cannot create customer records.' });
+      return;
+    }
     setEditingCustomerId(null);
     setFormData({
       ...initialFormState,
@@ -591,8 +597,12 @@ export const CustomerListPage: React.FC = () => {
     setIsFormModalOpen(true);
   };
 
-  // Open Edit Customer Form
+  // Open Edit Customer Form (strictly blocked for HR role)
   const handleOpenEdit = (customer: MonitoredCustomer) => {
+    if (isHRRole) {
+      addToast({ type: 'warning', title: 'Read-Only Access', message: 'HR role cannot edit original customer records.' });
+      return;
+    }
     setEditingCustomerId(customer.id);
     setFormData({
       name: customer.name,
@@ -621,6 +631,10 @@ export const CustomerListPage: React.FC = () => {
   // Handle Form Submission
   const handleSaveCustomer = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isHRRole) {
+      addToast({ type: 'warning', title: 'Read-Only Access', message: 'HR role cannot modify customer records.' });
+      return;
+    }
     const errors: Record<string, string> = {};
 
     if (!formData.name.trim()) {
@@ -818,19 +832,28 @@ export const CustomerListPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs sm:text-[13px] text-slate-300 mt-1.5 font-jakarta font-medium leading-relaxed max-w-2xl">
-            Register, search and manage customer profiles and collection group assignments.
+            {isHRRole
+              ? 'Read-only customer & nominee directory for HR verification oversight.'
+              : 'Register, search and manage customer profiles and collection group assignments.'}
           </p>
         </div>
 
         <div className="flex items-center gap-3 self-start md:self-auto">
-          <button
-            type="button"
-            onClick={handleOpenAdd}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] text-[#0B1F3A] text-xs font-extrabold shadow-sm hover:shadow transition-all cursor-pointer font-jakarta shrink-0"
-          >
-            <Plus size={16} className="stroke-[3]" />
-            <span>Add Customer</span>
-          </button>
+          {!isHRRole ? (
+            <button
+              type="button"
+              onClick={handleOpenAdd}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#c49f2f] text-[#0B1F3A] text-xs font-extrabold shadow-sm hover:shadow transition-all cursor-pointer font-jakarta shrink-0"
+            >
+              <Plus size={16} className="stroke-[3]" />
+              <span>Add Customer</span>
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 text-[#F5D061] border border-[#D4AF37]/40 text-xs font-bold font-jakarta shrink-0">
+              <Lock size={13} />
+              <span>View-Only Directory</span>
+            </span>
+          )}
         </div>
       </div>
 
@@ -1080,15 +1103,17 @@ export const CustomerListPage: React.FC = () => {
                               <Eye size={12} />
                               <span>View</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(customer)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-300 border border-transparent text-slate-700 text-[11px] font-bold transition-all cursor-pointer font-jakarta"
-                              title="Edit Customer Profile & Group Assignment"
-                            >
-                              <Edit2 size={12} />
-                              <span>Edit</span>
-                            </button>
+                            {!isHRRole && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(customer)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-300 border border-transparent text-slate-700 text-[11px] font-bold transition-all cursor-pointer font-jakarta"
+                                title="Edit Customer Profile & Group Assignment"
+                              >
+                                <Edit2 size={12} />
+                                <span>Edit</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1165,14 +1190,16 @@ export const CustomerListPage: React.FC = () => {
                         <Eye size={13} />
                         <span>View Profile</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEdit(customer)}
-                        className="flex-1 py-1.5 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/80 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer font-jakarta"
-                      >
-                        <Edit2 size={13} />
-                        <span>Edit</span>
-                      </button>
+                      {!isHRRole && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(customer)}
+                          className="flex-1 py-1.5 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/80 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer font-jakarta"
+                        >
+                          <Edit2 size={13} />
+                          <span>Edit</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1637,18 +1664,25 @@ export const CustomerListPage: React.FC = () => {
 
                 {/* Profile Footer */}
                 <div className="bg-white px-6 py-4 border-t border-slate-200 flex items-center justify-between shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cust = profileCustomer;
-                      setProfileCustomer(null);
-                      handleOpenEdit(cust);
-                    }}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#142B4E] text-[#F5D061] hover:text-white border border-[#D4AF37]/50 shadow-sm transition-all duration-200 text-xs font-extrabold cursor-pointer active:scale-98"
-                  >
-                    <Edit2 size={13} className="text-[#D4AF37]" />
-                    <span>Edit Customer Profile</span>
-                  </button>
+                  {!isHRRole ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cust = profileCustomer;
+                        setProfileCustomer(null);
+                        handleOpenEdit(cust);
+                      }}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#142B4E] text-[#F5D061] hover:text-white border border-[#D4AF37]/50 shadow-sm transition-all duration-200 text-xs font-extrabold cursor-pointer active:scale-98"
+                    >
+                      <Edit2 size={13} className="text-[#D4AF37]" />
+                      <span>Edit Customer Profile</span>
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                      <Lock size={13} className="text-[#0B1F3A]" />
+                      Read-Only HR Customer Record
+                    </span>
+                  )}
 
                   <div className="flex items-center gap-2.5">
                     <button
@@ -1717,7 +1751,7 @@ export const CustomerListPage: React.FC = () => {
       {/* ── 5. REGISTRATION / EDIT MODAL (PDF Section 32–45) ── */}
       {typeof document !== 'undefined' && createPortal(
         <AnimatePresence>
-          {isFormModalOpen && (
+          {!isHRRole && isFormModalOpen && (
             <div
               onClick={(e) => {
                 if (e.target === e.currentTarget) {

@@ -144,7 +144,7 @@ export const CompensationManagementPage: React.FC = () => {
     const roles = getRoleSalaries();
     setRoleSalaries(roles);
 
-    const empSalaries = getEmployeeSalaries();
+    const empSalaries = getEmployeeSalaries(currentUser?.customClaims?.role);
     setEmployeeSalaries(empSalaries);
   };
 
@@ -237,7 +237,7 @@ export const CompensationManagementPage: React.FC = () => {
   };
 
   const openAddEmployeeCompensation = () => {
-    const activeStaff = getActiveStaffProfiles();
+    const activeStaff = getActiveStaffProfiles(currentUser?.customClaims?.role);
     const first = activeStaff[0];
     const role: UserRole = first ? (STAFF_ROLE_META[first.role]?.internalRole as UserRole) : 'collection_agent';
     const roleCfg = roleSalaries[role] || getRoleSalary(role);
@@ -893,7 +893,7 @@ export const CompensationManagementPage: React.FC = () => {
                         value={employeeForm.employeeId}
                         onChange={(e) => {
                           const val = e.target.value.toUpperCase();
-                          const found = getActiveStaffProfiles().find(
+                          const found = getActiveStaffProfiles(currentUser?.customClaims?.role).find(
                             (p) => p.employeeId.toUpperCase() === val
                           );
                           if (found) {
@@ -917,7 +917,7 @@ export const CompensationManagementPage: React.FC = () => {
                         className="w-full h-10 px-3.5 rounded-xl bg-slate-50/60 focus:bg-white border border-slate-200/90 focus:border-[#D4AF37] focus:ring-2 focus:ring-[#D4AF37]/15 focus:outline-none font-manrope font-semibold tabular-nums text-[13px] text-[#0B1F3A] transition-all"
                       />
                       <datalist id="active-staff-compensation-list">
-                        {getActiveStaffProfiles().map((p) => (
+                        {getActiveStaffProfiles(currentUser?.customClaims?.role).map((p) => (
                           <option key={p.id} value={p.employeeId}>
                             {p.fullName} &bull; {STAFF_ROLE_META[p.role]?.label || p.role}
                           </option>

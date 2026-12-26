@@ -32,16 +32,17 @@ export const Stage1PortfolioReassignmentModal: React.FC<Stage1PortfolioReassignm
   const currentUser = useAuthStore((s) => s.user);
   const { addToast } = useUIStore();
 
+  const actorRole = ((currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager') as UserRole);
   const availableStaff = useMemo(() => {
-    const allActive = getActiveStaffProfiles();
+    const allActive = getActiveStaffProfiles(actorRole);
     return allActive
-      .filter((p) => p.employeeId !== record?.employeeId && p.id !== record?.employeeId)
+      .filter((p) => p.employeeId !== record?.employeeId && p.id !== record?.employeeId && p.role !== 'ADMIN')
       .map((p) => ({
         id: p.employeeId,
         name: p.fullName,
         role: STAFF_ROLE_META[p.role]?.label || p.role,
       }));
-  }, [record]);
+  }, [record, actorRole]);
 
   const [replacementId, setReplacementId] = useState('');
   const [routeDetails, setRouteDetails] = useState('');
@@ -60,7 +61,6 @@ export const Stage1PortfolioReassignmentModal: React.FC<Stage1PortfolioReassignm
 
   const hasUnassignedItems = record.activePortfolioItems.length > 0;
   const selectedReplacement = availableStaff.find((r) => r.id === replacementId);
-  const actorRole = ((currentUser?.customClaims?.role || (currentUser as any)?.role || 'branch_manager') as UserRole);
   const actorEmpId = currentUser?.employeeId || currentUser?.uid;
 
   const handleExecuteReassignment = (e: React.FormEvent) => {

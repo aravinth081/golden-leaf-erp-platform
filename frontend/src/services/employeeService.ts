@@ -22,6 +22,11 @@ import {
   type Unsubscribe,
 } from './firestore';
 import { uploadEmployeePhoto, uploadEmployeeIdProof } from './cloudinary';
+import {
+  canActorViewAdminProfiles,
+  filterVisibleRecordsForActor,
+  isAdminEmployeeRecord,
+} from '../utils/adminVisibility';
 
 const COLLECTION = 'employees';
 
@@ -116,20 +121,42 @@ export async function restoreEmployee(employee: Employee): Promise<void> {
 
 /**
  * Get an employee by UID.
+ * Admin employee records are hidden from all non-Admin roles.
  */
-export async function getEmployee(uid: string): Promise<Employee | null> {
-  return getDocument<Employee>(COLLECTION, uid);
+export async function getEmployee(
+  uid: string,
+  actorRole?: UserRole | string | null
+): Promise<Employee | null> {
+  let doc: Employee | null = null;
+  try {
+    doc = await getDocument<Employee>(COLLECTION, uid);
+  } catch {
+    doc = null;
+  }
+  if (!doc) {
+    doc = localEmployeeCache.find((e) => e.id === uid && !e.isDeleted) || null;
+  }
+  if (!doc) return null;
+  if (!canActorViewAdminProfiles(actorRole) && isAdminEmployeeRecord(doc)) {
+    return null;
+  }
+  return doc;
 }
 
 /**
  * Get employees with filters.
+ * Excludes Admin employee records for all non-Admin roles.
  */
 export async function getEmployees(filters?: {
   branchId?: string;
   role?: UserRole;
   status?: EmployeeStatus;
   companyId?: string;
+  actorRole?: UserRole | string | null;
 }): Promise<Employee[]> {
+  if (filters?.role && !canActorViewAdminProfiles(filters?.actorRole) && filters.role === 'admin') {
+    return [];
+  }
   const queryFilters: FirestoreFilter[] = [];
 
   if (filters?.branchId) {
@@ -158,10 +185,10 @@ export async function getEmployees(filters?: {
         combined.push(localEmp);
       }
     }
-    return combined;
+    return filterVisibleRecordsForActor(combined, filters?.actorRole);
   } catch (error) {
     console.warn("Firestore read failed. Returning local cache.", error);
-    return [...localEmployeeCache];
+    return filterVisibleRecordsForActor([...localEmployeeCache], filters?.actorRole);
   }
 }
 
@@ -279,9 +306,16 @@ export async function hardDeleteEmployee(uid: string): Promise<void> {
  */
 export function listenToEmployee(
   uid: string,
-  callback: (employee: Employee | null) => void
+  callback: (employee: Employee | null) => void,
+  actorRole?: UserRole | string | null
 ): Unsubscribe {
-  return listenToDocument<Employee>(COLLECTION, uid, callback);
+  return listenToDocument<Employee>(COLLECTION, uid, (doc) => {
+    if (doc && !canActorViewAdminProfiles(actorRole) && isAdminEmployeeRecord(doc)) {
+      callback(null);
+      return;
+    }
+    callback(doc);
+  });
 }
 
 /**
@@ -289,7 +323,8 @@ export function listenToEmployee(
  */
 export function listenToBranchEmployees(
   branchId: string,
-  callback: (employees: Employee[]) => void
+  callback: (employees: Employee[]) => void,
+  actorRole?: UserRole | string | null
 ): Unsubscribe {
   return listenToCollection<Employee>(
     COLLECTION,
@@ -297,6 +332,6 @@ export function listenToBranchEmployees(
       filters: [{ field: 'branchId', operator: '==', value: branchId }],
       sort: { field: 'name', direction: 'asc' },
     },
-    callback
+    (list) => callback(filterVisibleRecordsForActor(list, actorRole))
   );
 }

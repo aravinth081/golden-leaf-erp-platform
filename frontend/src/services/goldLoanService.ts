@@ -28,6 +28,7 @@ import {
   shouldAutoSyncGoldRate,
 } from '../utils/goldRateCalculations';
 import {
+  computeGoldLoanReducingEmi,
   computeGoldLoanTotals,
   normalizeGoldLoanRecord,
 } from '../utils/goldLoanCalculations';
@@ -537,19 +538,31 @@ export class GoldLoanService {
     return this.loans.find((l) => l.id.toLowerCase() === id.toLowerCase());
   }
 
-  public searchLoans(term: string): GoldLoanRecord[] {
+  public searchLoans(term: string, branchId?: string | null): GoldLoanRecord[] {
     const q = term.toLowerCase().trim();
-    if (!q) return this.getLoans();
-    return this.loans.filter(
+    const scoped =
+      !branchId || String(branchId).trim().toLowerCase() === 'all'
+        ? this.getLoans()
+        : this.loans.filter((l) => matchBranchId(branchId, l.branchId) || matchBranchId(branchId, l.branchName));
+    if (!q) return scoped;
+    return scoped.filter(
       (l) =>
         l.customerName.toLowerCase().includes(q) ||
         l.customerMobile.includes(q) ||
         l.id.toLowerCase().includes(q) ||
-        l.tamperProofPacketSerialNo.toLowerCase().includes(q)
+        l.tamperProofPacketSerialNo.toLowerCase().includes(q) ||
+        (l.branchName || '').toLowerCase().includes(q) ||
+        (l.branchId || '').toLowerCase().includes(q) ||
+        matchBranchId(q, l.branchId) ||
+        matchBranchId(q, l.branchName)
     );
   }
 
   public createGoldLoan(data: Partial<GoldLoanRecord>): GoldLoanRecord {
+    const rawBranchId = String(data.branchId || '').trim();
+    if (!rawBranchId || rawBranchId.toLowerCase() === 'all') {
+      throw new Error('Valid physical operating branchId is required to create a gold loan.');
+    }
     const year = new Date().getFullYear();
     const count = this.loans.length + 1;
     const newId = `GLF-GL-${year}-${count.toString().padStart(4, '0')}`;
@@ -598,6 +611,10 @@ export class GoldLoanService {
         tenureMonths: data.tenureMonths || 12,
         interestRateAnnual: data.interestRateAnnual || 12.0,
         monthlyInterestAmount: data.monthlyInterestAmount,
+        monthlyEmiAmount: data.monthlyEmiAmount,
+        totalInterestPayable: data.totalInterestPayable,
+        totalRepayableAmount: data.totalRepayableAmount,
+        interestCalculationMethod: data.interestCalculationMethod,
         appraiserFeeAmount: data.appraiserFeeAmount ?? 500,
         netDisbursedAmount: data.netDisbursedAmount,
         maturityDate: data.maturityDate || new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
@@ -766,12 +783,22 @@ export class GoldLoanService {
     if (!loan) throw new Error('Gold loan not found');
 
     const cleanAmount = Math.max(0, Number(sanctionedAmount) || 0);
-    const monthlyInt = Math.round((cleanAmount * (Number(loan.interestRateAnnual || 12) / 100)) / 12);
+    const rate = Number(loan.interestRateAnnual || 12);
+    const tenure = Math.max(1, Number(loan.tenureMonths) || 12);
+    const isReducingEmi = loan.repaymentScheme === 'Monthly EMI';
+    const emiSummary = isReducingEmi ? computeGoldLoanReducingEmi(cleanAmount, rate, tenure) : null;
+    const monthlyInt = emiSummary
+      ? Math.round(emiSummary.firstMonthInterest)
+      : Math.round((cleanAmount * (rate / 100)) / 12);
     const netDisb = Math.max(0, cleanAmount - (Number(loan.appraiserFeeAmount) || 500));
 
     return this.updateLoan(loanId, {
       sanctionedLoanAmount: cleanAmount,
       monthlyInterestAmount: monthlyInt,
+      monthlyEmiAmount: emiSummary ? emiSummary.monthlyEmi : undefined,
+      totalInterestPayable: emiSummary ? emiSummary.totalInterest : undefined,
+      totalRepayableAmount: emiSummary ? emiSummary.totalRepayable : undefined,
+      interestCalculationMethod: isReducingEmi ? 'REDUCING_BALANCE' : 'INTEREST_ONLY',
       netDisbursedAmount: netDisb,
       updatedAt: new Date().toLocaleString('en-IN'),
     });
@@ -840,6 +867,9 @@ export class GoldLoanService {
     data: {
       principalPaid: number;
       accruedInterestPaid: number;
+      closureType?: 'MATURITY_CLOSE' | 'PRECLOSE';
+      preclosureChargePercent?: number;
+      preclosureChargeAmount?: number;
       branchManagerName: string;
       borrowerSignatureName: string;
     }
@@ -847,9 +877,19 @@ export class GoldLoanService {
     const loan = this.getLoanById(loanId);
     if (!loan) throw new Error('Loan not found');
 
-    const total = data.principalPaid + data.accruedInterestPaid;
+    const closureType = data.closureType || 'MATURITY_CLOSE';
+    const preclosureChargePercent =
+      closureType === 'PRECLOSE' ? (data.preclosureChargePercent ?? 1) : 0;
+    const preclosureChargeAmount =
+      closureType === 'PRECLOSE'
+        ? Math.round(data.preclosureChargeAmount ?? data.principalPaid * 0.01)
+        : 0;
+    const total = data.principalPaid + data.accruedInterestPaid + preclosureChargeAmount;
     const redemption: GoldRedemptionRecord = {
       redemptionDate: new Date().toLocaleString('en-IN'),
+      closureType,
+      preclosureChargePercent,
+      preclosureChargeAmount,
       totalPrincipalPaid: data.principalPaid,
       exactDayAccruedInterestPaid: data.accruedInterestPaid,
       totalSettledAmount: total,

@@ -30,6 +30,13 @@ import {
   MakerCheckerViolationError,
 } from './makerCheckerService';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  canActorViewAdminProfiles,
+  collectKnownAdminIds,
+  filterVisibleRecordsForActor,
+  isAdminEmployeeRecord,
+  isProtectedAdminEmployeeId,
+} from '../utils/adminVisibility';
 
 // Storage keys for persistence
 export const STORAGE_KEYS = {
@@ -239,16 +246,29 @@ export function getHRAuditLogs(): HRAuditLogEntry[] {
 
 // ─── 2. Effective-Dating: Salary & CTC Management ───
 
-export function getSalaryRevisions(employeeId?: string): SalaryRevision[] {
+export function getSalaryRevisions(
+  employeeId?: string,
+  actorRole?: UserRole | string | null
+): SalaryRevision[] {
   purgeLegacyMockData();
+  const canViewAdmin = canActorViewAdminProfiles(actorRole);
+  if (!canViewAdmin && employeeId && isProtectedAdminEmployeeId(employeeId)) {
+    return [];
+  }
   const all = readStorage<SalaryRevision[]>(STORAGE_KEYS.SALARIES, []);
-  const filtered = all.filter((r) => !MOCK_EMPLOYEE_IDS.includes(r.employeeId));
+  const filtered = filterVisibleRecordsForActor(
+    all.filter((r) => !MOCK_EMPLOYEE_IDS.includes(r.employeeId)),
+    actorRole
+  );
   if (!employeeId) return filtered;
   return filtered.filter((r) => r.employeeId === employeeId);
 }
 
-export function getActiveSalary(employeeId: string): SalaryRevision | null {
-  const list = getSalaryRevisions(employeeId);
+export function getActiveSalary(
+  employeeId: string,
+  actorRole?: UserRole | string | null
+): SalaryRevision | null {
+  const list = getSalaryRevisions(employeeId, actorRole);
   return list.find((r) => r.effectiveTo === null) || null;
 }
 
@@ -277,6 +297,9 @@ export function createSalaryRevision(
   },
   actor: AuthUser
 ): SalaryRevision {
+  if (!canActorViewAdminProfiles(actor?.customClaims?.role) && isProtectedAdminEmployeeId(params.employeeId)) {
+    throw new Error('403 Forbidden: Access to Admin profile records is restricted to Admin role only.');
+  }
   // Check if current period is locked
   const currentPeriod = new Date().toISOString().slice(0, 7);
   if (isPeriodLocked(currentPeriod)) {
@@ -339,13 +362,18 @@ export function createSalaryRevision(
 
 // ─── 3. Bank Detail Change Request (Maker-Checker Segregation) ───
 
-export function getBankChangeRequests(): BankDetailChangeRequest[] {
+export function getBankChangeRequests(
+  actorRole?: UserRole | string | null
+): BankDetailChangeRequest[] {
   purgeLegacyMockData();
   const all = readStorage<BankDetailChangeRequest[]>(STORAGE_KEYS.BANK_REQUESTS, []);
-  return all.filter(
-    (b) =>
-      !MOCK_EMPLOYEE_IDS.includes(b.employeeId) &&
-      !MOCK_EMPLOYEE_NAMES.some((n) => b.employeeName?.includes(n))
+  return filterVisibleRecordsForActor(
+    all.filter(
+      (b) =>
+        !MOCK_EMPLOYEE_IDS.includes(b.employeeId) &&
+        !MOCK_EMPLOYEE_NAMES.some((n) => b.employeeName?.includes(n))
+    ),
+    actorRole
   );
 }
 
@@ -359,13 +387,20 @@ export function requestBankDetailChange(
   maker: AuthUser
 ): BankDetailChangeRequest {
   validateInitiationPermission(maker.customClaims.role, 'employee.bank_edit');
+  if (!canActorViewAdminProfiles(maker?.customClaims?.role) && isProtectedAdminEmployeeId(params.employeeId)) {
+    throw new Error('403 Forbidden: Access to Admin profile records is restricted to Admin role only.');
+  }
 
   const diff = calculateBankDetailsDiff(params.currentBank, params.proposedBank);
   if (Object.keys(diff).length === 0) {
     throw new Error('No bank detail changes detected between current and proposed accounts.');
   }
 
-  const requests = getBankChangeRequests();
+  const requests = readStorage<BankDetailChangeRequest[]>(STORAGE_KEYS.BANK_REQUESTS, []).filter(
+    (b) =>
+      !MOCK_EMPLOYEE_IDS.includes(b.employeeId) &&
+      !MOCK_EMPLOYEE_NAMES.some((n) => b.employeeName?.includes(n))
+  );
   const newRequest: BankDetailChangeRequest = {
     id: `BNK-REQ-${Date.now()}`,
     employeeId: params.employeeId,
@@ -435,18 +470,35 @@ export function approveBankDetailChange(
 
 // ─── 4. Employee Document Vault & KYC ───
 
-export function getEmployeeDocVault(employeeId: string): DocumentVault | null {
+export function getEmployeeDocVault(
+  employeeId: string,
+  actorRole?: UserRole | string | null
+): DocumentVault | null {
   if (MOCK_EMPLOYEE_IDS.includes(employeeId)) {
     return null;
   }
-  const vaults = getAllEmployeeDocVaults();
+  if (!canActorViewAdminProfiles(actorRole) && isProtectedAdminEmployeeId(employeeId)) {
+    return null;
+  }
+  const vaults = getAllEmployeeDocVaults(actorRole);
   return vaults[employeeId] || null;
 }
 
-export function getAllEmployeeDocVaults(): Record<string, DocumentVault> {
+export function getAllEmployeeDocVaults(
+  actorRole?: UserRole | string | null
+): Record<string, DocumentVault> {
   purgeLegacyMockData();
-  const vaults = readStorage<Record<string, DocumentVault>>(STORAGE_KEYS.DOC_VAULTS, {});
+  const rawVaults = readStorage<Record<string, DocumentVault>>(STORAGE_KEYS.DOC_VAULTS, {});
+  const vaults: Record<string, DocumentVault> = { ...rawVaults };
   MOCK_EMPLOYEE_IDS.forEach((id) => delete vaults[id]);
+  if (!canActorViewAdminProfiles(actorRole)) {
+    const adminIds = collectKnownAdminIds();
+    for (const empId of Object.keys(vaults)) {
+      if (isProtectedAdminEmployeeId(empId, adminIds) || isAdminEmployeeRecord(vaults[empId], adminIds)) {
+        delete vaults[empId];
+      }
+    }
+  }
   return vaults;
 }
 
@@ -455,6 +507,9 @@ export function saveEmployeeDocVault(
   vault: DocumentVault,
   actor: AuthUser
 ): void {
+  if (!canActorViewAdminProfiles(actor?.customClaims?.role) && isProtectedAdminEmployeeId(employeeId)) {
+    throw new Error('403 Forbidden: Access to Admin KYC vault records is restricted to Admin role only.');
+  }
   const vaults = readStorage<Record<string, DocumentVault>>(STORAGE_KEYS.DOC_VAULTS, {});
   const old = vaults[employeeId] || null;
   vaults[employeeId] = vault;
@@ -578,13 +633,19 @@ export function getPayrollRuns(): PayrollRun[] {
   );
 }
 
-export function getPayrollSlips(runId?: string): PayrollSlip[] {
+export function getPayrollSlips(
+  runId?: string,
+  actorRole?: UserRole | string | null
+): PayrollSlip[] {
   purgeLegacyMockData();
   const all = readStorage<PayrollSlip[]>(STORAGE_KEYS.PAYROLL_SLIPS, []);
-  const filtered = all.filter(
-    (s) =>
-      !MOCK_EMPLOYEE_IDS.includes(s.employeeId) &&
-      !MOCK_EMPLOYEE_NAMES.some((n) => s.employeeName?.includes(n))
+  const filtered = filterVisibleRecordsForActor(
+    all.filter(
+      (s) =>
+        !MOCK_EMPLOYEE_IDS.includes(s.employeeId) &&
+        !MOCK_EMPLOYEE_NAMES.some((n) => s.employeeName?.includes(n))
+    ),
+    actorRole
   );
   if (!runId) return filtered;
   return filtered.filter((s) => s.runId === runId);
@@ -607,6 +668,12 @@ export function initiateDraftPayrollRun(
     joinDate?: string;
     leaveDays?: number;
     lopDays?: number;
+    paidLeaveDays?: number;
+    unpaidLeaveDays?: number;
+    halfDays?: number;
+    approvedOvertimeHours?: number;
+    overtimePay?: number;
+    payableDays?: number;
     baseMonthly?: number;
     hraMonthly?: number;
     specialAllowance?: number;
@@ -651,7 +718,8 @@ export function initiateDraftPayrollRun(
       isAdminOrSuperAdminRole(emp.role) || isAdminOrSuperAdminRole(emp.designation);
     const lopDays = isAdminExempt ? 0 : (emp.lopDays || 0);
     const workingDays = Math.max(0, daysInMonth - lopDays);
-    const proRataGross = Math.round((gross / daysInMonth) * workingDays);
+    const overtimePay = isAdminExempt ? 0 : Math.max(0, Math.round(emp.overtimePay || 0));
+    const proRataGross = Math.round((gross / daysInMonth) * workingDays) + overtimePay;
 
     // Statutory deductions
     const isContractor = emp.employmentType === 'consultant';
@@ -691,8 +759,14 @@ export function initiateDraftPayrollRun(
       period,
       totalMonthDays: daysInMonth,
       workingDays,
-      presentDays: workingDays,
+      presentDays: emp.payableDays ?? workingDays,
       lopDays,
+      paidLeaveDays: emp.paidLeaveDays ?? 0,
+      unpaidLeaveDays: emp.unpaidLeaveDays ?? 0,
+      halfDays: emp.halfDays ?? 0,
+      approvedOvertimeHours: emp.approvedOvertimeHours ?? 0,
+      overtimePay,
+      payableDays: emp.payableDays ?? workingDays,
       baseMonthly: base,
       hraMonthly: hra,
       specialAllowance: allowance,
@@ -820,13 +894,16 @@ export function generateBankTransferFile(runId: string): string {
 
 // ─── 7. Full & Final (F&F) Settlement with IT/Admin Offboarding Guard ───
 
-export function getFnFSettlements(): FnFSettlement[] {
+export function getFnFSettlements(actorRole?: UserRole | string | null): FnFSettlement[] {
   purgeLegacyMockData();
   const all = readStorage<FnFSettlement[]>(STORAGE_KEYS.FNF, []);
-  return all.filter(
-    (f) =>
-      !MOCK_EMPLOYEE_IDS.includes(f.employeeId) &&
-      !MOCK_EMPLOYEE_NAMES.some((n) => f.employeeName?.includes(n))
+  return filterVisibleRecordsForActor(
+    all.filter(
+      (f) =>
+        !MOCK_EMPLOYEE_IDS.includes(f.employeeId) &&
+        !MOCK_EMPLOYEE_NAMES.some((n) => f.employeeName?.includes(n))
+    ),
+    actorRole
   );
 }
 
@@ -843,7 +920,14 @@ export function createFnFSettlement(
   },
   actor: AuthUser
 ): FnFSettlement {
-  const list = getFnFSettlements();
+  if (!canActorViewAdminProfiles(actor?.customClaims?.role) && isProtectedAdminEmployeeId(params.employeeId)) {
+    throw new Error('403 Forbidden: Access to Admin profile records is restricted to Admin role only.');
+  }
+  const list = readStorage<FnFSettlement[]>(STORAGE_KEYS.FNF, []).filter(
+    (f) =>
+      !MOCK_EMPLOYEE_IDS.includes(f.employeeId) &&
+      !MOCK_EMPLOYEE_NAMES.some((n) => f.employeeName?.includes(n))
+  );
   const netSettlement =
     params.unpaidSalary +
     params.gratuityAmount +
@@ -961,13 +1045,19 @@ export function disburseFnFSettlement(fnfId: string, actor: AuthUser): FnFSettle
 
 // ─── 8. Expense & Reimbursement 2-Step Approval Workflow ───
 
-export function getExpenses(branchId?: string): ExpenseClaim[] {
+export function getExpenses(
+  branchId?: string,
+  actorRole?: UserRole | string | null
+): ExpenseClaim[] {
   purgeLegacyMockData();
   const all = readStorage<ExpenseClaim[]>(STORAGE_KEYS.EXPENSES, []);
-  const filtered = all.filter(
-    (e) =>
-      !MOCK_EMPLOYEE_IDS.includes(e.employeeId) &&
-      !MOCK_EMPLOYEE_NAMES.some((n) => e.employeeName?.includes(n))
+  const filtered = filterVisibleRecordsForActor(
+    all.filter(
+      (e) =>
+        !MOCK_EMPLOYEE_IDS.includes(e.employeeId) &&
+        !MOCK_EMPLOYEE_NAMES.some((n) => e.employeeName?.includes(n))
+    ),
+    actorRole
   );
   if (!branchId) return filtered;
   return filtered.filter((e) => e.branchId === branchId);
@@ -987,7 +1077,14 @@ export function submitExpenseClaim(
   },
   actor: AuthUser
 ): ExpenseClaim {
-  const list = getExpenses();
+  if (!canActorViewAdminProfiles(actor?.customClaims?.role) && isProtectedAdminEmployeeId(params.employeeId)) {
+    throw new Error('403 Forbidden: Access to Admin profile records is restricted to Admin role only.');
+  }
+  const list = readStorage<ExpenseClaim[]>(STORAGE_KEYS.EXPENSES, []).filter(
+    (e) =>
+      !MOCK_EMPLOYEE_IDS.includes(e.employeeId) &&
+      !MOCK_EMPLOYEE_NAMES.some((n) => e.employeeName?.includes(n))
+  );
   const glCodeMap: Record<ExpenseClaim['category'], string> = {
     travel: 'GL-6101',
     lodging: 'GL-6101',
@@ -1198,7 +1295,7 @@ export function clearHRMockData(): void {
 /**
  * Loads enrolled active employees from the application's authoritative employee master.
  */
-export function getEnrolledEmployees(): Array<{
+export function getEnrolledEmployees(actorRole?: UserRole | string | null): Array<{
   id: string;
   name: string;
   branchId: string;
@@ -1213,22 +1310,28 @@ export function getEnrolledEmployees(): Array<{
     if (cached) {
       const list = JSON.parse(cached);
       if (Array.isArray(list) && list.length > 0) {
-        return list
-          .filter(
-            (e: any) =>
-              e.status !== 'RELIEVED (INACTIVE)' &&
-              e.status !== 'suspended' &&
-              !MOCK_EMPLOYEE_IDS.includes(e.id) &&
-              !MOCK_EMPLOYEE_NAMES.some((n) => e.name?.includes(n))
-          )
-          .map((e: any) => ({
-            id: e.id,
-            name: e.name || e.fullName || 'Employee',
-            branchId: e.branchId || 'BR-01',
-            role: e.role || undefined,
-            designation: e.designation || (e.role ? e.role.replace(/_/g, ' ').toUpperCase() : 'Staff'),
-            status: e.status || 'active',
-          }));
+        const activeNonMock = list.filter(
+          (e: any) =>
+            e &&
+            typeof e === 'object' &&
+            e.status !== 'RELIEVED (INACTIVE)' &&
+            e.status !== 'suspended' &&
+            !MOCK_EMPLOYEE_IDS.includes(e.id) &&
+            !MOCK_EMPLOYEE_NAMES.some((n) => e.name?.includes(n))
+        );
+        const visibleList = filterVisibleRecordsForActor(
+          activeNonMock,
+          actorRole,
+          collectKnownAdminIds()
+        );
+        return visibleList.map((e: any) => ({
+          id: e.id,
+          name: e.name || e.fullName || 'Employee',
+          branchId: e.branchId || 'BR-01',
+          role: e.role || undefined,
+          designation: e.designation || (e.role ? e.role.replace(/_/g, ' ').toUpperCase() : 'Staff'),
+          status: e.status || 'active',
+        }));
       }
     }
   } catch (err) {

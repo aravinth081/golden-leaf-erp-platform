@@ -58,12 +58,23 @@ const navSpecs: SidebarNavItemSpec[] = [
   // HR & Payroll Manager
   { path: '/dashboard', label: 'HR & Payroll Dashboard', roles: ['hr_payroll_manager'] },
   {
+    path: '/employee-management',
+    label: 'Employee Management',
+    roles: ['hr_payroll_manager'],
+    subItems: [
+      { path: '/employee-management/directory', label: 'Employee Directory', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/onboarding', label: 'Employee Onboarding', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/master-kyc', label: 'Employee Master & KYC', roles: ['hr_payroll_manager'] },
+      { path: '/employee-management/exit', label: 'Exit & Offboarding', roles: ['hr_payroll_manager'] },
+    ],
+  },
+  {
     path: '/hr-payroll',
     label: 'HR & Payroll Finance',
     roles: ['hr_payroll_manager'],
     subItems: [
       { path: '/hr-payroll', label: 'Payroll Engine & NEFT', roles: ['hr_payroll_manager'] },
-      { path: '/employees', label: 'Employee Master & KYC', roles: ['hr_payroll_manager'] },
+      { path: '/hr-payroll?tab=ctc', label: 'Salary Structure & Revisions', roles: ['hr_payroll_manager'] },
     ],
   },
 
@@ -196,7 +207,9 @@ assertSingleActive('collection_agent', '/client/enrollment', '', '/loans', 'Loan
 
 // 5. HR & Payroll Manager checks
 assertSingleActive('hr_payroll_manager', '/hr-payroll', '', '/hr-payroll', 'HR & Payroll Finance', '/hr-payroll');
-assertSingleActive('hr_payroll_manager', '/employees', '', '/hr-payroll', 'HR & Payroll Finance', '/employees');
+assertSingleActive('hr_payroll_manager', '/hr-payroll', '?tab=ctc', '/hr-payroll', 'HR & Payroll Finance', '/hr-payroll?tab=ctc');
+assertSingleActive('hr_payroll_manager', '/employee-management/directory', '', '/employee-management', 'Employee Management', '/employee-management/directory');
+assertSingleActive('hr_payroll_manager', '/employee-management/exit', '', '/employee-management', 'Employee Management', '/employee-management/exit');
 
 // 6. Verify Sidebar.tsx no longer uses `isExpanded || isActive` for active styling
 const sidebarSrc = fs.readFileSync(

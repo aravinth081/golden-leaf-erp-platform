@@ -16,6 +16,7 @@ import { Avatar } from '../ui/Avatar';
 import { canSwitchAllBranches, ROLE_LABELS } from '../../types';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import { matchBranchId } from '../../services/creditManagerService';
+import { checkUserAccessEligibility } from '../../services/employeeOffboardingSecurityService';
 
 // Isolated self-updating clock component for 2xl screens to avoid whole-TopBar re-renders
 const TopBarFinancialClock: React.FC = React.memo(() => {
@@ -133,10 +134,19 @@ export const TopBar: React.FC = () => {
   }, []);
 
   const handleBranchSwitch = (branch: DetailedBranch) => {
-    const res = switchActiveBranch(branch.id, branch.name);
+    const isAlreadyActive =
+      !isAllBranchesActive &&
+      (activeMatchedBranch?.id === branch.id ||
+        (activeClaimBranchId ? matchBranchId(activeClaimBranchId, branch.id) : false));
     setShowBranchMenu(false);
     setShowProfileMenu(false);
-    if (res) {
+    if (isAlreadyActive) {
+      return;
+    }
+    const res = switchActiveBranch(branch.id, branch.name) as
+      | { branchId: string; branchName: string; changed?: boolean }
+      | null;
+    if (res && res.changed !== false && !window.location.pathname.includes('/collections')) {
       addToast({
         type: 'info',
         title: 'Branch Switched',
@@ -317,16 +327,23 @@ export const TopBar: React.FC = () => {
                       role="option"
                       aria-selected={isAllBranchesActive}
                       onClick={() => {
-                        switchActiveBranch('all', 'All Branches');
-                        setSelectedBranchId('all');
                         setShowBranchMenu(false);
                         setShowProfileMenu(false);
-                        addToast({
-                          type: 'info',
-                          title: 'All Branches View',
-                          message: 'Showing consolidated data across all branches.',
-                          duration: 2500,
-                        });
+                        if (isAllBranchesActive) {
+                          return;
+                        }
+                        const res = switchActiveBranch('all', 'All Branches') as
+                          | { branchId: string; branchName: string; changed?: boolean }
+                          | null;
+                        setSelectedBranchId('all');
+                        if (res && res.changed !== false && !window.location.pathname.includes('/collections')) {
+                          addToast({
+                            type: 'info',
+                            title: 'All Branches View',
+                            message: 'Showing consolidated data across all branches.',
+                            duration: 2500,
+                          });
+                        }
                       }}
                       className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer border ${
                         isAllBranchesActive
@@ -404,8 +421,8 @@ export const TopBar: React.FC = () => {
           {/* Live Financial Clock (IST) */}
           <TopBarFinancialClock />
 
-          {/* Duty / Attendance Status Badge (Staff Only — Admin is exempt) */}
-          {user?.customClaims?.role !== 'admin' && (
+          {/* Duty / Attendance Status Badge (Staff Only — Admin & Relieved/Disabled accounts excluded) */}
+          {user?.customClaims?.role !== 'admin' && checkUserAccessEligibility(user).allowed && (
             <Link
               to="/attendance"
               title="View Timesheet & Shift Log"

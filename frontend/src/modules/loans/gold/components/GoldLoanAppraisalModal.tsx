@@ -28,13 +28,22 @@ import {
   type CroGoldReferral,
 } from '../../../../types/goldLoan.types';
 import { useAuthStore, useUIStore } from '../../../../store';
-import { parseEditableInt, parseEditableNumber, toNumericValue } from '../../../../utils/numericInput';
+import { parseEditableInt, toNumericValue } from '../../../../utils/numericInput';
+import { computeGoldLoanReducingEmi } from '../../../../utils/goldLoanCalculations';
+import {
+  calculateLoanPricingFromSlab,
+  LOAN_RATE_CONFIG_UPDATED_EVENT,
+  markLoanRateSlabReferenced,
+  NO_AUTHORIZED_SLAB_ERROR,
+  resolveActiveRateSlab,
+} from '../../../../services/loanRateConfigService';
 
 interface GoldLoanAppraisalModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (newLoan: GoldLoanRecord) => void;
   initialReferral?: CroGoldReferral | null;
+  initialBranchId?: string | null;
 }
 
 // Client-side image compressor: Keeps photos crisp while saving easily into local persistent store
@@ -104,6 +113,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
   onClose,
   onSuccess,
   initialReferral,
+  initialBranchId,
 }) => {
   const { addToast, selectedBranchId: uiSelectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
@@ -126,9 +136,21 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
   const [selectedBranchId, setSelectedBranchId] = useState<string>(() => {
     const stored = getStoredBranches();
+    const explicitSeed = initialReferral?.branchId || (initialBranchId && initialBranchId !== 'all' ? initialBranchId : '');
+    if (explicitSeed) {
+      return (
+        stored.find(
+          (b) =>
+            matchBranchId(explicitSeed, b.id) ||
+            (b.code ? matchBranchId(explicitSeed, b.code) : false) ||
+            matchBranchId(explicitSeed, b.name)
+        )?.id || explicitSeed
+      );
+    }
+    const isAllView = String(uiSelectedBranchId || '').trim().toLowerCase() === 'all';
+    if (isAllView) return '';
     const candidate =
-      initialReferral?.branchId ||
-      (uiSelectedBranchId && uiSelectedBranchId !== 'all' ? uiSelectedBranchId : '') ||
+      uiSelectedBranchId ||
       currentUser?.customClaims?.branchId ||
       currentUser?.customClaims?.homeBranchId ||
       '';
@@ -154,23 +176,36 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
     const localList = getStoredBranches();
     setBranches(localList);
 
-    const candidate =
+    const explicitSeed =
       initialReferral?.branchId ||
-      (uiSelectedBranchId && uiSelectedBranchId !== 'all' ? uiSelectedBranchId : '') ||
-      currentUser?.customClaims?.branchId ||
-      currentUser?.customClaims?.homeBranchId ||
-      '';
-    if (candidate) {
-      const resolved = resolveMatchedBranchId(candidate, localList);
-      if (resolved) setSelectedBranchId(resolved);
+      (initialBranchId && initialBranchId !== 'all' ? initialBranchId : '');
+    const isAllView = String(uiSelectedBranchId || '').trim().toLowerCase() === 'all';
+    const liveCandidate =
+      explicitSeed ||
+      (!isAllView
+        ? uiSelectedBranchId ||
+          currentUser?.customClaims?.branchId ||
+          currentUser?.customClaims?.homeBranchId ||
+          ''
+        : '');
+
+    if (explicitSeed) {
+      const resolvedRef = resolveMatchedBranchId(explicitSeed, localList);
+      setSelectedBranchId(resolvedRef || explicitSeed);
+    } else if (isAllView) {
+      // Force explicit physical branch selection whenever modal opens from All Branches consolidated mode
+      setSelectedBranchId('');
+    } else {
+      const resolved = resolveMatchedBranchId(liveCandidate, localList);
+      setSelectedBranchId(resolved || '');
     }
 
     void fetchBranchesFromSupabase()
       .then((liveList) => {
         if (!active || !Array.isArray(liveList) || liveList.length === 0) return;
         setBranches(liveList);
-        if (candidate) {
-          const resolvedLive = resolveMatchedBranchId(candidate, liveList);
+        if (liveCandidate) {
+          const resolvedLive = resolveMatchedBranchId(liveCandidate, liveList);
           if (resolvedLive) setSelectedBranchId(resolvedLive);
         }
       })
@@ -185,7 +220,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
     return () => {
       active = false;
     };
-  }, [isOpen, initialReferral?.branchId, uiSelectedBranchId, currentUser?.customClaims?.branchId, currentUser?.customClaims?.homeBranchId, resolveMatchedBranchId]);
+  }, [isOpen, initialBranchId, initialReferral?.branchId, uiSelectedBranchId, currentUser?.customClaims?.branchId, currentUser?.customClaims?.homeBranchId, resolveMatchedBranchId]);
 
   const rateMaster = useMemo(() => goldLoanService.getRateMaster(), [rateRevision, isOpen]);
 
@@ -303,12 +338,18 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
     createEmptyOrnamentRow(rateMaster.daily22KRatePerGram),
   ]);
 
-  // Loan Scheme & Financials
+  // Loan Scheme & Financials (strictly Admin rate-slab driven; zero hardcoded fallback %)
+  const [rateConfigVersion, setRateConfigVersion] = useState(0);
+  useEffect(() => {
+    const onConfigUpdate = () => setRateConfigVersion((v) => v + 1);
+    window.addEventListener(LOAN_RATE_CONFIG_UPDATED_EVENT, onConfigUpdate);
+    return () => window.removeEventListener(LOAN_RATE_CONFIG_UPDATED_EVENT, onConfigUpdate);
+  }, []);
+
   const [repaymentScheme, setRepaymentScheme] = useState<GoldRepaymentScheme>('Monthly Interest Servicing');
   const [tenureMonths, setTenureMonths] = useState<number | ''>(12);
   const [sanctionedAmount, setSanctionedAmount] = useState<number | string>('');
-  const [interestRateAnnual, setInterestRateAnnual] = useState<number | ''>(12.0); // 1% per month
-  const [appraiserFee, setAppraiserFee] = useState<number>(500);
+  const [showAmortizationSchedule, setShowAmortizationSchedule] = useState(false);
 
   // Tamper-Proof Packet & Vault Slot
   const [packetSerialNo, setPacketSerialNo] = useState(() => createFreshPacketSerial());
@@ -344,14 +385,13 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
       setRepaymentScheme('Monthly Interest Servicing');
       setTenureMonths(12);
       setSanctionedAmount('');
-      setInterestRateAnnual(12.0);
-      setAppraiserFee(500);
       setPacketSerialNo(createFreshPacketSerial());
       setSafeNo('SAFE-01');
       setRackNo('RACK-A');
       setTraySlot('');
       setIsCmSigned(true);
       setIsBmSigned(false);
+      setShowAmortizationSchedule(false);
       setIsSubmitting(false);
 
       const candidate =
@@ -445,9 +485,45 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
     }
   }, [appraisalTotals.maxEligible]);
 
-  // Monthly interest amount
-  const monthlyInterest = Math.round((numSanctioned * (toNumericValue(interestRateAnnual) / 100)) / 12);
-  const netDisbursal = Math.max(0, numSanctioned - appraiserFee);
+  // Auto-resolve Admin-configured Gold Loan Rate Slab (read-only for CM/BM/CRO)
+  const numericTenureMonths = Math.max(1, toNumericValue(tenureMonths, 12));
+  const matchedGoldSlab = useMemo(
+    () =>
+      resolveActiveRateSlab({
+        product: 'GOLD',
+        tenure: numericTenureMonths,
+        tenureUnit: 'Months',
+        principal: numSanctioned,
+        branchId: selectedBranchId,
+      }),
+    [numericTenureMonths, numSanctioned, selectedBranchId, rateConfigVersion]
+  );
+
+  const goldPricing = useMemo(() => {
+    if (!matchedGoldSlab) return null;
+    return calculateLoanPricingFromSlab({
+      slab: matchedGoldSlab,
+      principal: numSanctioned,
+      tenure: numericTenureMonths,
+      tenureUnit: 'Months',
+    });
+  }, [matchedGoldSlab, numSanctioned, numericTenureMonths]);
+
+  const interestRateAnnual = goldPricing?.annualInterestRate ?? 0;
+  const appraiserFee = goldPricing?.appraiserCharge ?? 0;
+  const processingFee = goldPricing?.processingFee ?? 0;
+  const applicableTaxes = goldPricing?.applicableTaxes ?? 0;
+  const feeCollectionMethod = matchedGoldSlab?.feeCollectionMethod ?? 'DEDUCTED_FROM_DISBURSEMENT';
+
+  const isMonthlyEmiScheme = repaymentScheme === 'Monthly EMI';
+  const reducingEmiSummary = useMemo(
+    () => computeGoldLoanReducingEmi(numSanctioned, interestRateAnnual, numericTenureMonths),
+    [numSanctioned, interestRateAnnual, numericTenureMonths]
+  );
+  const monthlyInterest = isMonthlyEmiScheme
+    ? Math.round(reducingEmiSummary.firstMonthInterest)
+    : Math.round((numSanctioned * (toNumericValue(interestRateAnnual) / 100)) / 12);
+  const netDisbursal = goldPricing ? goldPricing.netDisbursement : 0;
 
   // Add Item Row
   const handleAddItem = () => {
@@ -515,8 +591,12 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
     e.preventDefault();
     if (isSubmitting) return;
 
-    if (!selectedBranchId) {
-      addToast({ type: 'error', title: 'Branch Required', message: 'Please select a Branch before submitting.' });
+    if (!selectedBranchId || selectedBranchId.trim().toLowerCase() === 'all') {
+      addToast({
+        type: 'error',
+        title: 'Operating Branch Required',
+        message: 'All Branches is a viewing scope. Please select the physical operating branch before submitting.',
+      });
       return;
     }
 
@@ -570,6 +650,15 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
       return;
     }
 
+    if (!matchedGoldSlab || !goldPricing) {
+      addToast({
+        type: 'error',
+        title: 'Rate Configuration Required',
+        message: NO_AUTHORIZED_SLAB_ERROR,
+      });
+      return;
+    }
+
     const chosenBranch = branches.find(
       (b) =>
         matchBranchId(selectedBranchId, b.id) ||
@@ -578,6 +667,7 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
 
     setIsSubmitting(true);
     try {
+      markLoanRateSlabReferenced(matchedGoldSlab.id);
       const newLoan = goldLoanService.createGoldLoan({
         branchId: chosenBranch?.id || selectedBranchId,
         branchName: chosenBranch?.name || 'Main Branch',
@@ -605,10 +695,25 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
         maxEligibleLoanAmount: appraisalTotals.maxEligible,
         sanctionedLoanAmount: finalSanctioned,
         repaymentScheme,
-        tenureMonths: Math.max(1, toNumericValue(tenureMonths, 12)),
-        interestRateAnnual: toNumericValue(interestRateAnnual, 12),
+        tenureMonths: numericTenureMonths,
+        interestRateAnnual: matchedGoldSlab.annualInterestRate,
         monthlyInterestAmount: monthlyInterest,
-        appraiserFeeAmount: appraiserFee,
+        monthlyEmiAmount: isMonthlyEmiScheme ? reducingEmiSummary.monthlyEmi : undefined,
+        totalInterestPayable: isMonthlyEmiScheme ? reducingEmiSummary.totalInterest : undefined,
+        totalRepayableAmount: isMonthlyEmiScheme ? reducingEmiSummary.totalRepayable : undefined,
+        interestCalculationMethod:
+          matchedGoldSlab.interestMethod === 'FLAT'
+            ? 'FLAT'
+            : isMonthlyEmiScheme
+              ? 'REDUCING_BALANCE'
+              : 'INTEREST_ONLY',
+        appraiserFeeAmount: goldPricing.appraiserCharge,
+        processingFeeAmount: goldPricing.processingFee,
+        applicableTaxAmount: goldPricing.applicableTaxes,
+        feeCollectionMethod,
+        rateSlabId: matchedGoldSlab.id,
+        rateSlabVersion: matchedGoldSlab.version,
+        rateSlabName: matchedGoldSlab.slabName,
         netDisbursedAmount: netDisbursal,
 
         tamperProofPacketSerialNo: packetSerialNo,
@@ -788,14 +893,20 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Branch *</label>
+                  <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">
+                    Operating Branch *
+                  </label>
                   <select
                     required
                     value={selectedBranchId}
                     onChange={(e) => setSelectedBranchId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-[#0B1F3A]"
+                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg font-bold text-[#0B1F3A] ${
+                      !selectedBranchId && uiSelectedBranchId === 'all'
+                        ? 'border-amber-400 ring-1 ring-amber-300'
+                        : 'border-gray-300'
+                    }`}
                   >
-                    <option value="">-- Select Branch --</option>
+                    <option value="">-- Select Physical Branch --</option>
                     {branches.map((branch) => (
                       <option key={branch.id} value={branch.id}>
                         {branch.name}
@@ -803,6 +914,11 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                       </option>
                     ))}
                   </select>
+                  {!selectedBranchId && uiSelectedBranchId === 'all' && (
+                    <p className="text-[10px] font-semibold text-amber-700 mt-1">
+                      Select the branch vault storing these pledged ornaments.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1279,22 +1395,150 @@ export const GoldLoanAppraisalModal: React.FC<GoldLoanAppraisalModalProps> = ({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Interest Rate (% p.a.)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={interestRateAnnual}
-                      onChange={(e) => setInterestRateAnnual(parseEditableNumber(e.target.value))}
-                      className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-bold text-blue-900"
-                    />
-                  </div>
+                  {isMonthlyEmiScheme ? (
+                    <div className="col-span-2 space-y-2.5">
+                      <div className="p-3 bg-gradient-to-br from-emerald-50 to-teal-50/70 border border-emerald-200 rounded-xl space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="block text-[10px] font-extrabold text-emerald-900 uppercase tracking-wider">
+                              Monthly EMI (Reducing Balance · {interestRateAnnual}% p.a.)
+                            </span>
+                            <span className="text-[10px] text-emerald-700 font-medium">
+                              Interest reduces monthly as principal balance decreases
+                            </span>
+                          </div>
+                          <div className="text-right font-mono font-black text-base text-[#0B1F3A] tabular-nums">
+                            ₹{reducingEmiSummary.monthlyEmi.toLocaleString('en-IN', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                            <span className="text-[11px] font-semibold text-slate-600">/mo</span>
+                          </div>
+                        </div>
 
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Monthly Interest (₹)</label>
-                    <div className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-lg font-bold font-mono text-blue-900">
-                      ₹{monthlyInterest.toLocaleString('en-IN')}/mo
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-emerald-200/80 text-[10.5px]">
+                          <div>
+                            <span className="text-slate-500 block">1st Mo. Principal</span>
+                            <strong className="font-mono text-[#0B1F3A]">
+                              ₹{reducingEmiSummary.firstMonthPrincipal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">1st Mo. Interest</span>
+                            <strong className="font-mono text-blue-900">
+                              ₹{reducingEmiSummary.firstMonthInterest.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Total Interest</span>
+                            <strong className="font-mono text-amber-800">
+                              ₹{reducingEmiSummary.totalInterest.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Total Payable</span>
+                            <strong className="font-mono text-emerald-900">
+                              ₹{reducingEmiSummary.totalRepayable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1 text-[10px] text-slate-600">
+                          <span>
+                            Effective Rate: <strong>{reducingEmiSummary.effectiveAnnualRate.toFixed(2)}% p.a.</strong> ({reducingEmiSummary.effectiveMonthlyRate.toFixed(2)}% p.m.)
+                          </span>
+                          {reducingEmiSummary.schedule.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAmortizationSchedule((prev) => !prev)}
+                              className="font-bold text-[#0B1F3A] hover:underline cursor-pointer"
+                            >
+                              {showAmortizationSchedule
+                                ? 'Hide Amortization Chart'
+                                : `View Amortization Chart (${reducingEmiSummary.schedule.length} Mo)`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {showAmortizationSchedule && reducingEmiSummary.schedule.length > 0 && (
+                        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                          <div className="max-h-48 overflow-y-auto">
+                            <table className="w-full text-left border-collapse text-[10.5px] font-mono tabular-nums">
+                              <thead className="bg-[#0B1F3A] text-white sticky top-0 text-[9.5px] font-sans uppercase tracking-wider">
+                                <tr>
+                                  <th className="py-1.5 px-2.5">Mo</th>
+                                  <th className="py-1.5 px-2.5 text-right">Principal</th>
+                                  <th className="py-1.5 px-2.5 text-right">Interest</th>
+                                  <th className="py-1.5 px-2.5 text-right">Closing Bal</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {reducingEmiSummary.schedule.map((row) => (
+                                  <tr key={row.month} className="hover:bg-slate-50">
+                                    <td className="py-1 px-2.5 font-bold text-[#0B1F3A]">{row.month}</td>
+                                    <td className="py-1 px-2.5 text-right text-emerald-800">
+                                      ₹{row.principalComponent.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </td>
+                                    <td className="py-1 px-2.5 text-right text-amber-800">
+                                      ₹{row.interestComponent.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </td>
+                                    <td className="py-1 px-2.5 text-right font-semibold text-slate-700">
+                                      ₹{row.closingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
                     </div>
+                  ) : (
+                    <div className="col-span-2">
+                      <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Monthly Interest (₹)</label>
+                      <div className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-lg font-bold font-mono text-blue-900">
+                        ₹{monthlyInterest.toLocaleString('en-IN')}/mo
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Admin-Configured Auto-Resolved Rate & Separate Fee Breakdown */}
+                  <div className="col-span-2 pt-2 border-t border-gray-100">
+                    {matchedGoldSlab && goldPricing ? (
+                      <div className="p-3 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] space-y-2 text-[11px]">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#7A5A0B] uppercase tracking-wider text-[10px]">
+                            Admin Rate Slab: {matchedGoldSlab.slabName} (v{matchedGoldSlab.version})
+                          </span>
+                          <span className="font-mono font-extrabold text-[#0B1F3A]">
+                            {interestRateAnnual}% p.a. • Read-Only
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                          <div>
+                            <span className="text-slate-500 block">Appraiser Charges</span>
+                            <strong className="font-mono text-[#0B1F3A]">₹{appraiserFee.toLocaleString('en-IN')}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Processing Fee</span>
+                            <strong className="font-mono text-[#0B1F3A]">₹{processingFee.toLocaleString('en-IN')}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Applicable Taxes</span>
+                            <strong className="font-mono text-[#0B1F3A]">₹{applicableTaxes.toLocaleString('en-IN')}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Net Disbursement</span>
+                            <strong className="font-mono text-emerald-700">₹{netDisbursal.toLocaleString('en-IN')}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                        {NO_AUTHORIZED_SLAB_ERROR}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

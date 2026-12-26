@@ -402,15 +402,15 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                           valClass: 'font-extrabold text-emerald-800',
                         },
                         {
-                          label: 'Documentation and Enrolment Charges',
+                          label: 'Processing & Documentation Fee',
                           val: formatINR(mappedSanction.documentationCharges),
                         },
                         {
-                          label: `GST on Documentation (${mappedSanction.gstRatePercent ?? 0}%)`,
+                          label: `Applicable Taxes on Fees`,
                           val: formatINR(mappedSanction.gstOnCharges),
                         },
                         {
-                          label: 'Life Insurance Premium (optional)',
+                          label: 'Insurance Charge (Separate / Applicable)',
                           val: formatINR(mappedSanction.lifeInsurancePremium),
                         },
                         {

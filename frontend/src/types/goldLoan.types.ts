@@ -134,6 +134,9 @@ export interface GoldOverdueNoticeRecord {
 
 export interface GoldRedemptionRecord {
   redemptionDate: string;
+  closureType?: 'MATURITY_CLOSE' | 'PRECLOSE';
+  preclosureChargePercent?: number;
+  preclosureChargeAmount?: number;
   totalPrincipalPaid: number;
   exactDayAccruedInterestPaid: number;
   totalSettledAmount: number;
@@ -166,6 +169,7 @@ export interface GoldLoanRecord {
   panNumber: string;
   nomineeName: string;
   nomineeRelationship: string;
+  nomineePhone?: string;
   legalOwnershipDeclared: boolean;
 
   // Appraisal Itemization & Totals
@@ -187,7 +191,17 @@ export interface GoldLoanRecord {
   tenureMonths: number;
   interestRateAnnual: number; // % p.a.
   monthlyInterestAmount: number;
+  monthlyEmiAmount?: number; // Monthly Reducing Balance EMI when repaymentScheme === 'Monthly EMI'
+  totalInterestPayable?: number;
+  totalRepayableAmount?: number;
+  interestCalculationMethod?: 'REDUCING_BALANCE' | 'INTEREST_ONLY' | 'FLAT';
   appraiserFeeAmount: number;
+  processingFeeAmount?: number;
+  applicableTaxAmount?: number;
+  feeCollectionMethod?: 'DEDUCTED_FROM_DISBURSEMENT' | 'COLLECTED_SEPARATELY' | 'FINANCED';
+  rateSlabId?: string;
+  rateSlabVersion?: number;
+  rateSlabName?: string;
   netDisbursedAmount: number;
   maturityDate: string;
 

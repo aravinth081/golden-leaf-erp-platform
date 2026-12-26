@@ -98,7 +98,7 @@ export const ResignationExitPanel: React.FC = () => {
   const [withdrawReason, setWithdrawReason] = useState('');
 
   const loadData = () => {
-    setRecords(resignationService.getResignations());
+    setRecords(resignationService.getResignations(userRole));
   };
 
   useEffect(() => {
@@ -334,6 +334,13 @@ export const ResignationExitPanel: React.FC = () => {
         return (
           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200">
             HR 1-Step: Pending Admin Approval Only
+          </span>
+        );
+      case 'RESIGNATION_APPROVED_NOTICE_PERIOD':
+      case 'SCHEDULED_RELIEVING':
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
+            Scheduled Relieving • Serving Notice Period ({record?.effectiveRelievingDate || record?.finalLastWorkingDay})
           </span>
         );
       case 'FINAL_APPROVED_RELIEVED':

@@ -446,6 +446,37 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
                   </div>
                 </div>
 
+                {/* Authorized Rate Slab & Fee Breakdown */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#FAF8F3] p-3 rounded-2xl border border-[#E6D5A7] text-xs">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-[#7A5A0B] block">Interest Rate</span>
+                    <strong className="text-[#0B1F3A] font-mono">
+                      {loan.interestRateAnnual}% p.a. ({loan.interestType})
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-[#7A5A0B] block">Processing &amp; Documentation Fee</span>
+                    <strong className="text-[#0B1F3A] font-mono">
+                      ₹{(
+                        loan.combinedProcessingDocFeeAmount ??
+                        (Number(loan.processingFeeAmount || 0) + Number(loan.documentChargesAmount || 0))
+                      ).toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-[#7A5A0B] block">Insurance Charge</span>
+                    <strong className="text-[#0B1F3A] font-mono">
+                      ₹{Number(loan.insuranceChargesAmount || 0).toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-[#7A5A0B] block">Total Charges &amp; Tax</span>
+                    <strong className="text-[#0B1F3A] font-mono">
+                      ₹{Number(loan.totalUpfrontDeductions || 0).toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                </div>
+
                 {/* Overview Profile Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {/* Borrower & Co-Borrower Card */}

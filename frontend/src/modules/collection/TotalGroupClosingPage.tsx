@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { Search, CheckSquare, Square, Building2, Users, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
 import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
-import { useUIStore } from '../../store';
+import { useAuthStore, useUIStore } from '../../store';
+import { isDailyClosingEnabledForRole } from '../../utils/featureFlags';
 import {
   getBranchCollectionGroups,
   getMonitoredCustomers,
@@ -10,6 +12,15 @@ import {
 } from '../../services/monitoringDataService';
 
 export const TotalGroupClosingPage: React.FC = () => {
+  const user = useAuthStore((s) => s.user);
+  const rawRole = user?.customClaims?.role || (user as any)?.role;
+  if (!isDailyClosingEnabledForRole(rawRole)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <TotalGroupClosingPageInner />;
+};
+
+const TotalGroupClosingPageInner: React.FC = () => {
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
   const addToast = useUIStore((s) => s.addToast);
 

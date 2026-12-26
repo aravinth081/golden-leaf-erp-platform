@@ -4,6 +4,7 @@
 // ──────────────────────────────────────────────────
 
 import { create } from 'zustand';
+import { canSwitchAllBranches } from '../types/auth.types';
 
 export interface Toast {
   id: string;
@@ -41,12 +42,13 @@ interface UIStore {
   isMobile: boolean;
   setIsMobile: (isMobile: boolean) => void;
 
-  // Selected branch (for Admin cross-branch views)
+  // Selected branch (unified viewing state: 'all' for ALL mode or physical branch.id for SINGLE mode)
   selectedBranchId: string | null;
   setSelectedBranchId: (branchId: string | null) => void;
 }
 
 const SELECTED_BRANCH_STORAGE_KEY = 'glf_selected_branch_id';
+const RECENT_TOAST_TIMESTAMPS = new Map<string, number>();
 
 const getSessionStorageSafe = (): Storage | undefined => {
   if (typeof window !== 'undefined' && window.sessionStorage) return window.sessionStorage;
@@ -56,11 +58,23 @@ const getSessionStorageSafe = (): Storage | undefined => {
   return undefined;
 };
 
-const readSessionAuthUser = (): { role: string; homeBranch: string | null } | null => {
+const getLocalStorageSafe = (): Storage | undefined => {
+  if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+  if (typeof globalThis !== 'undefined' && (globalThis as any).localStorage) {
+    return (globalThis as any).localStorage;
+  }
+  return undefined;
+};
+
+const readSessionAuthUser = (): { role: string; homeBranch: string | null; homeBranchName: string | null } | null => {
   try {
     const storage = getSessionStorageSafe();
-    if (!storage) return null;
-    const rawAuth = storage.getItem('glf-session-auth') || storage.getItem('glf_user_session');
+    const local = getLocalStorageSafe();
+    const rawAuth =
+      storage?.getItem('glf-session-auth') ||
+      storage?.getItem('glf_user_session') ||
+      local?.getItem('glf-auth') ||
+      local?.getItem('glf_user_session');
     if (!rawAuth) return null;
     const parsed = JSON.parse(rawAuth);
     const user = parsed?.state?.user || parsed?.user || parsed;
@@ -70,9 +84,14 @@ const readSessionAuthUser = (): { role: string; homeBranch: string | null } | nu
       user?.customClaims?.homeBranchId ||
       user?.customClaims?.branchId ||
       user?.branchId;
+    const claimBranchName =
+      user?.customClaims?.homeBranchName ||
+      user?.customClaims?.branchName ||
+      user?.branchName;
     return {
       role,
       homeBranch: claimBranch && String(claimBranch).trim() ? String(claimBranch).trim() : null,
+      homeBranchName: claimBranchName && String(claimBranchName).trim() ? String(claimBranchName).trim() : null,
     };
   } catch {
     return null;
@@ -81,21 +100,26 @@ const readSessionAuthUser = (): { role: string; homeBranch: string | null } | nu
 
 const readSessionSelectedBranchId = (): string | null => {
   try {
-    const storage = getSessionStorageSafe();
-    if (!storage) return null;
-
+    const session = getSessionStorageSafe();
+    const local = getLocalStorageSafe();
     const authSession = readSessionAuthUser();
-    // Branch Manager is strictly locked to their assigned branch; ignore tampered/stale selectedBranchId
-    if (authSession?.role === 'branch_manager') {
+    const canAll = authSession
+      ? canSwitchAllBranches(authSession.role, authSession.homeBranch, authSession.homeBranchName)
+      : false;
+
+    // Single-branch locked roles (Branch Manager, single-branch CRO, etc.) strictly lock to their homeBranch
+    if (authSession && !canAll) {
       return authSession.homeBranch;
     }
 
-    const saved = storage.getItem(SELECTED_BRANCH_STORAGE_KEY);
+    const saved =
+      session?.getItem(SELECTED_BRANCH_STORAGE_KEY) ||
+      local?.getItem(SELECTED_BRANCH_STORAGE_KEY);
     if (saved && saved.trim()) return saved.trim();
 
     if (authSession) {
-      if (authSession.role === 'admin' || authSession.role === 'area_manager') {
-        return authSession.homeBranch || 'all';
+      if (canAll) {
+        return 'all';
       }
       if (authSession.homeBranch) {
         return authSession.homeBranch;
@@ -109,12 +133,15 @@ const readSessionSelectedBranchId = (): string | null => {
 
 const writeSessionSelectedBranchId = (branchId: string | null): void => {
   try {
-    const storage = getSessionStorageSafe();
-    if (!storage) return;
-    if (branchId && branchId.trim()) {
-      storage.setItem(SELECTED_BRANCH_STORAGE_KEY, branchId.trim());
-    } else {
-      storage.removeItem(SELECTED_BRANCH_STORAGE_KEY);
+    const session = getSessionStorageSafe();
+    const local = getLocalStorageSafe();
+    for (const store of [session, local]) {
+      if (!store) continue;
+      if (branchId && branchId.trim()) {
+        store.setItem(SELECTED_BRANCH_STORAGE_KEY, branchId.trim());
+      } else {
+        store.removeItem(SELECTED_BRANCH_STORAGE_KEY);
+      }
     }
   } catch {
     // Ignore storage write errors
@@ -143,7 +170,20 @@ export const useUIStore = create<UIStore>()((set, get) => {
     // Toasts
     toasts: [],
     addToast: (toast) => {
-      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const dedupeKey = `${toast.type}|${toast.title}|${toast.message || ''}`;
+      const now = Date.now();
+      const prevAt = RECENT_TOAST_TIMESTAMPS.get(dedupeKey);
+      if (prevAt !== undefined && now - prevAt < 1500) {
+        return;
+      }
+      RECENT_TOAST_TIMESTAMPS.set(dedupeKey, now);
+      if (RECENT_TOAST_TIMESTAMPS.size > 40) {
+        for (const [k, ts] of RECENT_TOAST_TIMESTAMPS.entries()) {
+          if (now - ts > 5000) RECENT_TOAST_TIMESTAMPS.delete(k);
+        }
+      }
+
+      const id = `toast-${now}-${Math.random().toString(36).slice(2)}`;
       const isWelcomeToast = toast.title?.toLowerCase().startsWith('welcome');
       const newToast = { ...toast, id, duration: toast.duration ?? (isWelcomeToast ? 2000 : 5000) };
       set((s) => ({ toasts: [...s.toasts, newToast] }));
@@ -172,9 +212,18 @@ export const useUIStore = create<UIStore>()((set, get) => {
       let normalized = branchId && branchId.trim() ? branchId.trim() : null;
       if (normalized !== null) {
         const authSession = readSessionAuthUser();
-        if (authSession?.role === 'branch_manager' && authSession.homeBranch) {
+        const canAll = authSession
+          ? canSwitchAllBranches(authSession.role, authSession.homeBranch, authSession.homeBranchName)
+          : true;
+        if (authSession && !canAll && authSession.homeBranch) {
           normalized = authSession.homeBranch;
+        } else if (normalized.toLowerCase() === 'all') {
+          normalized = 'all';
         }
+      }
+      if (get().selectedBranchId === normalized) {
+        writeSessionSelectedBranchId(normalized);
+        return;
       }
       writeSessionSelectedBranchId(normalized);
       set({ selectedBranchId: normalized });

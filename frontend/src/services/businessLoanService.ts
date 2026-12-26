@@ -369,13 +369,17 @@ class BusinessLoanService {
   }
 
   public createApplication(data: Partial<BusinessLoanRecord>): BusinessLoanRecord {
+    const rawBranchId = String(data.branchId || '').trim();
+    if (!rawBranchId || rawBranchId.toLowerCase() === 'all') {
+      throw new Error('Valid physical operating branchId is required to create a business loan.');
+    }
     const year = new Date().getFullYear();
     const count = this.loans.length + 1;
     const newId = `GLF-BL-${year}-${count.toString().padStart(4, '0')}`;
 
     const newRecord: BusinessLoanRecord = {
       id: newId,
-      branchId: data.branchId || 'BR-01',
+      branchId: rawBranchId,
       branchName: data.branchName || 'Main Branch',
       originatingCroId: data.originatingCroId || 'GLF-CRO-101',
       originatingCroName: data.originatingCroName || 'Current CRO',

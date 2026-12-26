@@ -7,7 +7,7 @@
 
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import {
   Home, ChevronRight,
   Building, ChevronDown, Calendar, Wallet, AlertTriangle,
@@ -15,7 +15,8 @@ import {
   Check, Layers, Info, RotateCcw
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
-import { canSwitchAllBranches } from '../../types';
+import { canSwitchAllBranches, normalizeUserRole, ROLE_LABELS } from '../../types';
+import { assertDailyClosingAccessForRole, isDailyClosingEnabledForRole } from '../../utils/featureFlags';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 import {
@@ -171,6 +172,15 @@ function addDailyClosingAuditLog(entry: {
 }
 
 export const DailyClosingPage: React.FC = () => {
+  const currentUser = useAuthStore((s) => s.user);
+  const rawRole = currentUser?.customClaims?.role || (currentUser as any)?.role;
+  if (!isDailyClosingEnabledForRole(rawRole)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <DailyClosingPageInner />;
+};
+
+const DailyClosingPageInner: React.FC = () => {
   const { addToast, selectedBranchId, setSelectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);
   const userBranchClaim = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
@@ -412,9 +422,10 @@ export const DailyClosingPage: React.FC = () => {
       return;
     }
 
-    const actorName = currentUser?.displayName || currentUser?.email?.split('@')[0] || 'Branch Manager';
+    assertDailyClosingAccessForRole(userRole, 'Confirm Daily Closing');
+    const actorName = currentUser?.displayName || currentUser?.email?.split('@')[0] || 'Authorized Officer';
     const actorId = currentUser?.uid || 'BM-AUTH';
-    const actorRole = 'Branch Manager';
+    const actorRole = ROLE_LABELS[normalizeUserRole(userRole)] || 'Branch Manager';
 
     const newRecord: DailyClosingRecord = {
       closingId: `DC-${activeBranch.id}-${closingDate}-${Date.now()}`,
@@ -862,9 +873,11 @@ export const DailyClosingPage: React.FC = () => {
             ) : (
               <>
                 <span className="font-jakarta font-bold text-[#0B1F3A] text-sm capitalize block truncate">
-                  {currentUser?.displayName || currentUser?.email || 'Branch Manager'}
+                  {currentUser?.displayName || currentUser?.email || 'Authorized Officer'}
                 </span>
-                <span className="text-[11px] text-slate-500 block">Role: Branch Manager</span>
+                <span className="text-[11px] text-slate-500 block">
+                  Role: {ROLE_LABELS[normalizeUserRole(userRole)] || 'Branch Manager'}
+                </span>
               </>
             )}
           </div>

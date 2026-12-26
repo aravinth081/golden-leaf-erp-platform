@@ -214,6 +214,103 @@ export const invalidateBranchesCache = (): void => {
   inMemoryBranchesCache = null;
 };
 
+/**
+ * Normalizes legacy branch aliases/codes first, merges mandatory canonical branches,
+ * and deduplicates strictly by normalized code, id, and name so every dropdown and
+ * query references a single authoritative canonical branch record without duplicate keys.
+ */
+export const reconcileCanonicalBranches = (rawBranches: DetailedBranch[]): DetailedBranch[] => {
+  const cleaned = (Array.isArray(rawBranches) ? rawBranches : [])
+    .filter((b): b is DetailedBranch => Boolean(b && typeof b === 'object'))
+    .filter((b) => {
+      if (!LEGACY_MOCK_BRANCH_IDS.has(b.id)) return true;
+      const code = String(b.code || '').trim().toUpperCase();
+      // Preserve real production branches that carry an official GL-BR-* code (e.g. SATHYAMANGALAM GL-BR-003, KARUR GL-BR-004)
+      return /^GL-BR-/.test(code);
+    });
+
+  const combined = [...cleaned];
+  for (const initB of INITIAL_BRANCHES) {
+    const exists = combined.some(
+      (x) =>
+        (x.code && x.code.trim().toUpperCase() === initB.code.trim().toUpperCase()) ||
+        (x.id && x.id.trim().toUpperCase() === initB.id.trim().toUpperCase()) ||
+        (x.name && x.name.trim().toLowerCase() === initB.name.trim().toLowerCase())
+    );
+    if (!exists) {
+      combined.push(initB);
+    }
+  }
+
+  const normalizedList: DetailedBranch[] = combined.map((b) => {
+    const rawId = String(b.id || '').trim();
+    const rawCode = String(b.code || '').trim();
+    const rawName = String(b.name || (b as any).branchName || '').trim();
+
+    const isGobi =
+      rawCode.toUpperCase() === 'GL-BR-002' ||
+      rawName.toUpperCase().includes('GOBI') ||
+      rawId === 'BR-0462' ||
+      rawId === 'BR-6805';
+
+    const isAnnaNagar =
+      !isGobi &&
+      (rawId === 'BR-01' ||
+        rawId.toUpperCase() === 'B1' ||
+        rawCode.toUpperCase() === 'GL-BR-001' ||
+        rawName.toLowerCase().includes('anna nagar'));
+
+    const canonicalId = isGobi ? 'BR-6805' : isAnnaNagar ? 'BR-01' : rawId || rawCode || 'BR-01';
+    const canonicalCode = isGobi
+      ? 'GL-BR-002'
+      : isAnnaNagar
+        ? 'GL-BR-001'
+        : rawCode || canonicalId || 'GL-BR';
+    const canonicalName = isGobi
+      ? 'GOBI MAIN BRANCH'
+      : isAnnaNagar
+        ? 'Main Branch - Anna Nagar'
+        : rawName || canonicalCode || 'Branch Office';
+
+    return {
+      ...b,
+      id: canonicalId,
+      code: canonicalCode,
+      name: canonicalName,
+      city: b.city || (isGobi ? 'Gobichettipalayam' : isAnnaNagar ? 'Chennai' : ''),
+      status: b.status || 'Active',
+      manager: b.manager || (isGobi ? 'VINAYAGAM' : 'Unassigned'),
+      attendanceRecords: Array.isArray(b.attendanceRecords) ? b.attendanceRecords : [],
+      agentPerformance: Array.isArray(b.agentPerformance) ? b.agentPerformance : [],
+      pendingLoansList: Array.isArray(b.pendingLoansList) ? b.pendingLoansList : [],
+      disbursedLoansList: Array.isArray(b.disbursedLoansList) ? b.disbursedLoansList : [],
+      recentActivities: Array.isArray(b.recentActivities) ? b.recentActivities : [],
+      monthlyTrend: Array.isArray(b.monthlyTrend) ? b.monthlyTrend : [],
+    };
+  });
+
+  // Deduplicate across canonical id, code, and normalized name, keeping richest canonical entry
+  const seenIds = new Set<string>();
+  const seenCodes = new Set<string>();
+  const seenNames = new Set<string>();
+  const deduped: DetailedBranch[] = [];
+
+  for (const b of normalizedList) {
+    const idKey = b.id.trim().toUpperCase();
+    const codeKey = (b.code || '').trim().toUpperCase();
+    const nameKey = b.name.trim().toUpperCase();
+    if (seenIds.has(idKey) || (codeKey && seenCodes.has(codeKey)) || seenNames.has(nameKey)) {
+      continue;
+    }
+    seenIds.add(idKey);
+    if (codeKey) seenCodes.add(codeKey);
+    seenNames.add(nameKey);
+    deduped.push(b);
+  }
+
+  return deduped.length > 0 ? deduped : INITIAL_BRANCHES;
+};
+
 export const getStoredBranches = (): DetailedBranch[] => {
   if (inMemoryBranchesCache && inMemoryBranchesCache.length > 0) {
     return inMemoryBranchesCache;
@@ -226,57 +323,7 @@ export const getStoredBranches = (): DetailedBranch[] => {
       if (raw) {
         const parsedRaw = JSON.parse(raw);
         if (Array.isArray(parsedRaw)) {
-          // Automatically purge legacy mock seed branches (BR-02, BR-03, BR-04, BR-05) and invalid items
-          const parsed = parsedRaw.filter((b): b is DetailedBranch => Boolean(b && typeof b === 'object'));
-          const cleaned = parsed.filter((b) => !LEGACY_MOCK_BRANCH_IDS.has(b.id));
-
-          // Merge INITIAL_BRANCHES so mandatory real branches (BR-01, GOBI MAIN BRANCH) are always present
-          const combined = [...cleaned];
-          for (const initB of INITIAL_BRANCHES) {
-            const exists = combined.some(
-              (x) =>
-                (x.code && x.code.trim().toUpperCase() === initB.code.trim().toUpperCase()) ||
-                (x.name && x.name.trim().toLowerCase() === initB.name.trim().toLowerCase())
-            );
-            if (!exists) {
-              combined.push(initB);
-            }
-          }
-
-          // Deduplicate by normalized code (or id/name)
-          const seen = new Set<string>();
-          const deduped: DetailedBranch[] = [];
-          for (const b of combined) {
-            const key = (b.code || b.id || b.name || '').trim().toUpperCase();
-            if (!key || !seen.has(key)) {
-              if (key) seen.add(key);
-              deduped.push(b);
-            }
-          }
-
-          const activeList = deduped.length > 0 ? deduped : INITIAL_BRANCHES;
-          const result = activeList.map((b) => {
-            const isGobi =
-              (b.code && b.code.trim().toUpperCase() === 'GL-BR-002') ||
-              (b.name && b.name.trim().toUpperCase().includes('GOBI')) ||
-              b.id === 'BR-0462' ||
-              b.id === 'BR-6805';
-            return {
-              ...b,
-              id: isGobi ? 'BR-6805' : (b.id || 'BR-01'),
-              code: isGobi ? 'GL-BR-002' : (b.code || b.id || 'GL-BR'),
-              name: isGobi ? 'GOBI MAIN BRANCH' : (b.name || (b as any).branchName || b.code || 'Branch Office'),
-              city: b.city || (isGobi ? 'Gobichettipalayam' : ''),
-              status: b.status || 'Active',
-              manager: b.manager || (isGobi ? 'VINAYAGAM' : 'Unassigned'),
-              attendanceRecords: Array.isArray(b.attendanceRecords) ? b.attendanceRecords : [],
-              agentPerformance: Array.isArray(b.agentPerformance) ? b.agentPerformance : [],
-              pendingLoansList: Array.isArray(b.pendingLoansList) ? b.pendingLoansList : [],
-              disbursedLoansList: Array.isArray(b.disbursedLoansList) ? b.disbursedLoansList : [],
-              recentActivities: Array.isArray(b.recentActivities) ? b.recentActivities : [],
-              monthlyTrend: Array.isArray(b.monthlyTrend) ? b.monthlyTrend : [],
-            };
-          });
+          const result = reconcileCanonicalBranches(parsedRaw);
           inMemoryBranchesCache = result;
           return result;
         }
@@ -311,32 +358,17 @@ export const fetchBranchesFromSupabase = async (): Promise<DetailedBranch[]> => 
           .map((r: any) => r.data)
           .filter((b: any) => Boolean(b && typeof b === 'object'));
         if (cloudBranches.length > 0) {
-          const combined = [...cloudBranches];
-          for (const initB of INITIAL_BRANCHES) {
-            const exists = combined.some(
-              (x) =>
-                (x.code && x.code.trim().toUpperCase() === initB.code.trim().toUpperCase()) ||
-                (x.name && x.name.trim().toLowerCase() === initB.name.trim().toLowerCase())
-            );
-            if (!exists) {
-              combined.push(initB);
-            }
-          }
-          const seen = new Set<string>();
-          const deduped: DetailedBranch[] = [];
-          for (const b of combined) {
-            const key = (b.code || b.id || b.name || '').trim().toUpperCase();
-            if (!key || !seen.has(key)) {
-              if (key) seen.add(key);
-              deduped.push(b);
-            }
-          }
-
-          const currentCount = inMemoryBranchesCache ? inMemoryBranchesCache.length : 0;
-          if (deduped.length !== currentCount) {
+          const reconciled = reconcileCanonicalBranches(cloudBranches);
+          const prevSignature = (inMemoryBranchesCache || [])
+            .map((b) => `${b.id}:${b.code}:${b.name}`)
+            .join('|');
+          const nextSignature = reconciled
+            .map((b) => `${b.id}:${b.code}:${b.name}`)
+            .join('|');
+          if (reconciled.length !== (inMemoryBranchesCache?.length || 0) || prevSignature !== nextSignature) {
             inMemoryBranchesCache = null;
             try {
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(deduped));
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(reconciled));
             } catch {}
             const finalBranches = getStoredBranches();
             if (typeof window !== 'undefined') {

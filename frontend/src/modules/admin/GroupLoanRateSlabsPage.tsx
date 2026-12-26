@@ -22,6 +22,11 @@ import {
   calculateGroupLoanFees,
   type GroupLoanSlab,
 } from '../../services/groupLoanSlabService';
+import {
+  getCurrentISTDateKey,
+  isAuthorizedRateAdminRole,
+  type RateConfigActorContext,
+} from '../../services/loanRateConfigService';
 import { useAuthStore, useUIStore } from '../../store';
 import { Button, Modal } from '../../components/ui';
 
@@ -44,15 +49,27 @@ const sanitizeNumericInput = (raw: string): string => {
 export const GroupLoanRateSlabsPage: React.FC = () => {
   const { addToast } = useUIStore();
   const user = useAuthStore((s) => s.user);
-  const rawRole = (user?.customClaims?.role || (user as any)?.role || 'admin').toString().toLowerCase();
-  const role = rawRole === 'bm' ? 'branch_manager' : rawRole === 'cm' ? 'credit_manager' : rawRole;
-  const isAuthorized = role === 'admin' || role === 'branch_manager' || role === 'credit_manager' || role === 'area_manager';
+  const rawRole = (user?.customClaims?.role || (user as any)?.role || '').toString().toLowerCase();
+  const isAuthorized = isAuthorizedRateAdminRole(rawRole);
+  const actorContext: RateConfigActorContext = {
+    uid: user?.uid || 'ADMIN',
+    role: rawRole,
+    email: user?.email,
+    displayName: user?.displayName,
+  };
 
   const [slabs, setSlabs] = useState<GroupLoanSlab[]>(() => getGroupLoanSlabs());
   const [editingSlab, setEditingSlab] = useState<EditableSlab | null>(null);
+  const [revisionReason, setRevisionReason] = useState<string>('Admin rate policy update');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [resetReason, setResetReason] = useState<string>('Restore institutional baseline configuration');
+  const [pendingConfirmSlab, setPendingConfirmSlab] = useState<GroupLoanSlab | null>(null);
   const [isNew, setIsNew] = useState(false);
-  const handleCloseModal = useCallback(() => setIsModalOpen(false), []);
+  const handleCloseModal = useCallback(() => {
+    setIsModalOpen(false);
+    setPendingConfirmSlab(null);
+  }, []);
 
   // Live Calculator Simulator State
   const [testPrincipal, setTestPrincipal] = useState<string>('10000');
@@ -69,10 +86,9 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
         <div className="w-16 h-16 rounded-full bg-red-50 text-red-500 flex items-center justify-center mx-auto mb-4">
           <Shield size={32} />
         </div>
-        <h3 className="text-lg font-bold text-[#0B1F3A]">Access Restricted</h3>
+        <h3 className="text-lg font-bold text-[#0B1F3A]">Access Restricted — Admin Authority Only</h3>
         <p className="text-sm text-gray-500 mt-2">
-          Group Loan Interest Slabs, Insurance & Document Fee policies can only be configured by
-          Credit Manager (CM), Branch Manager (BM), or System Administrator.
+          Only authorized Admin users can configure or modify interest rates and loan charges. Applicable rates and fees are automatically applied during loan registration.
         </p>
       </div>
     );
@@ -145,14 +161,27 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
       updated = slabs.map((s) => (s.id === savedSlab.id ? savedSlab : s)).sort((a, b) => a.minWeeks - b.minWeeks);
     }
 
+    setPendingConfirmSlab(savedSlab);
+  };
+
+  const handleConfirmPublishSlab = () => {
+    if (!pendingConfirmSlab) return;
+    const savedSlab = pendingConfirmSlab;
+    let updated: GroupLoanSlab[];
+    if (isNew) {
+      updated = [...slabs, savedSlab].sort((a, b) => a.minWeeks - b.minWeeks);
+    } else {
+      updated = slabs.map((s) => (s.id === savedSlab.id ? savedSlab : s)).sort((a, b) => a.minWeeks - b.minWeeks);
+    }
     setSlabs(updated);
-    saveGroupLoanSlabs(updated);
+    saveGroupLoanSlabs(updated, actorContext, revisionReason || 'Admin published Group Loan slab revision');
+    setPendingConfirmSlab(null);
     setIsModalOpen(false);
     setEditingSlab(null);
     addToast({
       type: 'success',
-      title: isNew ? 'Slab Added' : 'Slab Updated',
-      message: `${savedSlab.label} has been saved and will automatically apply in field registrations.`,
+      title: isNew ? 'Slab Added' : 'Slab Revision Published',
+      message: `${savedSlab.label} has been saved and will automatically apply to eligible new registrations.`,
     });
   };
 
@@ -161,26 +190,38 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
       addToast({ type: 'warning', title: 'Action Denied', message: 'At least one active interest slab must remain in the system.' });
       return;
     }
-    if (window.confirm('Are you sure you want to delete this slab?')) {
+    if (window.confirm('Archive / deactivate this rate slab? Referenced historical loans remain unaffected.')) {
       const updated = slabs.filter((s) => s.id !== id);
       setSlabs(updated);
-      deleteGroupLoanSlab(id, updated);
-      addToast({ type: 'info', title: 'Slab Removed', message: 'The interest slab has been removed.' });
+      deleteGroupLoanSlab(id, updated, actorContext);
+      addToast({ type: 'info', title: 'Slab Archived', message: 'The interest slab has been archived from active selection.' });
     }
   };
 
   const handleResetDefaults = () => {
-    if (window.confirm('Reset all Group Loan slabs to standard institutional defaults?')) {
-      setSlabs(DEFAULT_GROUP_LOAN_SLABS);
-      saveGroupLoanSlabs(DEFAULT_GROUP_LOAN_SLABS);
-      addToast({ type: 'success', title: 'Reset Complete', message: 'All rate slabs and fees restored to institutional defaults.' });
-    }
+    setResetReason('Restore institutional baseline configuration');
+    setIsResetConfirmOpen(true);
+  };
+
+  const handleConfirmResetDefaults = () => {
+    setSlabs(DEFAULT_GROUP_LOAN_SLABS);
+    saveGroupLoanSlabs(
+      DEFAULT_GROUP_LOAN_SLABS,
+      actorContext,
+      resetReason || 'Admin restored approved Group Loan baseline defaults'
+    );
+    setIsResetConfirmOpen(false);
+    addToast({
+      type: 'success',
+      title: 'Approved Baseline Restored',
+      message: 'All Group Loan rate slabs and fees restored to stored institutional defaults.',
+    });
   };
 
   const toggleStatus = (id: string) => {
     const updated = slabs.map((s) => (s.id === id ? { ...s, isActive: !s.isActive } : s));
     setSlabs(updated);
-    saveGroupLoanSlabs(updated);
+    saveGroupLoanSlabs(updated, actorContext, `Toggled status for slab ${id}`);
     addToast({ type: 'info', title: 'Status Changed', message: 'Slab activation status updated.' });
   };
 
@@ -231,13 +272,13 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
           </div>
           <div>
             <h4 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
-              <span>Authorized Authority Mode ({role.toUpperCase()})</span>
+              <span>Admin-Only Rate &amp; Fee Authority</span>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                CRE-Protected
+                Admin Exclusive
               </span>
             </h4>
             <p className="text-xs text-slate-300 mt-0.5">
-              Only Admin, BM &amp; CM can modify these rates. In field registration (CRE), rates &amp; fees auto-apply based on the selected weeks.
+              Only authorized Admin users can configure or modify interest rates and loan charges. Applicable rates and fees are automatically applied during loan registration.
             </p>
           </div>
         </div>
@@ -624,6 +665,51 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Revision Reason */}
+            <div>
+              <label className="text-xs font-bold text-gray-700 block mb-1">Revision Reason *</label>
+              <input
+                type="text"
+                value={revisionReason}
+                onChange={(e) => setRevisionReason(e.target.value)}
+                placeholder="Reason for rate/fee change"
+                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-medium focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            {pendingConfirmSlab && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2 text-xs">
+                <p className="font-bold text-[#0B1F3A]">Confirm Rate Revision (Old vs New)</p>
+                {(() => {
+                  const prev = slabs.find((s) => s.id === pendingConfirmSlab.id);
+                  return (
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div className="p-2 rounded-lg bg-white border border-amber-200">
+                        <span className="font-bold text-slate-500 block">Current Configuration</span>
+                        <span>Rate: {prev ? `${prev.interestRate}% p.a.` : 'New Slab'}</span>
+                        <span className="block">
+                          Insurance: {prev ? `${prev.insuranceFeeValue} (${prev.insuranceFeeType})` : '—'}
+                        </span>
+                        <span className="block">
+                          Doc Fee: {prev ? `${prev.documentFeeValue} (${prev.documentFeeType})` : '—'}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-white border border-emerald-200">
+                        <span className="font-bold text-emerald-700 block">New Configuration</span>
+                        <span>Rate: {pendingConfirmSlab.interestRate}% p.a.</span>
+                        <span className="block">
+                          Insurance: {pendingConfirmSlab.insuranceFeeValue} ({pendingConfirmSlab.insuranceFeeType})
+                        </span>
+                        <span className="block">
+                          Doc Fee: {pendingConfirmSlab.documentFeeValue} ({pendingConfirmSlab.documentFeeType})
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
               <button
                 type="button"
@@ -632,12 +718,68 @@ export const GroupLoanRateSlabsPage: React.FC = () => {
               >
                 Cancel
               </button>
-              <Button onClick={handleSaveModal}>
-                Save Slab Changes
-              </Button>
+              {pendingConfirmSlab ? (
+                <Button onClick={handleConfirmPublishSlab}>Confirm &amp; Publish Revision</Button>
+              ) : (
+                <Button onClick={handleSaveModal}>Review &amp; Publish Changes</Button>
+              )}
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Reset Defaults Confirmation Modal */}
+      <Modal
+        isOpen={isResetConfirmOpen}
+        onClose={() => setIsResetConfirmOpen(false)}
+        title="Confirm Restore Approved Group Loan Defaults"
+      >
+        <div className="space-y-3 pt-2 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="font-bold text-slate-600 uppercase text-[10px] block mb-1">Current Slabs</span>
+              {slabs.map((s) => (
+                <div key={s.id} className="text-[11px] py-0.5 flex justify-between">
+                  <span>{s.minWeeks}-{s.maxWeeks}w</span>
+                  <strong>{s.interestRate}% p.a.</strong>
+                </div>
+              ))}
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+              <span className="font-bold text-[#8C6808] uppercase text-[10px] block mb-1">
+                Proposed Baseline ({DEFAULT_GROUP_LOAN_SLABS.length} Slabs)
+              </span>
+              {DEFAULT_GROUP_LOAN_SLABS.map((s) => (
+                <div key={s.id} className="text-[11px] py-0.5 flex justify-between">
+                  <span>{s.minWeeks}-{s.maxWeeks}w</span>
+                  <strong>{s.interestRate}% p.a.</strong>
+                </div>
+              ))}
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-600">
+            Effective Date: <strong>{getCurrentISTDateKey()}</strong> · Impact: Applies to eligible new registrations only; existing sanctioned/disbursed loans remain unchanged.
+          </p>
+          <div>
+            <label className="text-[11px] font-bold text-gray-700 block mb-1">Revision Reason *</label>
+            <input
+              type="text"
+              value={resetReason}
+              onChange={(e) => setResetReason(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            <button
+              type="button"
+              onClick={() => setIsResetConfirmOpen(false)}
+              className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100"
+            >
+              Cancel
+            </button>
+            <Button onClick={handleConfirmResetDefaults}>Confirm &amp; Restore Defaults</Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

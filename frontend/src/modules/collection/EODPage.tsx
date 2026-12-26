@@ -1,10 +1,21 @@
 import React, { useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { ClipboardCheck, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { BranchManagerEODRegister } from './BranchManagerEODRegister';
 import { EODSettlementPanel } from './EODSettlementPanel';
+import { isDailyClosingEnabledForRole } from '../../utils/featureFlags';
 
 export const EODPage: React.FC = () => {
+  const { user } = useAuthStore();
+  const role = user?.customClaims?.role;
+  if (!isDailyClosingEnabledForRole(role)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <EODPageInner />;
+};
+
+const EODPageInner: React.FC = () => {
   const { user } = useAuthStore();
   const role = user?.customClaims?.role;
   const [adminView, setAdminView] = useState<'bm_register' | 'cro_audit'>('bm_register');

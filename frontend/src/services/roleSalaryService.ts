@@ -14,6 +14,12 @@ import type {
 } from '../types/roleSalary.types';
 import { getStoredBranches } from './branchService';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  canActorViewAdminProfiles,
+  collectKnownAdminIds,
+  isAdminEmployeeRecord,
+  isProtectedAdminEmployeeId,
+} from '../utils/adminVisibility';
 
 const STORAGE_KEY_ROLE_SALARIES = 'glf_fixed_role_salaries_master';
 const STORAGE_KEY_EMPLOYEE_SALARIES = 'glf_fixed_employee_salaries_master';
@@ -344,17 +350,35 @@ export function fixRoleSalary(
 // ── Employee Specific Salary Management ──
 
 /**
- * Returns customized employee salary packages.
+ * Returns customized employee salary packages visible to the caller's role.
+ * Admin compensation entries are hidden from non-Admin roles.
  */
-export function getEmployeeSalaries(): Record<string, EmployeeSalaryConfig> {
-  return readData<Record<string, EmployeeSalaryConfig>>(STORAGE_KEY_EMPLOYEE_SALARIES, {});
+export function getEmployeeSalaries(
+  actorRole?: UserRole | string | null
+): Record<string, EmployeeSalaryConfig> {
+  const all = readData<Record<string, EmployeeSalaryConfig>>(STORAGE_KEY_EMPLOYEE_SALARIES, {});
+  if (canActorViewAdminProfiles(actorRole)) {
+    return all;
+  }
+  const adminIds = collectKnownAdminIds();
+  const visible: Record<string, EmployeeSalaryConfig> = {};
+  for (const [empId, cfg] of Object.entries(all)) {
+    if (!isProtectedAdminEmployeeId(empId, adminIds) && !isAdminEmployeeRecord(cfg, adminIds)) {
+      visible[empId] = cfg;
+    }
+  }
+  return visible;
 }
 
 /**
  * Gets active salary for an employee. If custom not configured, falls back to fixed role salary.
  */
-export function getEmployeeSalary(employeeId: string, role?: UserRole): EmployeeSalaryConfig {
-  const allEmployees = getEmployeeSalaries();
+export function getEmployeeSalary(
+  employeeId: string,
+  role?: UserRole,
+  actorRole?: UserRole | string | null
+): EmployeeSalaryConfig {
+  const allEmployees = getEmployeeSalaries(actorRole);
   if (employeeId && allEmployees[employeeId]) {
     return allEmployees[employeeId];
   }

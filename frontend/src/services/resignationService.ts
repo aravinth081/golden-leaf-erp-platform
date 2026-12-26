@@ -16,9 +16,14 @@ import {
 } from '../types/resignation.types';
 import { type UserRole } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { filterVisibleRecordsForActor } from '../utils/adminVisibility';
+import {
+  auditAndRemediateExistingRelievedEmployees,
+  executeAtomicRelievingDeactivation,
+  getTodayISTIsoDate,
+} from './employeeOffboardingSecurityService';
 
 const STORAGE_KEY = 'glf_resignation_records_v2';
-const EMPLOYEES_STORAGE_KEY = 'glf_pdf_strict_employees_master';
 
 export const INITIAL_RESIGNATIONS: ResignationRecord[] = [];
 
@@ -181,6 +186,47 @@ class ResignationService {
     };
   }
 
+  public reconcileScheduledRelievings(todayIso: string = getTodayISTIsoDate()): number {
+    let transitioned = 0;
+    let changed = false;
+    for (const r of this.records) {
+      if (!r) continue;
+      if (
+        r.status === 'SCHEDULED_RELIEVING' ||
+        r.status === 'RESIGNATION_APPROVED_NOTICE_PERIOD'
+      ) {
+        const effectiveDate = r.effectiveRelievingDate || r.finalLastWorkingDay;
+        if (effectiveDate && todayIso >= effectiveDate) {
+          const nowDisplay = new Date().toLocaleString('en-IN');
+          r.status = 'FINAL_APPROVED_RELIEVED';
+          r.relievedTimestampIso = new Date().toISOString();
+          if (r.stage4) {
+            r.stage4 = {
+              ...r.stage4,
+              loginDeactivated: true,
+              relievedAt: nowDisplay,
+            };
+          }
+          if (r.stage3) {
+            r.stage3 = {
+              ...r.stage3,
+              loginDeactivated: true,
+              relievedAt: nowDisplay,
+            };
+          }
+          r.updatedAt = nowDisplay;
+          this.deactivateEmployeeLogin(r.employeeId, r, 'SCHEDULED_RELIEVING_AUTO_TRANSITION');
+          changed = true;
+          transitioned += 1;
+        }
+      }
+    }
+    if (changed) {
+      this.saveState();
+    }
+    return transitioned;
+  }
+
   private loadState() {
     try {
       if (typeof localStorage !== 'undefined') {
@@ -194,6 +240,14 @@ class ResignationService {
       }
     } catch {
       this.records = [];
+    }
+
+    // Immediate startup reconciliation & existing relieved-employee audit
+    this.reconcileScheduledRelievings();
+    try {
+      auditAndRemediateExistingRelievedEmployees('RESIGNATION_SERVICE_INIT');
+    } catch (e) {
+      console.warn('[OffboardingSecurity] Init audit warning:', e);
     }
 
     if (typeof window !== 'undefined' && isSupabaseConfigured() && supabase) {
@@ -213,6 +267,8 @@ class ResignationService {
             try {
               localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudRecords));
             } catch {}
+            this.reconcileScheduledRelievings();
+            auditAndRemediateExistingRelievedEmployees('RESIGNATION_CLOUD_SYNC_AUDIT');
             window.dispatchEvent(new Event('glf_resignation_updated'));
           }
         } catch (e: unknown) {
@@ -254,8 +310,10 @@ class ResignationService {
     }
   }
 
-  public getResignations(): ResignationRecord[] {
-    return [...this.records];
+  public getResignations(actorRole?: string | null): ResignationRecord[] {
+    return filterVisibleRecordsForActor([...this.records], actorRole, undefined, {
+      allowWhenUnauthenticated: true,
+    });
   }
 
   public getResignationById(id: string): ResignationRecord | undefined {
@@ -555,6 +613,7 @@ class ResignationService {
       const year = new Date().getFullYear();
       const relSeq = this.records.filter((r) => isResignationRelievedStatus(r.status)).length + 1;
       const relievingRefNo = `GLF/HR/REL/${year}/${relSeq.toString().padStart(3, '0')}`;
+      const effectiveDate = getTodayISTIsoDate();
 
       record.stage3 = {
         isApproved: true,
@@ -575,10 +634,12 @@ class ResignationService {
         relievedAt: nowDisplay,
         officialRelievingLetterRefNo: relievingRefNo,
       };
+      record.effectiveRelievingDate = effectiveDate;
+      record.relievedTimestampIso = new Date().toISOString();
       record.status = 'FINAL_APPROVED_RELIEVED';
       record.updatedAt = nowDisplay;
 
-      this.deactivateEmployeeLogin(record.employeeId);
+      this.deactivateEmployeeLogin(record.employeeId, record, actorUid || approverName);
       this.saveState();
       return record;
     }
@@ -603,14 +664,18 @@ class ResignationService {
     return record;
   }
 
-  // ─── Stage 4: HR Final Verification, Relieving Approval & Login Deactivation ───
+  // ─── Stage 4: HR Final Verification, Effective Relieving Date Check & Login Deactivation ───
   public approveStage4HRFinal(
     resignationId: string,
     approverName: string,
     comments: string,
     actorRole?: UserRole,
     actorEmpId?: string,
-    actorUid?: string
+    actorUid?: string,
+    options?: {
+      effectiveRelievingDate?: string;
+      scheduleForFutureLwd?: boolean;
+    }
   ): ResignationRecord {
     const record = this.getResignationById(resignationId);
     if (!record) throw new Error('Resignation record not found');
@@ -619,7 +684,12 @@ class ResignationService {
       throw new Error('HR resignations are finalized directly by Admin approval.');
     }
 
-    if (!record.stage3.isApproved || record.status !== 'STAGE_3_APPROVED_STAGE_4_PENDING') {
+    if (
+      !record.stage3.isApproved ||
+      (record.status !== 'STAGE_3_APPROVED_STAGE_4_PENDING' &&
+        record.status !== 'SCHEDULED_RELIEVING' &&
+        record.status !== 'RESIGNATION_APPROVED_NOTICE_PERIOD')
+    ) {
       throw new Error('Stage 3 Admin approval must be completed before HR Stage 4 final release.');
     }
 
@@ -632,6 +702,31 @@ class ResignationService {
     const relSeq = this.records.filter((r) => isResignationRelievedStatus(r.status)).length + 1;
     const relievingRefNo = `GLF/HR/REL/${year}/${relSeq.toString().padStart(3, '0')}`;
     const nowDisplay = new Date().toLocaleString('en-IN');
+    const todayIso = getTodayISTIsoDate();
+    const effectiveRelievingDate = options?.effectiveRelievingDate || todayIso;
+    const isFutureScheduled =
+      Boolean(options?.scheduleForFutureLwd) && effectiveRelievingDate > todayIso;
+
+    record.effectiveRelievingDate = effectiveRelievingDate;
+
+    if (isFutureScheduled) {
+      record.stage4 = {
+        isApproved: true,
+        approvedBy: approverName,
+        approvedAt: nowDisplay,
+        comments:
+          comments.trim() ||
+          `Resignation approved by HR. Employee remains in notice period until effective relieving date (${effectiveRelievingDate}).`,
+        fnfFinalized: true,
+        loginDeactivated: false,
+        officialRelievingLetterRefNo: relievingRefNo,
+      };
+      record.scheduledRelievingApprovedAt = new Date().toISOString();
+      record.status = 'SCHEDULED_RELIEVING';
+      record.updatedAt = nowDisplay;
+      this.saveState();
+      return record;
+    }
 
     record.stage4 = {
       isApproved: true,
@@ -651,10 +746,11 @@ class ResignationService {
       officialRelievingLetterRefNo: relievingRefNo,
     };
 
+    record.relievedTimestampIso = new Date().toISOString();
     record.status = 'FINAL_APPROVED_RELIEVED';
     record.updatedAt = nowDisplay;
 
-    this.deactivateEmployeeLogin(record.employeeId);
+    this.deactivateEmployeeLogin(record.employeeId, record, actorUid || approverName);
     this.saveState();
     return record;
   }
@@ -711,25 +807,30 @@ class ResignationService {
     return record;
   }
 
-  // Deactivate login in employee master
-  private deactivateEmployeeLogin(employeeId: string) {
+  // Deactivate login atomically across staff_users, employee master, HR profile, sessions, attendance & audit trail
+  private deactivateEmployeeLogin(
+    employeeId: string,
+    record?: ResignationRecord,
+    authorizedBy: string = 'HR'
+  ) {
     try {
-      if (typeof localStorage === 'undefined') return;
-      const stored = localStorage.getItem(EMPLOYEES_STORAGE_KEY);
-      if (stored) {
-        const employees = JSON.parse(stored);
-        const idx = employees.findIndex(
-          (e: any) => e.id.toLowerCase() === employeeId.toLowerCase()
-        );
-        if (idx !== -1) {
-          employees[idx].status = 'RELIEVED (INACTIVE)';
-          employees[idx].updatedAt = new Date().toISOString().slice(0, 10);
-          localStorage.setItem(EMPLOYEES_STORAGE_KEY, JSON.stringify(employees));
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new Event('glf_employee_updated'));
-          }
-        }
-      }
+      executeAtomicRelievingDeactivation({
+        employeeId,
+        userUid: record?.userUid,
+        employeeName: record?.employeeName || employeeId,
+        resignationReference: record?.id || `EXIT-${employeeId}`,
+        relievingRef:
+          record?.stage4?.officialRelievingLetterRefNo ||
+          record?.stage3?.officialRelievingLetterRefNo,
+        effectiveRelievingDate:
+          record?.effectiveRelievingDate || record?.finalLastWorkingDay || getTodayISTIsoDate(),
+        previousRoles: record?.role ? [String(record.role)] : undefined,
+        revokedBranchId: record?.branchId || null,
+        replacementEmployeeId: record?.stage1?.replacementEmployeeId,
+        hasUnresolvedResponsibilities:
+          Array.isArray(record?.activePortfolioItems) && record.activePortfolioItems.length > 0,
+        authorizedBy,
+      });
     } catch (e) {
       console.error('Failed to deactivate employee login:', e);
     }

@@ -115,7 +115,7 @@ export const PrintingPage: React.FC = () => {
   // Branches + live staff hydration
   const [branches, setBranches] = useState<DetailedBranch[]>(() => getStoredBranches());
   const [staffProfiles, setStaffProfiles] = useState<StaffProfile[]>(() =>
-    getStoredStaffProfiles()
+    getStoredStaffProfiles(userRole)
   );
   const [dataRevision, setDataRevision] = useState(0);
 
@@ -169,7 +169,7 @@ export const PrintingPage: React.FC = () => {
       try {
         const [cloudBranches, cloudStaff] = await Promise.all([
           fetchBranchesFromSupabase(),
-          fetchStaffUsersFromSupabase(),
+          fetchStaffUsersFromSupabase(userRole),
         ]);
         if (cancelled) return;
         if (Array.isArray(cloudBranches) && cloudBranches.length > 0) {
@@ -184,7 +184,7 @@ export const PrintingPage: React.FC = () => {
     })();
 
     const bump = () => {
-      setStaffProfiles(getStoredStaffProfiles());
+      setStaffProfiles(getStoredStaffProfiles(userRole));
       setDataRevision((n) => n + 1);
     };
     window.addEventListener('glf-collection-groups-updated', bump);

@@ -124,6 +124,31 @@ async function runTests(): Promise<void> {
   assert.equal(disposed.status, 'ACTIVE_IN_VAULT', 'Distribution moves loan to ACTIVE_IN_VAULT');
   assert.equal(disposed.adminUtrReference, 'UTR99887766');
 
+  // Redemption Closure Modes: Maturity Close (0% charge) vs Preclose (1% charge added to total)
+  const precloseLoan = svc.redeemAndReleasePacket(disposed.id, {
+    principalPaid: 45000,
+    accruedInterestPaid: 450,
+    closureType: 'PRECLOSE',
+    branchManagerName: 'BM Kumar',
+    borrowerSignatureName: 'Lakshmi Devi',
+  });
+  assert.equal(precloseLoan.status, 'REDEEMED_PACKET_RELEASED');
+  assert.equal(precloseLoan.redemption?.closureType, 'PRECLOSE');
+  assert.equal(precloseLoan.redemption?.preclosureChargePercent, 1);
+  assert.equal(precloseLoan.redemption?.preclosureChargeAmount, 450, '1% of 45,000 = 450 preclosure charge');
+  assert.equal(precloseLoan.redemption?.totalSettledAmount, 45900, '45000 + 450 + 450 = 45900');
+
+  const maturityLoan = svc.redeemAndReleasePacket(disposed.id, {
+    principalPaid: 45000,
+    accruedInterestPaid: 450,
+    closureType: 'MATURITY_CLOSE',
+    branchManagerName: 'BM Kumar',
+    borrowerSignatureName: 'Lakshmi Devi',
+  });
+  assert.equal(maturityLoan.redemption?.closureType, 'MATURITY_CLOSE');
+  assert.equal(maturityLoan.redemption?.preclosureChargeAmount, 0, 'Maturity close adds 0 charges');
+  assert.equal(maturityLoan.redemption?.totalSettledAmount, 45450);
+
   // UI Role, Fresh Form, & Submission Popup Guards
   const appraisalModalSrc = readSrc('modules/loans/gold/components/GoldLoanAppraisalModal.tsx');
   assert.equal(
@@ -152,13 +177,13 @@ async function runTests(): Promise<void> {
 
   const pageSrc = readSrc('modules/loans/gold/GoldLoanPage.tsx');
   assert.equal(pageSrc.includes('Pending BM Approval'), true);
-  assert.equal(pageSrc.includes('Pending Admin Approval'), true);
-  assert.equal(pageSrc.includes('Pending BM Final Approval'), true);
+  assert.equal(pageSrc.includes('Pending Admin Final Approval'), true);
+  assert.equal(pageSrc.includes('Pending BM Disposal'), true);
   assert.equal(pageSrc.includes('Ready to Disposal'), true);
   assert.equal(pageSrc.includes("userRole === 'branch_manager'"), true);
   assert.equal(pageSrc.includes("userRole === 'admin'"), true);
-  assert.equal(pageSrc.includes('Verify &amp; Approve'), true);
   assert.equal(pageSrc.includes('Final Approval'), true);
+  assert.equal(pageSrc.includes('Approved for Disposal'), true);
   assert.equal(pageSrc.includes('Approve (BM)'), true);
   const appraisalBlock = pageSrc.match(/<GoldLoanAppraisalModal[\s\S]*?\/>/)?.[0] || '';
   assert.equal(
@@ -183,7 +208,24 @@ async function runTests(): Promise<void> {
   );
 
   // Custodian name resolution prevents same Credit Manager name appearing on both sides
-  const { resolveGoldLoanCustodianNames } = await import('../src/utils/goldLoanCalculations');
+  const { resolveGoldLoanCustodianNames, computeGoldLoanReducingEmi } = await import('../src/utils/goldLoanCalculations');
+
+  // Monthly Reducing Balance EMI Math & Amortization Verification
+  const emi24 = computeGoldLoanReducingEmi(100000, 12, 24);
+  assert.equal(emi24.monthlyEmi, 4707.35, 'Monthly Reducing EMI for 1L @ 12% for 24M must be 4707.35');
+  assert.equal(emi24.schedule.length, 24);
+  assert.equal(emi24.schedule[0].principalComponent, 3707.35);
+  assert.equal(emi24.schedule[0].interestComponent, 1000.0);
+  assert.equal(emi24.schedule[0].closingBalance, 96292.65);
+  assert.equal(emi24.schedule[1].principalComponent, 3744.42);
+  assert.equal(emi24.schedule[1].interestComponent, 962.93);
+  assert.equal(emi24.schedule[1].closingBalance, 92548.23);
+  assert.equal(emi24.schedule[23].closingBalance, 0, 'Final month closing balance must settle cleanly to 0');
+  assert.equal(emi24.effectiveAnnualRate, 6.49);
+
+  const emi10k = computeGoldLoanReducingEmi(10000, 12, 12);
+  assert.equal(emi10k.monthlyEmi, 888.49, 'Monthly Reducing EMI for 10k @ 12% for 12M must be 888.49');
+  assert.ok(emi10k.schedule[11].interestComponent < emi10k.schedule[0].interestComponent, 'Interest must reduce as principal drops');
   localStorage.setItem(
     'glf_staff_profiles_master_v3',
     JSON.stringify([

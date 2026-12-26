@@ -22,7 +22,8 @@ import {
 import { PageHeader } from '../../components/ui';
 import { useUIStore, useAuthStore } from '../../store';
 import { getStoredBranches } from '../../services/branchService';
-import { canManageUser, type UserRole } from '../../types/auth.types';
+import { canManageUser, isAdminOrSuperAdminRole, type UserRole } from '../../types/auth.types';
+import { filterVisibleRecordsForActor } from '../../utils/adminVisibility';
 import {
   fetchStaffUsersFromSupabase,
   createOrUpdateStaffAccount,
@@ -108,6 +109,7 @@ export const RolesPermissionsPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const currentActorRole = (currentUser?.customClaims?.role || 'admin') as UserRole;
+  const isAdminActor = isAdminOrSuperAdminRole(currentActorRole);
 
   // Hierarchically assignable roles for the current user
   const assignableRoles: UserRoleType[] = (
@@ -117,7 +119,7 @@ export const RolesPermissionsPage: React.FC = () => {
   // Retrieve stored accounts (cached + synced with Supabase PostgreSQL)
   const [accounts, setAccounts] = useState<UserAccount[]>(() => {
     try {
-      const storedProfiles = getStoredStaffProfiles();
+      const storedProfiles = getStoredStaffProfiles(currentActorRole);
       if (storedProfiles && storedProfiles.length > 0) {
         const mapped = storedProfiles.map((p) => ({
           id: p.id,
@@ -150,7 +152,7 @@ export const RolesPermissionsPage: React.FC = () => {
             });
           }
         });
-        return unique;
+        return filterVisibleRecordsForActor(unique, currentActorRole);
       }
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -168,11 +170,14 @@ export const RolesPermissionsPage: React.FC = () => {
               });
             }
           });
-          return unique;
+          return filterVisibleRecordsForActor(unique, currentActorRole);
         }
       }
     } catch (e) {
       console.error('Failed to load accounts from localStorage', e);
+    }
+    if (!isAdminActor) {
+      return [];
     }
     return [
       {
@@ -234,7 +239,7 @@ export const RolesPermissionsPage: React.FC = () => {
     const syncAccountsFromCloud = () => {
       if (isSyncingRef.current) return;
       isSyncingRef.current = true;
-      fetchStaffUsersFromSupabase()
+      fetchStaffUsersFromSupabase(currentActorRole)
         .then((profiles) => {
           if (profiles && profiles.length > 0) {
             const mappedAccounts: UserAccount[] = profiles.map((p) => ({
@@ -266,7 +271,7 @@ export const RolesPermissionsPage: React.FC = () => {
               }
             });
 
-            setAccounts(uniqueAccounts);
+            setAccounts(filterVisibleRecordsForActor(uniqueAccounts, currentActorRole));
           }
         })
         .finally(() => {

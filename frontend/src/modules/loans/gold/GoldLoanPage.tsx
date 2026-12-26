@@ -8,19 +8,28 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   Coins, Search, Plus, Lock, Gem, IndianRupee,
-  TrendingUp, Award, CheckCircle2,
+  TrendingUp, Award, CheckCircle2, Clock,
   AlertTriangle, Eye, Printer, RefreshCw, Send,
   ArrowUpRight, Scale, X, Home, ChevronRight
 } from 'lucide-react';
 import { goldLoanService, GOLD_RATE_UPDATED_EVENT } from '../../../services/goldLoanService';
-import { computeGoldLoanTotals } from '../../../utils/goldLoanCalculations';
+import {
+  computeGoldLoanReducingEmi,
+  computeGoldLoanTotals,
+} from '../../../utils/goldLoanCalculations';
 import {
   type GoldLoanRecord,
   type GoldLoanStatus,
   type CroGoldReferral,
 } from '../../../types/goldLoan.types';
 import { useAuthStore, useUIStore } from '../../../store';
+import { getStoredBranches } from '../../../services/branchService';
 import { BranchSwitchPill } from '../../../components/layout/BranchSwitchPill';
+import {
+  formatBranchLabel,
+  isAllBranchesValue,
+  resolveEffectiveBranchId,
+} from '../../../utils/branchScope';
 import { matchBranchId } from '../../../services/creditManagerService';
 import { normalizeUserRole } from '../../../types';
 
@@ -31,8 +40,23 @@ import { GoldLoanAppraisalModal } from './components/GoldLoanAppraisalModal';
 import { GoldLoanPawnTicketModal } from './components/GoldLoanPawnTicketModal';
 import { GoldLoanRedemptionModal } from './components/GoldLoanRedemptionModal';
 import { GoldLoanCustomerDetailsModal } from './components/GoldLoanCustomerDetailsModal';
+import { HRGoldLoansView } from '../../hr/verification/HRGoldLoansView';
 
 export const GoldLoanPage: React.FC = () => {
+  const currentUser = useAuthStore((s) => s.user);
+  const userRole = normalizeUserRole(currentUser?.customClaims?.role || 'admin');
+
+  if (userRole === 'hr_payroll_manager') {
+    return <HRGoldLoansView />;
+  }
+  if (userRole === 'collection_agent') {
+    return <CroGoldReferralForm />;
+  }
+
+  return <GoldLoanPageInner />;
+};
+
+const GoldLoanPageInner: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const userRole = normalizeUserRole(currentUser?.customClaims?.role || 'admin');
   const { addToast, selectedBranchId } = useUIStore();
@@ -41,18 +65,31 @@ export const GoldLoanPage: React.FC = () => {
     currentUser?.customClaims?.branchId ||
     currentUser?.customClaims?.branchName ||
     null;
-  const activeBranchId =
-    userRole === 'branch_manager'
-      ? assignedBmBranchId
-      : selectedBranchId || currentUser?.customClaims?.branchId || null;
+  const activeBranchId = useMemo(() => {
+    if (userRole === 'branch_manager') {
+      return assignedBmBranchId;
+    }
+    return resolveEffectiveBranchId(selectedBranchId, currentUser);
+  }, [userRole, assignedBmBranchId, selectedBranchId, currentUser]);
 
   // If user is strictly a CRO / Collection Agent: render 3-Field Referral View Only
   if (userRole === 'collection_agent') {
     return <CroGoldReferralForm />;
   }
 
+  const showWaitingForApprovalTab = userRole === 'admin';
+  const showCroReferralsTab = userRole === 'branch_manager' || userRole === 'credit_manager';
+
   // State
-  const [activeTab, setActiveTab] = useState<'referrals' | 'active' | 'overdue' | 'redemption'>('active');
+  const [activeTab, setActiveTab] = useState<'referrals' | 'active' | 'waiting_approval' | 'overdue' | 'redemption'>('active');
+
+  useEffect(() => {
+    if (activeTab === 'referrals' && !showCroReferralsTab) {
+      setActiveTab('active');
+    } else if (activeTab === 'waiting_approval' && !showWaitingForApprovalTab) {
+      setActiveTab('active');
+    }
+  }, [activeTab, showCroReferralsTab, showWaitingForApprovalTab]);
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
   const [isSyncingLiveRate, setIsSyncingLiveRate] = useState(false);
@@ -60,6 +97,9 @@ export const GoldLoanPage: React.FC = () => {
   // Modals state
   const [isRateModalOpen, setIsRateModalOpen] = useState(false);
   const [isAppraisalModalOpen, setIsAppraisalModalOpen] = useState(false);
+  const [isAllBranchSelectPromptOpen, setIsAllBranchSelectPromptOpen] = useState(false);
+  const [pendingAppraisalBranchId, setPendingAppraisalBranchId] = useState('');
+  const [pendingAppraisalReferral, setPendingAppraisalReferral] = useState<CroGoldReferral | null>(null);
   const [appraisalModalSessionKey, setAppraisalModalSessionKey] = useState(0);
   const [submissionSuccessOpen, setSubmissionSuccessOpen] = useState(false);
   const [selectedReferralForAppraisal, setSelectedReferralForAppraisal] = useState<CroGoldReferral | null>(null);
@@ -214,14 +254,31 @@ export const GoldLoanPage: React.FC = () => {
 
   // Filtered Loans based on branch & search query
   const filteredLoans = useMemo(() => {
-    const searched = goldLoanService.searchLoans(searchQuery);
-    if (userRole === 'branch_manager') {
-      if (!activeBranchId || activeBranchId === 'all') return [];
-      return searched.filter((l) => matchBranchId(activeBranchId, l.branchId));
-    }
-    if (!activeBranchId || activeBranchId === 'all') return searched;
-    return searched.filter((l) => matchBranchId(activeBranchId, l.branchId));
+    const scopeBranch =
+      userRole === 'branch_manager'
+        ? !activeBranchId || activeBranchId === 'all'
+          ? '__locked_none__'
+          : activeBranchId
+        : activeBranchId;
+    if (scopeBranch === '__locked_none__') return [];
+    return goldLoanService.searchLoans(searchQuery, scopeBranch);
   }, [searchQuery, refreshKey, activeBranchId, userRole]);
+
+  // Admin: separate Pending Admin Approval list so Active Vault Register stays focused
+  const waitingForApprovalLoans = useMemo(() => {
+    return filteredLoans.filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN');
+  }, [filteredLoans]);
+
+  const waitingForApprovalBadgeCount = useMemo(() => {
+    return allLoans.filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN').length;
+  }, [allLoans]);
+
+  const activeVaultLoans = useMemo(() => {
+    if (userRole === 'admin') {
+      return filteredLoans.filter((l) => l.status !== 'BM_APPROVED_PENDING_ADMIN');
+    }
+    return filteredLoans;
+  }, [filteredLoans, userRole]);
 
   // Tab 1: Referrals filtered
   const filteredReferrals = useMemo(() => {
@@ -290,12 +347,12 @@ export const GoldLoanPage: React.FC = () => {
       goldLoanService.approveByAdminFinal(loanId, adminName);
       addToast({
         type: 'success',
-        title: 'Approved by Admin',
-        message: 'Returned to the Branch Manager for Final Approval.',
+        title: 'Admin Final Approval Complete',
+        message: 'Approved by Admin and returned to the Branch Manager for disposal.',
       });
       handleRefresh();
     } catch (e: any) {
-      addToast({ type: 'error', title: 'Admin Approval Failed', message: e.message });
+      addToast({ type: 'error', title: 'Final Approval Failed', message: e.message });
     }
   };
 
@@ -305,12 +362,12 @@ export const GoldLoanPage: React.FC = () => {
       goldLoanService.approveByBranchManagerFinal(loanId, bmName, activeBranchId);
       addToast({
         type: 'success',
-        title: 'Final Approval Complete',
-        message: 'Gold loan is now Ready to Disposal for distribution.',
+        title: 'Approved for Disposal',
+        message: 'Gold loan is now Ready to Disposal for disbursement.',
       });
       handleRefresh();
     } catch (e: any) {
-      addToast({ type: 'error', title: 'Final Approval Failed', message: e.message });
+      addToast({ type: 'error', title: 'Disposal Approval Failed', message: e.message });
     }
   };
 
@@ -369,14 +426,14 @@ export const GoldLoanPage: React.FC = () => {
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-            Pending Admin Approval
+            Pending Admin Final Approval
           </span>
         );
       case 'ADMIN_APPROVED_PENDING_BM_FINAL':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-            Pending BM Final Approval
+            Pending BM Disposal
           </span>
         );
       case 'READY_FOR_DISPOSAL':
@@ -472,7 +529,7 @@ export const GoldLoanPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap sm:flex-nowrap">
-            <BranchSwitchPill allowAllForAdmin />
+            <BranchSwitchPill allowAllForAdmin pendingSource="gold" />
             {userRole === 'admin' ? (
               <button
                 type="button"
@@ -496,6 +553,12 @@ export const GoldLoanPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                if (isAllBranchesValue(activeBranchId)) {
+                  setPendingAppraisalReferral(null);
+                  setPendingAppraisalBranchId('');
+                  setIsAllBranchSelectPromptOpen(true);
+                  return;
+                }
                 setSelectedReferralForAppraisal(null);
                 setAppraisalModalSessionKey((k) => k + 1);
                 setIsAppraisalModalOpen(true);
@@ -546,11 +609,14 @@ export const GoldLoanPage: React.FC = () => {
 
             <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-300">
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-500/20 text-sky-200 border border-sky-400/35 whitespace-nowrap">
-                {rateMaster.marketLocation || 'Gobichettipalayam, TN'}
+                {isAllBranchesValue(activeBranchId)
+                  ? `Company-Wide Reference · ${rateMaster.marketLocation || 'Gobichettipalayam, TN'}`
+                  : `${formatBranchLabel(activeBranchId).display} · ${rateMaster.marketLocation || 'Gobichettipalayam, TN'}`}
               </span>
               <span className="text-slate-400">•</span>
               <span className="font-medium text-slate-300">
                 {rateMaster.sourceLabel || 'Daily Rate'}
+                {rateMaster.updatedAt ? ` (${rateMaster.updatedAt})` : ''}
               </span>
             </div>
           </div>
@@ -693,27 +759,29 @@ export const GoldLoanPage: React.FC = () => {
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('referrals')}
-            className={`h-9 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              activeTab === 'referrals'
-                ? 'bg-[#0B1F3A] text-white shadow-xs'
-                : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50'
-            }`}
-          >
-            <Send size={14} className={activeTab === 'referrals' ? 'text-[#D4AF37]' : 'text-slate-400'} />
-            <span>CRO Referrals</span>
-            <span
-              className={`min-w-[18px] h-[18px] px-1.5 inline-flex items-center justify-center rounded-full text-[10px] font-manrope font-bold tabular-nums leading-none ${
-                activeTab === 'referrals'
-                  ? 'bg-white/15 text-[#F5D061]'
-                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+          {showWaitingForApprovalTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('waiting_approval')}
+              className={`h-9 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'waiting_approval'
+                  ? 'bg-[#0B1F3A] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50'
               }`}
             >
-              {allReferrals.filter((r) => r.status === 'PENDING').length}
-            </span>
-          </button>
+              <Clock size={14} className={activeTab === 'waiting_approval' ? 'text-[#D4AF37]' : 'text-indigo-500'} />
+              <span>Waiting for Approval</span>
+              <span
+                className={`min-w-[18px] h-[18px] px-1.5 inline-flex items-center justify-center rounded-full text-[10px] font-manrope font-bold tabular-nums leading-none ${
+                  activeTab === 'waiting_approval'
+                    ? 'bg-white/15 text-[#F5D061]'
+                    : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                }`}
+              >
+                {waitingForApprovalBadgeCount}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -760,6 +828,30 @@ export const GoldLoanPage: React.FC = () => {
               {allLoans.filter((l) => l.status === 'REDEEMED_PACKET_RELEASED').length}
             </span>
           </button>
+
+          {showCroReferralsTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('referrals')}
+              className={`h-9 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'referrals'
+                  ? 'bg-[#0B1F3A] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50'
+              }`}
+            >
+              <Send size={14} className={activeTab === 'referrals' ? 'text-[#D4AF37]' : 'text-slate-400'} />
+              <span>CRO Referrals</span>
+              <span
+                className={`min-w-[18px] h-[18px] px-1.5 inline-flex items-center justify-center rounded-full text-[10px] font-manrope font-bold tabular-nums leading-none ${
+                  activeTab === 'referrals'
+                    ? 'bg-white/15 text-[#F5D061]'
+                    : 'bg-blue-50 text-blue-700 border border-blue-200'
+                }`}
+              >
+                {allReferrals.filter((r) => r.status === 'PENDING').length}
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="relative w-full xl:w-80 2xl:w-96 shrink-0">
@@ -787,8 +879,8 @@ export const GoldLoanPage: React.FC = () => {
       {/* ── Unified Safe Vault & Loan Workspace Table Card ── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
 
-        {/* ── TAB 1: CRO REFERRALS & NEW APPRAISALS ── */}
-        {activeTab === 'referrals' && (
+        {/* ── CRO REFERRALS (Branch Manager & Credit Manager Only) ── */}
+        {activeTab === 'referrals' && showCroReferralsTab && (
           <div>
             <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] border-b border-white/10 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -905,53 +997,72 @@ export const GoldLoanPage: React.FC = () => {
           </div>
         )}
 
-        {/* ── TAB 2: ACTIVE GOLD LOANS & VAULT REGISTER ── */}
-        {activeTab === 'active' && (
-          <div>
-            <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] border-b border-white/10 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display text-sm font-bold text-white tracking-wide uppercase">
-                  Digital Safe Vault Register &amp; Pledged Inventory
-                </h3>
-                <p className="text-xs text-slate-300 mt-0.5">
-                  Dual-Custody Lock System: Credit Manager Appraiser + Branch Manager Key Custodian Sign-off
-                </p>
+        {/* ── ACTIVE VAULT REGISTER & WAITING FOR APPROVAL (ADMIN) ── */}
+        {(activeTab === 'active' || (activeTab === 'waiting_approval' && showWaitingForApprovalTab)) && (() => {
+          const isWaitingTab = activeTab === 'waiting_approval' && showWaitingForApprovalTab;
+          const displayLoans = isWaitingTab ? waitingForApprovalLoans : activeVaultLoans;
+          return (
+            <div>
+              <div className="bg-gradient-to-r from-[#0B1F3A] via-[#12294A] to-[#19355E] border-b border-white/10 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-white tracking-wide uppercase">
+                    {isWaitingTab
+                      ? 'Waiting for Admin Approval'
+                      : 'Digital Safe Vault Register & Pledged Inventory'}
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    {isWaitingTab
+                      ? 'Gold loan appraisals approved by Branch Managers and awaiting your Admin verification & approval'
+                      : 'Dual-Custody Lock System: Credit Manager Appraiser + Branch Manager Key Custodian Sign-off'}
+                  </p>
+                </div>
+                {isWaitingTab ? (
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-300/40 text-[11px] font-manrope font-semibold text-indigo-100 whitespace-nowrap tabular-nums self-start sm:self-auto">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-300" />
+                    <span>
+                      {displayLoans.length} {displayLoans.length === 1 ? 'Loan' : 'Loans'} Awaiting Admin Approval
+                    </span>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-emerald-400/35 text-[11px] font-manrope font-semibold text-emerald-200 whitespace-nowrap tabular-nums self-start sm:self-auto">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span>
+                      Vault Active · {(Number(vaultStats.totalGrossWeight) || 0).toFixed(2)} g Gross /{' '}
+                      {(Number(vaultStats.totalNetWeight) || 0).toFixed(2)} g Net
+                    </span>
+                  </div>
+                )}
               </div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-emerald-400/35 text-[11px] font-manrope font-semibold text-emerald-200 whitespace-nowrap tabular-nums self-start sm:self-auto">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span>
-                  Vault Active · {(Number(vaultStats.totalGrossWeight) || 0).toFixed(2)} g Gross /{' '}
-                  {(Number(vaultStats.totalNetWeight) || 0).toFixed(2)} g Net
-                </span>
-              </div>
-            </div>
 
-            <div className="overflow-x-auto w-full custom-scrollbar">
-              <table className="w-full text-left text-xs border-collapse min-w-[880px]">
-                <thead className="bg-[#FAF8F3] border-b border-[#E6D5A7]/60 text-[10.5px] font-semibold text-[#7A5A0B] uppercase tracking-[0.06em] whitespace-nowrap">
-                  <tr>
-                    <th className="py-3.5 px-5">Loan &amp; Packet</th>
-                    <th className="py-3.5 px-3">Customer</th>
-                    <th className="py-3.5 px-3">Gold &amp; Ornaments</th>
-                    <th className="py-3.5 px-3">Safe &amp; Custody</th>
-                    <th className="py-3.5 px-3 text-right">Sanction &amp; Rate</th>
-                    <th className="py-3.5 px-3 text-center">Status</th>
-                    <th className="py-3.5 px-5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredLoans.length === 0 ? (
+              <div className="overflow-x-auto w-full custom-scrollbar">
+                <table className="w-full text-left text-xs border-collapse min-w-[880px]">
+                  <thead className="bg-[#FAF8F3] border-b border-[#E6D5A7]/60 text-[10.5px] font-semibold text-[#7A5A0B] uppercase tracking-[0.06em] whitespace-nowrap">
                     <tr>
-                      <td colSpan={7} className="text-center py-10 text-slate-400">
-                        No gold loans found matching your query.
-                      </td>
+                      <th className="py-3.5 px-5">Loan, Packet &amp; Branch</th>
+                      <th className="py-3.5 px-3">Customer</th>
+                      <th className="py-3.5 px-3">Gold &amp; Ornaments</th>
+                      <th className="py-3.5 px-3">Branch Vault &amp; Custody</th>
+                      <th className="py-3.5 px-3 text-right">Sanction &amp; Rate</th>
+                      <th className="py-3.5 px-3 text-center">Status</th>
+                      <th className="py-3.5 px-5 text-right">Actions</th>
                     </tr>
-                  ) : (
-                    filteredLoans.map((loan, idx) => {
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {displayLoans.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="text-center py-10 text-slate-400">
+                          {isWaitingTab
+                            ? 'No gold loans waiting for Admin approval right now.'
+                            : 'No gold loans found matching your query.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      displayLoans.map((loan, idx) => {
                       const cmSigned = loan.dualCustodySignoff.isCreditManagerAppraised;
                       const bmSigned = loan.dualCustodySignoff.isBranchManagerVaultLocked;
                       const bothSigned = cmSigned && bmSigned;
                       const totals = computeGoldLoanTotals(loan, rateMaster.daily22KRatePerGram);
+                      const branchBadge = formatBranchLabel(loan.branchId, loan.branchName);
 
                       return (
                         <tr
@@ -960,7 +1071,7 @@ export const GoldLoanPage: React.FC = () => {
                             idx % 2 === 1 ? 'bg-slate-50/35 hover:bg-[#FAF8F3]/60' : 'bg-white hover:bg-[#FAF8F3]/60'
                           }`}
                         >
-                          {/* Loan & Packet */}
+                          {/* Loan, Packet & Branch */}
                           <td className="py-3.5 px-5 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <span className="font-manrope font-bold text-[12.5px] text-[#0B1F3A] tabular-nums">
@@ -970,9 +1081,14 @@ export const GoldLoanPage: React.FC = () => {
                                 {loan.createdAt.slice(0, 10)}
                               </span>
                             </div>
-                            <span className="mt-1 font-manrope font-semibold text-[#8C6808] bg-[#FAF8F3] px-2 py-0.5 rounded-md border border-[#E6D5A7] inline-block text-[10.5px] tabular-nums">
-                              {loan.tamperProofPacketSerialNo}
-                            </span>
+                            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                              <span className="font-manrope font-semibold text-[#8C6808] bg-[#FAF8F3] px-2 py-0.5 rounded-md border border-[#E6D5A7] inline-block text-[10.5px] tabular-nums">
+                                {loan.tamperProofPacketSerialNo}
+                              </span>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-bold text-[#0B1F3A]">
+                                {branchBadge.display}
+                              </span>
+                            </div>
                           </td>
 
                           {/* Customer */}
@@ -1005,12 +1121,15 @@ export const GoldLoanPage: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* Safe & Custody */}
+                          {/* Branch Vault & Custody */}
                           <td className="py-3.5 px-3 whitespace-nowrap">
                             <div className="font-manrope font-semibold text-[11.5px] text-[#0B1F3A] tabular-nums">
                               {loan.safeVaultLocation?.safeNumber || 'SAFE-01'} ·{' '}
                               {loan.safeVaultLocation?.rackCabinet || 'RACK-A'} ·{' '}
                               {loan.safeVaultLocation?.traySlot || 'TRAY-01'}
+                            </div>
+                            <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                              Vault at {branchBadge.name}
                             </div>
                             <div className="mt-1 flex items-center gap-2 text-[10.5px] font-semibold">
                               <span className={cmSigned ? 'text-emerald-700' : 'text-slate-400'}>
@@ -1032,7 +1151,16 @@ export const GoldLoanPage: React.FC = () => {
                               ₹{Number(loan.sanctionedLoanAmount || 0).toLocaleString('en-IN')}
                             </div>
                             <div className="text-[11px] text-emerald-700 font-manrope font-semibold tabular-nums mt-0.5">
-                              ₹{Number(loan.monthlyInterestAmount || 0).toLocaleString('en-IN')}/mo ({loan.interestRateAnnual || 12}% p.a.)
+                              {loan.repaymentScheme === 'Monthly EMI'
+                                ? `EMI ₹${(
+                                    loan.monthlyEmiAmount ||
+                                    computeGoldLoanReducingEmi(
+                                      loan.sanctionedLoanAmount,
+                                      loan.interestRateAnnual || 12,
+                                      loan.tenureMonths || 12
+                                    ).monthlyEmi
+                                  ).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/mo (Reducing · ${loan.interestRateAnnual || 12}% p.a.)`
+                                : `₹${Number(loan.monthlyInterestAmount || 0).toLocaleString('en-IN')}/mo (${loan.interestRateAnnual || 12}% p.a.)`}
                             </div>
                           </td>
 
@@ -1083,7 +1211,7 @@ export const GoldLoanPage: React.FC = () => {
                                   className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   <CheckCircle2 size={12} />
-                                  <span>Verify &amp; Approve</span>
+                                  <span>Final Approval</span>
                                 </button>
                               )}
 
@@ -1096,7 +1224,7 @@ export const GoldLoanPage: React.FC = () => {
                                   className="px-2.5 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#163359] text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   <CheckCircle2 size={12} className="text-[#F5D061]" />
-                                  <span>Final Approval</span>
+                                  <span>Approved for Disposal</span>
                                 </button>
                               )}
 
@@ -1136,7 +1264,8 @@ export const GoldLoanPage: React.FC = () => {
               </table>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ── TAB 3: OVERDUE INTEREST & RENEWALS ── */}
         {activeTab === 'overdue' && (
@@ -1352,6 +1481,86 @@ export const GoldLoanPage: React.FC = () => {
       />
 
       {/* 2. Full Gold Appraisal & Vault Pledge Modal */}
+      {isAllBranchSelectPromptOpen && (() => {
+        const physicalBranches = getStoredBranches();
+        const branchPrompt = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="select-appraisal-branch-title"
+            onClick={() => setIsAllBranchSelectPromptOpen(false)}
+            className="fixed inset-0 z-[9999] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl w-full max-w-md shadow-[0_32px_80px_-16px_rgba(11,31,58,0.45)] border border-[#D4AF37]/40 overflow-hidden"
+            >
+              <div className="px-5 py-4 bg-gradient-to-r from-[#0B1F3A] via-[#132C52] to-[#1B3A6B] text-white flex items-center justify-between gap-3">
+                <div>
+                  <h3 id="select-appraisal-branch-title" className="text-sm font-extrabold tracking-tight">
+                    Select Physical Operating Branch
+                  </h3>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    All Branches is a consolidated view. Choose the branch vault storing pledged gold.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAllBranchSelectPromptOpen(false)}
+                  aria-label="Close branch selection dialog"
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="p-5 space-y-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Operating Branch &amp; Vault Location *
+                  </label>
+                  <select
+                    value={pendingAppraisalBranchId}
+                    onChange={(e) => setPendingAppraisalBranchId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 text-xs font-bold text-[#0B1F3A] focus:border-[#0B1F3A] focus:outline-none"
+                  >
+                    <option value="">-- Choose Physical Branch --</option>
+                    {physicalBranches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} {b.code ? `(${b.code})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setIsAllBranchSelectPromptOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!pendingAppraisalBranchId}
+                    onClick={() => {
+                      if (!pendingAppraisalBranchId) return;
+                      setIsAllBranchSelectPromptOpen(false);
+                      setSelectedReferralForAppraisal(pendingAppraisalReferral);
+                      setAppraisalModalSessionKey((k) => k + 1);
+                      setIsAppraisalModalOpen(true);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#163359] disabled:opacity-45 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    Continue to Appraisal
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(branchPrompt, document.body) : branchPrompt;
+      })()}
+
       {isAppraisalModalOpen && (
         <GoldLoanAppraisalModal
           key={appraisalModalSessionKey}
@@ -1359,11 +1568,14 @@ export const GoldLoanPage: React.FC = () => {
           onClose={() => {
             setIsAppraisalModalOpen(false);
             setSelectedReferralForAppraisal(null);
+            setPendingAppraisalBranchId('');
           }}
           initialReferral={selectedReferralForAppraisal}
+          initialBranchId={pendingAppraisalBranchId || undefined}
           onSuccess={() => {
             setIsAppraisalModalOpen(false);
             setSelectedReferralForAppraisal(null);
+            setPendingAppraisalBranchId('');
             handleRefresh();
             setSubmissionSuccessOpen(true);
           }}

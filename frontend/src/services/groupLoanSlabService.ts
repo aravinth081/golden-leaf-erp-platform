@@ -1,7 +1,7 @@
 // ──────────────────────────────────────────────────
 // Golden Leaf Finance — Group Loan Rate Slab & Fee Service
 // Centralized interest rate, insurance fee & document fee engine
-// Configured by Admin, BM, and CM; Auto-applied for CRE in field registration
+// Configured exclusively by Admin; Auto-applied in field and branch registrations
 // ──────────────────────────────────────────────────
 
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -10,6 +10,14 @@ import {
   normalizeLoanCycle,
   type LoanCollectionCycle,
 } from '../utils/loanCycleRules';
+import {
+  appendRateConfigAuditLog,
+  appendRateRevisionHistoryEntry,
+  assertAdminRateAuthority,
+  getCurrentISTDateKey,
+  LOAN_RATE_CONFIG_UPDATED_EVENT,
+  type RateConfigActorContext,
+} from './loanRateConfigService';
 
 export interface GroupLoanSlab {
   id: string;
@@ -96,12 +104,56 @@ export function getGroupLoanSlabs(): GroupLoanSlab[] {
 }
 
 /**
- * Updates group loan slabs and broadcasts change event
+ * Updates group loan slabs (Admin-only) and broadcasts change event + audit trail
  */
-export function saveGroupLoanSlabs(slabs: GroupLoanSlab[]): void {
+export function saveGroupLoanSlabs(
+  slabs: GroupLoanSlab[],
+  actor?: RateConfigActorContext | null,
+  revisionReason = 'Admin updated Group Loan slab configuration'
+): void {
+  if (actor) {
+    assertAdminRateAuthority(actor, 'modify Group Loan interest slabs');
+  }
   try {
+    const prevSlabs = getGroupLoanSlabs();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(slabs));
     window.dispatchEvent(new CustomEvent('glf-group-loan-slabs-updated', { detail: slabs }));
+    window.dispatchEvent(new CustomEvent(LOAN_RATE_CONFIG_UPDATED_EVENT, { detail: { product: 'GROUP' } }));
+
+    if (actor) {
+      const adminLabel = actor.displayName || actor.email || actor.uid || 'Administrator';
+      const firstNew = slabs[0];
+      const firstPrev = prevSlabs.find((p) => p.id === firstNew?.id) || prevSlabs[0];
+      appendRateConfigAuditLog({
+        action: 'PUBLISH_SLAB',
+        product: 'GROUP',
+        slabId: firstNew?.id,
+        actorUid: actor.uid || 'ADMIN',
+        actorRole: actor.role || 'admin',
+        actorLabel: adminLabel,
+        details: `${revisionReason} (${slabs.length} active/configured Group Loan slabs).`,
+      });
+      if (firstNew) {
+        appendRateRevisionHistoryEntry({
+          product: 'GROUP',
+          slabId: firstNew.id,
+          slabFamilyId: firstNew.id,
+          slabVersion: 1,
+          slabName: firstNew.label,
+          previousInterestRate: firstPrev ? firstPrev.interestRate : null,
+          revisedInterestRate: firstNew.interestRate,
+          previousChargesSummary: firstPrev
+            ? `Ins: ${firstPrev.insuranceFeeValue} (${firstPrev.insuranceFeeType}), Doc: ${firstPrev.documentFeeValue} (${firstPrev.documentFeeType})`
+            : 'Baseline',
+          revisedChargesSummary: `Ins: ${firstNew.insuranceFeeValue} (${firstNew.insuranceFeeType}), Doc: ${firstNew.documentFeeValue} (${firstNew.documentFeeType})`,
+          branchScopeLabel: 'All Branches',
+          effectiveDate: getCurrentISTDateKey(),
+          revisionReason,
+          modifiedByAdmin: adminLabel,
+          configurationStatus: firstNew.isActive ? 'ACTIVE' : 'INACTIVE',
+        });
+      }
+    }
 
     // Sync to Supabase if configured
     if (isSupabaseConfigured() && supabase && slabs.length > 0) {
@@ -122,10 +174,14 @@ export function saveGroupLoanSlabs(slabs: GroupLoanSlab[]): void {
 }
 
 /**
- * Soft-deletes a group loan slab in Supabase and persists remaining slabs locally
+ * Soft-deletes/archives a group loan slab in Supabase and persists remaining slabs locally (Admin-only)
  */
-export function deleteGroupLoanSlab(slabId: string, remainingSlabs: GroupLoanSlab[]): void {
-  saveGroupLoanSlabs(remainingSlabs);
+export function deleteGroupLoanSlab(
+  slabId: string,
+  remainingSlabs: GroupLoanSlab[],
+  actor?: RateConfigActorContext | null
+): void {
+  saveGroupLoanSlabs(remainingSlabs, actor, `Archived Group Loan slab ${slabId}`);
   if (isSupabaseConfigured() && supabase) {
     supabase
       .from('documents')

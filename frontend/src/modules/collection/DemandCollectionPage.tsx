@@ -45,13 +45,19 @@ import {
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
 import { canSwitchAllBranches } from '../../types';
-import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
-import { normalizeBranchId, matchBranchId } from '../../services/creditManagerService';
 import {
-  getMonitoredCollections,
-  getMonitoredCustomers,
-  getBranchCollectionGroups,
-  getBranchAgents,
+  getStoredBranches,
+  reconcileCanonicalBranches,
+  type DetailedBranch,
+} from '../../services/branchService';
+import { matchBranchId } from '../../services/creditManagerService';
+import {
+  isAllBranchesValue,
+  resolveBranchViewMode,
+  resolveEffectiveBranchId,
+} from '../../utils/branchScope';
+import {
+  fetchCollectionsRegisterForScope,
   type MonitoredCollection,
   type MonitoredCollectionCategory,
   type BranchCollectionGroup,
@@ -61,6 +67,7 @@ import {
   filterCustomersForActor,
   filterGroupsForActor,
 } from '../../utils/croAccessScope';
+import { getMonitoredCustomers } from '../../services/monitoringDataService';
 import { generateCollectionSheetPDF } from '../../utils/pdfLazy';
 
 const getTodayDateStr = (): string => {
@@ -109,25 +116,52 @@ const DemandCollectionPage: React.FC = () => {
   const addToast = useUIStore((s) => s.addToast);
 
   const userRole = (user?.customClaims?.role || (user as any)?.role || '').toString().toLowerCase();
-  const userBranchClaim = user?.customClaims?.branchId || (user as any)?.branchId;
-  const userBranchNameClaim = user?.customClaims?.branchName || (user as any)?.branchName;
-  const isBranchScoped = !canSwitchAllBranches(userRole);
+  const userBranchClaim = user?.customClaims?.homeBranchId || user?.customClaims?.branchId || (user as any)?.branchId;
+  const userBranchNameClaim = user?.customClaims?.homeBranchName || user?.customClaims?.branchName || (user as any)?.branchName;
+  const isBranchScoped = !canSwitchAllBranches(userRole, userBranchClaim, userBranchNameClaim);
 
-  // ── 1. AUTHENTICATED BRANCH CONTEXT & ISOLATION ──
-  const [branches, setBranches] = useState<DetailedBranch[]>([]);
+  // ── 1. AUTHENTICATED BRANCH CONTEXT & UNIFIED VIEWING SCOPE ──
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayDateStr());
+  const [selectedAgent, setSelectedAgent] = useState<string>('all');
+  const [selectedArea, setSelectedArea] = useState<string>('all');
+  const [selectedGroup, setSelectedGroup] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<MonitoredCollectionCategory>('today');
+  const [selectedRecord, setSelectedRecord] = useState<MonitoredCollection | null>(null);
+  const [isPrinting, setIsPrinting] = useState<boolean>(false);
+  const [isSheetPreviewOpen, setIsSheetPreviewOpen] = useState<boolean>(false);
+  const [isDownloadingPDF, setIsDownloadingPDF] = useState<boolean>(false);
+  const [dataVersion, setDataVersion] = useState<number>(0);
+
+  const [branches, setBranches] = useState<DetailedBranch[]>(() => reconcileCanonicalBranches(getStoredBranches()));
   const [currentBranch, setCurrentBranch] = useState<DetailedBranch | null>(null);
   const [isBranchDropdownOpen, setIsBranchDropdownOpen] = useState(false);
   const [focusedBranchIndex, setFocusedBranchIndex] = useState<number>(0);
   const branchDropdownRef = useRef<HTMLDivElement>(null);
   const branchOptionsRef = useRef<(HTMLButtonElement | null)[]>([]);
+  const pendingSwitchNotificationRef = useRef<{ scope: string; label: string } | null>(null);
+
+  const effectiveScopeId = useMemo(
+    () => resolveEffectiveBranchId(selectedBranchId, user, branches) || (isBranchScoped ? '' : 'all'),
+    [selectedBranchId, user, branches, isBranchScoped]
+  );
+  const branchViewMode = useMemo(
+    () => resolveBranchViewMode(effectiveScopeId, user),
+    [effectiveScopeId, user]
+  );
+  const isAllBranchesMode = !isBranchScoped && branchViewMode === 'ALL';
 
   // Keep focusedBranchIndex synchronized when dropdown opens
   useEffect(() => {
     if (isBranchDropdownOpen) {
-      const idx = branches.findIndex((b) => b.id === currentBranch?.id);
-      setFocusedBranchIndex(idx >= 0 ? idx : 0);
+      if (isAllBranchesMode) {
+        setFocusedBranchIndex(0);
+      } else {
+        const idx = branches.findIndex((b) => b.id === currentBranch?.id);
+        setFocusedBranchIndex(idx >= 0 ? (isBranchScoped ? idx : idx + 1) : 0);
+      }
     }
-  }, [isBranchDropdownOpen, branches, currentBranch]);
+  }, [isBranchDropdownOpen, branches, currentBranch, isAllBranchesMode, isBranchScoped]);
 
   // Smoothly scroll focused branch option into view
   useEffect(() => {
@@ -150,115 +184,165 @@ const DemandCollectionPage: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Initialize branches & sync with selectedBranchId
+  // Reconcile branch master updates dynamically across the platform
   useEffect(() => {
-    const stored = getStoredBranches();
+    const syncCanonicalBranches = () => {
+      setBranches(reconcileCanonicalBranches(getStoredBranches()));
+    };
+    window.addEventListener('glf-branches-updated', syncCanonicalBranches);
+    window.addEventListener('storage', syncCanonicalBranches);
+    return () => {
+      window.removeEventListener('glf-branches-updated', syncCanonicalBranches);
+      window.removeEventListener('storage', syncCanonicalBranches);
+    };
+  }, []);
 
-    let targetBranch: DetailedBranch | undefined;
+  // Initialize branches & synchronize unified viewing scope without falling back from 'all'
+  useEffect(() => {
+    const stored = reconcileCanonicalBranches(getStoredBranches());
+    setBranches((prev) => {
+      const prevSig = prev.map((b) => `${b.id}:${b.code}`).join('|');
+      const nextSig = stored.map((b) => `${b.id}:${b.code}`).join('|');
+      return prevSig === nextSig ? prev : stored;
+    });
 
-    // 1. High priority for branch-scoped users: strictly match login branch!
     if (isBranchScoped) {
       const claim = userBranchClaim || userBranchNameClaim;
+      let lockedBranch: DetailedBranch | undefined;
       if (claim) {
-        targetBranch = stored.find(
+        lockedBranch = stored.find(
           (b) => matchBranchId(claim, b.id) || matchBranchId(claim, b.name) || matchBranchId(claim, b.code)
         );
       }
-      if (!targetBranch && userBranchNameClaim) {
-        const claimName = userBranchNameClaim.toLowerCase();
-        targetBranch = stored.find(
-          (b) => b.name.toLowerCase().includes(claimName) || claimName.includes(b.name.toLowerCase())
-        );
+      if (!lockedBranch && stored.length > 0) {
+        lockedBranch = stored[0];
       }
-      if (!targetBranch && stored.length > 0) {
-        targetBranch =
-          stored.find((b) => b.name.toLowerCase().includes('gobi') || (b.code && b.code.toLowerCase().includes('6805'))) ||
-          stored[0];
-      }
-    }
-
-    // 2. Active branch selection for All-Branch Switch roles
-    if (!targetBranch && !isBranchScoped) {
-      const preferred = selectedBranchId || userBranchClaim || userBranchNameClaim;
-      if (preferred) {
-        targetBranch = stored.find(
-          (b) =>
-            b.id === preferred ||
-            b.code === preferred ||
-            matchBranchId(preferred, b.id) ||
-            matchBranchId(preferred, b.name)
-        );
-      }
-    }
-
-    // 3. Fallback: First stored branch
-    if (!targetBranch && stored.length > 0) {
-      targetBranch = stored[0];
-    }
-
-    if (targetBranch) {
-      setCurrentBranch(targetBranch);
-      if (selectedBranchId !== targetBranch.id) {
-        setSelectedBranchId(targetBranch.id);
-      }
-      if (isBranchScoped) {
-        setBranches([targetBranch]);
-      } else {
-        setBranches(stored);
-      }
-    }
-  }, [user, user?.customClaims?.branchId, user?.customClaims?.branchName, user?.customClaims?.role, isBranchScoped, selectedBranchId, setSelectedBranchId]);
-
-  // Listen for global branch changes across components
-  useEffect(() => {
-    if (isBranchScoped) return; // Strictly locked for branch manager / staff
-    const handleBranchSync = (e: Event) => {
-      const customEvent = e as CustomEvent<{ branchId: string }>;
-      const newId = customEvent?.detail?.branchId;
-      if (newId) {
-        const stored = getStoredBranches();
-        const found = stored.find((b) => b.id === newId || b.code === newId);
-        if (found) {
-          setCurrentBranch(found);
-          setSelectedBranchId(found.id);
+      if (lockedBranch) {
+        setCurrentBranch(lockedBranch);
+        if (selectedBranchId !== lockedBranch.id) {
+          setSelectedBranchId(lockedBranch.id);
         }
+      }
+      return;
+    }
+
+    // Multi-branch authorized roles: honor explicit 'all' view mode without reverting to stored[0]
+    const resolvedScope = resolveEffectiveBranchId(selectedBranchId, user, stored) || 'all';
+    if (isAllBranchesValue(resolvedScope)) {
+      setCurrentBranch(null);
+      if (selectedBranchId !== 'all') {
+        setSelectedBranchId('all');
+      }
+      return;
+    }
+
+    const matchedBranch =
+      stored.find(
+        (b) =>
+          b.id === resolvedScope ||
+          b.code === resolvedScope ||
+          matchBranchId(resolvedScope, b.id) ||
+          matchBranchId(resolvedScope, b.code) ||
+          matchBranchId(resolvedScope, b.name)
+      ) || stored[0];
+
+    if (matchedBranch) {
+      setCurrentBranch(matchedBranch);
+      if (selectedBranchId !== matchedBranch.id) {
+        setSelectedBranchId(matchedBranch.id);
+      }
+    }
+  }, [user, userBranchClaim, userBranchNameClaim, isBranchScoped, selectedBranchId, setSelectedBranchId]);
+
+  // Listen for global branch changes across header / pill components
+  useEffect(() => {
+    if (isBranchScoped) return;
+    const handleBranchSync = (e: Event) => {
+      const customEvent = e as CustomEvent<{ branchId: string; branchName?: string }>;
+      const newId = customEvent?.detail?.branchId;
+      if (!newId) return;
+
+      const stored = reconcileCanonicalBranches(getStoredBranches());
+      if (isAllBranchesValue(newId)) {
+        pendingSwitchNotificationRef.current = {
+          scope: 'all',
+          label: `All Branches (${stored.length} branches)`,
+        };
+        setCurrentBranch(null);
+        setSelectedBranchId('all');
+        setSelectedAgent('all');
+        setSelectedArea('all');
+        setSelectedGroup('all');
+        return;
+      }
+
+      const found = stored.find(
+        (b) => b.id === newId || b.code === newId || matchBranchId(newId, b.id) || matchBranchId(newId, b.name)
+      );
+      if (found) {
+        pendingSwitchNotificationRef.current = {
+          scope: found.id,
+          label: `${found.name} (${found.code})`,
+        };
+        setCurrentBranch(found);
+        setSelectedBranchId(found.id);
+        setSelectedAgent('all');
+        setSelectedArea('all');
+        setSelectedGroup('all');
       }
     };
     window.addEventListener('glf-branch-changed', handleBranchSync);
     return () => window.removeEventListener('glf-branch-changed', handleBranchSync);
   }, [isBranchScoped, setSelectedBranchId]);
 
-  const handleBranchSelect = (branch: DetailedBranch) => {
-    useAuthStore.getState().switchActiveBranch(branch.id, branch.name);
-    setCurrentBranch(branch);
+  const handleBranchSelect = (target: DetailedBranch | 'all') => {
     setIsBranchDropdownOpen(false);
-    // Reset filters when switching branch
+    if (isBranchScoped) return;
+
+    if (target === 'all') {
+      if (isAllBranchesMode) {
+        return;
+      }
+      pendingSwitchNotificationRef.current = {
+        scope: 'all',
+        label: `All Branches (${branches.length} branches)`,
+      };
+      useAuthStore.getState().switchActiveBranch('all', 'All Branches');
+      setSelectedBranchId('all');
+      setCurrentBranch(null);
+    } else {
+      if (!isAllBranchesMode && currentBranch?.id === target.id) {
+        return;
+      }
+      pendingSwitchNotificationRef.current = {
+        scope: target.id,
+        label: `${target.name} (${target.code})`,
+      };
+      useAuthStore.getState().switchActiveBranch(target.id, target.name);
+      setSelectedBranchId(target.id);
+      setCurrentBranch(target);
+    }
+
+    // Clear branch-dependent filters when scope changes cleanly (retain All Branches scope)
     setSelectedAgent('all');
     setSelectedArea('all');
     setSelectedGroup('all');
-    setSearchQuery('');
-    setSelectedDate(getTodayDateStr());
-    setActiveTab('today');
-    // Global branch change notification
-    window.dispatchEvent(
-      new CustomEvent('glf-branch-changed', {
-        detail: { branchId: branch.id, branchName: branch.name },
-      })
-    );
-    addToast({
-      type: 'info',
-      title: 'Branch Switched',
-      message: `Switched to ${branch.name}. Daily collections refreshed.`,
-    });
   };
 
-  // Keyboard navigation for branch switcher (ArrowUp, ArrowDown, Home, End, Enter, Escape)
+  // Keyboard navigation for branch switcher including All Branches at index 0 for multi-branch roles
   const handleBranchKeyDown = (e: React.KeyboardEvent) => {
+    const optionCount = isBranchScoped ? branches.length : branches.length + 1;
+    if (optionCount === 0) return;
+
     if (!isBranchDropdownOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        const idx = branches.findIndex((b) => b.id === currentBranch?.id);
-        setFocusedBranchIndex(idx >= 0 ? idx : 0);
+        if (isAllBranchesMode && !isBranchScoped) {
+          setFocusedBranchIndex(0);
+        } else {
+          const idx = branches.findIndex((b) => b.id === currentBranch?.id);
+          setFocusedBranchIndex(idx >= 0 ? (isBranchScoped ? idx : idx + 1) : 0);
+        }
         setIsBranchDropdownOpen(true);
       }
       return;
@@ -266,21 +350,26 @@ const DemandCollectionPage: React.FC = () => {
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setFocusedBranchIndex((prev) => (prev + 1) % branches.length);
+      setFocusedBranchIndex((prev) => (prev + 1) % optionCount);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setFocusedBranchIndex((prev) => (prev - 1 + branches.length) % branches.length);
+      setFocusedBranchIndex((prev) => (prev - 1 + optionCount) % optionCount);
     } else if (e.key === 'Home') {
       e.preventDefault();
       setFocusedBranchIndex(0);
     } else if (e.key === 'End') {
       e.preventDefault();
-      setFocusedBranchIndex(branches.length - 1);
+      setFocusedBranchIndex(optionCount - 1);
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      const chosen = branches[focusedBranchIndex];
-      if (chosen) {
-        handleBranchSelect(chosen);
+      if (!isBranchScoped && focusedBranchIndex === 0) {
+        handleBranchSelect('all');
+      } else {
+        const branchIdx = isBranchScoped ? focusedBranchIndex : focusedBranchIndex - 1;
+        const chosen = branches[branchIdx];
+        if (chosen) {
+          handleBranchSelect(chosen);
+        }
       }
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -290,20 +379,7 @@ const DemandCollectionPage: React.FC = () => {
     }
   };
 
-  // ── 2. FILTER & STATE MANAGEMENT ──
-  const [selectedDate, setSelectedDate] = useState<string>(getTodayDateStr());
-  const [selectedAgent, setSelectedAgent] = useState<string>('all');
-  const [selectedArea, setSelectedArea] = useState<string>('all');
-  const [selectedGroup, setSelectedGroup] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<MonitoredCollectionCategory>('today');
-  const [selectedRecord, setSelectedRecord] = useState<MonitoredCollection | null>(null);
-  const [isPrinting, setIsPrinting] = useState<boolean>(false);
-  const [isSheetPreviewOpen, setIsSheetPreviewOpen] = useState<boolean>(false);
-  const [isDownloadingPDF, setIsDownloadingPDF] = useState<boolean>(false);
-  const [dataVersion, setDataVersion] = useState<number>(0);
-
-  // ── KEYBOARD NAVIGATION FOR 5 FILTER CONTROLS (← ArrowLeft & → ArrowRight) ──
+  // ── 2. KEYBOARD NAVIGATION FOR 5 FILTER CONTROLS (← ArrowLeft & → ArrowRight) ──
   // Index 0: Collection Date, 1: Customer Relationship Officer (CRO), 2: Area, 3: Group, 4: Search Input
   const filterRefs = useRef<(HTMLElement | null)[]>([]);
 
@@ -361,39 +437,117 @@ const DemandCollectionPage: React.FC = () => {
     };
   }, []);
 
-  // ── 3. BRANCH-ISOLATED DATA FETCHING ──
-  const activeBranchId = currentBranch?.id || selectedBranchId || 'BR-01';
+  // ── 3. UNIFIED BRANCH-SCOPED & CONSOLIDATED DATA FETCHING ──
+  const activeBranchId = isAllBranchesMode ? 'all' : currentBranch?.id || effectiveScopeId || 'BR-01';
+  const activeScopeDisplayName = isAllBranchesMode
+    ? `All Branches (${branches.length} Branches)`
+    : currentBranch?.name || userBranchNameClaim || 'Assigned Branch';
+  const activeScopeCode = isAllBranchesMode ? 'ALL' : currentBranch?.code || activeBranchId;
 
-  // Branch Groups (CROs only see groups assigned to them)
-  const rawBranchGroups = useMemo<BranchCollectionGroup[]>(() => {
-    return getBranchCollectionGroups(activeBranchId);
-  }, [activeBranchId, dataVersion]);
+  const [isCollectionsLoading, setIsCollectionsLoading] = useState<boolean>(true);
+  const [collectionsError, setCollectionsError] = useState<string | null>(null);
+  const [scopedCollections, setScopedCollections] = useState<MonitoredCollection[]>([]);
+  const [rawBranchGroups, setRawBranchGroups] = useState<BranchCollectionGroup[]>([]);
+  const [branchAgents, setBranchAgents] = useState<string[]>([]);
+  const loadSeqRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const loadCollectionsForActiveScope = useMemo(
+    () => async () => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const mySeq = ++loadSeqRef.current;
+
+      setIsCollectionsLoading(true);
+      setCollectionsError(null);
+
+      try {
+        const res = await fetchCollectionsRegisterForScope({
+          viewMode: branchViewMode,
+          branchId: activeBranchId,
+          authorizedBranchIds: branches.map((b) => b.id),
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted || mySeq !== loadSeqRef.current) {
+          return;
+        }
+
+        setRawBranchGroups(res.groups);
+        const scopedCusts = filterCustomersForActor(
+          getMonitoredCustomers(isAllBranchesMode ? 'all' : activeBranchId),
+          res.groups,
+          user
+        );
+        const actorFiltered = filterCollectionsForActor(res.records, res.groups, user, scopedCusts);
+        setScopedCollections(actorFiltered);
+        setBranchAgents(res.agents);
+        setIsCollectionsLoading(false);
+
+        const pendingToast = pendingSwitchNotificationRef.current;
+        if (pendingToast && pendingToast.scope === activeBranchId) {
+          pendingSwitchNotificationRef.current = null;
+          if (isAllBranchesMode) {
+            addToast({
+              type: 'info',
+              title: 'All Branches View',
+              message: `Loaded consolidated collections across ${branches.length} branches (${actorFiltered.length} records).`,
+              duration: 2800,
+            });
+          } else {
+            addToast({
+              type: 'info',
+              title: 'Branch Switched',
+              message: `Switched to ${pendingToast.label}. Loaded ${actorFiltered.length} collections.`,
+              duration: 2800,
+            });
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || controller.signal.aborted || mySeq !== loadSeqRef.current) {
+          return;
+        }
+        pendingSwitchNotificationRef.current = null;
+        setIsCollectionsLoading(false);
+        setCollectionsError(
+          err?.message || 'Unable to load collection records for the selected branch scope. Please retry.'
+        );
+      }
+    },
+    [branchViewMode, activeBranchId, branches, isAllBranchesMode, user, addToast]
+  );
+
+  useEffect(() => {
+    void loadCollectionsForActiveScope();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [loadCollectionsForActiveScope, dataVersion]);
 
   const branchGroups = useMemo<BranchCollectionGroup[]>(() => {
     return filterGroupsForActor(rawBranchGroups, user);
   }, [rawBranchGroups, user]);
 
-  // All collections for this branch (CROs only see collections in their assigned centers/groups)
-  const allBranchCollections = useMemo<MonitoredCollection[]>(() => {
-    const scopedCusts = filterCustomersForActor(
-      getMonitoredCustomers(activeBranchId),
-      rawBranchGroups,
-      user
-    );
-    return filterCollectionsForActor(
-      getMonitoredCollections(activeBranchId, 'all'),
-      rawBranchGroups,
-      user,
-      scopedCusts
-    );
-  }, [activeBranchId, dataVersion, rawBranchGroups, user]);
+  const allBranchCollections = scopedCollections;
 
-  // Extract distinct agents for the current branch (Collections + Employee Master + Branch Service)
-  const branchAgents = useMemo<string[]>(() => {
-    return getBranchAgents(activeBranchId);
-  }, [activeBranchId, dataVersion]);
+  // Automatically clear stale dependent filters if they no longer belong to the active branch scope
+  useEffect(() => {
+    if (selectedAgent !== 'all' && !branchAgents.includes(selectedAgent)) {
+      setSelectedAgent('all');
+    }
+  }, [selectedAgent, branchAgents]);
 
-  // Extract distinct areas for the current branch
+  useEffect(() => {
+    if (
+      selectedGroup !== 'all' &&
+      !branchGroups.some((g) => g.id === selectedGroup || g.name === selectedGroup)
+    ) {
+      setSelectedGroup('all');
+    }
+  }, [selectedGroup, branchGroups]);
+
+  // Extract distinct areas for the current branch scope
   const branchAreas = useMemo<string[]>(() => {
     const set = new Set<string>();
     allBranchCollections.forEach((c) => {
@@ -406,6 +560,15 @@ const DemandCollectionPage: React.FC = () => {
     });
     return Array.from(set).sort();
   }, [allBranchCollections]);
+
+  useEffect(() => {
+    if (
+      selectedArea !== 'all' &&
+      !branchAreas.some((a) => a.toLowerCase() === selectedArea.toLowerCase())
+    ) {
+      setSelectedArea('all');
+    }
+  }, [selectedArea, branchAreas]);
 
   // Tab count statistics for the quick tabs
   const tabCounts = useMemo(() => {
@@ -544,7 +707,7 @@ const DemandCollectionPage: React.FC = () => {
     return filteredRecords.filter((r) => r.status === 'delayed' || (r.delayedDays !== undefined && r.delayedDays > 0)).length;
   }, [filteredRecords]);
 
-  // Reset Filters Handler
+  // Reset Filters Handler (strictly preserves selected All Branches or single branch scope)
   const handleResetFilters = () => {
     setSelectedDate(getTodayDateStr());
     setSelectedAgent('all');
@@ -555,7 +718,7 @@ const DemandCollectionPage: React.FC = () => {
     addToast({
       type: 'info',
       title: 'Filters Reset',
-      message: "Reset all collection filters to Today's date.",
+      message: `Reset collection filters while keeping ${isAllBranchesMode ? 'All Branches' : currentBranch?.name || 'current branch'}.`,
     });
   };
 
@@ -565,7 +728,7 @@ const DemandCollectionPage: React.FC = () => {
       addToast({
         type: 'error',
         title: 'No Records',
-        message: 'No collection records found for the selected branch and date.',
+        message: 'No collection records found for the selected branch scope and date.',
       });
       return;
     }
@@ -577,9 +740,8 @@ const DemandCollectionPage: React.FC = () => {
 
     setIsDownloadingPDF(true);
     try {
-      const activeBranchName = currentBranch?.name || 'Main Branch';
       const displayDate = formatDateDisplay(selectedDate);
-      const sheetRef = `CS-${activeBranchId}-${selectedDate.replace(/-/g, '')}`;
+      const sheetRef = `CS-${activeScopeCode}-${selectedDate.replace(/-/g, '')}`;
 
       await generateCollectionSheetPDF({
         sheetRef,
@@ -587,7 +749,7 @@ const DemandCollectionPage: React.FC = () => {
         agentName: selectedAgent !== 'all' ? selectedAgent : 'All Branch CROs',
         groupName: selectedGroup !== 'all' ? selectedGroup : 'All Customer Groups',
         centerName: selectedArea !== 'all' ? selectedArea : 'All Route Areas',
-        branchName: activeBranchName,
+        branchName: activeScopeDisplayName,
         rows: filteredRecords.map((r, idx) => ({
           slNo: idx + 1,
           customerId: r.customerId,
@@ -601,13 +763,13 @@ const DemandCollectionPage: React.FC = () => {
           mode: r.paymentMode || 'Cash',
           status: r.status.toUpperCase(),
         })),
-        fileName: `Collection_Sheet_${activeBranchId}_${selectedDate}.pdf`,
+        fileName: `Collection_Sheet_${activeScopeCode}_${selectedDate}.pdf`,
       });
 
       addToast({
         type: 'success',
         title: 'PDF Downloaded',
-        message: `Official Collection Sheet saved for ${activeBranchName}.`,
+        message: `Official Collection Sheet saved for ${activeScopeDisplayName}.`,
       });
     } catch (error) {
       console.error('Failed to generate collection sheet:', error);
@@ -624,15 +786,14 @@ const DemandCollectionPage: React.FC = () => {
   const handlePrintSheetFromPreview = () => {
     const printWindow = window.open('', '_blank', 'width=1000,height=800');
     if (!printWindow) return;
-    const activeBranchName = currentBranch?.name || 'Main Branch';
     const displayDate = formatDateDisplay(selectedDate);
-    const sheetRef = `CS-${activeBranchId}-${selectedDate.replace(/-/g, '')}`;
+    const sheetRef = `CS-${activeScopeCode}-${selectedDate.replace(/-/g, '')}`;
 
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Daily Collection Sheet - ${activeBranchName} - ${displayDate}</title>
+          <title>Daily Collection Sheet - ${activeScopeDisplayName} - ${displayDate}</title>
           <style>
             * { box-sizing: border-box; margin: 0; padding: 0; }
             body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; color: #0B1F3A; background: #fff; font-size: 11px; }
@@ -663,7 +824,7 @@ const DemandCollectionPage: React.FC = () => {
           <div class="header">
             <div>
               <div class="brand">THE GOLDEN LEAF FINANCE</div>
-              <div class="sub">Branch Daily Demand & Collection Register • ${activeBranchName}</div>
+              <div class="sub">Daily Demand & Collection Register • ${activeScopeDisplayName}</div>
             </div>
             <div class="ref">
               <div>REF: ${sheetRef}</div>
@@ -672,7 +833,7 @@ const DemandCollectionPage: React.FC = () => {
           </div>
 
           <div class="meta">
-            <div class="meta-item"><div class="lbl">Operating Branch</div><div class="val">${activeBranchName} (${activeBranchId})</div></div>
+            <div class="meta-item"><div class="lbl">Operating Scope</div><div class="val">${activeScopeDisplayName} (${activeScopeCode})</div></div>
             <div class="meta-item"><div class="lbl">Collection Date</div><div class="val">${displayDate}</div></div>
             <div class="meta-item"><div class="lbl">Assigned Officer (CRO)</div><div class="val">${selectedAgent !== 'all' ? selectedAgent : 'All Branch CROs'}</div></div>
             <div class="meta-item"><div class="lbl">Route / Area</div><div class="val">${selectedArea !== 'all' ? selectedArea : 'All Route Areas'}</div></div>
@@ -684,6 +845,7 @@ const DemandCollectionPage: React.FC = () => {
                 <th style="width: 28px;">#</th>
                 <th>Client ID</th>
                 <th>Customer Name</th>
+                <th>Branch</th>
                 <th>Loan ID</th>
                 <th>Route / Area</th>
                 <th>Group</th>
@@ -700,6 +862,7 @@ const DemandCollectionPage: React.FC = () => {
                   <td>${idx + 1}</td>
                   <td style="font-family: monospace; font-weight: bold;">${r.customerId}</td>
                   <td><strong>${r.customerName}</strong></td>
+                  <td>${r.branchName} (${r.branchCode || r.branchId})</td>
                   <td style="font-family: monospace;">${r.loanId}</td>
                   <td>${r.area || r.areaRoute || '—'}</td>
                   <td>${r.groupName || '—'}</td>
@@ -711,7 +874,7 @@ const DemandCollectionPage: React.FC = () => {
                 </tr>
               `).join('')}
               <tr class="totals">
-                <td colspan="6" style="text-align: right; text-transform: uppercase; font-weight: 800;">Total Summary (${filteredRecords.length} accounts):</td>
+                <td colspan="7" style="text-align: right; text-transform: uppercase; font-weight: 800;">Total Summary (${filteredRecords.length} accounts):</td>
                 <td style="text-align: right; font-weight: 800;">₹${filteredRecords.reduce((acc, r) => acc + (r.dueAmount ?? r.expectedAmount ?? 0), 0).toLocaleString('en-IN')}</td>
                 <td style="text-align: right; font-weight: 900; color: #047857;">₹${totalCollected.toLocaleString('en-IN')}</td>
                 <td colspan="3"></td>
@@ -930,8 +1093,11 @@ const DemandCollectionPage: React.FC = () => {
                   <Building2 size={14} className="text-[#9A7209] shrink-0" />
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                   <span className="font-bold whitespace-nowrap">
-                    {currentBranch?.name || userBranchNameClaim || 'Assigned Branch'}{' '}
-                    {currentBranch?.code ? `(${currentBranch.code})` : ''}
+                    {isAllBranchesMode
+                      ? `All Branches (${branches.length} Branches)`
+                      : `${currentBranch?.name || userBranchNameClaim || 'Assigned Branch'}${
+                          currentBranch?.code ? ` (${currentBranch.code})` : ''
+                        }`}
                   </span>
                   <ChevronDown
                     size={14}
@@ -961,19 +1127,52 @@ const DemandCollectionPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="max-h-64 overflow-y-auto p-0.5 space-y-1 focus:outline-none custom-scrollbar">
+                      <button
+                        key="all"
+                        ref={(el) => {
+                          branchOptionsRef.current[0] = el;
+                        }}
+                        role="option"
+                        aria-selected={isAllBranchesMode}
+                        type="button"
+                        onMouseEnter={() => setFocusedBranchIndex(0)}
+                        onClick={() => handleBranchSelect('all')}
+                        className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer outline-none ${
+                          isAllBranchesMode
+                            ? 'bg-[#FAF8F3] text-[#0B1F3A] font-bold border border-[#E6D5A7]'
+                            : focusedBranchIndex === 0
+                              ? 'bg-slate-100/90 text-[#0B1F3A]'
+                              : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex flex-col">
+                          <span className={`text-xs ${isAllBranchesMode ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'}`}>
+                            All Branches
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-manrope tabular-nums mt-0.5">
+                            Consolidated view across all {branches.length} branches
+                          </span>
+                        </div>
+                        {isAllBranchesMode && (
+                          <div className="w-5 h-5 rounded-full bg-[#0B1F3A] flex items-center justify-center text-[#D4AF37] shrink-0 shadow-2xs">
+                            <Check size={12} strokeWidth={2.5} />
+                          </div>
+                        )}
+                      </button>
                       {branches.map((b, idx) => {
-                        const isSelected = b.id === currentBranch?.id;
-                        const isFocused = idx === focusedBranchIndex;
+                        const optionIdx = idx + 1;
+                        const isSelected = !isAllBranchesMode && b.id === currentBranch?.id;
+                        const isFocused = optionIdx === focusedBranchIndex;
                         return (
                           <button
                             key={b.id}
                             ref={(el) => {
-                              branchOptionsRef.current[idx] = el;
+                              branchOptionsRef.current[optionIdx] = el;
                             }}
                             role="option"
                             aria-selected={isSelected}
                             type="button"
-                            onMouseEnter={() => setFocusedBranchIndex(idx)}
+                            onMouseEnter={() => setFocusedBranchIndex(optionIdx)}
                             onClick={() => handleBranchSelect(b)}
                             className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer outline-none ${
                               isSelected
@@ -990,7 +1189,7 @@ const DemandCollectionPage: React.FC = () => {
                                 {b.name}
                               </span>
                               <span className="text-[10px] text-slate-400 font-manrope tabular-nums mt-0.5">
-                                {b.id} • {b.city}
+                                {b.code || b.id} • {b.city}
                               </span>
                             </div>
                             {isSelected && (
@@ -1010,7 +1209,28 @@ const DemandCollectionPage: React.FC = () => {
         </div>
       </div>
 
-      {/* ── 2. STANDARDIZED 4-CARD EXECUTIVE KPI RIBBON ── */}
+      {/* ── 2. STANDARDIZED EXECUTIVE KPI RIBBON (ERROR/LOADING AWARE) ── */}
+      {collectionsError ? (
+        <div className="bg-rose-50/90 border border-rose-200 rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertCircle size={18} className="text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-xs font-bold text-rose-900 uppercase tracking-wide">
+                Failed to load collections for {activeScopeDisplayName}
+              </h3>
+              <p className="text-xs text-rose-700 mt-0.5">{collectionsError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadCollectionsForActiveScope()}
+            className="h-9 px-4 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+          >
+            <RotateCcw size={13} />
+            <span>Retry Load</span>
+          </button>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* TOTAL COLLECTED */}
         <div className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-[0_1px_4px_rgba(11,31,58,0.04)] px-5 py-4 flex flex-col justify-between gap-3 transition-colors">
@@ -1024,7 +1244,7 @@ const DemandCollectionPage: React.FC = () => {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
-              {fmtCurrency(totalCollected)}
+              {isCollectionsLoading ? '—' : fmtCurrency(totalCollected)}
             </span>
             <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
               Paid
@@ -1050,7 +1270,7 @@ const DemandCollectionPage: React.FC = () => {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
-              {fmtCurrency(pendingCollection)}
+              {isCollectionsLoading ? '—' : fmtCurrency(pendingCollection)}
             </span>
             <span className="text-[10.5px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full whitespace-nowrap">
               Pending
@@ -1073,15 +1293,18 @@ const DemandCollectionPage: React.FC = () => {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-emerald-700 tabular-nums">
-              {fmtCurrency(
-                filteredRecords
-                  .filter((r) => {
-                    const d = new Date((r as any).collectionDate || (r as any).dueDate || (r as any).date || '');
-                    const now = new Date();
-                    return !Number.isNaN(d.getTime()) && d.toDateString() === now.toDateString();
-                  })
-                  .reduce((s, r) => s + Number(r.collectedAmount || 0), 0)
-              )}
+              {isCollectionsLoading
+                ? '—'
+                : fmtCurrency(
+                    filteredRecords
+                      .filter((r) => {
+                        const raw = String((r as any).collectionDate || (r as any).dueDate || r.date || '').trim();
+                        if (raw === 'Today' || raw === getTodayDateStr()) return true;
+                        const d = new Date(raw);
+                        return !Number.isNaN(d.getTime()) && d.toDateString() === new Date().toDateString();
+                      })
+                      .reduce((s, r) => s + Number(r.collectedAmount || 0), 0)
+                  )}
             </span>
           </div>
           <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
@@ -1098,15 +1321,24 @@ const DemandCollectionPage: React.FC = () => {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-amber-700 tabular-nums">
-              {fmtCurrency(
-                filteredRecords
-                  .filter((r) => {
-                    const d = new Date((r as any).dueDate || (r as any).collectionDate || (r as any).date || '');
-                    const now = new Date();
-                    return !Number.isNaN(d.getTime()) && d.toDateString() === now.toDateString();
-                  })
-                  .reduce((s, r) => s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)), 0)
-              )}
+              {isCollectionsLoading
+                ? '—'
+                : fmtCurrency(
+                    filteredRecords
+                      .filter((r) => {
+                        const raw = String((r as any).dueDate || (r as any).collectionDate || r.date || '').trim();
+                        if (raw === 'Today' || raw === getTodayDateStr()) return true;
+                        const d = new Date(raw);
+                        return !Number.isNaN(d.getTime()) && d.toDateString() === new Date().toDateString();
+                      })
+                      .reduce(
+                        (s, r) =>
+                          r.status === 'collected'
+                            ? s
+                            : s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)),
+                        0
+                      )
+                  )}
             </span>
           </div>
           <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
@@ -1123,11 +1355,13 @@ const DemandCollectionPage: React.FC = () => {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-rose-700 tabular-nums">
-              {fmtCurrency(
-                filteredRecords
-                  .filter((r) => String(r.status || '').toLowerCase().includes('nc'))
-                  .reduce((s, r) => s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)), 0)
-              )}
+              {isCollectionsLoading
+                ? '—'
+                : fmtCurrency(
+                    filteredRecords
+                      .filter((r) => String(r.status || '').toLowerCase().includes('nc'))
+                      .reduce((s, r) => s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)), 0)
+                  )}
             </span>
           </div>
           <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
@@ -1144,16 +1378,27 @@ const DemandCollectionPage: React.FC = () => {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
-              {fmtCurrency(
-                filteredRecords
-                  .filter((r) => {
-                    const d = new Date((r as any).dueDate || (r as any).collectionDate || (r as any).date || '');
-                    const yest = new Date();
-                    yest.setDate(yest.getDate() - 1);
-                    return !Number.isNaN(d.getTime()) && d.toDateString() === yest.toDateString();
-                  })
-                  .reduce((s, r) => s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)), 0)
-              )}
+              {isCollectionsLoading
+                ? '—'
+                : fmtCurrency(
+                    filteredRecords
+                      .filter((r) => {
+                        const raw = String((r as any).dueDate || (r as any).collectionDate || r.date || '').trim();
+                        const yest = new Date();
+                        yest.setDate(yest.getDate() - 1);
+                        const yestIso = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, '0')}-${String(yest.getDate()).padStart(2, '0')}`;
+                        if (raw === yestIso) return true;
+                        const d = new Date(raw);
+                        return !Number.isNaN(d.getTime()) && d.toDateString() === yest.toDateString();
+                      })
+                      .reduce(
+                        (s, r) =>
+                          r.status === 'collected'
+                            ? s
+                            : s + Math.max(0, Number(r.dueAmount ?? r.expectedAmount ?? 0) - Number(r.collectedAmount ?? 0)),
+                        0
+                      )
+                  )}
             </span>
           </div>
           <div className="pt-2.5 border-t border-slate-100 text-[11px] font-medium text-slate-500">
@@ -1173,7 +1418,7 @@ const DemandCollectionPage: React.FC = () => {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[26px] leading-none font-manrope font-extrabold tracking-tight text-[#0B1F3A] tabular-nums">
-              {fmtCurrency(advanceCollection)}
+              {isCollectionsLoading ? '—' : fmtCurrency(advanceCollection)}
             </span>
             <span className="text-[10.5px] font-semibold text-[#7A5A0B] bg-[#FAF8F3] border border-[#E6D5A7] px-2 py-0.5 rounded-full whitespace-nowrap">
               Advance
@@ -1203,7 +1448,7 @@ const DemandCollectionPage: React.FC = () => {
                 delayedCount > 0 ? 'text-rose-700' : 'text-[#0B1F3A]'
               }`}
             >
-              {delayedCount}
+              {isCollectionsLoading ? '—' : delayedCount}
               <span className="text-xs font-sans font-semibold text-slate-500 ml-1.5">Delayed</span>
             </span>
             <span
@@ -1224,6 +1469,7 @@ const DemandCollectionPage: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* ── 3. UNIFIED CATEGORY TABS & ALIGNED 5-COLUMN FILTER CONTROL CARD ── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_4px_rgba(11,31,58,0.04)] p-4 sm:p-5 space-y-4">
@@ -1422,7 +1668,9 @@ const DemandCollectionPage: React.FC = () => {
             <p className="text-[11px] text-slate-300 mt-0.5">
               Actual collection records for{' '}
               <span className="font-semibold text-white">{formatDateDisplay(selectedDate)}</span> •{' '}
-              {currentBranch?.name || 'Main Branch'}
+              {isAllBranchesMode
+                ? `All Branches (${branches.length} Branches)`
+                : `${currentBranch?.name || 'Assigned Branch'}${currentBranch?.code ? ` (${currentBranch.code})` : ''}`}
             </p>
           </div>
 
@@ -1433,9 +1681,9 @@ const DemandCollectionPage: React.FC = () => {
             <button
               type="button"
               onClick={handleOpenSheetPreview}
-              disabled={filteredRecords.length === 0}
+              disabled={filteredRecords.length === 0 || isCollectionsLoading}
               className={`h-9 px-3.5 rounded-xl font-semibold text-xs inline-flex items-center gap-1.5 transition-all ${
-                filteredRecords.length === 0
+                filteredRecords.length === 0 || isCollectionsLoading
                   ? 'bg-white/10 text-slate-400 border border-white/10 cursor-not-allowed'
                   : 'bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] shadow-sm cursor-pointer active:scale-95'
               }`}
@@ -1447,7 +1695,14 @@ const DemandCollectionPage: React.FC = () => {
           </div>
         </div>
 
-        {filteredRecords.length === 0 ? (
+        {isCollectionsLoading ? (
+          <div className="py-14 px-6 text-center space-y-2">
+            <p className="font-display font-semibold text-sm text-[#0B1F3A]">
+              Loading collection records for {activeScopeDisplayName}...
+            </p>
+            <p className="text-xs text-slate-500">Synchronizing live entries across authorized branches.</p>
+          </div>
+        ) : filteredRecords.length === 0 ? (
           <div className="py-14 px-6 text-center space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-[#FAF8F3] border border-[#E6D5A7] text-[#9A7209] mx-auto flex items-center justify-center">
               <Calendar size={22} />
@@ -1457,7 +1712,8 @@ const DemandCollectionPage: React.FC = () => {
                 No collections match the selected filters
               </h3>
               <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
-                No collection entries found for {formatDateDisplay(selectedDate)} in {currentBranch?.name || 'Main Branch'}.
+                No collection entries found for {formatDateDisplay(selectedDate)} in{' '}
+                {isAllBranchesMode ? 'All Branches' : currentBranch?.name || 'selected branch'}.
               </p>
             </div>
             <button
@@ -1475,6 +1731,7 @@ const DemandCollectionPage: React.FC = () => {
               <thead>
                 <tr className="bg-[#FAF8F3] border-b border-[#E6D5A7]/70 text-[#7A5A0B] uppercase tracking-[0.07em] font-bold text-[10.5px] select-none">
                   <th className="py-3 px-4 pl-6 text-left whitespace-nowrap">Customer &amp; Ref</th>
+                  <th className="py-3 px-4 text-left whitespace-nowrap">Branch</th>
                   <th className="py-3 px-4 text-left whitespace-nowrap">Loan Account</th>
                   <th className="py-3 px-4 text-left whitespace-nowrap">Group &amp; Area</th>
                   <th className="py-3 px-4 text-left whitespace-nowrap" title="Customer Relationship Officer (CRO)">
@@ -1523,6 +1780,18 @@ const DemandCollectionPage: React.FC = () => {
                               <span>{item.customerId}</span>
                             </div>
                           </div>
+                        </div>
+                      </td>
+
+                      {/* Branch */}
+                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
+                        <div className="flex flex-col">
+                          <span className="font-semibold text-[#0B1F3A] text-xs truncate max-w-[160px]">
+                            {item.branchName}
+                          </span>
+                          <span className="text-[10.5px] font-manrope font-bold text-slate-500 tabular-nums mt-0.5">
+                            {item.branchCode || item.branchId}
+                          </span>
                         </div>
                       </td>
 
@@ -1913,7 +2182,7 @@ const DemandCollectionPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-300">
-                      {currentBranch?.name || 'Main Branch'} • {formatDateDisplay(selectedDate)} • <span className="font-semibold text-white">{filteredRecords.length} accounts</span>
+                      {activeScopeDisplayName} • {formatDateDisplay(selectedDate)} • <span className="font-semibold text-white">{filteredRecords.length} accounts</span>
                     </p>
                   </div>
                 </div>
@@ -1968,7 +2237,7 @@ const DemandCollectionPage: React.FC = () => {
                         SHEET REFERENCE
                       </span>
                       <span className="font-mono text-xs font-black text-[#0B1F3A]">
-                        CS-{activeBranchId}-{selectedDate.replace(/-/g, '')}
+                        CS-{activeScopeCode}-{selectedDate.replace(/-/g, '')}
                       </span>
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         Generated: <strong className="text-slate-800">{new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</strong>
@@ -1979,9 +2248,9 @@ const DemandCollectionPage: React.FC = () => {
                   {/* Document Meta Grid */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200 mt-4 text-xs">
                     <div>
-                      <span className="text-[10px] text-slate-400 uppercase font-bold block">Operating Branch</span>
-                      <strong className="text-[#0B1F3A] font-bold block truncate">{currentBranch?.name || 'Main Branch'}</strong>
-                      <span className="text-[10px] text-slate-400 font-mono">{activeBranchId}</span>
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">Operating Scope</span>
+                      <strong className="text-[#0B1F3A] font-bold block truncate">{activeScopeDisplayName}</strong>
+                      <span className="text-[10px] text-slate-400 font-mono">{activeScopeCode}</span>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-400 uppercase font-bold block">Collection Date</span>
@@ -2040,6 +2309,7 @@ const DemandCollectionPage: React.FC = () => {
                           <th className="py-2 px-2.5 font-bold uppercase text-[9.5px] w-8">#</th>
                           <th className="py-2 px-2.5 font-bold uppercase text-[9.5px]">Client ID</th>
                           <th className="py-2 px-2.5 font-bold uppercase text-[9.5px]">Customer Name</th>
+                          <th className="py-2 px-2.5 font-bold uppercase text-[9.5px]">Branch</th>
                           <th className="py-2 px-2.5 font-bold uppercase text-[9.5px]">Loan ID</th>
                           <th className="py-2 px-2.5 font-bold uppercase text-[9.5px]">Area / Route</th>
                           <th className="py-2 px-2.5 font-bold uppercase text-[9.5px] text-right">Demand</th>
@@ -2055,6 +2325,7 @@ const DemandCollectionPage: React.FC = () => {
                             <td className="py-2 px-2.5 font-mono text-slate-400">{idx + 1}</td>
                             <td className="py-2 px-2.5 font-mono font-bold text-[#0B1F3A]">{r.customerId}</td>
                             <td className="py-2 px-2.5 font-semibold text-slate-900">{r.customerName}</td>
+                            <td className="py-2 px-2.5 text-slate-700 whitespace-nowrap">{r.branchName} ({r.branchCode || r.branchId})</td>
                             <td className="py-2 px-2.5 font-mono text-slate-600">{r.loanId}</td>
                             <td className="py-2 px-2.5 text-slate-600 truncate max-w-[120px]">{r.area || r.areaRoute || '—'}</td>
                             <td className="py-2 px-2.5 text-right font-medium text-slate-700">
@@ -2076,7 +2347,7 @@ const DemandCollectionPage: React.FC = () => {
                         ))}
                         {/* Totals Row */}
                         <tr className="bg-slate-100/90 font-bold border-t-2 border-slate-300">
-                          <td colSpan={5} className="py-2.5 px-2.5 text-right uppercase text-[10px] tracking-wider text-slate-600">
+                          <td colSpan={6} className="py-2.5 px-2.5 text-right uppercase text-[10px] tracking-wider text-slate-600">
                             Total Register ({filteredRecords.length} accounts):
                           </td>
                           <td className="py-2.5 px-2.5 text-right font-bold text-slate-900">

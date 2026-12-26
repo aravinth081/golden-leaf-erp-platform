@@ -9,6 +9,7 @@
 // ──────────────────────────────────────────────────
 
 import { getStoredBranches, type DetailedBranch } from './branchService';
+import { matchBranchId } from './creditManagerService';
 import {
   getAllGPSRecords,
   getTodayStr,
@@ -17,6 +18,7 @@ import {
 } from './gpsAttendanceService';
 import { getAttendanceRecords } from './attendanceGateService';
 import { getStoredStaffProfiles } from './staffService';
+import { isRelievedLockActive } from './employeeOffboardingSecurityService';
 import {
   mergeEmployeeDirectory,
   doesEmployeeMatchBranch,
@@ -33,6 +35,8 @@ import {
   type LoanCollectionCycle,
 } from '../utils/loanCycleRules';
 import { filterByBranchIfScoped } from '../utils/croAccessScope';
+import { getAuthenticatedSessionRole } from '../utils/adminVisibility';
+import { isDailyClosingEnabledForRole } from '../utils/featureFlags';
 import { isAdminOrSuperAdminRole } from '../types/auth.types';
 
 // ══════════════════════════════════════════════════════════
@@ -646,6 +650,7 @@ export function getBranchAssignableEmployees(
   const merged = mergeEmployeeDirectory(staffProfiles, employeeDocs, branches).filter(
     (emp) =>
       emp.status === 'active' &&
+      !isRelievedLockActive({ uid: emp.staffProfileId, employeeId: emp.id }) &&
       emp.role !== 'admin' &&
       emp.role !== 'hr_payroll_manager' &&
       (!fieldOfficersOnly || emp.role === 'collection_agent') &&
@@ -1342,6 +1347,7 @@ export interface MonitoredCollection {
   customerPhone?: string;
   branchId: string;
   branchName: string;
+  branchCode?: string;
   areaRoute: string;
   area?: string;
   groupId?: string;
@@ -1717,32 +1723,39 @@ export function subscribeToLiveCollectionUpdates(onUpdate: () => void): () => vo
         () => {
           onUpdate();
         }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'documents',
-          filter: 'collection=eq.daily_closings',
-        },
-        () => {
-          onUpdate();
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'documents',
-          filter: 'collection=eq.daily_branch_eod_reports',
-        },
-        () => {
-          onUpdate();
-        }
-      )
-      .subscribe();
+      );
+
+    const sessionRole = getAuthenticatedSessionRole();
+    const closingSubscriptionAllowed = !sessionRole || isDailyClosingEnabledForRole(sessionRole);
+    if (closingSubscriptionAllowed) {
+      channel
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'documents',
+            filter: 'collection=eq.daily_closings',
+          },
+          () => {
+            onUpdate();
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'documents',
+            filter: 'collection=eq.daily_branch_eod_reports',
+          },
+          () => {
+            onUpdate();
+          }
+        );
+    }
+
+    channel.subscribe();
 
     return () => {
       try {
@@ -1778,10 +1791,40 @@ export function getMonitoredCollections(
   category: MonitoredCollectionCategory = 'all',
   targetDate?: string | null
 ): MonitoredCollection[] {
-  let list: MonitoredCollection[] = readLocalMonitoredCollections();
+  const rawList: MonitoredCollection[] = readLocalMonitoredCollections();
+  const branches = (() => {
+    try {
+      return getStoredBranches();
+    } catch {
+      return [];
+    }
+  })();
+
+  // Deduplicate by record ID (never double-count) & canonicalize branch metadata
+  const dedupedMap = new Map<string, MonitoredCollection>();
+  for (const item of rawList) {
+    if (!item || !item.id || dedupedMap.has(item.id)) continue;
+    const rawBranchId = String(item.branchId || '').trim();
+    const rawBranchCode = String(item.branchCode || '').trim();
+    const rawBranchName = String(item.branchName || '').trim();
+    const matched = branches.find(
+      (b) =>
+        (rawBranchId && (b.id.trim().toLowerCase() === rawBranchId.toLowerCase() || matchBranchId(rawBranchId, b.id))) ||
+        (rawBranchCode && b.code && b.code.trim().toLowerCase() === rawBranchCode.toLowerCase()) ||
+        (rawBranchName && (b.name.trim().toLowerCase() === rawBranchName.toLowerCase() || matchBranchId(rawBranchName, b.name)))
+    );
+    dedupedMap.set(item.id, {
+      ...item,
+      branchId: matched?.id || rawBranchId || 'BR-01',
+      branchName: matched?.name || rawBranchName || matched?.id || 'Branch Office',
+      branchCode: matched?.code || rawBranchCode || matched?.id || rawBranchId || 'GL-BR',
+    });
+  }
+
+  let list = Array.from(dedupedMap.values());
 
   // Filter by branch (canonical matching across branch ID, code, and name)
-  if (branchId && branchId !== 'all') {
+  if (branchId && branchId.trim().toLowerCase() !== 'all') {
     list = filterByBranchIfScoped(list, branchId);
   }
 
@@ -1829,6 +1872,51 @@ export function getMonitoredCollections(
     default:
       return list;
   }
+}
+
+export async function fetchCollectionsRegisterForScope(params: {
+  viewMode: 'ALL' | 'SINGLE';
+  branchId: string;
+  authorizedBranchIds?: string[];
+  category?: MonitoredCollectionCategory;
+  targetDate?: string | null;
+  signal?: AbortSignal;
+}): Promise<{
+  records: MonitoredCollection[];
+  groups: BranchCollectionGroup[];
+  agents: string[];
+  viewMode: 'ALL' | 'SINGLE';
+  branchId: string;
+}> {
+  if (params.signal?.aborted) {
+    throw new DOMException('Collection request cancelled', 'AbortError');
+  }
+
+  if (isSupabaseConfigured() && supabase) {
+    await fetchMonitoredCollectionsFromSupabase(false);
+    if (params.signal?.aborted) {
+      throw new DOMException('Collection request cancelled', 'AbortError');
+    }
+  }
+
+  const scopeToken = params.viewMode === 'ALL' ? 'all' : params.branchId;
+  let records = getMonitoredCollections(scopeToken, params.category || 'all', params.targetDate);
+  let groups = getBranchCollectionGroups(scopeToken);
+  const agents = getBranchAgents(scopeToken);
+
+  if (params.viewMode === 'ALL' && Array.isArray(params.authorizedBranchIds) && params.authorizedBranchIds.length > 0) {
+    const allowedSet = new Set(params.authorizedBranchIds.map((id) => id.trim().toLowerCase()));
+    records = records.filter((r) => allowedSet.has(String(r.branchId || '').trim().toLowerCase()));
+    groups = groups.filter((g) => allowedSet.has(String(g.branchId || '').trim().toLowerCase()));
+  }
+
+  return {
+    records,
+    groups,
+    agents,
+    viewMode: params.viewMode,
+    branchId: scopeToken,
+  };
 }
 
 // ══════════════════════════════════════════════════════════

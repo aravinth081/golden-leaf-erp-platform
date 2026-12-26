@@ -7,6 +7,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   UserCheck, CalendarRange, CalendarCheck2, Banknote,
@@ -52,7 +53,17 @@ import {
   purgeLegacyMockData,
 } from '../../services/hrPayrollService';
 import { fetchStaffUsersFromSupabase } from '../../services/staffService';
+import { verifyOnboardingKycAndBgv } from '../../services/onboardingOfferService';
+import {
+  getAttendancePolicy,
+  getPayrollAttendanceSummariesForPeriod,
+  reviewAndFinalizeMonthlyAttendance,
+} from '../../services/hrAttendanceService';
 import { MakerCheckerViolationError } from '../../services/makerCheckerService';
+import {
+  canActorViewAdminProfiles,
+  isProtectedAdminEmployeeId,
+} from '../../utils/adminVisibility';
 import type {
   SalaryRevision,
   PayrollRun,
@@ -99,10 +110,26 @@ function formatPayrollPeriodMeta(period: string): { year: string; monthShort: st
 export const HRPayrollDashboardPage: React.FC = () => {
   const { user } = useAuthStore();
   const { addToast } = useUIStore();
+  const [searchParams] = useSearchParams();
   const userId = user?.uid || 'user-unknown';
+  const actorRole = user?.customClaims?.role || (user as any)?.role || null;
 
-  // Active Top-Level Navigation Tab
-  const [activeTab, setActiveTab] = useState<HRTabId>('runs');
+  // Active Top-Level Navigation Tab (supports ?tab= deep links from HR & Payroll Finance menu)
+  const [activeTab, setActiveTab] = useState<HRTabId>(() => {
+    const q = searchParams.get('tab') as HRTabId | null;
+    return q && ['runs', 'ctc', 'kyc', 'compliance', 'exit', 'expenses', 'sandbox', 'ledger'].includes(q)
+      ? q
+      : 'runs';
+  });
+
+  useEffect(() => {
+    const q = searchParams.get('tab') as HRTabId | null;
+    if (q && ['runs', 'ctc', 'kyc', 'compliance', 'exit', 'expenses', 'sandbox', 'ledger'].includes(q)) {
+      setActiveTab(q);
+    } else if (!q) {
+      setActiveTab('runs');
+    }
+  }, [searchParams]);
 
   // Core Data States
   const [runs, setRuns] = useState<PayrollRun[]>([]);
@@ -231,35 +258,35 @@ export const HRPayrollDashboardPage: React.FC = () => {
       if (selectedRunId !== activeRunId) {
         setSelectedRunId(activeRunId);
       }
-      setSlips(getPayrollSlips(activeRunId));
+      setSlips(getPayrollSlips(activeRunId, actorRole));
     } else {
       if (selectedRunId !== '') {
         setSelectedRunId('');
       }
       setSlips([]);
     }
-    setSalaries(getSalaryRevisions());
+    setSalaries(getSalaryRevisions(undefined, actorRole));
     setFilings(getStatutoryFilings());
-    setExpenses(getExpenses());
-    setFnfList(getFnFSettlements());
+    setExpenses(getExpenses(undefined, actorRole));
+    setFnfList(getFnFSettlements(actorRole));
     setProjections(getHiringProjections());
     setEsops(getEsopGrants());
     setJournalEntries(getPayrollJournalEntries());
     setAuditLogs(getHRAuditLogs());
-    setBankRequests(getBankChangeRequests());
-    setEnrolledEmployees(getEnrolledEmployees());
-    setDocVaults(getAllEmployeeDocVaults());
+    setBankRequests(getBankChangeRequests(actorRole));
+    setEnrolledEmployees(getEnrolledEmployees(actorRole));
+    setDocVaults(getAllEmployeeDocVaults(actorRole));
   };
 
   useEffect(() => {
     if (selectedRunId) {
-      setSlips(getPayrollSlips(selectedRunId));
+      setSlips(getPayrollSlips(selectedRunId, actorRole));
     }
-  }, [selectedRunId]);
+  }, [selectedRunId, actorRole]);
 
   useEffect(() => {
     refreshData();
-    void fetchStaffUsersFromSupabase().then(() => refreshData()).catch(() => {});
+    void fetchStaffUsersFromSupabase(actorRole).then(() => refreshData()).catch(() => {});
     const onLiveHrUpdate = () => refreshData();
     const events = [
       'glf_hr_cloud_synced',
@@ -324,7 +351,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
     e.preventDefault();
     if (!user) return;
     try {
-      const activeEnrolled = getEnrolledEmployees();
+      const activeEnrolled = getEnrolledEmployees(actorRole);
       if (activeEnrolled.length === 0) {
         addToast({
           type: 'error',
@@ -335,13 +362,23 @@ export const HRPayrollDashboardPage: React.FC = () => {
         return;
       }
 
+      const attendanceSummaries = getPayrollAttendanceSummariesForPeriod(draftPeriod, actorRole);
+      const summaryByEmpId = new Map(attendanceSummaries.map((s) => [s.employeeId.toLowerCase(), s]));
+
       const payrollEmployees = activeEnrolled.map((emp) => {
-        const activeSal = getActiveSalary(emp.id);
-        const vault = docVaults[emp.id] || getEmployeeDocVault(emp.id);
+        const activeSal = getActiveSalary(emp.id, actorRole);
+        const vault = docVaults[emp.id] || getEmployeeDocVault(emp.id, actorRole);
         const base = activeSal?.baseMonthly || 30000;
         const hra = activeSal?.hraMonthly || Math.round(base * 0.4);
         const allowance = activeSal?.specialAllowance || 5000;
         const variable = activeSal?.variablePayMonthly || 0;
+        const att = summaryByEmpId.get(emp.id.toLowerCase());
+        const policy = getAttendancePolicy(emp.branchId);
+        const grossMonthly = base + hra + allowance + variable;
+        const hourlyRate = grossMonthly / 240;
+        const overtimePay = att?.approvedOvertimeHours
+          ? Math.round(att.approvedOvertimeHours * hourlyRate * (policy.overtimeMultiplier || 1.5))
+          : 0;
 
         return {
           id: emp.id,
@@ -355,7 +392,13 @@ export const HRPayrollDashboardPage: React.FC = () => {
           hraMonthly: hra,
           specialAllowance: allowance,
           variableIncentive: variable,
-          lopDays: 0,
+          lopDays: att?.lopDays ?? 0,
+          paidLeaveDays: att?.paidLeaveDays ?? 0,
+          unpaidLeaveDays: att?.unpaidLeaveDays ?? 0,
+          halfDays: att?.halfDays ?? 0,
+          approvedOvertimeHours: att?.approvedOvertimeHours ?? 0,
+          overtimePay,
+          payableDays: att?.payableDays,
         };
       });
 
@@ -377,6 +420,15 @@ export const HRPayrollDashboardPage: React.FC = () => {
   const handleSaveDocVault = (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !vaultForm.employeeId) return;
+
+    if (!canActorViewAdminProfiles(actorRole) && isProtectedAdminEmployeeId(vaultForm.employeeId)) {
+      addToast({
+        type: 'error',
+        title: 'Access Restricted',
+        message: 'Admin profile details and KYC vaults can only be viewed or modified by an Admin.',
+      });
+      return;
+    }
 
     // Validate PAN & Aadhaar formats
     if (vaultForm.panNumber && vaultForm.panNumber.length !== 10) {
@@ -422,6 +474,17 @@ export const HRPayrollDashboardPage: React.FC = () => {
         },
         user
       );
+      void verifyOnboardingKycAndBgv(
+        vaultForm.employeeId,
+        {
+          panNumber: vaultForm.panNumber,
+          panVerified: vaultForm.panVerified,
+          aadhaarNumber: vaultForm.aadhaarNumber,
+          aadhaarVerified: vaultForm.aadhaarVerified,
+          bgvStatus: vaultForm.bgvStatus,
+        },
+        user
+      ).catch(() => {});
       addToast({
         type: 'success',
         title: 'KYC Vault & BGV Status Updated',
@@ -535,6 +598,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
     if (!user) return;
     try {
       lockPayrollPeriod(period, user);
+      reviewAndFinalizeMonthlyAttendance({ period, action: 'LOCK', reason: `Auto-locked upon payroll lock for ${period}` }, user);
       addToast({
         type: 'warning',
         title: 'Period Hard-Locked',
@@ -1572,7 +1636,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
               onClick={() => {
                 if (enrolledEmployees.length > 0) {
                   const first = enrolledEmployees[0];
-                  const vault = docVaults[first.id] || getEmployeeDocVault(first.id);
+                  const vault = docVaults[first.id] || getEmployeeDocVault(first.id, actorRole);
                   setVaultForm({
                     employeeId: first.id,
                     panNumber: (vault?.panNumber || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10),
@@ -1633,7 +1697,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                     </tr>
                   ) : (
                     enrolledEmployees.map((emp, idx) => {
-                      const vault = docVaults[emp.id] || getEmployeeDocVault(emp.id);
+                      const vault = docVaults[emp.id] || getEmployeeDocVault(emp.id, actorRole);
                       const bgv = vault?.bgvStatus || 'pending';
                       const costCenter = vault?.costCenter || 'Operations';
                       const empType = vault?.employmentType || 'full_time';
@@ -3425,7 +3489,7 @@ export const HRPayrollDashboardPage: React.FC = () => {
                             onChange={(e) => {
                               const selectedId = e.target.value;
                               const emp = enrolledEmployees.find((x) => x.id === selectedId);
-                              const vault = docVaults[selectedId] || getEmployeeDocVault(selectedId);
+                              const vault = docVaults[selectedId] || getEmployeeDocVault(selectedId, actorRole);
                               setVaultForm({
                                 employeeId: selectedId,
                                 panNumber: (vault?.panNumber || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10),

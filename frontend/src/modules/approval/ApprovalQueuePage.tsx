@@ -15,8 +15,9 @@ import {
   Layers, MapPin, Users, Plus
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
-import { canSwitchAllBranches } from '../../types';
+import { canSwitchAllBranches, normalizeUserRole } from '../../types';
 import { isCreditManagerOnlyRole } from '../../types/auth.types';
+import { HRGroupLoansView } from '../hr/verification/HRGroupLoansView';
 import { creditManagerService, normalizeBranchId, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../services/branchService';
 import {
@@ -114,6 +115,15 @@ type ApprovalTabKey = 'Pending' | 'Approved' | 'Rejected' | 'All' | 'Groups';
 
 // ─── Main Component ───
 export const ApprovalQueuePage: React.FC = () => {
+  const currentUser = useAuthStore((s) => s.user);
+  const userRole = normalizeUserRole(currentUser?.customClaims?.role || (currentUser as any)?.role);
+  if (userRole === 'hr_payroll_manager') {
+    return <HRGroupLoansView />;
+  }
+  return <ApprovalQueuePageInner />;
+};
+
+const ApprovalQueuePageInner: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { addToast, selectedBranchId, setSelectedBranchId } = useUIStore();
   const currentUser = useAuthStore((s) => s.user);

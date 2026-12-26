@@ -147,6 +147,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     'branch:manage', 'branch:view',
     'employee:manage', 'employee:view', 'employee:create', 'employee:edit', 'employee:delete',
     'employee:doc_vault', 'employee:bgv', 'employee:type_tag', 'employee:cost_center',
+    'employee:onboarding', 'employee:transfer', 'employee:documents', 'employee:performance',
+    'employee:exit', 'employee:reports', 'employee:view_own',
     'employee.bank_edit', 'employee.bank_approve',
     'customer:manage', 'customer:view',
     'loan:manage', 'loan:view', 'loan:approve',
@@ -168,35 +170,43 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     'hiring:sandbox', 'esop:view', 'ledger:payroll_view',
   ],
   hr_payroll_manager: [
-    // 1. Employee Master & KYC
-    'employee:manage', 'employee:view', 'employee:create', 'employee:edit',
+    // 1. Centralized Employee Directory & Verification (NO creation/role/branch/offer issuance authority)
+    'employee:manage', 'employee:view', 'employee:edit',
     'employee:doc_vault', 'employee:bgv', 'employee:type_tag', 'employee:cost_center',
+    'employee:documents', 'employee:performance',
+    'employee:exit', 'employee:reports', 'employee:view_own',
+    'offer_letter:view', 'offer_letter:track',
     'employee.bank_edit', 'employee.bank_approve',
     // 2. Payroll & Compensation (Maker-Checker granular permissions)
     'payroll:ctc_manage', 'payroll:initiate', 'payroll.initiate', 'payroll:approve', 'payroll.approve',
     'payroll:prorata', 'payroll:payslip', 'payroll:bank_export', 'payroll:view',
     // 3. Statutory Compliance
     'compliance:statutory_manage', 'compliance:calendar', 'compliance:tax_certs',
-    // 4. Attendance, Leave & Payouts (Company-wide)
+    // 4. Attendance, Leave & Payouts (Company-wide HR Priority)
     'leave:configure', 'leave:approve_all', 'attendance:lop_linkage', 'leave:encashment', 'settlement:fnf_manage',
-    'attendance:view', 'attendance:manage',
+    'attendance:view', 'attendance:manage', 'attendance:mark', 'attendance:edit',
+    'attendance:approve_corrections', 'attendance:manage_shifts', 'attendance:approve_leave',
+    'attendance:approve_overtime', 'attendance:export', 'attendance:finalize_monthly',
     // 5. Expenses & Reimbursements (Final Finance step)
     'expense:finance_approve', 'expense:gl_categorize', 'expense:tax_flags', 'expense:view',
     // 6. Hiring Sandbox & ESOP Tracking
     'hiring:sandbox', 'esop:view',
     // 7. GL Ledger Read Access
     'ledger:payroll_view',
-    // Branch Manager baseline operations across all branches
+    // Customer Management & Cross-Verification (strictly read-only on customer/loan master data)
     'branch:view',
-    'customer:manage', 'customer:view',
-    'loan:view', 'loan:approve',
-    'collection:manage', 'collection:view',
+    'customer:view',
+    'customer:cross_verify',
+    'loan:view',
     'kyc:view',
-    'report:branch', 'report:all', 'report:export',
-    'dashboard:branch', 'dashboard:hr',
-    'daily_closing:manage', 'daily_closing:view',
-    'print:manage',
-    // DENIED: settings:manage, admin:manage, roles:configure, gl:manual_edit
+    'report:customer', 'report:branch', 'report:all', 'report:export',
+    'dashboard:hr',
+    // DENIED: employee:create, employee:onboarding, employee:transfer, employee:assign_role,
+    //         offer_letter:approve, offer_letter:generate, offer_letter:issue, offer_letter:revise,
+    //         offer_letter:revoke, employee:activate, customer:manage, group:create, loan:create,
+    //         loan:approve, loan:sanction, loan:disburse, collection:manage, collection:view,
+    //         daily_closing:manage, daily_closing:view, print:manage, settings:manage,
+    //         admin:manage, roles:configure, gl:manual_edit
   ],
   area_manager: [
     'branch:view', 'branch:manage',
@@ -214,7 +224,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
   ],
   branch_manager: [
     'branch:view',
-    'employee:view',
+    'employee:view', 'employee:view_own', 'employee:exit_stage1',
     'customer:manage', 'customer:view',
     'loan:view', 'loan:approve',
     'collection:manage', 'collection:view',
@@ -357,6 +367,28 @@ export function isCreditManagerOnlyRole(role?: UserRole | string | null): boolea
 }
 
 /**
+ * Returns true if the authenticated role is authorized for Daily Closing / Daily Branch Closing.
+ * Explicitly returns false for HR & Payroll Finance Manager roles (unless future feature override is enabled).
+ */
+export function canRoleAccessDailyClosing(
+  role?: UserRole | string | null,
+  overrides?: { hrDailyClosingEnabled?: boolean }
+): boolean {
+  if (!role || !role.toString().trim()) return false;
+  const normalized = normalizeUserRole(role);
+  if (normalized === 'hr_payroll_manager') {
+    return Boolean(overrides?.hrDailyClosingEnabled);
+  }
+  return (
+    normalized === 'admin' ||
+    normalized === 'area_manager' ||
+    normalized === 'branch_manager' ||
+    normalized === 'accountant' ||
+    normalized === 'auditor'
+  );
+}
+
+/**
  * Maps any role to its official authorized dashboard/landing route.
  */
 export function getRoleLandingPath(role?: string | null): string {
@@ -364,9 +396,8 @@ export function getRoleLandingPath(role?: string | null): string {
   switch (normRole) {
     case 'admin':
     case 'area_manager':
-      return '/dashboard';
     case 'hr_payroll_manager':
-      return '/hr-payroll';
+      return '/dashboard';
     case 'branch_manager':
     case 'accountant':
       return '/dashboard';

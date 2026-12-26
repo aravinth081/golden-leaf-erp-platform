@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import type { Employee, EmployeeFormData, EmployeeStatus } from '../types';
 import type { UserRole } from '../types/auth.types';
+import { useAuthStore } from '../store';
 import * as employeeService from '../services/employeeService';
 
 const QUERY_KEYS = {
@@ -25,9 +26,10 @@ const QUERY_KEYS = {
  * Hook to fetch a single employee by UID.
  */
 export function useEmployee(uid: string | undefined) {
+  const actorRole = useAuthStore((s) => s.user?.customClaims?.role);
   return useQuery({
-    queryKey: QUERY_KEYS.detail(uid || ''),
-    queryFn: () => employeeService.getEmployee(uid!),
+    queryKey: [...QUERY_KEYS.detail(uid || ''), actorRole || 'none'],
+    queryFn: () => employeeService.getEmployee(uid!, actorRole),
     enabled: !!uid,
   });
 }
@@ -41,9 +43,10 @@ export function useEmployees(filters?: {
   status?: EmployeeStatus;
   companyId?: string;
 }) {
+  const actorRole = useAuthStore((s) => s.user?.customClaims?.role);
   return useQuery({
-    queryKey: QUERY_KEYS.list(filters as Record<string, unknown>),
-    queryFn: () => employeeService.getEmployees(filters),
+    queryKey: [...QUERY_KEYS.list(filters as Record<string, unknown>), actorRole || 'none'],
+    queryFn: () => employeeService.getEmployees({ ...filters, actorRole }),
   });
 }
 

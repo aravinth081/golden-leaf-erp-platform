@@ -195,7 +195,9 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
             <div><span class="meta-label">Sanctioned Loan Principal</span><div class="finance-val">₹${Number(loan.sanctionedLoanAmount || 0).toLocaleString('en-IN')}.00</div></div>
             <div><span class="meta-label">Repayment Scheme</span><div class="meta-val" style="margin-top: 2px;">${loan.repaymentScheme || 'Monthly Interest Servicing'}</div></div>
             <div><span class="meta-label">Interest Rate &amp; Dues</span><div class="meta-val" style="color: #1E40AF; margin-top: 2px;">${loan.interestRateAnnual || 12}% p.a.</div></div>
-            <div><span class="meta-label">Maturity Due Date</span><div class="meta-val" style="color: #B91C1C; margin-top: 2px;">${loan.maturityDate || '-'}</div></div>
+            <div><span class="meta-label">Appraiser Charges</span><div class="meta-val" style="margin-top: 2px;">₹${Number(loan.appraiserFeeAmount || 0).toLocaleString('en-IN')}</div></div>
+            <div><span class="meta-label">Processing Fee</span><div class="meta-val" style="margin-top: 2px;">₹${Number(loan.processingFeeAmount || 0).toLocaleString('en-IN')}</div></div>
+            <div><span class="meta-label">Net Disbursed / Maturity</span><div class="meta-val" style="color: #065F46; margin-top: 2px;">₹${Number(loan.netDisbursedAmount || 0).toLocaleString('en-IN')} • ${loan.maturityDate || '-'}</div></div>
           </div>
 
           <div class="terms-box">
@@ -596,11 +598,14 @@ export const GoldLoanPawnTicketModal: React.FC<GoldLoanPawnTicketModalProps> = (
                 </div>
                 <div>
                   <span className="text-[9.5px] uppercase font-bold tracking-wider text-slate-500 block mb-0.5">
-                    Maturity Due Date
+                    Appraiser &amp; Processing Charges
                   </span>
-                  <strong className="text-red-700 font-mono font-bold">
-                    {loan.maturityDate || '-'}
+                  <strong className="text-[#0B1F3A] font-bold text-[11px] block tabular-nums">
+                    Appraiser: ₹{Number(loan.appraiserFeeAmount || 0).toLocaleString('en-IN')} • Processing: ₹{Number(loan.processingFeeAmount || 0).toLocaleString('en-IN')}
                   </strong>
+                  <span className="text-[10px] text-emerald-700 font-semibold block">
+                    Net Disbursed: ₹{Number(loan.netDisbursedAmount || 0).toLocaleString('en-IN')} • Maturity: {loan.maturityDate || '-'}
+                  </span>
                 </div>
               </div>
 

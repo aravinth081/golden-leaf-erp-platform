@@ -33,6 +33,7 @@ import {
 import { useAuthStore, useUIStore } from '../../store';
 import { type AuthUser, type UserRole, getRoleLandingPath } from '../../types';
 import { authenticateStaffCredentials, getStoredStaffProfiles } from '../../services/staffService';
+import { DEACTIVATED_NOTICE_SESSION_KEY } from '../../services/employeeOffboardingSecurityService';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { markUserOnline } from '../../services/presenceService';
 
@@ -365,6 +366,20 @@ export const LoginPage: React.FC = () => {
         setAuthStep('MFA_SETUP');
       }
     } catch (err: any) {
+      const errMsg = String(err?.message || '');
+      if (errMsg.startsWith('ACCOUNT_DEACTIVATED_RELIEVED:')) {
+        setStaffPassword('');
+        setStaffError('');
+        try {
+          sessionStorage.setItem(
+            DEACTIVATED_NOTICE_SESSION_KEY,
+            JSON.stringify({ timestamp: new Date().toISOString() })
+          );
+        } catch {}
+        navigate('/account-deactivated', { replace: true });
+        return;
+      }
+
       const nextAttempts = failedAttempts + 1;
       setFailedAttempts(nextAttempts);
       try {

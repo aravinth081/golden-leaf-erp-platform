@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Home, ChevronRight,
   Users, Wallet, Calendar, AlertTriangle, CreditCard,
-  FileText, UserCheck, Clock, Building2, ArrowRight,
+  FileText, UserCheck, Building2, ArrowRight,
   Filter, ChevronDown, X, Download, Eye, Search, ShieldCheck, CheckCircle2, RotateCcw, RefreshCw, TrendingUp
 } from 'lucide-react';
 import { useUIStore, useAuthStore } from '../../store';
@@ -128,13 +128,6 @@ const PDF_REPORT_CARDS: ReportCardItem[] = [
     path: '/reports/employee',
   },
   {
-    id: 'attendance',
-    name: 'Attendance Report',
-    description: 'Date-wise chronological staff attendance register from month start to month end.',
-    icon: Clock,
-    path: '/reports/attendance',
-  },
-  {
     id: 'branch',
     name: 'Branch Report',
     description: 'Branch overview, daily EOD calendar, collections, pending and multi-vertical loans.',
@@ -152,9 +145,10 @@ export const ReportsPage: React.FC = () => {
   const isBranchScopedUser = !canSwitchAllBranches(rawRole);
   const userBranchId = currentUser?.customClaims?.branchId || (currentUser as any)?.branchId;
 
+  const isHRManager = rawRole === 'hr_payroll_manager' || rawRole === 'hr';
   const visibleReportCards = React.useMemo(
-    () => (isCreditManager ? PDF_REPORT_CARDS.filter((c) => c.id !== 'employee') : PDF_REPORT_CARDS),
-    [isCreditManager]
+    () => (isCreditManager || isHRManager ? PDF_REPORT_CARDS.filter((c) => c.id !== 'employee') : PDF_REPORT_CARDS),
+    [isCreditManager, isHRManager]
   );
 
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);

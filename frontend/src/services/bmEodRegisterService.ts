@@ -7,6 +7,8 @@
 
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { getStoredBranches, type DetailedBranch } from './branchService';
+import { getAuthenticatedSessionRole } from '../utils/adminVisibility';
+import { isDailyClosingEnabledForRole } from '../utils/featureFlags';
 import {
   calculatePhysicalCashTotal,
   type DenominationBreakdown,
@@ -940,6 +942,10 @@ export interface AdminConsolidatedEodBoard {
  */
 export async function syncBmEodRegistersFromSupabase(): Promise<BMEodRegisterRecord[]> {
   const localRecords = getStoredBmEodRegisters();
+  const sessionRole = getAuthenticatedSessionRole();
+  if (sessionRole && !isDailyClosingEnabledForRole(sessionRole)) {
+    return localRecords;
+  }
   if (!isSupabaseConfigured() || !supabase) {
     return localRecords;
   }

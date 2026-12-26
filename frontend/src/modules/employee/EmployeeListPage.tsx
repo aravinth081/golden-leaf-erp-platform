@@ -38,6 +38,7 @@ import {
   normalizeStaffUsername,
 } from '../../services/staffService';
 import { canManageUser, isAdminOrSuperAdminRole, type UserRole } from '../../types/auth.types';
+import { filterVisibleRecordsForActor } from '../../utils/adminVisibility';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import {
   PDF_ROLES,
@@ -388,7 +389,11 @@ export const EmployeeListPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const currentActorRole = (currentUser?.customClaims?.role || 'admin') as UserRole;
   const assignableRoles = PDF_ROLES.filter((r) => canManageUser(currentActorRole, r.value));
-  const isAdminActor = currentActorRole === 'admin';
+  const isAdminActor = isAdminOrSuperAdminRole(currentActorRole);
+  const visibleDirectoryRoles = useMemo(
+    () => (isAdminActor ? PDF_ROLES : PDF_ROLES.filter((r) => r.value !== 'admin')),
+    [isAdminActor]
+  );
 
   // Global branch context + local Corporate HQ override (keeps global store clean)
   const selectedBranchId = useUIStore((s) => s.selectedBranchId);
@@ -398,7 +403,14 @@ export const EmployeeListPage: React.FC = () => {
   // Branches & Employees state (instant synchronous hydration from local sources)
   const [branches, setBranches] = useState<DetailedBranch[]>(() => getStoredBranches());
   const [employees, setEmployees] = useState<PDFEmployee[]>(() =>
-    mergeEmployeeDirectory(getStoredStaffProfiles(), readLocalEmployeeDocs(), getStoredBranches())
+    filterVisibleRecordsForActor(
+      mergeEmployeeDirectory(
+        getStoredStaffProfiles(currentActorRole),
+        readLocalEmployeeDocs(),
+        getStoredBranches()
+      ),
+      currentActorRole
+    )
   );
 
   // Filter & Search States
@@ -458,7 +470,7 @@ export const EmployeeListPage: React.FC = () => {
 
       const [loadedBranches, staffProfiles, cloudEmployeeDocs] = await Promise.all([
         fetchBranchesFromSupabase(),
-        fetchStaffUsersFromSupabase(),
+        fetchStaffUsersFromSupabase(currentActorRole),
         fetchCloudEmployees(),
       ]);
 
@@ -478,15 +490,18 @@ export const EmployeeListPage: React.FC = () => {
         if (key) docMap.set(key, d);
       });
 
-      const merged = mergeEmployeeDirectory(
+      const mergedAll = mergeEmployeeDirectory(
         staffProfiles,
         Array.from(docMap.values()),
         resolvedBranches
       );
+      const visibleEmployees = filterVisibleRecordsForActor(mergedAll, currentActorRole);
 
       setBranches(resolvedBranches);
-      setEmployees(merged);
-      writeEmployeesCacheIfChanged(merged, 'employee_list_page');
+      setEmployees(visibleEmployees);
+      if (isAdminActor) {
+        writeEmployeesCacheIfChanged(mergedAll, 'employee_list_page');
+      }
     } catch (err) {
       console.warn('Directory sync warning:', err);
     } finally {
@@ -1337,7 +1352,7 @@ export const EmployeeListPage: React.FC = () => {
               <span>All Roles</span>
               <span className="font-manrope tabular-nums">({branchScopedEmployees.length})</span>
             </button>
-            {PDF_ROLES.map((r) => {
+            {visibleDirectoryRoles.map((r) => {
               const count = roleCounts[r.value] || 0;
               const isSelected = roleFilter === r.value;
               const badgeMeta = ROLE_BADGE_META[r.value];

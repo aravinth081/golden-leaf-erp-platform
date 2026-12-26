@@ -19,6 +19,16 @@ import { STAFF_ROLE_META } from '../types/staff.types';
 import { getStoredBranches, fetchBranchesFromSupabase } from './branchService';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { cachedQuery, invalidateQueryCache, withRetry } from '../lib/queryCache';
+import {
+  canActorViewAdminProfiles,
+  collectKnownAdminIds,
+  filterVisibleRecordsForActor,
+  isAdminEmployeeRecord,
+} from '../utils/adminVisibility';
+import {
+  findRelievedLockByIdentity,
+  isRelievedLockActive,
+} from './employeeOffboardingSecurityService';
 
 export function normalizeStaffRole(role: string): StaffRole {
   const r = (role || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
@@ -349,7 +359,7 @@ export const INITIAL_STAFF_SEEDS: StaffProfile[] = [
   ARAVINTH_ADMIN_PROFILE,
 ];
 
-export function getStoredStaffProfiles(): StaffProfile[] {
+function readRawStoredStaffProfiles(): StaffProfile[] {
   const rawList = readStorage<StaffProfile[]>(STORAGE_KEY_PROFILES, []);
   let current = Array.isArray(rawList)
     ? rawList.filter((p): p is StaffProfile => Boolean(p && typeof p === 'object' && p.username))
@@ -418,6 +428,17 @@ export function getStoredStaffProfiles(): StaffProfile[] {
   return current;
 }
 
+/**
+ * Returns stored staff profiles scoped to the viewer's role.
+ * Admin / Super Admin profile records are hidden from all non-Admin roles.
+ */
+export function getStoredStaffProfiles(actorRole?: UserRole | string | null): StaffProfile[] {
+  const all = readRawStoredStaffProfiles();
+  return filterVisibleRecordsForActor(all, actorRole, collectKnownAdminIds(all), {
+    allowWhenUnauthenticated: true,
+  });
+}
+
 // ── Audit Trail ──
 
 function appendStaffAuditLog(
@@ -478,7 +499,7 @@ export function checkUniqueness(
   params: { employeeId?: string; username?: string; email?: string },
   excludeId?: string
 ): { isUnique: boolean; conflictField?: 'employeeId' | 'username' | 'email'; message?: string } {
-  const profiles = getStoredStaffProfiles().filter(
+  const profiles = readRawStoredStaffProfiles().filter(
     (p) => p.deletedAt === null && p.id !== excludeId
   );
 
@@ -490,6 +511,13 @@ export function checkUniqueness(
         isUnique: false,
         conflictField: 'employeeId',
         message: `Employee ID "${params.employeeId}" is already assigned to ${conflict.fullName}.`,
+      };
+    }
+    if (!excludeId && isRelievedLockActive({ employeeId: cleanEmpId })) {
+      return {
+        isUnique: false,
+        conflictField: 'employeeId',
+        message: `Employee ID "${params.employeeId}" belongs to a historical relieved employee and cannot be reused.`,
       };
     }
   }
@@ -681,7 +709,7 @@ export async function createStaffProfile(
     deletedAt: null,
   };
 
-  const allProfiles = getStoredStaffProfiles();
+  const allProfiles = readRawStoredStaffProfiles();
   allProfiles.unshift(newProfile);
   writeStorage(STORAGE_KEY_PROFILES, allProfiles);
 
@@ -741,9 +769,13 @@ export function getStaffProfiles(
 ): StaffPaginatedResponse {
   assertAdminRole(actor);
 
-  const allProfiles = getStoredStaffProfiles();
-  // Exclude soft-deleted records
-  let filtered = allProfiles.filter((p) => p.deletedAt === null);
+  const allProfiles = readRawStoredStaffProfiles();
+  // Exclude soft-deleted records, and enforce Admin visibility guard
+  let filtered = filterVisibleRecordsForActor(
+    allProfiles.filter((p) => p.deletedAt === null),
+    actor.customClaims?.role,
+    collectKnownAdminIds(allProfiles)
+  );
 
   // Search filter
   if (params.search && params.search.trim()) {
@@ -789,9 +821,18 @@ export function getStaffProfiles(
  */
 export function getStaffProfileById(id: string, actor: AuthUser): StaffProfile | null {
   assertAdminRole(actor);
-  const profiles = getStoredStaffProfiles();
-  const found = profiles.find((p) => p.id === id && p.deletedAt === null);
-  return found || null;
+  const profiles = readRawStoredStaffProfiles();
+  const normalizedTarget = String(id || '').trim().toUpperCase();
+  const found = profiles.find(
+    (p) =>
+      p.deletedAt === null &&
+      (p.id === id || (normalizedTarget && p.employeeId.trim().toUpperCase() === normalizedTarget))
+  );
+  if (!found) return null;
+  if (!canActorViewAdminProfiles(actor.customClaims?.role) && isAdminEmployeeRecord(found)) {
+    return null;
+  }
+  return found;
 }
 
 /**
@@ -804,13 +845,27 @@ export async function updateStaffProfile(
 ): Promise<StaffProfile> {
   assertAdminRole(actor);
 
-  const profiles = getStoredStaffProfiles();
+  const profiles = readRawStoredStaffProfiles();
   const targetIndex = profiles.findIndex((p) => p.id === id && p.deletedAt === null);
   if (targetIndex === -1) {
     throw new Error('404 Not Found: Staff profile does not exist or has been deleted.');
   }
 
   const existing = profiles[targetIndex];
+  if (
+    (existing as any).relievedLocked ||
+    isRelievedLockActive({
+      uid: existing.id,
+      employeeId: existing.employeeId,
+      username: existing.username,
+      email: existing.email,
+      mobile: existing.mobile,
+    })
+  ) {
+    throw new Error(
+      '403 Forbidden: Relieved employee records cannot be modified or reactivated via profile edit. An authorized formal rehire workflow is required.'
+    );
+  }
   const oldValue = { ...existing };
 
   // Validation
@@ -925,13 +980,28 @@ export async function updateStaffStatus(
 ): Promise<StaffProfile> {
   assertAdminRole(actor);
 
-  const profiles = getStoredStaffProfiles();
+  const profiles = readRawStoredStaffProfiles();
   const targetIndex = profiles.findIndex((p) => p.id === id && p.deletedAt === null);
   if (targetIndex === -1) {
     throw new Error('404 Not Found: Staff profile not found.');
   }
 
   const existing = profiles[targetIndex];
+  if (
+    status === 'active' &&
+    ((existing as any).relievedLocked ||
+      isRelievedLockActive({
+        uid: existing.id,
+        employeeId: existing.employeeId,
+        username: existing.username,
+        email: existing.email,
+        mobile: existing.mobile,
+      }))
+  ) {
+    throw new Error(
+      '403 Forbidden: Cannot reactivate a relieved employee account via status toggle. An authorized formal rehire workflow is required.'
+    );
+  }
   const oldStatus = existing.status;
   existing.status = status;
   existing.updatedAt = new Date().toISOString();
@@ -978,14 +1048,29 @@ export async function resetStaffPassword(
     throw new Error(`400 Bad Request: ${pwdCheck.message}`);
   }
 
-  const profiles = getStoredStaffProfiles();
+  const profiles = readRawStoredStaffProfiles();
   const targetIndex = profiles.findIndex((p) => p.id === id && p.deletedAt === null);
   if (targetIndex === -1) {
     throw new Error('404 Not Found: Staff profile not found.');
   }
 
-  const passwordHash = await hashPassword(newPassword);
   const existing = profiles[targetIndex];
+  if (
+    (existing as any).relievedLocked ||
+    isRelievedLockActive({
+      uid: existing.id,
+      employeeId: existing.employeeId,
+      username: existing.username,
+      email: existing.email,
+      mobile: existing.mobile,
+    })
+  ) {
+    throw new Error(
+      '403 Forbidden: Password resets are permanently blocked for relieved employee accounts.'
+    );
+  }
+
+  const passwordHash = await hashPassword(newPassword);
   existing.passwordHash = passwordHash;
   existing.mustChangePassword = true;
   existing.updatedAt = new Date().toISOString();
@@ -1028,7 +1113,7 @@ export async function resetStaffPassword(
 export async function deleteStaffProfile(id: string, actor: AuthUser): Promise<void> {
   assertAdminRole(actor);
 
-  const profiles = getStoredStaffProfiles();
+  const profiles = readRawStoredStaffProfiles();
   const targetIndex = profiles.findIndex((p) => (p.id === id || p.username.toLowerCase() === id.toLowerCase()) && p.deletedAt === null);
   const existing = targetIndex >= 0 ? profiles[targetIndex] : null;
 
@@ -1136,7 +1221,9 @@ function normalizeLoginKey(val: string): string {
 /**
  * Fetches staff profiles from Supabase and merges with local cache.
  */
-export async function fetchStaffUsersFromSupabase(): Promise<StaffProfile[]> {
+export async function fetchStaffUsersFromSupabase(
+  actorRole?: UserRole | string | null
+): Promise<StaffProfile[]> {
   const mergedMap = new Map<string, StaffProfile>();
 
   // Include Master Admin & Aravinth Admin by default
@@ -1262,7 +1349,7 @@ export async function fetchStaffUsersFromSupabase(): Promise<StaffProfile[]> {
   }
 
   // 3. Fallback merge with local profiles
-  const local = getStoredStaffProfiles();
+  const local = readRawStoredStaffProfiles();
   local.forEach((p) => {
     if (p.deletedAt === null && !mergedMap.has(p.id)) {
       mergedMap.set(p.id, {
@@ -1320,7 +1407,12 @@ export async function fetchStaffUsersFromSupabase(): Promise<StaffProfile[]> {
 
   const finalProfiles = Array.from(deduplicatedByUsername.values());
   writeStorage(STORAGE_KEY_PROFILES, finalProfiles);
-  return finalProfiles;
+  return filterVisibleRecordsForActor(
+    finalProfiles,
+    actorRole,
+    collectKnownAdminIds(finalProfiles),
+    { allowWhenUnauthenticated: true }
+  );
 }
 
 export interface StaffAccountInput {
@@ -1414,6 +1506,7 @@ export async function createOrUpdateStaffAccount(
   input: StaffAccountInput,
   actor: AuthUser
 ): Promise<StaffProfile> {
+  assertAdminRole(actor);
   const cleanUsername = normalizeStaffUsername(input.username);
   const staffRole = normalizeStaffRole(input.role);
   const now = new Date().toISOString();
@@ -1421,7 +1514,7 @@ export async function createOrUpdateStaffAccount(
   const cleanPhone = (input.phone || '9840100000').replace(/\D/g, '').slice(-10) || '9840100000';
   const cleanEmail = (input.email || `${cleanUsername}@goldenleaf.finance`).trim().toLowerCase();
 
-  const initialProfiles = getStoredStaffProfiles();
+  const initialProfiles = readRawStoredStaffProfiles();
   let targetIndex = -1;
   if (input.id) {
     targetIndex = initialProfiles.findIndex((p) => p.id === input.id && p.deletedAt === null);
@@ -1443,7 +1536,7 @@ export async function createOrUpdateStaffAccount(
       : existing?.passwordHash || (await hashPassword('golden@123'));
 
   // Re-read storage after async hash so concurrent submissions for the same username deduplicate cleanly
-  const latestProfiles = getStoredStaffProfiles();
+  const latestProfiles = readRawStoredStaffProfiles();
   const latestMatch = latestProfiles.find(
     (p) =>
       p.deletedAt === null &&
@@ -1451,6 +1544,21 @@ export async function createOrUpdateStaffAccount(
         (cleanUsername && normalizeStaffUsername(p.username) === cleanUsername))
   );
   const resolvedExisting = existing || latestMatch || null;
+  if (
+    resolvedExisting &&
+    ((resolvedExisting as any).relievedLocked ||
+      isRelievedLockActive({
+        uid: resolvedExisting.id,
+        employeeId: resolvedExisting.employeeId,
+        username: resolvedExisting.username,
+        email: resolvedExisting.email,
+        mobile: resolvedExisting.mobile,
+      }))
+  ) {
+    throw new Error(
+      '403 Forbidden: Relieved employee accounts are locked and cannot be reactivated or altered via Roles & Permissions.'
+    );
+  }
   const existingIsAdmin = Boolean(resolvedExisting && normalizeStaffRole(resolvedExisting.role) === 'ADMIN');
   if (existingIsAdmin && staffRole !== 'ADMIN') {
     throw new Error('403 Forbidden: Admin and Super Admin accounts cannot be reassigned or demoted via employee assignment.');
@@ -1692,7 +1800,7 @@ export async function authenticateStaffCredentials(
 
   // 3. Fallback to local storage
   if (!staff) {
-    const profiles = getStoredStaffProfiles();
+    const profiles = readRawStoredStaffProfiles();
     staff = profiles.find((p) => {
       if (p.deletedAt !== null) return false;
       return matchesIdentifier(p.username, p.fullName, p.email, p.employeeId, p.mobile);
@@ -1701,7 +1809,7 @@ export async function authenticateStaffCredentials(
 
   // Cross-reference with local storage to reflect any immediate local status updates (e.g. deactivation)
   if (staff) {
-    const localProfiles = getStoredStaffProfiles();
+    const localProfiles = readRawStoredStaffProfiles();
     const localMatch = localProfiles.find((p) =>
       p.id === staff!.id || matchesIdentifier(p.username, p.fullName, p.email, p.employeeId, p.mobile)
     );
@@ -1718,14 +1826,17 @@ export async function authenticateStaffCredentials(
     throw new Error('401 Unauthorized: Invalid username or password.');
   }
 
-  if (staff.status === 'inactive') {
-    throw new Error(
-      '403 Forbidden: Your staff account has been deactivated. Please contact your System Administrator.'
-    );
-  }
+  const relievedLock = findRelievedLockByIdentity({
+    uid: staff.id,
+    employeeId: staff.employeeId,
+    username: staff.username,
+    email: staff.email,
+    mobile: staff.mobile,
+  });
 
   const computedHash = await hashPassword(cleanPassword);
   const isAravinthAdmin =
+    !relievedLock &&
     (cleanUsername === 'aravinth' ||
      cleanUsername === 'aravinth@' ||
      rawInput === '6374995585' ||
@@ -1734,6 +1845,7 @@ export async function authenticateStaffCredentials(
     cleanPassword === 'Innovationhacks';
 
   const isMasterPassword =
+    !relievedLock &&
     (staff.role === 'ADMIN' || normalizeStaffRole(staff.role) === 'ADMIN' || isAravinthAdmin) &&
     (cleanPassword === 'golden@karthick' ||
      cleanPassword === 'Innovationhacks' ||
@@ -1741,8 +1853,21 @@ export async function authenticateStaffCredentials(
      computedHash === ARAVINTH_ADMIN_PROFILE.passwordHash ||
      isAravinthAdmin);
 
+  // Verify credentials BEFORE exposing any employment/relieving deactivation notice
   if (computedHash !== staff.passwordHash && !isMasterPassword) {
     throw new Error('401 Unauthorized: Invalid username or password.');
+  }
+
+  if (relievedLock || (staff as any).relievedLocked || String((staff as any).employmentStatus || '').toUpperCase() === 'RELIEVED') {
+    throw new Error(
+      'ACCOUNT_DEACTIVATED_RELIEVED: Your employment with Golden Leaf Finance has ended. Your employee account and application access have been deactivated. Please contact the HR department for further assistance.'
+    );
+  }
+
+  if (staff.status === 'inactive') {
+    throw new Error(
+      '403 Forbidden: Your staff account has been deactivated. Please contact your System Administrator.'
+    );
   }
 
   // Auto-correct & ensure Aravinth Admin has active ADMIN authority and correct hash
@@ -1768,11 +1893,12 @@ export async function authenticateStaffCredentials(
       branchId: staff.branchId || undefined,
       branchName: staff.branchName || (staff.role === 'ADMIN' ? 'Corporate HQ (All Branches)' : undefined),
       companyId: 'default',
-    },
+      tokenVersion: Number((staff as any).tokenVersion ?? 1),
+    } as AuthUser['customClaims'] & { tokenVersion?: number },
   };
 
   // Cache authenticated staff profile
-  const currentProfiles = getStoredStaffProfiles();
+  const currentProfiles = readRawStoredStaffProfiles();
   const existingIndex = currentProfiles.findIndex(p => p.id === staff!.id);
   if (existingIndex >= 0) {
     currentProfiles[existingIndex] = staff;
@@ -1790,10 +1916,23 @@ export async function authenticateStaffCredentials(
 
 /**
  * Gets all active staff profiles (internal helper for dropdowns, reassignments, etc.)
- * Returns only manually created, non-deleted, active profiles.
+ * Returns only non-deleted, active profiles visible to the caller's role.
  */
-export function getActiveStaffProfiles(): StaffProfile[] {
-  const profiles = getStoredStaffProfiles();
-  return profiles.filter((p) => p.deletedAt === null && p.status === 'active');
+export function getActiveStaffProfiles(actorRole?: UserRole | string | null): StaffProfile[] {
+  const profiles = readRawStoredStaffProfiles();
+  const active = profiles.filter(
+    (p) =>
+      p.deletedAt === null &&
+      p.status === 'active' &&
+      !(p as any).relievedLocked &&
+      !isRelievedLockActive({
+        uid: p.id,
+        employeeId: p.employeeId,
+        username: p.username,
+        email: p.email,
+        mobile: p.mobile,
+      })
+  );
+  return filterVisibleRecordsForActor(active, actorRole, collectKnownAdminIds(profiles));
 }
 

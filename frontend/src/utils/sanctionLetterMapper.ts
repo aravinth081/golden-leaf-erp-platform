@@ -297,9 +297,12 @@ export function mapBusinessLoanToSanctionRecord(
       ? Math.max(1, Math.round(loan.tenureUnits / 2))
       : loan.tenureUnits;
 
-  const docAndProcCharges = (loan.processingFeeAmount || 0) + (loan.documentChargesAmount || 0);
+  const docAndProcCharges =
+    loan.combinedProcessingDocFeeAmount ??
+    ((loan.processingFeeAmount || 0) + (loan.documentChargesAmount || 0));
+  const gstCharges = loan.applicableTaxAmount || 0;
   const insurance = loan.insuranceChargesAmount || 0;
-  const totalDeducted = loan.totalUpfrontDeductions || docAndProcCharges + insurance;
+  const totalDeducted = loan.totalUpfrontDeductions || docAndProcCharges + gstCharges + insurance;
 
   return {
     loanCategory: 'business',
@@ -338,7 +341,7 @@ export function mapBusinessLoanToSanctionRecord(
     totalPayableAmount: loan.totalRepayableAmount,
 
     documentationCharges: docAndProcCharges,
-    gstOnCharges: 0,
+    gstOnCharges: gstCharges,
     lifeInsurancePremium: insurance,
     generalInsurancePremium: 0,
     stampDutyCharges: 0,
@@ -401,7 +404,10 @@ export function mapGoldLoanToSanctionRecord(
   const isBullet = loan.repaymentScheme.toLowerCase().includes('bullet');
   const numInstalments = isBullet ? 1 : loan.tenureMonths || 12;
   const ornamentList = loan.items.map((i) => `${i.ornamentType} (${i.caratPurity})`).join(', ') || 'Gold Ornaments';
-  const docFee = loan.appraiserFeeAmount || 0;
+  const appraiserFee = loan.appraiserFeeAmount || 0;
+  const processingFee = loan.processingFeeAmount || 0;
+  const taxAmt = loan.applicableTaxAmount || 0;
+  const docFee = appraiserFee + processingFee + taxAmt;
   const netDisb =
     loan.netDisbursedAmount > 0
       ? loan.netDisbursedAmount
@@ -442,8 +448,8 @@ export function mapGoldLoanToSanctionRecord(
     numberOfEmis: numInstalments,
     tentativeEmiAmount: isBullet ? loan.sanctionedLoanAmount : loan.monthlyInterestAmount,
 
-    documentationCharges: docFee,
-    gstOnCharges: 0,
+    documentationCharges: appraiserFee + processingFee,
+    gstOnCharges: taxAmt,
     lifeInsurancePremium: 0,
     generalInsurancePremium: 0,
     stampDutyCharges: 0,

@@ -30,6 +30,7 @@ import { SanctionLetterModal } from '../../../loan/components/SanctionLetterModa
 import { generateGoldLoanPawnTicketPDF } from '../../../../utils/pdfLazy';
 import {
   computeEffectiveLtvPercent,
+  computeGoldLoanReducingEmi,
   computeGoldLoanTotals,
   resolveGoldLoanCustodianNames,
 } from '../../../../utils/goldLoanCalculations';
@@ -310,11 +311,33 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                 </div>
 
                 <div>
-                  <span className="text-[10px] font-bold text-emerald-800 uppercase block">Interest Rate & Monthly Dues</span>
-                  <div className="text-sm font-bold font-mono text-blue-950 mt-0.5">
-                    ₹{Number(loan.monthlyInterestAmount || 0).toLocaleString('en-IN')}/mo
-                  </div>
-                  <span className="text-[10px] text-blue-800 font-semibold">{loan.interestRateAnnual || 12}% per annum</span>
+                  <span className="text-[10px] font-bold text-emerald-800 uppercase block">
+                    {loan.repaymentScheme === 'Monthly EMI' ? 'Monthly Reducing EMI' : 'Interest Rate & Monthly Dues'}
+                  </span>
+                  {loan.repaymentScheme === 'Monthly EMI' ? (() => {
+                    const emi = computeGoldLoanReducingEmi(
+                      loan.sanctionedLoanAmount,
+                      loan.interestRateAnnual || 12,
+                      loan.tenureMonths || 12
+                    );
+                    return (
+                      <>
+                        <div className="text-sm font-bold font-mono text-blue-950 mt-0.5">
+                          ₹{emi.monthlyEmi.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/mo
+                        </div>
+                        <span className="text-[10px] text-blue-800 font-semibold">
+                          Reducing {loan.interestRateAnnual || 12}% p.a. • Total Int ₹{emi.totalInterest.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      </>
+                    );
+                  })() : (
+                    <>
+                      <div className="text-sm font-bold font-mono text-blue-950 mt-0.5">
+                        ₹{Number(loan.monthlyInterestAmount || 0).toLocaleString('en-IN')}/mo
+                      </div>
+                      <span className="text-[10px] text-blue-800 font-semibold">{loan.interestRateAnnual || 12}% per annum</span>
+                    </>
+                  )}
                 </div>
 
                 <div>
@@ -331,6 +354,33 @@ export const GoldLoanCustomerDetailsModal: React.FC<GoldLoanCustomerDetailsModal
                     {loan.maturityDate || '-'}
                   </div>
                   <span className="text-[10px] text-slate-500 font-medium">Auto-Reminder Enabled</span>
+                </div>
+              </div>
+
+              <div className="mt-3 pt-3 border-t border-emerald-200/80 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold text-emerald-800 uppercase block">Appraiser Charges</span>
+                  <div className="font-mono font-bold text-[#0B1F3A] mt-0.5">
+                    ₹{Number(loan.appraiserFeeAmount || 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold text-emerald-800 uppercase block">Processing Fee</span>
+                  <div className="font-mono font-bold text-[#0B1F3A] mt-0.5">
+                    ₹{Number(loan.processingFeeAmount || 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold text-emerald-800 uppercase block">Applicable Taxes</span>
+                  <div className="font-mono font-bold text-[#0B1F3A] mt-0.5">
+                    ₹{Number(loan.applicableTaxAmount || 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold text-emerald-800 uppercase block">Net Disbursement</span>
+                  <div className="font-mono font-black text-emerald-900 mt-0.5">
+                    ₹{Number(loan.netDisbursedAmount || 0).toLocaleString('en-IN')}
+                  </div>
                 </div>
               </div>
             </div>

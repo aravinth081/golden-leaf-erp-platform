@@ -112,6 +112,12 @@ export interface PayrollSlip {
   workingDays: number;
   presentDays: number;
   lopDays: number;
+  paidLeaveDays?: number;
+  unpaidLeaveDays?: number;
+  halfDays?: number;
+  approvedOvertimeHours?: number;
+  overtimePay?: number;
+  payableDays?: number;
   baseMonthly: number;
   hraMonthly: number;
   specialAllowance: number;

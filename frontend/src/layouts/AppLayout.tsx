@@ -4,14 +4,20 @@
 // ──────────────────────────────────────────────────
 
 import React, { useEffect } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { clsx } from 'clsx';
 import { Sidebar } from '../components/layout/Sidebar';
 import { TopBar } from '../components/layout/TopBar';
 import { SessionTimeoutManager } from '../components/security/SessionTimeoutManager';
-import { useUIStore } from '../store';
+import { useAuthStore, useUIStore } from '../store';
 import { usePlatformSmoothScroll } from '../hooks/usePlatformSmoothScroll';
 import { scrollBehaviorFor } from '../utils/scrollBehavior';
+import {
+  checkUserAccessEligibility,
+  purgeClientAuthSessionForRevokedUser,
+  subscribeToAccountRevocationEvents,
+} from '../services/employeeOffboardingSecurityService';
+import { markUserOffline } from '../services/presenceService';
 
 export const AppLayout: React.FC = () => {
   const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
@@ -19,6 +25,34 @@ export const AppLayout: React.FC = () => {
   const setIsMobile = useUIStore((s) => s.setIsMobile);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const location = useLocation();
+  const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+
+  // Real-time forced logout across all tabs/devices when employee transitions to RELIEVED / DISABLED
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const triggerForcedLogout = (lock: any) => {
+      try {
+        void markUserOffline(currentUser);
+      } catch {}
+      purgeClientAuthSessionForRevokedUser(lock || null);
+      logout();
+      navigate('/account-deactivated', { replace: true });
+    };
+
+    const initialCheck = checkUserAccessEligibility(currentUser);
+    if (!initialCheck.allowed) {
+      triggerForcedLogout(initialCheck.lockRecord || null);
+      return;
+    }
+
+    return subscribeToAccountRevocationEvents(
+      (lock) => triggerForcedLogout(lock),
+      () => useAuthStore.getState().user
+    );
+  }, [currentUser, logout, navigate]);
 
   // Mount platform-wide natural mouse scroll and 4-way keyboard arrow navigation
   usePlatformSmoothScroll();

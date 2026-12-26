@@ -12,6 +12,7 @@ import { ProtectedRoute } from '../components/guards/ProtectedRoute';
 import { PageSkeleton, ErrorBoundary } from '../components/ui';
 import { useAuthStore } from '../store';
 import { getRoleLandingPath, normalizeUserRole } from '../types';
+import { isDailyClosingEnabledForRole } from '../utils/featureFlags';
 import {
   lazyWithRetry,
   clearLazyModuleCache,
@@ -22,6 +23,7 @@ import {
 
 // Auth Pages
 import LoginPage from '../modules/auth/LoginPage';
+const AccountDeactivatedPage = lazyWithRetry(() => import('../modules/auth/AccountDeactivatedPage'), 'account-deactivated');
 const ForgotPasswordPage = lazyWithRetry(() => import('../modules/auth/ForgotPasswordPage'), 'forgot-password');
 
 // Role Dashboards
@@ -30,12 +32,101 @@ const BranchDashboard = lazyWithRetry(() => import('../modules/dashboard/BranchD
 const CreditDashboard = lazyWithRetry(() => import('../modules/dashboard/CreditDashboard'), 'dashboard/credit');
 const AgentDashboard = lazyWithRetry(() => import('../modules/dashboard/AgentDashboard'), 'dashboard/agent');
 const HRPayrollDashboardPage = lazyWithRetry(() => import('../modules/hr/HRPayrollDashboardPage'), 'hr-payroll');
+const HRCrossVerificationDashboardPage = lazyWithRetry(
+  () => import('../modules/hr/verification/HRCrossVerificationDashboardPage'),
+  'hr/cross-verification'
+);
+const HRLiveAttendanceDashboardPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/LiveAttendanceDashboardPage'),
+  'hr-attendance/live'
+);
+const HRDailyAttendanceRegisterPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/DailyAttendanceRegisterPage'),
+  'hr-attendance/register'
+);
+const HREmployeeCheckInOutPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/EmployeeCheckInOutPage'),
+  'hr-attendance/check-in-out'
+);
+const HRMonthlyAttendancePage = lazyWithRetry(
+  () => import('../modules/hr/attendance/MonthlyAttendancePage'),
+  'hr-attendance/monthly'
+);
+const HRLateEarlyManagementPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/LateEarlyManagementPage'),
+  'hr-attendance/late-early'
+);
+const HROvertimeManagementPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/OvertimeManagementPage'),
+  'hr-attendance/overtime'
+);
+const HRAttendanceCorrectionsPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/AttendanceCorrectionRequestsPage'),
+  'hr-attendance/corrections'
+);
+const HRShiftRosterManagementPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/ShiftRosterManagementPage'),
+  'hr-attendance/shifts'
+);
+const HRLeaveManagementPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/HRLeaveManagementPage'),
+  'hr-attendance/leave'
+);
+const HRAttendanceReportsPage = lazyWithRetry(
+  () => import('../modules/hr/attendance/AttendanceReportsPage'),
+  'hr-attendance/reports'
+);
+
+const EmployeeManagementDashboardPage = lazyWithRetry(
+  () => import('../modules/hr/employees/EmployeeManagementDashboardPage'),
+  'employee-management/overview'
+);
+const EmployeeDirectoryPage = lazyWithRetry(
+  () => import('../modules/hr/employees/EmployeeDirectoryPage'),
+  'employee-management/directory'
+);
+const EmployeeOnboardingPage = lazyWithRetry(
+  () => import('../modules/hr/employees/EmployeeOnboardingPage'),
+  'employee-management/onboarding'
+);
+const AdminOfferLettersPage = lazyWithRetry(
+  () => import('../modules/hr/employees/AdminOfferLettersPage'),
+  'employee-management/offer-letters'
+);
+const EmployeeOfferPortalPage = lazyWithRetry(
+  () => import('../modules/onboarding/EmployeeOfferPortalPage'),
+  'offer-portal'
+);
+const VerifyOfferLetterPage = lazyWithRetry(
+  () => import('../modules/onboarding/VerifyOfferLetterPage'),
+  'verify-offer'
+);
+const EmployeeDocumentsKYCPage = lazyWithRetry(
+  () => import('../modules/hr/employees/EmployeeDocumentsKYCPage'),
+  'employee-management/documents'
+);
+const EmployeePerformancePage = lazyWithRetry(
+  () => import('../modules/hr/employees/EmployeePerformancePage'),
+  'employee-management/performance'
+);
+const EmployeeExitOffboardingPage = lazyWithRetry(
+  () => import('../modules/hr/employees/EmployeeExitOffboardingPage'),
+  'employee-management/exit'
+);
+const EmployeeReportsCenterPage = lazyWithRetry(
+  () => import('../modules/hr/employees/EmployeeReportsCenterPage'),
+  'employee-management/reports'
+);
 
 // Admin Modules
 const InvestorListPage = lazyWithRetry(() => import('../modules/investor/InvestorListPage'), 'investors');
 const FDListPage = lazyWithRetry(() => import('../modules/fd/FDListPage'), 'fixed-deposits');
 const FDRateSlabPage = lazyWithRetry(() => import('../modules/fd/FDRateSlabPage'), 'fixed-deposits/rates');
 const GroupLoanRateSlabsPage = lazyWithRetry(() => import('../modules/admin/GroupLoanRateSlabsPage'), 'admin/loans/rate-slabs');
+const GoldLoanRateSlabsPage = lazyWithRetry(() => import('../modules/admin/GoldLoanRateSlabsPage'), 'admin/loans/gold-rate-slabs');
+const BusinessLoanRateSlabsPage = lazyWithRetry(() => import('../modules/admin/BusinessLoanRateSlabsPage'), 'admin/loans/business-rate-slabs');
+const RateRevisionHistoryPage = lazyWithRetry(() => import('../modules/admin/RateRevisionHistoryPage'), 'admin/loans/rate-history');
+const LoanConfigAuditLogsPage = lazyWithRetry(() => import('../modules/admin/LoanConfigAuditLogsPage'), 'admin/loans/rate-audit-logs');
 const FDReferralPage = lazyWithRetry(() => import('../modules/fd/FDReferralPage'), 'fixed-deposits/referral');
 const BusinessLoanPage = lazyWithRetry(() => import('../modules/loans/business/BusinessLoanPage'), 'business-loans');
 const GoldLoanPage = lazyWithRetry(() => import('../modules/loans/gold/GoldLoanPage'), 'gold-loans');
@@ -95,6 +186,24 @@ const ClientSearchPage = lazyWithRetry(() => import('../modules/search/ClientSea
 const LocateCenterPage = lazyWithRetry(() => import('../modules/search/LocateCenterPage'), 'locate-center');
 const ResetPasswordPage = lazyWithRetry(() => import('../modules/employee/ResetPasswordPage'), 'reset-password');
 
+const EmployeeDirectoryOrLegacy: React.FC = () => {
+  const user = useAuthStore((s) => s.user);
+  const role = normalizeUserRole(user?.customClaims?.role);
+  if (role === 'hr_payroll_manager') {
+    return <Navigate to="/employee-management/directory" replace />;
+  }
+  return <EmployeeListPage />;
+};
+
+const AttendanceReportRoute: React.FC = () => {
+  const user = useAuthStore((s) => s.user);
+  const role = normalizeUserRole(user?.customClaims?.role);
+  if (role === 'hr_payroll_manager' || role === 'admin') {
+    return <Navigate to="/employee-management/attendance-reports" replace />;
+  }
+  return <ReportViewPage />;
+};
+
 // Role-Aware Dynamic Dashboard Router for 10 Enterprise Roles
 const DashboardRouter: React.FC = () => {
   const user = useAuthStore((s) => s.user);
@@ -111,7 +220,7 @@ const DashboardRouter: React.FC = () => {
     case 'area_manager':
       return <AdminDashboard />;
     case 'hr_payroll_manager':
-      return <HRPayrollDashboardPage />;
+      return <HRCrossVerificationDashboardPage />;
     case 'branch_manager':
     case 'accountant':
       return <BranchDashboard />;
@@ -297,6 +406,26 @@ export const router = createBrowserRouter([
         path: '/forgot-password',
         element: <SuspenseWrapper><ForgotPasswordPage /></SuspenseWrapper>,
       },
+      {
+        path: '/account-deactivated',
+        element: <SuspenseWrapper><AccountDeactivatedPage /></SuspenseWrapper>,
+      },
+      {
+        path: '/verify-offer',
+        element: <SuspenseWrapper><VerifyOfferLetterPage /></SuspenseWrapper>,
+      },
+      {
+        path: '/verify-offer/:token',
+        element: <SuspenseWrapper><VerifyOfferLetterPage /></SuspenseWrapper>,
+      },
+      {
+        path: '/offer-portal',
+        element: <SuspenseWrapper><EmployeeOfferPortalPage /></SuspenseWrapper>,
+      },
+      {
+        path: '/offer-portal/:token',
+        element: <SuspenseWrapper><EmployeeOfferPortalPage /></SuspenseWrapper>,
+      },
     ],
   },
 
@@ -420,8 +549,40 @@ export const router = createBrowserRouter([
       {
         path: '/admin/loans/rate-slabs',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'branch_manager', 'credit_manager', 'area_manager']}>
+          <ProtectedRoute allowedRoles={['admin']}>
             <SuspenseWrapper><GroupLoanRateSlabsPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/admin/loans/gold-rate-slabs',
+        element: (
+          <ProtectedRoute allowedRoles={['admin']}>
+            <SuspenseWrapper><GoldLoanRateSlabsPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/admin/loans/business-rate-slabs',
+        element: (
+          <ProtectedRoute allowedRoles={['admin']}>
+            <SuspenseWrapper><BusinessLoanRateSlabsPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/admin/loans/rate-history',
+        element: (
+          <ProtectedRoute allowedRoles={['admin']}>
+            <SuspenseWrapper><RateRevisionHistoryPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/admin/loans/rate-audit-logs',
+        element: (
+          <ProtectedRoute allowedRoles={['admin']}>
+            <SuspenseWrapper><LoanConfigAuditLogsPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
       },
@@ -473,17 +634,217 @@ export const router = createBrowserRouter([
         path: '/employees',
         element: (
           <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'auditor']}>
-            <SuspenseWrapper><EmployeeListPage /></SuspenseWrapper>
+            <SuspenseWrapper><EmployeeDirectoryOrLegacy /></SuspenseWrapper>
           </ProtectedRoute>
         ),
       },
       {
         path: '/employees/add',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
-            <SuspenseWrapper><EmployeeListPage /></SuspenseWrapper>
+          <ProtectedRoute allowedRoles={['admin']} deniedRedirectTo="/employee-management/directory">
+            <Navigate to="/employee-management/onboarding" replace />
           </ProtectedRoute>
         ),
+      },
+
+      // ── CENTRALIZED HR EMPLOYEE MANAGEMENT MODULE ──
+      {
+        path: '/employee-management',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><EmployeeManagementDashboardPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/directory',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'branch_manager']}>
+            <SuspenseWrapper><EmployeeDirectoryPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/onboarding',
+        element: (
+          <ProtectedRoute allowedRoles={['admin']} deniedRedirectTo="/employee-management/directory">
+            <SuspenseWrapper><EmployeeOnboardingPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/offer-letters',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><AdminOfferLettersPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/master-kyc',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><EmployeeDocumentsKYCPage initialFocus="kyc" /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/attendance-live',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRLiveAttendanceDashboardPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/attendance-register',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRDailyAttendanceRegisterPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/check-in-out',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HREmployeeCheckInOutPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/attendance-monthly',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRMonthlyAttendancePage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/late-early',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRLateEarlyManagementPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/overtime',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HROvertimeManagementPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/attendance-corrections',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRAttendanceCorrectionsPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/shifts',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRShiftRosterManagementPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/leave',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRLeaveManagementPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/documents',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><EmployeeDocumentsKYCPage initialFocus="documents" /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/performance',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'branch_manager']}>
+            <SuspenseWrapper><EmployeePerformancePage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/exit',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'branch_manager']}>
+            <SuspenseWrapper><EmployeeExitOffboardingPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/reports',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'branch_manager']}>
+            <SuspenseWrapper><EmployeeReportsCenterPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/employee-management/attendance-reports',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager']}>
+            <SuspenseWrapper><HRAttendanceReportsPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+
+      // ── LEGACY HR ATTENDANCE REDIRECTS (PRESERVED BOOKMARKS) ──
+      {
+        path: '/hr-attendance',
+        element: <Navigate to="/employee-management/attendance-live" replace />,
+      },
+      {
+        path: '/hr-attendance/live',
+        element: <Navigate to="/employee-management/attendance-live" replace />,
+      },
+      {
+        path: '/hr-attendance/register',
+        element: <Navigate to="/employee-management/attendance-register" replace />,
+      },
+      {
+        path: '/hr-attendance/check-in-out',
+        element: <Navigate to="/employee-management/check-in-out" replace />,
+      },
+      {
+        path: '/hr-attendance/monthly',
+        element: <Navigate to="/employee-management/attendance-monthly" replace />,
+      },
+      {
+        path: '/hr-attendance/late-early',
+        element: <Navigate to="/employee-management/late-early" replace />,
+      },
+      {
+        path: '/hr-attendance/overtime',
+        element: <Navigate to="/employee-management/overtime" replace />,
+      },
+      {
+        path: '/hr-attendance/corrections',
+        element: <Navigate to="/employee-management/attendance-corrections" replace />,
+      },
+      {
+        path: '/hr-attendance/shifts',
+        element: <Navigate to="/employee-management/shifts" replace />,
+      },
+      {
+        path: '/hr-attendance/leave',
+        element: <Navigate to="/employee-management/leave" replace />,
+      },
+      {
+        path: '/hr-attendance/reports',
+        element: <Navigate to="/employee-management/attendance-reports" replace />,
       },
       {
         path: '/system-monitoring',
@@ -550,7 +911,11 @@ export const router = createBrowserRouter([
       {
         path: '/admin/eod',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'auditor']}>
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
             <SuspenseWrapper><EODPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -604,7 +969,7 @@ export const router = createBrowserRouter([
       {
         path: '/customers/new',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'branch_manager', 'collection_agent']}>
+          <ProtectedRoute allowedRoles={['admin', 'branch_manager', 'collection_agent']}>
             <SuspenseWrapper><CustomerRegistrationPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -628,15 +993,71 @@ export const router = createBrowserRouter([
       {
         path: '/daily-closing',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'accountant', 'auditor']}>
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
             <SuspenseWrapper><DailyClosingPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/daily-branch-closing',
+        element: (
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
+            <Navigate to="/daily-closing" replace />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/day-closing',
+        element: (
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
+            <Navigate to="/daily-closing" replace />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/branch-closing',
+        element: (
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
+            <Navigate to="/daily-closing" replace />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/end-of-day-closing',
+        element: (
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
+            <Navigate to="/daily-closing" replace />
           </ProtectedRoute>
         ),
       },
       {
         path: '/total-group-closing',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'accountant', 'auditor']}>
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'branch_manager', 'accountant', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
             <SuspenseWrapper><TotalGroupClosingPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -786,7 +1207,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/weekly',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
             <SuspenseWrapper><WeeklyCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -794,7 +1215,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/advance',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
             <SuspenseWrapper><AdvanceCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -802,7 +1223,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/pending',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
             <SuspenseWrapper><PendingCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -810,7 +1231,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/history',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant', 'auditor']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant', 'auditor']}>
             <SuspenseWrapper><CollectionListPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -818,7 +1239,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/daily',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
             <SuspenseWrapper><DemandCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -826,7 +1247,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/demand',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
             <SuspenseWrapper><DemandCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -834,7 +1255,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/late',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'recovery_officer', 'collection_agent', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'recovery_officer', 'collection_agent', 'accountant']}>
             <SuspenseWrapper><LateCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -842,7 +1263,11 @@ export const router = createBrowserRouter([
       {
         path: '/collections/eod',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'recovery_officer', 'accountant', 'auditor']}>
+          <ProtectedRoute
+            allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'recovery_officer', 'accountant', 'auditor']}
+            deniedRoles={isDailyClosingEnabledForRole('hr_payroll_manager') ? [] : ['hr_payroll_manager']}
+            deniedRedirectTo="/dashboard"
+          >
             <SuspenseWrapper><EODPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -908,6 +1333,14 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'accountant', 'auditor']}>
             <SuspenseWrapper><ReportViewPage /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/reports/attendance',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'accountant', 'auditor']}>
+            <SuspenseWrapper><AttendanceReportRoute /></SuspenseWrapper>
           </ProtectedRoute>
         ),
       },

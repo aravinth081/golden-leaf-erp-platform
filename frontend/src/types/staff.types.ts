@@ -107,7 +107,7 @@ export const STAFF_ROLE_META: Record<
     internalRole: 'hr_payroll_manager',
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-300',
     requiresBranch: false,
-    landingPath: '/hr-payroll',
+    landingPath: '/dashboard',
   },
   BRANCH_MANAGER: {
     label: 'Branch Manager',

@@ -58,7 +58,7 @@ export const CreditVerificationPage: React.FC = () => {
     selectedBranchId ||
     currentUser?.customClaims?.branchId ||
     currentUser?.customClaims?.homeBranchId ||
-    null;
+    'all';
 
   const resolveBranchLabel = (branchId?: string): string => {
     if (!branchId) return currentUser?.customClaims?.branchName || 'Assigned Branch';
@@ -732,7 +732,7 @@ export const CreditVerificationPage: React.FC = () => {
             <span className="font-manrope tabular-nums px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
               {filteredApplicants.length} {filteredApplicants.length === 1 ? 'Application' : 'Applications'}
             </span>
-            <BranchSwitchPill allowAllForAdmin />
+            <BranchSwitchPill allowAllForAdmin pendingSource="group" />
           </div>
           <p className="text-[13px] text-slate-500 mt-0.5">
             {effectiveWorkspaceSection === 'groups'

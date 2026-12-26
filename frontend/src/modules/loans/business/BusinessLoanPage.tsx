@@ -32,7 +32,13 @@ import { BusinessLoanNOCModal } from './components/BusinessLoanNOCModal';
 import { useAuthStore, useUIStore } from '../../../store';
 import { matchBranchId } from '../../../services/creditManagerService';
 import { BranchSwitchPill } from '../../../components/layout/BranchSwitchPill';
+import {
+  formatBranchLabel,
+  resolveEffectiveBranchId,
+} from '../../../utils/branchScope';
 import { type BusinessLoanDocumentSection } from '../../../utils/businessLoanSchedule';
+import { normalizeUserRole } from '../../../types';
+import { HRBusinessLoansView } from '../../hr/verification/HRBusinessLoansView';
 
 type BusinessQueueTab =
   | 'active'
@@ -52,12 +58,24 @@ function getBorrowerInitials(name: string): string {
 
 export const BusinessLoanPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
+  const userRole = normalizeUserRole(currentUser?.customClaims?.role || (currentUser as any)?.role);
+  if (userRole === 'hr_payroll_manager') {
+    return <HRBusinessLoansView />;
+  }
+  return <BusinessLoanPageInner />;
+};
+
+const BusinessLoanPageInner: React.FC = () => {
+  const currentUser = useAuthStore((s) => s.user);
   const rawRole = (currentUser?.customClaims?.role || '').toLowerCase();
   const isCRO = rawRole === 'collection_agent' || rawRole === 'recovery_officer';
   const isCM = rawRole === 'credit_manager' || rawRole === 'admin';
   const isBM = rawRole === 'branch_manager' || rawRole === 'admin';
   const { addToast: _addToast, selectedBranchId } = useUIStore();
-  const activeBranchId = selectedBranchId || currentUser?.customClaims?.branchId || null;
+  const activeBranchId = useMemo(
+    () => resolveEffectiveBranchId(selectedBranchId, currentUser),
+    [selectedBranchId, currentUser]
+  );
 
   // Search & Active Tab
   const [searchTerm, setSearchTerm] = useState('');
@@ -167,16 +185,21 @@ export const BusinessLoanPage: React.FC = () => {
       list = list.filter((l) => l.status === 'PRE_CLOSURE_REQUESTED' || l.status === 'CLOSED_NOC_ISSUED');
     }
 
-    // Filter by search term
+    // Filter by search term across borrower, business, mobile, loan ID, branch & originating CRO
     const q = searchTerm.toLowerCase().trim();
     if (q) {
-      list = list.filter(
-        (l) =>
+      list = list.filter((l) => {
+        const branchMeta = formatBranchLabel(l.branchId, l.branchName);
+        return (
           l.customerName.toLowerCase().includes(q) ||
           l.primaryMobile.includes(q) ||
           l.id.toLowerCase().includes(q) ||
-          l.businessName.toLowerCase().includes(q)
-      );
+          l.businessName.toLowerCase().includes(q) ||
+          branchMeta.name.toLowerCase().includes(q) ||
+          branchMeta.code.toLowerCase().includes(q) ||
+          (l.originatingCroName || '').toLowerCase().includes(q)
+        );
+      });
     }
 
     return list;
@@ -221,7 +244,7 @@ export const BusinessLoanPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start lg:self-auto">
-            <BranchSwitchPill allowAllForAdmin />
+            <BranchSwitchPill allowAllForAdmin pendingSource="business" />
             <button
               type="button"
               onClick={() => setIsNewApplicationOpen(true)}
@@ -504,7 +527,9 @@ export const BusinessLoanPage: React.FC = () => {
                       <span className="font-semibold text-[#0B1F3A] capitalize">{loan.businessName}</span>
                       <span>({loan.businessCategory})</span>
                       <span className="text-slate-300">•</span>
-                      <span>{loan.branchName}</span>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-semibold text-[#0B1F3A] text-[11px]">
+                        {formatBranchLabel(loan.branchId, loan.branchName).display}
+                      </span>
                       <span className="text-slate-300">•</span>
                       <span>
                         Originated by <strong className="font-semibold text-slate-700">{loan.originatingCroName}</strong>

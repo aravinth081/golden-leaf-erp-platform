@@ -28,15 +28,17 @@ import {
   fetchPincodeByLocation,
 } from '../../services/pincodeService';
 import { useUIStore } from '../../store';
+import { canActorViewAdminProfiles, isAdminEmployeeRecord } from '../../utils/adminVisibility';
 
 const getAvailableManagers = (): string[] => {
+  const showAdmin = canActorViewAdminProfiles();
   try {
     const staffMaster = localStorage.getItem('glf_staff_profiles_master');
     if (staffMaster) {
       const list = JSON.parse(staffMaster);
       if (Array.isArray(list) && list.length > 0) {
         return list
-          .filter((p: any) => !p.deletedAt && p.status === 'active')
+          .filter((p: any) => !p.deletedAt && p.status === 'active' && (showAdmin || !isAdminEmployeeRecord(p)))
           .map((p: any) => `${p.fullName} (${p.role === 'branch_manager' ? 'Branch Manager' : p.role})`);
       }
     }
@@ -44,7 +46,9 @@ const getAvailableManagers = (): string[] => {
     if (cached) {
       const list = JSON.parse(cached);
       if (Array.isArray(list) && list.length > 0) {
-        return list.map((emp: any) => `${emp.name || emp.fullName} (${emp.role || emp.designation || 'Staff'})`);
+        return list
+          .filter((emp: any) => showAdmin || !isAdminEmployeeRecord(emp))
+          .map((emp: any) => `${emp.name || emp.fullName} (${emp.role || emp.designation || 'Staff'})`);
       }
     }
   } catch (e) {

@@ -8,6 +8,7 @@
 
 import type { AuthUser, UserRole } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { filterVisibleRecordsForActor } from '../utils/adminVisibility';
 
 export type LeaveCategory = 'LEAVE' | 'OD';
 
@@ -81,7 +82,7 @@ let isLeaveCloudSynced = false;
 export function requiresAdminLeaveApproval(
   role?: string | null,
   roleTitle?: string | null,
-  employeeName?: string | null
+  _employeeName?: string | null
 ): boolean {
   const normRole = (role || '').toString().toLowerCase().trim();
   const normTitle = (roleTitle || '').toString().toLowerCase().trim();
@@ -108,10 +109,6 @@ export function requiresAdminLeaveApproval(
     normTitle.includes('payroll') ||
     normTitle.includes('system admin')
   ) {
-    return true;
-  }
-
-  if (employeeName && employeeName.toLowerCase().includes('vinayagam')) {
     return true;
   }
 
@@ -176,7 +173,9 @@ export function getStoredLeaveRequests(): LeaveODRequest[] {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
         } catch {}
       }
-      return sanitized;
+      return filterVisibleRecordsForActor(sanitized, undefined, undefined, {
+        allowWhenUnauthenticated: true,
+      });
     }
     return [];
   } catch (e) {

@@ -48,7 +48,7 @@ const ResetPasswordPage: React.FC = () => {
   const fetchEmployees = async () => {
     setIsLoading(true);
     try {
-      const data = await getEmployees();
+      const data = await getEmployees({ actorRole: rawRole });
       if (isBranchManager) {
         const branchTargetId = matchedBmBranch?.id || bmBranchClaim;
         const scoped = branchTargetId

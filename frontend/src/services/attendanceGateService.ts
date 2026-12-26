@@ -8,6 +8,10 @@ import { isAdminOrSuperAdminRole, type AuthUser } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { resolveAttendanceStatusForPunch } from '../utils/attendanceRules';
 import { getActiveLeaveForDate } from './leaveService';
+import {
+  assertActiveEmployeeForOperation,
+  checkUserAccessEligibility,
+} from './employeeOffboardingSecurityService';
 
 export interface AttendanceCheckInRecord {
   user_id: string;
@@ -183,6 +187,9 @@ export const getAttendanceRecords = (): AttendanceCheckInRecord[] => {
  */
 export const isAttendanceMarkedToday = (user?: AuthUser | null): boolean => {
   if (!user) return false;
+  if (!checkUserAccessEligibility(user).allowed) {
+    return false;
+  }
 
   const role = user.customClaims?.role;
   if (isAdminOrSuperAdminRole(role) || role === 'area_manager' || role === 'auditor') {
@@ -246,6 +253,7 @@ function buildAndPersistCheckIn(
   customTime?: string,
   gps?: { lat?: number; lng?: number; address?: string }
 ): { record: AttendanceCheckInRecord; syncPromise: Promise<void> } {
+  assertActiveEmployeeForOperation(user, 'Attendance Check-In');
   if (isAdminOrSuperAdminRole(user.customClaims?.role)) {
     throw new Error(
       'Administrative Exemption: Admin and Super Admin accounts are exempt from personal attendance check-in.'
