@@ -630,130 +630,163 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
             </div>
 
             {/* ── UNIFIED SINGLE-BOX MASTER SCHEDULE (LOAN DETAILS + RATE & CHARGES) ── */}
-            <div className="border border-slate-300 rounded-xl overflow-x-auto custom-scrollbar overscroll-x-contain bg-white shadow-2xs print:break-inside-avoid">
-              <table className="w-full min-w-[660px] print:min-w-0 text-xs border-collapse">
+            <div className="border border-slate-300 rounded-xl overflow-hidden bg-white shadow-2xs print:break-inside-avoid">
+              <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-[#0B1F3A] text-white uppercase text-[10.5px] tracking-wider">
-                    <th className="py-2.5 px-3.5 text-left font-bold w-[23%]">Loan Details</th>
-                    <th className="py-2.5 px-3.5 text-right font-bold text-[#F5D061] w-[25%] border-r border-[#D4AF37]/45">
-                      Particulars
+                    <th className="py-2.5 px-4 text-left font-bold w-[60%]">
+                      Loan Details &amp; Charge Particulars
                     </th>
-                    <th className="py-2.5 px-3.5 text-left font-bold w-[34%]">Rate and Charges</th>
-                    <th className="py-2.5 px-3.5 text-right font-bold text-[#F5D061] w-[18%]">
-                      Amount (INR)
+                    <th className="py-2.5 px-4 text-right font-bold text-[#F5D061] w-[40%]">
+                      Particulars / Amount (INR)
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
+                  <tr className="bg-[#FAF8F3] border-b border-slate-200">
+                    <td
+                      colSpan={2}
+                      className="py-2 px-4 text-[10.5px] font-bold uppercase tracking-wider text-[#0B1F3A] border-l-4 border-l-[#D4AF37]"
+                    >
+                      Loan Details
+                    </td>
+                  </tr>
                   {[
                     {
-                      lLabel: 'Name of Applicant',
-                      lVal: docData.applicantName,
-                      lBold: true,
-                      rLabel: `Rate of Interest (${docData.roiBasis || 'Fixed'}, reducing balance)`,
-                      rVal: `${docData.fixedRoi}% p.a.`,
-                      rClass: 'font-bold text-emerald-700',
+                      label: 'Name of Applicant',
+                      val: docData.applicantName,
+                      valClass: 'font-bold text-[#0B1F3A]',
                     },
                     {
-                      lLabel: 'Co-applicant 1',
-                      lVal: docData.coApplicant1Name || '—',
-                      rLabel: 'Annual Percentage Rate (APR)',
-                      rVal: `${docData.aprPercent ?? docData.fixedRoi}% p.a.`,
-                      rClass: 'font-bold text-[#0B1F3A]',
+                      label: 'Co-applicant 1',
+                      val: docData.coApplicant1Name || '—',
                     },
                     {
-                      lLabel: 'Co-applicant 2',
-                      lVal: docData.coApplicant2Name || 'None',
-                      rLabel: 'Loan Amount Sanctioned (A)',
-                      rVal: formatINR(docData.loanAmount),
-                      rLabelClass: 'font-bold text-[#0B1F3A]',
-                      rClass: 'font-extrabold text-emerald-800',
+                      label: 'Co-applicant 2',
+                      val: docData.coApplicant2Name || 'None',
                     },
                     {
-                      lLabel: 'Loan Account Number',
-                      lVal: docData.loanAccountNo,
-                      lBold: true,
-                      rLabel: 'Documentation and Enrolment Charges',
-                      rVal: formatINR(docData.documentationCharges),
+                      label: 'Loan Account Number',
+                      val: docData.loanAccountNo,
+                      valClass: 'font-bold text-[#0B1F3A]',
                     },
                     {
-                      lLabel: 'Loan Product / Scheme',
-                      lVal: docData.loanProduct,
-                      rLabel: `GST on Documentation (${docData.gstRatePercent ?? 18}%)`,
-                      rVal: formatINR(docData.gstOnCharges),
+                      label: 'Loan Product / Scheme',
+                      val: docData.loanProduct,
                     },
                     {
-                      lLabel: 'Tenure',
-                      lVal: docData.tenureDisplay || `${docData.tenureMonths} months`,
-                      rLabel: 'Life Insurance Premium (optional)',
-                      rVal: formatINR(docData.lifeInsurancePremium),
+                      label: 'Tenure',
+                      val: docData.tenureDisplay || `${docData.tenureMonths} months`,
                     },
                     {
-                      lLabel: 'Repayment Frequency',
-                      lVal: docData.repaymentFrequency,
-                      rLabel: 'General Insurance Premium (optional)',
-                      rVal: formatINR(docData.generalInsurancePremium),
+                      label: 'Repayment Frequency',
+                      val: docData.repaymentFrequency,
                     },
                     {
-                      lLabel: 'No. of Instalments',
-                      lVal: String(docData.numberOfEmis),
-                      rLabel: 'Stamp Duty',
-                      rVal: formatINR(docData.stampDutyCharges),
+                      label: 'No. of Instalments',
+                      val: String(docData.numberOfEmis),
                     },
                     {
-                      lLabel: 'Instalment Amount (EMI)',
-                      lVal: formatINR(docData.tentativeEmiAmount),
-                      lBold: true,
-                      rLabel: 'Total Charges Deducted (B)',
-                      rVal: formatINR(docData.totalChargesDeducted),
-                      rBg: 'bg-rose-50/70',
-                      rLabelClass: 'font-bold text-rose-900',
-                      rClass: 'font-bold text-rose-700',
+                      label: 'Instalment Amount (EMI)',
+                      val: formatINR(docData.tentativeEmiAmount),
+                      valClass: 'font-bold text-[#0B1F3A]',
                     },
                     {
-                      lLabel: 'Loan Purpose',
-                      lVal: docData.loanPurpose,
-                      rLabel: 'Foreclosure of Existing Loan (C)',
-                      rVal: formatINR(docData.existingLoanForeclosureAmount),
+                      label: 'Loan Purpose',
+                      val: docData.loanPurpose,
                     },
-                  ].map((row, idx) => {
-                    const rowBg = idx % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/45';
-                    return (
-                      <tr key={row.lLabel} className={rowBg}>
-                        <td className="py-2.5 px-3.5 text-slate-600 font-medium align-middle">{row.lLabel}</td>
-                        <td
-                          className={`py-2.5 px-3.5 text-right font-manrope tabular-nums border-r border-slate-300 align-middle whitespace-nowrap ${
-                            row.lBold ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'
-                          }`}
-                        >
-                          {row.lVal}
-                        </td>
-                        <td className={`py-2.5 px-3.5 align-middle ${row.rBg || ''} ${row.rLabelClass || 'text-slate-600 font-medium'}`}>
-                          {row.rLabel}
-                        </td>
-                        <td
-                          className={`py-2.5 px-3.5 text-right font-manrope tabular-nums align-middle whitespace-nowrap ${row.rBg || ''} ${
-                            row.rClass || 'font-medium text-[#0B1F3A]'
-                          }`}
-                        >
-                          {row.rVal}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  ].map((row, idx) => (
+                    <tr key={row.label} className={idx % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/45'}>
+                      <td className="py-2.5 px-4 text-slate-600 font-medium align-middle">{row.label}</td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-manrope tabular-nums align-middle ${
+                          row.valClass || 'font-semibold text-slate-800'
+                        }`}
+                      >
+                        {row.val}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-[#FAF8F3] border-y border-slate-200">
+                    <td
+                      colSpan={2}
+                      className="py-2 px-4 text-[10.5px] font-bold uppercase tracking-wider text-[#0B1F3A] border-l-4 border-l-[#0B1F3A]"
+                    >
+                      Rate and Charges
+                    </td>
+                  </tr>
+                  {[
+                    {
+                      label: `Rate of Interest (${docData.roiBasis || 'Fixed'}, reducing balance)`,
+                      val: `${docData.fixedRoi}% p.a.`,
+                      valClass: 'font-bold text-emerald-700',
+                    },
+                    {
+                      label: 'Annual Percentage Rate (APR)',
+                      val: `${docData.aprPercent ?? docData.fixedRoi}% p.a.`,
+                      valClass: 'font-bold text-[#0B1F3A]',
+                    },
+                    {
+                      label: 'Loan Amount Sanctioned (A)',
+                      val: formatINR(docData.loanAmount),
+                      labelClass: 'font-bold text-[#0B1F3A]',
+                      valClass: 'font-extrabold text-emerald-800',
+                    },
+                    {
+                      label: 'Documentation and Enrolment Charges',
+                      val: formatINR(docData.documentationCharges),
+                    },
+                    {
+                      label: `GST on Documentation (${docData.gstRatePercent ?? 18}%)`,
+                      val: formatINR(docData.gstOnCharges),
+                    },
+                    {
+                      label: 'Life Insurance Premium (optional)',
+                      val: formatINR(docData.lifeInsurancePremium),
+                    },
+                    {
+                      label: 'General Insurance Premium (optional)',
+                      val: formatINR(docData.generalInsurancePremium),
+                    },
+                    {
+                      label: 'Stamp Duty',
+                      val: formatINR(docData.stampDutyCharges),
+                    },
+                    {
+                      label: 'Total Charges Deducted (B)',
+                      val: formatINR(docData.totalChargesDeducted),
+                      rowBg: 'bg-rose-50/70',
+                      labelClass: 'font-bold text-rose-900',
+                      valClass: 'font-bold text-rose-700',
+                    },
+                    {
+                      label: 'Foreclosure of Existing Loan (C)',
+                      val: formatINR(docData.existingLoanForeclosureAmount),
+                    },
+                  ].map((row, idx) => (
+                    <tr
+                      key={row.label}
+                      className={row.rowBg || (idx % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/45')}
+                    >
+                      <td className={`py-2.5 px-4 align-middle ${row.labelClass || 'text-slate-600 font-medium'}`}>
+                        {row.label}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-manrope tabular-nums align-middle whitespace-nowrap ${
+                          row.valClass || 'font-medium text-[#0B1F3A]'
+                        }`}
+                      >
+                        {row.val}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
                 <tfoot>
                   <tr className="bg-emerald-50/95 border-t-2 border-emerald-600">
-                    <td
-                      colSpan={2}
-                      className="py-2.5 px-3.5 text-xs font-semibold text-slate-600 bg-white border-r border-slate-300 align-middle"
-                    >
-                      All figures in Indian Rupees (INR)
-                    </td>
-                    <td className="py-2.5 px-3.5 text-emerald-950 font-extrabold uppercase text-[11px] tracking-wide align-middle">
+                    <td className="py-2.5 px-4 text-emerald-950 font-extrabold uppercase text-[11px] tracking-wide align-middle">
                       Net Disbursement Payable (A − B − C)
                     </td>
-                    <td className="py-2.5 px-3.5 text-right font-manrope tabular-nums font-extrabold text-sm text-emerald-900 align-middle whitespace-nowrap">
+                    <td className="py-2.5 px-4 text-right font-manrope tabular-nums font-extrabold text-sm text-emerald-900 align-middle whitespace-nowrap">
                       {formatINR(docData.netDisbursementAmount)}
                     </td>
                   </tr>

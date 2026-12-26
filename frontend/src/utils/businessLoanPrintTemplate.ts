@@ -176,77 +176,100 @@ export function buildBusinessLoanPrintHtml(
         <table class="matrix-table">
           <thead>
             <tr>
-              <th style="width:23%;">Loan Details</th>
-              <th class="right" style="width:25%;color:#F5D061;border-right:1.5px solid #D4AF37;">Particulars</th>
-              <th style="width:34%;">Rate and Charges</th>
-              <th class="right" style="width:18%;color:#F5D061;">Amount (INR)</th>
+              <th style="width:60%;">Loan Details &amp; Charge Particulars</th>
+              <th class="right" style="width:40%;color:#F5D061;">Particulars / Amount (INR)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
+              <td colspan="2" style="background:#FAF8F3;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#0B1F3A;border-left:4px solid #D4AF37;">Loan Details</td>
+            </tr>
+            <tr>
               <td>Name of Applicant</td>
-              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.applicantName)}</td>
+              <td class="right strong">${escapeHtml(mapped.applicantName)}</td>
+            </tr>
+            <tr>
+              <td>Co-applicant 1</td>
+              <td class="right strong">${escapeHtml(mapped.coApplicant1Name || 'None')}</td>
+            </tr>
+            <tr>
+              <td>Co-applicant 2</td>
+              <td class="right strong">${escapeHtml(mapped.coApplicant2Name || 'None')}</td>
+            </tr>
+            <tr>
+              <td>Loan Account Number</td>
+              <td class="right mono strong">${escapeHtml(mapped.loanAccountNo)}</td>
+            </tr>
+            <tr>
+              <td>Loan Product / Scheme</td>
+              <td class="right strong">${escapeHtml(mapped.loanProduct)}</td>
+            </tr>
+            <tr>
+              <td>Tenure</td>
+              <td class="right strong">${escapeHtml(mapped.tenureDisplay || `${mapped.tenureMonths} months`)}</td>
+            </tr>
+            <tr>
+              <td>Repayment Frequency</td>
+              <td class="right strong">${escapeHtml(mapped.repaymentFrequency)}</td>
+            </tr>
+            <tr>
+              <td>No. of Instalments</td>
+              <td class="right mono strong">${escapeHtml(mapped.numberOfEmis)}</td>
+            </tr>
+            <tr>
+              <td>Instalment Amount (EMI)</td>
+              <td class="right strong navy">${escapeHtml(formatINR(mapped.tentativeEmiAmount))}.00</td>
+            </tr>
+            <tr>
+              <td>Loan Purpose</td>
+              <td class="right strong">${escapeHtml(mapped.loanPurpose)}</td>
+            </tr>
+            <tr>
+              <td colspan="2" style="background:#FAF8F3;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#0B1F3A;border-left:4px solid #0B1F3A;">Rate and Charges</td>
+            </tr>
+            <tr>
               <td>Rate of Interest (${escapeHtml(mapped.roiBasis || 'Fixed')}, reducing balance)</td>
               <td class="right strong green">${escapeHtml(mapped.fixedRoi)}% p.a.</td>
             </tr>
             <tr>
-              <td>Co-applicant 1</td>
-              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.coApplicant1Name || 'None')}</td>
               <td>Annual Percentage Rate (APR)</td>
               <td class="right strong navy">${escapeHtml(mapped.aprPercent ?? mapped.fixedRoi)}% p.a.</td>
             </tr>
             <tr>
-              <td>Co-applicant 2</td>
-              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.coApplicant2Name || 'None')}</td>
               <td class="strong navy">Loan Amount Sanctioned (A)</td>
               <td class="right strong green">${escapeHtml(formatINR(mapped.loanAmount))}.00</td>
             </tr>
             <tr>
-              <td>Loan Account Number</td>
-              <td class="right mono strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.loanAccountNo)}</td>
               <td>Documentation and Enrolment Charges</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.documentationCharges))}.00</td>
             </tr>
             <tr>
-              <td>Loan Product / Scheme</td>
-              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.loanProduct)}</td>
               <td>GST on Documentation (${escapeHtml(mapped.gstRatePercent ?? 0)}%)</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.gstOnCharges))}.00</td>
             </tr>
             <tr>
-              <td>Tenure</td>
-              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.tenureDisplay || `${mapped.tenureMonths} months`)}</td>
               <td>Life Insurance Premium (optional)</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.lifeInsurancePremium))}.00</td>
             </tr>
             <tr>
-              <td>Repayment Frequency</td>
-              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.repaymentFrequency)}</td>
               <td>General Insurance Premium (optional)</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.generalInsurancePremium))}.00</td>
             </tr>
             <tr>
-              <td>No. of Instalments</td>
-              <td class="right mono strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.numberOfEmis)}</td>
               <td>Stamp Duty</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.stampDutyCharges))}.00</td>
             </tr>
             <tr>
-              <td>Instalment Amount (EMI)</td>
-              <td class="right strong navy" style="border-right:1px solid #CBD5E1;">${escapeHtml(formatINR(mapped.tentativeEmiAmount))}.00</td>
               <td class="kfs-rose-row strong red">Total Charges Deducted (B)</td>
               <td class="kfs-rose-row right strong red mono">${escapeHtml(formatINR(mapped.totalChargesDeducted))}.00</td>
             </tr>
             <tr>
-              <td>Loan Purpose</td>
-              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.loanPurpose)}</td>
               <td>Foreclosure of Existing Loan (C)</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.existingLoanForeclosureAmount))}.00</td>
             </tr>
           </tbody>
           <tfoot>
             <tr>
-              <td colspan="2" style="border-top:2px solid #059669;border-right:1px solid #CBD5E1;background:#FFFFFF;color:#475569;font-weight:600;">All figures in Indian Rupees (INR)</td>
               <td class="emerald-bg strong" style="border-top:2px solid #059669;color:#064E3B;text-transform:uppercase;">Net Disbursement Payable (A &minus; B &minus; C)</td>
               <td class="right emerald-bg strong green-lg mono" style="border-top:2px solid #059669;white-space:nowrap;">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</td>
             </tr>
