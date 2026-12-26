@@ -209,7 +209,7 @@ export const SanctionLetterPage: React.FC = () => {
   }, [selectedApplicantId, allApplicants]);
 
   return (
-    <div className="p-3 sm:p-5 lg:p-6 max-w-[1440px] mx-auto space-y-5 pb-16 font-sans text-[#0B1F3A]">
+    <div className="p-3 sm:p-5 lg:p-6 print:p-0 print:m-0 max-w-[1440px] print:max-w-none mx-auto space-y-5 print:space-y-0 pb-16 print:pb-0 font-sans text-[#0B1F3A]">
       {/* ─── Executive Institutional Header (Hidden in Print) ─── */}
       <div className="print:hidden flex flex-col gap-3">
         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">

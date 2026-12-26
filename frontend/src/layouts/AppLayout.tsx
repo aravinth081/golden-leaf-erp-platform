@@ -68,11 +68,11 @@ export const AppLayout: React.FC = () => {
   const sidebarWidth = isMobile ? 0 : isSidebarCollapsed ? 0 : 260;
 
   return (
-    <div className="h-[100dvh] w-full bg-[#F8FAFC] overflow-hidden flex relative">
+    <div className="h-[100dvh] print:h-auto w-full bg-[#F8FAFC] print:bg-white overflow-hidden print:overflow-visible flex print:block relative">
       {/* Accessible skip link for keyboard users */}
       <a
         href="#main-content-scroll"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:bg-[#D4AF37] focus:text-[#0B1F3A] focus:font-bold focus:rounded-xl focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]"
+        className="print:hidden sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:bg-[#D4AF37] focus:text-[#0B1F3A] focus:font-bold focus:rounded-xl focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]"
       >
         Skip to main content
       </a>
@@ -83,7 +83,7 @@ export const AppLayout: React.FC = () => {
       {/* Main content area */}
       <div
         className={clsx(
-          "transition-[margin-left] duration-300 flex-1 h-[100dvh] flex flex-col min-w-0 overflow-hidden",
+          "transition-[margin-left] print:transition-none duration-300 flex-1 h-[100dvh] print:h-auto flex flex-col print:block min-w-0 overflow-hidden print:overflow-visible print:!ml-0",
           isMobile || isSidebarCollapsed ? "ml-0" : "ml-0 lg:ml-[260px]"
         )}
         style={{ marginLeft: isMobile ? 0 : sidebarWidth }}
@@ -93,10 +93,10 @@ export const AppLayout: React.FC = () => {
           id="main-content-scroll"
           tabIndex={-1}
           role="main"
-          className="px-2.5 sm:px-6 lg:px-8 xl:px-10 py-3 sm:py-6 w-full flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar min-h-0 min-w-0 outline-none overscroll-y-contain scroll-pt-20"
+          className="px-2.5 sm:px-6 lg:px-8 xl:px-10 py-3 sm:py-6 print:p-0 print:m-0 w-full flex-1 overflow-y-auto overflow-x-hidden print:overflow-visible custom-scrollbar min-h-0 min-w-0 outline-none overscroll-y-contain scroll-pt-20"
           style={{ WebkitOverflowScrolling: 'touch' }}
         >
-          <div className="w-full max-w-[1600px] mx-auto">
+          <div className="w-full max-w-[1600px] print:max-w-none mx-auto">
             <Outlet />
           </div>
         </main>

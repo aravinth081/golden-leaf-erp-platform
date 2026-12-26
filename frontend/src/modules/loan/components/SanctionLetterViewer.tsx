@@ -169,7 +169,16 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
   const printableRef = useRef<HTMLDivElement>(null);
 
   const handlePrint = () => {
+    const prevTitle = document.title;
+    const safeAcc = (docData.loanAccountNo || 'Sanction_Letter').replace(/[^A-Za-z0-9_-]/g, '_');
+    document.title = `Golden_Leaf_Sanction_Letter_${safeAcc}`;
+    const restoreTitle = () => {
+      document.title = prevTitle;
+      window.removeEventListener('afterprint', restoreTitle);
+    };
+    window.addEventListener('afterprint', restoreTitle);
     window.print();
+    window.setTimeout(restoreTitle, 1000);
   };
 
   const handleUpdateFinancials = (
@@ -220,7 +229,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
   const formatINR = (val: number) => `₹${Math.round(val || 0).toLocaleString('en-IN')}.00`;
 
   return (
-    <div className="w-full max-w-[1200px] mx-auto space-y-4">
+    <div className="w-full max-w-[1200px] print:max-w-none mx-auto space-y-4 print:space-y-0">
       {/* ─── Top Control Toolbar (Hidden in Print) ─── */}
       <div className="print:hidden bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -568,19 +577,19 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
       <div
         ref={printableRef}
         id="sanction-letter-print-area"
-        className="bg-white rounded-2xl border border-slate-300/90 shadow-[0_6px_28px_rgba(11,31,58,0.06)] p-5 sm:p-8 lg:p-10 text-[#0B1F3A] [font-family:'Inter','Plus_Jakarta_Sans','Noto_Sans_Tamil',system-ui,sans-serif] relative overflow-hidden print:border-none print:shadow-none print:p-0 print:m-0"
+        className="bg-white rounded-2xl border border-slate-300/90 shadow-[0_6px_28px_rgba(11,31,58,0.06)] p-5 sm:p-8 lg:p-10 text-[#0B1F3A] [font-family:'Inter','Plus_Jakarta_Sans','Noto_Sans_Tamil',system-ui,sans-serif] relative overflow-hidden print:overflow-visible print:border-none print:shadow-none print:rounded-none print:p-0 print:m-0"
       >
         {/* Subtle Watermark */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.02] select-none">
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.02] select-none print:hidden">
           <span className="text-7xl sm:text-8xl font-extrabold rotate-[-28deg] tracking-widest text-[#0B1F3A] font-display">
             GOLDEN LEAF FINANCE
           </span>
         </div>
 
         {/* ── 3-COLUMN MASTER LETTERHEAD TABLE ── */}
-        <header className="relative z-10 mb-5">
+        <header className="relative z-10 mb-5 print:break-inside-avoid">
           <div className="border-2 border-[#0B1F3A] rounded-xl overflow-hidden">
-            <div className="grid grid-cols-1 sm:grid-cols-[96px_1fr_240px] divide-y sm:divide-y-0 sm:divide-x divide-slate-300 items-center bg-[#FAF8F3]/60">
+            <div className="grid grid-cols-1 sm:grid-cols-[96px_1fr_240px] print:grid-cols-[84px_1fr_205px] divide-y sm:divide-y-0 sm:divide-x print:divide-y-0 print:divide-x divide-slate-300 items-center bg-[#FAF8F3]/60">
               {/* Col 1: Logo */}
               <div className="p-3 flex items-center justify-center bg-white">
                 <img
@@ -669,7 +678,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
             </div>
 
             {/* Dual Tables: Loan Details | Particulars AND Rate & Charges | Amount (INR) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+            <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4 items-stretch print:break-inside-avoid">
               {/* Table 1: Loan Details */}
               <div className="border border-slate-300 rounded-xl overflow-hidden flex flex-col">
                 <table className="w-full text-xs border-collapse flex-1">
@@ -925,7 +934,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
             </div>
 
             {/* SANCTIONED AND AUTHORISED STRIP */}
-            <div className="border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 bg-[#FAF8F3]/45">
+            <div className="border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row print:flex-row items-center justify-between gap-4 bg-[#FAF8F3]/45 print:break-inside-avoid">
               <div className="space-y-1 text-center sm:text-left">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
                   SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED
@@ -1012,9 +1021,9 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
 
             <ol className="space-y-2.5 text-[12.5px] leading-relaxed text-slate-700">
               {filteredClauses.map((clause) => (
-                <li key={clause.number} className="pb-2 border-b border-slate-100 last:border-b-0">
+                <li key={clause.number} className="pb-2 border-b border-slate-100 last:border-b-0 print:break-inside-avoid">
                   {language === 'bilingual' ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-3">
                       <div>
                         <strong className="text-[#0B1F3A]">
                           {clause.number}. {clause.titleEn}.
@@ -1078,7 +1087,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
 
         {/* ── ACKNOWLEDGEMENT & 3-COLUMN FOOTER TABLE ── */}
         {(activeSection === 'all' || activeSection === 'signatures') && (
-          <section className="relative z-10 space-y-4 pt-5 border-t-2 border-[#0B1F3A]">
+          <section className="relative z-10 space-y-4 pt-5 border-t-2 border-[#0B1F3A] print:break-inside-avoid">
             <div className="space-y-1">
               <h3 className="font-display text-sm font-extrabold uppercase tracking-[0.05em] text-[#0B1F3A]">
                 {language === 'ta' ? 'ஒப்புதல் (ACKNOWLEDGEMENT)' : 'ACKNOWLEDGEMENT'}
@@ -1090,7 +1099,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               </p>
             </div>
 
-            <div className="border border-slate-300 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-300 text-xs">
+            <div className="border border-slate-300 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x print:divide-y-0 print:divide-x divide-slate-300 text-xs">
               <div className="p-4 flex flex-col justify-between min-h-[148px] bg-white text-center">
                 <div className="space-y-0.5 text-slate-700 text-left">
                   <div>

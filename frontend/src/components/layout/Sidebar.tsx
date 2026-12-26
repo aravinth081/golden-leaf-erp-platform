@@ -862,7 +862,7 @@ export const Sidebar: React.FC = () => {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.22, ease: 'easeOut' }}
               onClick={() => setSidebarOpen(false)}
-              className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[60] lg:hidden"
+              className="print:hidden fixed inset-0 bg-black/60 backdrop-blur-xs z-[60] lg:hidden"
             />
             {/* Mobile Slide-in Drawer */}
             <motion.aside
@@ -873,7 +873,7 @@ export const Sidebar: React.FC = () => {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'tween', ease: [0.16, 1, 0.3, 1], duration: 0.28 }}
-              className="fixed left-0 top-0 h-[100dvh] bg-[#0B1F3A] flex flex-col shadow-sidebar overflow-hidden z-[70] w-[280px] max-w-[85vw]"
+              className="print:hidden fixed left-0 top-0 h-[100dvh] bg-[#0B1F3A] flex flex-col shadow-sidebar overflow-hidden z-[70] w-[280px] max-w-[85vw]"
             >
               <div className="w-[280px] max-w-[85vw] h-full flex flex-col shrink-0 overflow-hidden">
                 {sidebarInnerContent}
@@ -895,7 +895,7 @@ export const Sidebar: React.FC = () => {
       animate={{ width: isSidebarCollapsed ? 0 : 260 }}
       transition={{ type: 'tween', ease: [0.16, 1, 0.3, 1], duration: 0.25 }}
       className={clsx(
-        "fixed left-0 top-0 h-[100dvh] bg-[#0B1F3A] flex flex-col shadow-sidebar overflow-hidden z-40",
+        "print:hidden fixed left-0 top-0 h-[100dvh] bg-[#0B1F3A] flex flex-col shadow-sidebar overflow-hidden z-40",
         isSidebarCollapsed ? "w-0 pointer-events-none" : "w-[260px]"
       )}
     >

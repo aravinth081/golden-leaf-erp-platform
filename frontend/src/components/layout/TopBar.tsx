@@ -183,7 +183,7 @@ export const TopBar: React.FC = () => {
   const topBarSubtitle = isNameSameAsRole ? branchLabel : roleName;
 
   return (
-    <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] shadow-[0_1px_4px_rgba(11,31,58,0.03)] font-sans">
+    <header className="print:hidden sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] shadow-[0_1px_4px_rgba(11,31,58,0.03)] font-sans">
       <div className="flex items-center justify-between gap-2 h-16 px-2.5 sm:px-6 lg:px-8 xl:px-10">
         {/* Left section: Hamburger toggle & Mobile Logo & Global Search */}
         <div className="flex items-center gap-1.5 sm:gap-3 flex-1 min-w-0 max-w-xl">
