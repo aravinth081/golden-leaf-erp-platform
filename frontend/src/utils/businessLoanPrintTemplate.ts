@@ -173,77 +173,84 @@ export function buildBusinessLoanPrintHtml(
 
         <div class="section-label">SECTION 1: LOAN PARTICULARS AND SCHEDULE OF CHARGES</div>
 
-        <div class="kfs-summary-strip">
-          <div class="kfs-tile">
-            <span>Loan Sanctioned (A)</span>
-            <strong>${escapeHtml(formatINR(mapped.loanAmount))}.00</strong>
-          </div>
-          <div class="kfs-tile">
-            <span>Interest Rate / APR</span>
-            <strong class="green">${escapeHtml(mapped.fixedRoi)}% <small style="font-weight:600;color:#64748B;">(${escapeHtml(mapped.aprPercent ?? mapped.fixedRoi)}% APR)</small></strong>
-          </div>
-          <div class="kfs-tile kfs-tile-rose">
-            <span>Total Deductions (B + C)</span>
-            <strong class="red">&minus; ${escapeHtml(formatINR(mapped.totalChargesDeducted + mapped.existingLoanForeclosureAmount))}.00</strong>
-          </div>
-          <div class="kfs-tile kfs-tile-emerald">
-            <span>Net Disbursement (A &minus; B &minus; C)</span>
-            <strong class="green-lg">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</strong>
-          </div>
-        </div>
-
-        <div class="kfs-card">
-          <div class="kfs-card-head kfs-head-gold">
-            <span>Part A &mdash; Borrower &amp; Sanctioned Facility Profile</span>
-            <span class="mono">A/C: ${escapeHtml(mapped.loanAccountNo)}</span>
-          </div>
-          <div class="kfs-profile-grid">
-            <div class="kfs-profile-cell"><span>Name of Applicant</span><strong class="navy">${escapeHtml(mapped.applicantName)}</strong></div>
-            <div class="kfs-profile-cell"><span>Loan Account Number</span><strong class="mono navy">${escapeHtml(mapped.loanAccountNo)}</strong></div>
-            <div class="kfs-profile-cell kfs-cell-alt"><span>Co-applicant 1</span><strong>${escapeHtml(mapped.coApplicant1Name || 'None')}</strong></div>
-            <div class="kfs-profile-cell kfs-cell-alt"><span>Co-applicant 2</span><strong>${escapeHtml(mapped.coApplicant2Name || 'None')}</strong></div>
-            <div class="kfs-profile-cell"><span>Loan Product / Scheme</span><strong>${escapeHtml(mapped.loanProduct)}</strong></div>
-            <div class="kfs-profile-cell"><span>Loan Purpose</span><strong>${escapeHtml(mapped.loanPurpose)}</strong></div>
-            <div class="kfs-profile-cell kfs-cell-alt"><span>Tenure</span><strong>${escapeHtml(mapped.tenureDisplay || `${mapped.tenureMonths} months`)}</strong></div>
-            <div class="kfs-profile-cell kfs-cell-alt"><span>Repayment Frequency</span><strong>${escapeHtml(mapped.repaymentFrequency)}</strong></div>
-            <div class="kfs-profile-cell"><span>No. of Instalments</span><strong class="mono">${escapeHtml(mapped.numberOfEmis)}</strong></div>
-            <div class="kfs-profile-cell"><span>Instalment Amount (EMI)</span><strong class="navy">${escapeHtml(formatINR(mapped.tentativeEmiAmount))}.00</strong></div>
-          </div>
-        </div>
-
-        <div class="kfs-card">
-          <div class="kfs-card-head kfs-head-navy">
-            <span>Part B &mdash; Rate of Interest, Charges &amp; Net Disbursement Computation</span>
-            <span>Currency: INR (&rupee;)</span>
-          </div>
-          <table class="kfs-ledger-table">
-            <thead>
-              <tr>
-                <th>Particulars</th>
-                <th>Basis / Applicability</th>
-                <th class="right">Rate / Amount (INR)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td class="strong">Rate of Interest</td><td>${escapeHtml(mapped.roiBasis || 'Fixed')}, reducing balance</td><td class="right strong green">${escapeHtml(mapped.fixedRoi)}% p.a.</td></tr>
-              <tr><td class="strong">Annual Percentage Rate (APR)</td><td>Effective annualised cost of credit</td><td class="right strong navy">${escapeHtml(mapped.aprPercent ?? mapped.fixedRoi)}% p.a.</td></tr>
-              <tr class="kfs-ivory-row"><td class="strong navy">Loan Amount Sanctioned (A)</td><td>Gross Approved Facility</td><td class="right strong green">${escapeHtml(formatINR(mapped.loanAmount))}.00</td></tr>
-              <tr><td>Documentation and Enrolment Charges</td><td>One-time processing &amp; onboarding fee</td><td class="right mono">${escapeHtml(formatINR(mapped.documentationCharges))}.00</td></tr>
-              <tr><td>GST on Documentation</td><td>${escapeHtml(mapped.gstRatePercent ?? 0)}% Statutory Tax</td><td class="right mono">${escapeHtml(formatINR(mapped.gstOnCharges))}.00</td></tr>
-              <tr><td>Life Insurance Premium</td><td>Optional borrower credit shield</td><td class="right mono">${escapeHtml(formatINR(mapped.lifeInsurancePremium))}.00</td></tr>
-              <tr><td>General Insurance Premium</td><td>Optional business / collateral cover</td><td class="right mono">${escapeHtml(formatINR(mapped.generalInsurancePremium))}.00</td></tr>
-              <tr><td>Stamp Duty</td><td>Statutory agreement franking</td><td class="right mono">${escapeHtml(formatINR(mapped.stampDutyCharges))}.00</td></tr>
-              <tr class="kfs-rose-row"><td class="strong red">Total Charges Deducted (B)</td><td>Sum of upfront charges &amp; taxes</td><td class="right strong red mono">${escapeHtml(formatINR(mapped.totalChargesDeducted))}.00</td></tr>
-              <tr><td>Foreclosure of Existing Loan (C)</td><td>Prior loan settlement adjustment</td><td class="right mono">${escapeHtml(formatINR(mapped.existingLoanForeclosureAmount))}.00</td></tr>
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colspan="2" class="emerald-bg strong" style="color:#064E3B;text-transform:uppercase;">Net Disbursement Payable (A &minus; B &minus; C)</td>
-                <td class="right emerald-bg strong green-lg mono">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th style="width:23%;">Loan Details</th>
+              <th class="right" style="width:25%;color:#F5D061;border-right:1.5px solid #D4AF37;">Particulars</th>
+              <th style="width:34%;">Rate and Charges</th>
+              <th class="right" style="width:18%;color:#F5D061;">Amount (INR)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Name of Applicant</td>
+              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.applicantName)}</td>
+              <td>Rate of Interest (${escapeHtml(mapped.roiBasis || 'Fixed')}, reducing balance)</td>
+              <td class="right strong green">${escapeHtml(mapped.fixedRoi)}% p.a.</td>
+            </tr>
+            <tr>
+              <td>Co-applicant 1</td>
+              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.coApplicant1Name || 'None')}</td>
+              <td>Annual Percentage Rate (APR)</td>
+              <td class="right strong navy">${escapeHtml(mapped.aprPercent ?? mapped.fixedRoi)}% p.a.</td>
+            </tr>
+            <tr>
+              <td>Co-applicant 2</td>
+              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.coApplicant2Name || 'None')}</td>
+              <td class="strong navy">Loan Amount Sanctioned (A)</td>
+              <td class="right strong green">${escapeHtml(formatINR(mapped.loanAmount))}.00</td>
+            </tr>
+            <tr>
+              <td>Loan Account Number</td>
+              <td class="right mono strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.loanAccountNo)}</td>
+              <td>Documentation and Enrolment Charges</td>
+              <td class="right mono">${escapeHtml(formatINR(mapped.documentationCharges))}.00</td>
+            </tr>
+            <tr>
+              <td>Loan Product / Scheme</td>
+              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.loanProduct)}</td>
+              <td>GST on Documentation (${escapeHtml(mapped.gstRatePercent ?? 0)}%)</td>
+              <td class="right mono">${escapeHtml(formatINR(mapped.gstOnCharges))}.00</td>
+            </tr>
+            <tr>
+              <td>Tenure</td>
+              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.tenureDisplay || `${mapped.tenureMonths} months`)}</td>
+              <td>Life Insurance Premium (optional)</td>
+              <td class="right mono">${escapeHtml(formatINR(mapped.lifeInsurancePremium))}.00</td>
+            </tr>
+            <tr>
+              <td>Repayment Frequency</td>
+              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.repaymentFrequency)}</td>
+              <td>General Insurance Premium (optional)</td>
+              <td class="right mono">${escapeHtml(formatINR(mapped.generalInsurancePremium))}.00</td>
+            </tr>
+            <tr>
+              <td>No. of Instalments</td>
+              <td class="right mono strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.numberOfEmis)}</td>
+              <td>Stamp Duty</td>
+              <td class="right mono">${escapeHtml(formatINR(mapped.stampDutyCharges))}.00</td>
+            </tr>
+            <tr>
+              <td>Instalment Amount (EMI)</td>
+              <td class="right strong navy" style="border-right:1px solid #CBD5E1;">${escapeHtml(formatINR(mapped.tentativeEmiAmount))}.00</td>
+              <td class="kfs-rose-row strong red">Total Charges Deducted (B)</td>
+              <td class="kfs-rose-row right strong red mono">${escapeHtml(formatINR(mapped.totalChargesDeducted))}.00</td>
+            </tr>
+            <tr>
+              <td>Loan Purpose</td>
+              <td class="right strong" style="border-right:1px solid #CBD5E1;">${escapeHtml(mapped.loanPurpose)}</td>
+              <td>Foreclosure of Existing Loan (C)</td>
+              <td class="right mono">${escapeHtml(formatINR(mapped.existingLoanForeclosureAmount))}.00</td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="3" class="emerald-bg strong" style="border-top:2px solid #059669;color:#064E3B;text-transform:uppercase;">Net Disbursement Payable (A &minus; B &minus; C)</td>
+              <td class="right emerald-bg strong green-lg mono" style="border-top:2px solid #059669;">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</td>
+            </tr>
+          </tfoot>
+        </table>
 
         <table class="matrix-table">
           <thead>

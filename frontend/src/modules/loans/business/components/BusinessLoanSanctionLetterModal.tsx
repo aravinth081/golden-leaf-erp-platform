@@ -299,158 +299,122 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                   SECTION 1: LOAN PARTICULARS AND SCHEDULE OF CHARGES
                 </div>
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  <div className="rounded-xl border border-slate-200 bg-[#FAF8F3]/75 px-3 py-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Loan Sanctioned (A)
-                    </div>
-                    <div className="text-sm font-extrabold text-[#0B1F3A] font-manrope tabular-nums mt-0.5">
-                      {formatINR(mappedSanction.loanAmount)}
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-[#FAF8F3]/75 px-3 py-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Interest Rate / APR
-                    </div>
-                    <div className="text-sm font-extrabold text-emerald-700 font-manrope tabular-nums mt-0.5">
-                      {mappedSanction.fixedRoi}%{' '}
-                      <span className="text-[11px] font-semibold text-slate-500">
-                        ({mappedSanction.aprPercent ?? mappedSanction.fixedRoi}% APR)
-                      </span>
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-rose-200/80 bg-rose-50/45 px-3 py-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
-                      Total Deductions (B + C)
-                    </div>
-                    <div className="text-sm font-extrabold text-rose-700 font-manrope tabular-nums mt-0.5">
-                      − {formatINR(mappedSanction.totalChargesDeducted + mappedSanction.existingLoanForeclosureAmount)}
-                    </div>
-                  </div>
-                  <div className="rounded-xl border-2 border-emerald-500/70 bg-emerald-50/85 px-3 py-2">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">
-                      Net Disbursement (A − B − C)
-                    </div>
-                    <div className="text-sm font-extrabold text-emerald-900 font-manrope tabular-nums mt-0.5">
-                      {formatINR(mappedSanction.netDisbursementAmount)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border border-slate-300 rounded-xl overflow-hidden bg-white">
-                  <div className="px-3.5 py-2 bg-[#FAF8F3] border-b border-slate-300 border-l-4 border-l-[#D4AF37] flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
-                      Part A — Borrower &amp; Sanctioned Facility Profile
-                    </span>
-                    <span className="text-[10.5px] font-bold text-[#7A5A0B] font-mono">
-                      A/C: {mappedSanction.loanAccountNo}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 divide-y divide-slate-200 text-xs">
-                    {[
-                      ['Name of Applicant', mappedSanction.applicantName, true],
-                      ['Loan Account Number', mappedSanction.loanAccountNo, true],
-                      ['Co-applicant 1', mappedSanction.coApplicant1Name || 'None', false],
-                      ['Co-applicant 2', mappedSanction.coApplicant2Name || 'None', false],
-                      ['Loan Product / Scheme', mappedSanction.loanProduct, false],
-                      ['Loan Purpose', mappedSanction.loanPurpose, false],
-                      ['Tenure', mappedSanction.tenureDisplay || `${mappedSanction.tenureMonths} months`, false],
-                      ['Repayment Frequency', mappedSanction.repaymentFrequency, false],
-                      ['No. of Instalments', String(mappedSanction.numberOfEmis), false],
-                      ['Instalment Amount (EMI)', formatINR(mappedSanction.tentativeEmiAmount), true],
-                    ].map(([k, v, bold], i) => (
-                      <div
-                        key={String(k)}
-                        className={`px-3.5 py-2 flex items-center justify-between gap-3 ${
-                          i % 2 === 1 ? 'sm:border-l border-slate-200' : ''
-                        } ${Math.floor(i / 2) % 2 === 1 ? 'bg-slate-50/60' : 'bg-white'}`}
-                      >
-                        <span className="text-slate-500 font-medium">{k}</span>
-                        <span className={`text-right ${bold ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'}`}>
-                          {v}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="border border-slate-300 rounded-xl overflow-x-auto custom-scrollbar overscroll-x-contain bg-white">
-                  <div className="px-3.5 py-2 bg-[#FAF8F3] border-b border-slate-300 border-l-4 border-l-[#0B1F3A] flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
-                      Part B — Rate of Interest, Charges &amp; Net Disbursement Computation
-                    </span>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Currency: INR (₹)
-                    </span>
-                  </div>
-                  <table className="w-full text-xs border-collapse">
+                <div className="border border-slate-300 rounded-xl overflow-x-auto custom-scrollbar overscroll-x-contain bg-white shadow-2xs">
+                  <table className="w-full min-w-[640px] text-xs border-collapse">
                     <thead>
-                      <tr className="bg-slate-100/90 border-b border-slate-300 text-slate-600 uppercase text-[10px] tracking-wider">
-                        <th className="py-2 px-3.5 text-left font-bold">Particulars</th>
-                        <th className="py-2 px-3.5 text-left font-bold">Basis / Applicability</th>
-                        <th className="py-2 px-3.5 text-right font-bold">Rate / Amount (INR)</th>
+                      <tr className="bg-[#0B1F3A] text-white uppercase text-[10px] tracking-wider">
+                        <th className="py-2 px-3 text-left w-[23%]">Loan Details</th>
+                        <th className="py-2 px-3 text-right text-[#F5D061] w-[25%] border-r border-[#D4AF37]/45">
+                          Particulars
+                        </th>
+                        <th className="py-2 px-3 text-left w-[34%]">Rate and Charges</th>
+                        <th className="py-2 px-3 text-right text-[#F5D061] w-[18%]">Amount (INR)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      <tr className="bg-white">
-                        <td className="py-1.5 px-3.5 font-semibold text-slate-700">Rate of Interest</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">{mappedSanction.roiBasis || 'Fixed'}, reducing balance</td>
-                        <td className="py-1.5 px-3.5 text-right font-bold text-emerald-700">{mappedSanction.fixedRoi}% p.a.</td>
-                      </tr>
-                      <tr className="bg-slate-50/55">
-                        <td className="py-1.5 px-3.5 font-semibold text-slate-700">Annual Percentage Rate (APR)</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">Effective annualised cost of credit</td>
-                        <td className="py-1.5 px-3.5 text-right font-bold text-[#0B1F3A]">
-                          {mappedSanction.aprPercent ?? mappedSanction.fixedRoi}% p.a.
-                        </td>
-                      </tr>
-                      <tr className="bg-[#FAF8F3]/75">
-                        <td className="py-1.5 px-3.5 font-bold text-[#0B1F3A]">Loan Amount Sanctioned (A)</td>
-                        <td className="py-1.5 px-3.5 text-slate-600 font-medium">Gross Approved Facility</td>
-                        <td className="py-1.5 px-3.5 text-right font-extrabold text-emerald-800">{formatINR(mappedSanction.loanAmount)}</td>
-                      </tr>
-                      <tr className="bg-white">
-                        <td className="py-1.5 px-3.5 text-slate-700">Documentation and Enrolment Charges</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">One-time processing &amp; onboarding fee</td>
-                        <td className="py-1.5 px-3.5 text-right font-mono">{formatINR(mappedSanction.documentationCharges)}</td>
-                      </tr>
-                      <tr className="bg-slate-50/55">
-                        <td className="py-1.5 px-3.5 text-slate-700">GST on Documentation</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">{mappedSanction.gstRatePercent ?? 0}% Statutory Tax</td>
-                        <td className="py-1.5 px-3.5 text-right font-mono">{formatINR(mappedSanction.gstOnCharges)}</td>
-                      </tr>
-                      <tr className="bg-white">
-                        <td className="py-1.5 px-3.5 text-slate-700">Life Insurance Premium</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">Optional borrower credit shield</td>
-                        <td className="py-1.5 px-3.5 text-right font-mono">{formatINR(mappedSanction.lifeInsurancePremium)}</td>
-                      </tr>
-                      <tr className="bg-slate-50/55">
-                        <td className="py-1.5 px-3.5 text-slate-700">General Insurance Premium</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">Optional business / collateral cover</td>
-                        <td className="py-1.5 px-3.5 text-right font-mono">{formatINR(mappedSanction.generalInsurancePremium)}</td>
-                      </tr>
-                      <tr className="bg-white">
-                        <td className="py-1.5 px-3.5 text-slate-700">Stamp Duty</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">Statutory agreement franking</td>
-                        <td className="py-1.5 px-3.5 text-right font-mono">{formatINR(mappedSanction.stampDutyCharges)}</td>
-                      </tr>
-                      <tr className="bg-rose-50/60">
-                        <td className="py-1.5 px-3.5 font-bold text-rose-900">Total Charges Deducted (B)</td>
-                        <td className="py-1.5 px-3.5 text-rose-700/80 font-medium">Sum of upfront charges &amp; taxes</td>
-                        <td className="py-1.5 px-3.5 text-right font-bold text-rose-700 font-mono">{formatINR(mappedSanction.totalChargesDeducted)}</td>
-                      </tr>
-                      <tr className="bg-white">
-                        <td className="py-1.5 px-3.5 text-slate-700">Foreclosure of Existing Loan (C)</td>
-                        <td className="py-1.5 px-3.5 text-slate-500">Prior loan settlement adjustment</td>
-                        <td className="py-1.5 px-3.5 text-right font-mono">{formatINR(mappedSanction.existingLoanForeclosureAmount)}</td>
-                      </tr>
+                      {[
+                        {
+                          lLabel: 'Name of Applicant',
+                          lVal: mappedSanction.applicantName,
+                          lBold: true,
+                          rLabel: `Rate of Interest (${mappedSanction.roiBasis || 'Fixed'}, reducing balance)`,
+                          rVal: `${mappedSanction.fixedRoi}% p.a.`,
+                          rClass: 'font-bold text-emerald-700',
+                        },
+                        {
+                          lLabel: 'Co-applicant 1',
+                          lVal: mappedSanction.coApplicant1Name || 'None',
+                          rLabel: 'Annual Percentage Rate (APR)',
+                          rVal: `${mappedSanction.aprPercent ?? mappedSanction.fixedRoi}% p.a.`,
+                          rClass: 'font-bold text-[#0B1F3A]',
+                        },
+                        {
+                          lLabel: 'Co-applicant 2',
+                          lVal: mappedSanction.coApplicant2Name || 'None',
+                          rLabel: 'Loan Amount Sanctioned (A)',
+                          rVal: formatINR(mappedSanction.loanAmount),
+                          rLabelClass: 'font-bold text-[#0B1F3A]',
+                          rClass: 'font-extrabold text-emerald-800',
+                        },
+                        {
+                          lLabel: 'Loan Account Number',
+                          lVal: mappedSanction.loanAccountNo,
+                          lBold: true,
+                          rLabel: 'Documentation and Enrolment Charges',
+                          rVal: formatINR(mappedSanction.documentationCharges),
+                        },
+                        {
+                          lLabel: 'Loan Product / Scheme',
+                          lVal: mappedSanction.loanProduct,
+                          rLabel: `GST on Documentation (${mappedSanction.gstRatePercent ?? 0}%)`,
+                          rVal: formatINR(mappedSanction.gstOnCharges),
+                        },
+                        {
+                          lLabel: 'Tenure',
+                          lVal: mappedSanction.tenureDisplay || `${mappedSanction.tenureMonths} months`,
+                          rLabel: 'Life Insurance Premium (optional)',
+                          rVal: formatINR(mappedSanction.lifeInsurancePremium),
+                        },
+                        {
+                          lLabel: 'Repayment Frequency',
+                          lVal: mappedSanction.repaymentFrequency,
+                          rLabel: 'General Insurance Premium (optional)',
+                          rVal: formatINR(mappedSanction.generalInsurancePremium),
+                        },
+                        {
+                          lLabel: 'No. of Instalments',
+                          lVal: String(mappedSanction.numberOfEmis),
+                          rLabel: 'Stamp Duty',
+                          rVal: formatINR(mappedSanction.stampDutyCharges),
+                        },
+                        {
+                          lLabel: 'Instalment Amount (EMI)',
+                          lVal: formatINR(mappedSanction.tentativeEmiAmount),
+                          lBold: true,
+                          rLabel: 'Total Charges Deducted (B)',
+                          rVal: formatINR(mappedSanction.totalChargesDeducted),
+                          rBg: 'bg-rose-50/70',
+                          rLabelClass: 'font-bold text-rose-900',
+                          rClass: 'font-bold text-rose-700',
+                        },
+                        {
+                          lLabel: 'Loan Purpose',
+                          lVal: mappedSanction.loanPurpose,
+                          rLabel: 'Foreclosure of Existing Loan (C)',
+                          rVal: formatINR(mappedSanction.existingLoanForeclosureAmount),
+                        },
+                      ].map((row, idx) => (
+                        <tr key={row.lLabel} className={idx % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/45'}>
+                          <td className="py-1.5 px-3 text-slate-600 font-medium">{row.lLabel}</td>
+                          <td
+                            className={`py-1.5 px-3 text-right border-r border-slate-300 ${
+                              row.lBold ? 'font-bold text-[#0B1F3A]' : 'font-semibold text-slate-800'
+                            }`}
+                          >
+                            {row.lVal}
+                          </td>
+                          <td className={`py-1.5 px-3 ${row.rBg || ''} ${row.rLabelClass || 'text-slate-600'}`}>
+                            {row.rLabel}
+                          </td>
+                          <td
+                            className={`py-1.5 px-3 text-right font-mono ${row.rBg || ''} ${
+                              row.rClass || 'text-[#0B1F3A]'
+                            }`}
+                          >
+                            {row.rVal}
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                     <tfoot>
-                      <tr className="bg-emerald-50/90 border-t-2 border-emerald-600">
-                        <td colSpan={2} className="py-2 px-3.5 font-extrabold text-emerald-950 uppercase text-[11px]">
+                      <tr className="bg-emerald-50/95 border-t-2 border-emerald-600">
+                        <td
+                          colSpan={3}
+                          className="py-2 px-3 font-extrabold text-emerald-950 uppercase text-[11px]"
+                        >
                           Net Disbursement Payable (A − B − C)
                         </td>
-                        <td className="py-2 px-3.5 text-right font-extrabold text-emerald-900 font-mono">
+                        <td className="py-2 px-3 text-right font-extrabold text-emerald-900 font-mono">
                           {formatINR(mappedSanction.netDisbursementAmount)}
                         </td>
                       </tr>
