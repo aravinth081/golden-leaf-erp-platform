@@ -30,7 +30,8 @@ import {
   resolvePhysicalOperatingBranchId,
   findBranchByToken,
 } from '../../../../utils/branchScope';
-import { DobInput } from '../../../../components/ui';
+import { DobInput, LocationPincodeFields, type LocationPatch } from '../../../../components/ui';
+import { getPincodeDetailsSync } from '../../../../services/pincodeService';
 import { parseEditableInt, parseEditableNumber, toNumericValue } from '../../../../utils/numericInput';
 import { calculateAge, parseDobToDate } from '../../../../utils/dateUtils';
 import {
@@ -131,8 +132,19 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
   const [gender, setGender] = useState<'Male' | 'Female' | 'Other'>('Male');
   const [primaryMobile, setPrimaryMobile] = useState('');
   const [alternateMobile, setAlternateMobile] = useState('');
-  const [residentialAddress, setResidentialAddress] = useState('');
+  const [addressLine1, setAddressLine1] = useState('');
+  const [addressLine2, setAddressLine2] = useState('');
+  const [city, setCity] = useState('');
+  const [district, setDistrict] = useState('');
+  const [state, setState] = useState('');
   const [pinCode, setPinCode] = useState('');
+
+  const handleLocationChange = (patch: LocationPatch) => {
+    if (patch.city !== undefined) setCity(patch.city);
+    if (patch.district !== undefined) setDistrict(patch.district);
+    if (patch.state !== undefined) setState(patch.state);
+    if (patch.pinCode !== undefined) setPinCode(patch.pinCode);
+  };
   const [aadhaarNumber, setAadhaarNumber] = useState('');
   const [panNumber, setPanNumber] = useState('');
 
@@ -325,8 +337,13 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
     setGender(customer.gender);
     setPrimaryMobile(customer.primaryMobile);
     setAlternateMobile(customer.alternateMobile || '');
-    setResidentialAddress(customer.residentialAddress);
-    setPinCode(customer.pinCode);
+    setAddressLine1(customer.addressLine1 || customer.residentialAddress || '');
+    setAddressLine2(customer.addressLine2 || '');
+    const pinLookup = customer.pinCode ? getPincodeDetailsSync(customer.pinCode) : null;
+    setCity(customer.city || pinLookup?.city || '');
+    setDistrict(customer.district || pinLookup?.district || '');
+    setState(customer.state || pinLookup?.state || '');
+    setPinCode(customer.pinCode || '');
     setAadhaarNumber(customer.aadhaarNumber);
     setPanNumber(customer.panNumber);
 
@@ -452,8 +469,12 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
       gender,
       primaryMobile,
       alternateMobile,
-      residentialAddress,
-      pinCode,
+      addressLine1: addressLine1.trim(),
+      addressLine2: addressLine2.trim(),
+      city: city.trim(),
+      district: district.trim(),
+      state: state.trim(),
+      pinCode: pinCode.trim(),
       aadhaarNumber,
       panNumber,
       coApplicant: {
@@ -798,14 +819,40 @@ export const BusinessLoanApplicationModal: React.FC<BusinessLoanApplicationModal
                     />
                   </div>
 
-                  <div className="col-span-2">
-                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Full Residential Address & PIN Code</label>
-                    <input
-                      type="text"
-                      placeholder="Door No, Street, Village, PIN Code"
-                      value={residentialAddress}
-                      onChange={(e) => setResidentialAddress(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-medium"
+                  <div className="col-span-2 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">
+                          Address Line 1
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Door No, Building, Street Name"
+                          value={addressLine1}
+                          onChange={(e) => setAddressLine1(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-medium"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">
+                          Address Line 2
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Area, Locality, Landmark"
+                          value={addressLine2}
+                          onChange={(e) => setAddressLine2(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg font-medium"
+                        />
+                      </div>
+                    </div>
+                    <LocationPincodeFields
+                      pinFirst
+                      city={city}
+                      district={district}
+                      state={state}
+                      pinCode={pinCode}
+                      onChange={handleLocationChange}
                     />
                   </div>
                 </div>

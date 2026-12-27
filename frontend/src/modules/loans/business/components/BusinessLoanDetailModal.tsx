@@ -513,9 +513,19 @@ export const BusinessLoanDetailModal: React.FC<BusinessLoanDetailModalProps> = (
                       <div><span className="text-gray-500">PAN:</span> <span className="font-mono">{loan.panNumber || '—'}</span></div>
                       <div className="col-span-2">
                         <span className="text-gray-500">Address:</span>{' '}
-                        {loan.pinCode && !String(loan.residentialAddress || '').includes(loan.pinCode)
-                          ? `${loan.residentialAddress ? `${loan.residentialAddress}, ` : ''}PIN: ${loan.pinCode}`
-                          : loan.residentialAddress || loan.pinCode || '—'}
+                        {(() => {
+                          const baseAddress =
+                            [loan.addressLine1, loan.addressLine2, loan.city, loan.district, loan.state]
+                              .map((part) => (part || '').trim())
+                              .filter(Boolean)
+                              .join(', ') ||
+                            loan.residentialAddress ||
+                            '';
+                          if (loan.pinCode && !baseAddress.includes(loan.pinCode)) {
+                            return `${baseAddress ? `${baseAddress}, ` : ''}PIN: ${loan.pinCode}`;
+                          }
+                          return baseAddress || loan.pinCode || '—';
+                        })()}
                       </div>
                     </div>
 

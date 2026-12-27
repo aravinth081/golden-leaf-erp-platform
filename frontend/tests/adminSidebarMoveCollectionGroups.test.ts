@@ -39,7 +39,6 @@ for (const expectedLabel of [
   'Business Loans',
   'Final Approval & TXN Release',
   'Group Loans & Disbursements',
-  'Group Loan Interest Slabs',
   'Collection Groups',
 ]) {
   assert.ok(
@@ -47,6 +46,14 @@ for (const expectedLabel of [
     `Admin Loans & Approvals must include '${expectedLabel}'`
   );
 }
+assert.ok(
+  !loansBlock.includes("path: '/admin/loans/rate-slabs'"),
+  'Admin Loans & Approvals must not duplicate Group Loan Interest Slabs (kept under Loan Interest & Fee Settings)'
+);
+assert.ok(
+  adminBlock.includes("path: '/admin/loans/rate-slabs', label: 'Group Loan Interest & Fees', roles: ['admin']"),
+  'Admin Loan Interest & Fee Settings must contain the single Group Loan Interest & Fees entry'
+);
 assert.ok(
   loansBlock.includes("path: '/collection-groups', label: 'Collection Groups', roles: ['admin']"),
   'Admin Loans & Approvals must contain Collection Groups route'

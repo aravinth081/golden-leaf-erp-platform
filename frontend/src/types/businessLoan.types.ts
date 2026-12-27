@@ -107,6 +107,11 @@ export interface BusinessLoanRecord {
   primaryMobile: string;
   alternateMobile?: string;
   residentialAddress: string;
+  addressLine1?: string;
+  addressLine2?: string;
+  city?: string;
+  district?: string;
+  state?: string;
   pinCode: string;
   aadhaarNumber: string;
   panNumber: string;

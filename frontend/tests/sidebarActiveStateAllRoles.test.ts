@@ -29,8 +29,17 @@ const navSpecs: SidebarNavItemSpec[] = [
       { path: '/loans/business', label: 'Business Loans', roles: ['admin'] },
       { path: '/admin/loans?tab=approvals', label: 'Final Approval & TXN Release', roles: ['admin'] },
       { path: '/admin/loans', label: 'Group Loans & Disbursements', roles: ['admin'] },
-      { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest Slabs', roles: ['admin'] },
       { path: '/collection-groups', label: 'Collection Groups', roles: ['admin'] },
+    ],
+  },
+  {
+    path: '/admin/loans/rate-settings',
+    label: 'Loan Interest & Fee Settings',
+    roles: ['admin'],
+    subItems: [
+      { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest & Fees', roles: ['admin'] },
+      { path: '/admin/loans/gold-rate-slabs', label: 'Gold Loan Interest & Fees', roles: ['admin'] },
+      { path: '/admin/loans/business-rate-slabs', label: 'Business Loan Interest & Fees', roles: ['admin'] },
     ],
   },
   {
@@ -179,7 +188,7 @@ function assertSingleActive(
 // 1. Admin checks (fixes Final Approval vs Group Loans double highlight, rate-slabs vs base, FD, Today's Collections, Monitoring)
 assertSingleActive('admin', '/admin/loans', '?tab=approvals', '/loans', 'Loans & Approvals', '/admin/loans?tab=approvals');
 assertSingleActive('admin', '/admin/loans', '', '/loans', 'Loans & Approvals', '/admin/loans');
-assertSingleActive('admin', '/admin/loans/rate-slabs', '', '/loans', 'Loans & Approvals', '/admin/loans/rate-slabs');
+assertSingleActive('admin', '/admin/loans/rate-slabs', '', '/admin/loans/rate-settings', 'Loan Interest & Fee Settings', '/admin/loans/rate-slabs');
 assertSingleActive('admin', '/fixed-deposits/rates', '', '/fixed-deposits', 'Fixed Deposit (FD)', '/fixed-deposits/rates');
 assertSingleActive('admin', '/fixed-deposits', '', '/fixed-deposits', 'Fixed Deposit (FD)', '/fixed-deposits');
 assertSingleActive('admin', '/collections/weekly', '?view=today', '/collections-menu', 'Collections & Closing', '/collections/weekly?view=today');

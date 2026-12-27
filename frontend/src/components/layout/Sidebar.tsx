@@ -13,7 +13,7 @@ import {
   GitBranch, ShieldAlert, Activity, Settings,
   LogOut, CheckSquare, Lock, Printer, LayoutDashboard,
   ShieldCheck, FileCheck, CreditCard, CheckCircle2,
-  Wallet, Clock, X, BarChart3, UserCog, MapPin,
+  Wallet, Clock, X, BarChart3, MapPin,
   AlertTriangle, Calendar, Shield, Eye, Briefcase,
   Database, Server, ClipboardList, TrendingUp, Banknote, Coins,
   Landmark, Send, DollarSign, Building2, Percent
@@ -75,7 +75,6 @@ const navItems: NavItem[] = [
       { path: '/loans/business', label: 'Business Loans', roles: ['admin'] },
       { path: '/admin/loans?tab=approvals', label: 'Final Approval & TXN Release', roles: ['admin'] },
       { path: '/admin/loans', label: 'Group Loans & Disbursements', roles: ['admin'] },
-      { path: '/admin/loans/rate-slabs', label: 'Group Loan Interest Slabs', roles: ['admin'] },
       { path: '/collection-groups', label: 'Collection Groups', roles: ['admin'] },
     ],
   },
@@ -135,12 +134,6 @@ const navItems: NavItem[] = [
       { path: '/employee-reset', label: 'Reset Employee Password', roles: ['admin'] },
       { path: '/my-payslips', label: 'My Payslips', roles: ['admin'] },
     ],
-  },
-  {
-    path: '/admin/staff-profiles',
-    label: 'Staff Profiles',
-    icon: <UserCog size={20} />,
-    roles: ['admin'],
   },
   {
     path: '/admin/compensation',
@@ -482,7 +475,7 @@ export const Sidebar: React.FC = () => {
     navigate('/login', { replace: true });
   };
 
-  const filteredItems = navItems.filter((item) => {
+  const filteredItems = React.useMemo(() => navItems.filter((item) => {
     if (!userRole || !item.roles.includes(userRole)) return false;
     if (isAdminSession && item.path === '/fixed-deposits/referral') return false;
     if (
@@ -494,7 +487,14 @@ export const Sidebar: React.FC = () => {
       return false;
     }
     return true;
-  });
+  }), [userRole, isAdminSession]);
+
+  const toggleMenu = React.useCallback((itemPath: string, fallbackExpanded: boolean) => {
+    setExpandedMenus((prev) => {
+      const current = prev[itemPath] !== undefined ? prev[itemPath] : fallbackExpanded;
+      return { ...prev, [itemPath]: !current };
+    });
+  }, []);
 
   const handleLinkClick = () => {
     if (isMobile) {
@@ -700,14 +700,15 @@ export const Sidebar: React.FC = () => {
             const isActive = activeTarget.parentKey === itemKey;
             const hasSubItems = Boolean(item.subItems && item.subItems.length > 0);
             const hasActiveSubItem = isActive && Boolean(activeTarget.subPath);
-            const isExpanded = hasActiveSubItem || (expandedMenus[item.path] !== undefined ? expandedMenus[item.path] : isActive);
+            const fallbackExpanded = isActive || hasActiveSubItem;
+            const isExpanded = expandedMenus[item.path] !== undefined ? expandedMenus[item.path] : fallbackExpanded;
 
             return (
               <div key={item.path + item.label} className="flex flex-col">
                 {hasSubItems ? (
                   <div
                     onClick={() => {
-                      setExpandedMenus(prev => ({ ...prev, [item.path]: !prev[item.path] }));
+                      toggleMenu(item.path, fallbackExpanded);
                     }}
                     data-nav-active={isActive && !hasActiveSubItem ? "true" : undefined}
                     className={clsx(
@@ -735,7 +736,7 @@ export const Sidebar: React.FC = () => {
                       <span
                         onClick={(e) => {
                           e.stopPropagation();
-                          setExpandedMenus(prev => ({ ...prev, [item.path]: !prev[item.path] }));
+                          toggleMenu(item.path, fallbackExpanded);
                         }}
                         className="p-1 rounded hover:bg-white/10 text-[#D9E1EA] hover:text-white transition-colors cursor-pointer"
                         title="Toggle dropdown"

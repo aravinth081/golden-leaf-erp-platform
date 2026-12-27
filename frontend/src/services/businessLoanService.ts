@@ -18,6 +18,20 @@ const STORAGE_KEY = 'glf_business_loans_v2';
 
 export const REPEAT_BUSINESS_CUSTOMERS: any[] = [];
 
+/** Format structured residential address parts into a single comma-separated display string. */
+export function formatStructuredResidentialAddress(parts: {
+  addressLine1?: string;
+  addressLine2?: string;
+  city?: string;
+  district?: string;
+  state?: string;
+}): string {
+  return [parts.addressLine1, parts.addressLine2, parts.city, parts.district, parts.state]
+    .map((part) => (part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
 const INITIAL_BUSINESS_LOANS: BusinessLoanRecord[] = [
   {
     id: 'GLF-BL-2026-0003',
@@ -177,8 +191,8 @@ class BusinessLoanService {
         fatherOrSpouseName: loan.fatherOrSpouseName || 'Guardian',
         phone: loan.primaryMobile || '+91 98400 00000',
         alternatePhone: loan.alternateMobile,
-        address: `${loan.residentialAddress || ''}${loan.pinCode ? ', ' + loan.pinCode : ''}`,
-        city: loan.branchName || 'Main Branch',
+        address: `${loan.residentialAddress || ''}${loan.pinCode && !String(loan.residentialAddress || '').includes(loan.pinCode) ? ', ' + loan.pinCode : ''}`,
+        city: loan.city || loan.branchName || 'Main Branch',
         branchId: loan.branchId || 'BR-01',
         centerName: 'Business Loan Division',
         groupName: `${loan.businessName || 'Business Enterprise'} (${loan.businessCategory})`,
@@ -346,6 +360,11 @@ class BusinessLoanService {
         gender: existing.gender,
         alternateMobile: existing.alternateMobile,
         residentialAddress: existing.residentialAddress,
+        addressLine1: existing.addressLine1,
+        addressLine2: existing.addressLine2,
+        city: existing.city,
+        district: existing.district,
+        state: existing.state,
         pinCode: existing.pinCode,
         aadhaarNumber: existing.aadhaarNumber,
         panNumber: existing.panNumber,
@@ -394,8 +413,21 @@ class BusinessLoanService {
       gender: data.gender || 'Male',
       primaryMobile: data.primaryMobile || '',
       alternateMobile: data.alternateMobile || '',
-      residentialAddress: data.residentialAddress || '',
-      pinCode: data.pinCode || '',
+      residentialAddress:
+        data.residentialAddress?.trim() ||
+        formatStructuredResidentialAddress({
+          addressLine1: data.addressLine1,
+          addressLine2: data.addressLine2,
+          city: data.city,
+          district: data.district,
+          state: data.state,
+        }),
+      addressLine1: data.addressLine1?.trim() || undefined,
+      addressLine2: data.addressLine2?.trim() || undefined,
+      city: data.city?.trim() || undefined,
+      district: data.district?.trim() || undefined,
+      state: data.state?.trim() || undefined,
+      pinCode: data.pinCode?.trim() || '',
       aadhaarNumber: data.aadhaarNumber || '',
       panNumber: data.panNumber || '',
       coApplicant: data.coApplicant || {
