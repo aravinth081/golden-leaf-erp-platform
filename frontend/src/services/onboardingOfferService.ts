@@ -27,7 +27,10 @@ import {
   createStaffProfile,
   getStoredStaffProfiles,
 } from './staffService';
-import { isRelievedLockActive } from './employeeOffboardingSecurityService';
+import {
+  isRelievedLockActive,
+  normalizeExtendedProfilesArray,
+} from './employeeOffboardingSecurityService';
 import { generateOfficialOfferLetterPdf } from '../utils/offerLetterPdfClient';
 import { HR_EMP_KEYS, HR_EMPLOYEE_UPDATED_EVENT } from './hrEmployeeManagementService';
 import { PDF_ROLE_LABELS, type PDFEmployee, type PDFRole } from '../utils/employeeDirectoryMerge';
@@ -69,7 +72,24 @@ function readStore<T>(key: string, fallback: T): T {
   try {
     const raw = ls ? ls.getItem(key) : memoryFallbackStore.get(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      if (Array.isArray(parsed)) {
+        return parsed as T;
+      }
+      if (key === HR_EMP_KEYS.EXTENDED_PROFILES && parsed && typeof parsed === 'object') {
+        const migrated = normalizeExtendedProfilesArray(parsed) as unknown as EmployeeExtendedProfile[];
+        writeStore(key, migrated);
+        return migrated as unknown as T;
+      }
+      return fallback;
+    }
+    if (fallback !== null && typeof fallback === 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return fallback;
+      }
+    }
+    return parsed as T;
   } catch {
     return fallback;
   }

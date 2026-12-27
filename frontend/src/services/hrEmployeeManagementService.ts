@@ -75,7 +75,10 @@ import {
 } from './hrAttendanceService';
 import { getLeaveBalance, getStoredLeaveRequests } from './leaveService';
 import { resignationService } from './resignationService';
-import { executeAtomicRelievingDeactivation } from './employeeOffboardingSecurityService';
+import {
+  executeAtomicRelievingDeactivation,
+  normalizeExtendedProfilesArray,
+} from './employeeOffboardingSecurityService';
 import { type AttendanceExportPayload } from '../utils/hrAttendanceExport';
 
 export const HR_EMP_KEYS = {
@@ -113,7 +116,24 @@ function readJson<T>(key: string, fallback: T): T {
   try {
     const raw = ls.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      if (Array.isArray(parsed)) {
+        return parsed as T;
+      }
+      if (key === HR_EMP_KEYS.EXTENDED_PROFILES && parsed && typeof parsed === 'object') {
+        const migrated = normalizeExtendedProfilesArray(parsed) as unknown as EmployeeExtendedProfile[];
+        writeJson(key, migrated);
+        return migrated as unknown as T;
+      }
+      return fallback;
+    }
+    if (fallback !== null && typeof fallback === 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return fallback;
+      }
+    }
+    return parsed as T;
   } catch {
     return fallback;
   }
@@ -282,7 +302,8 @@ export function getEmployeeActionPermissions(role?: UserRole | string | null) {
 
 // ── Extended Profiles Read/Write ──
 function getAllExtendedProfiles(): EmployeeExtendedProfile[] {
-  return readJson<EmployeeExtendedProfile[]>(HR_EMP_KEYS.EXTENDED_PROFILES, []);
+  const raw = readJson<EmployeeExtendedProfile[]>(HR_EMP_KEYS.EXTENDED_PROFILES, []);
+  return normalizeExtendedProfilesArray(raw) as unknown as EmployeeExtendedProfile[];
 }
 
 function saveExtendedProfile(ext: EmployeeExtendedProfile): void {
@@ -361,7 +382,11 @@ export function getUnifiedEmployeeDirectory(
 
   const extList = getAllExtendedProfiles();
   const extMap = new Map<string, EmployeeExtendedProfile>();
-  for (const e of extList) extMap.set(e.employeeId.toLowerCase(), e);
+  for (const e of extList) {
+    if (e && typeof e === 'object' && typeof e.employeeId === 'string' && e.employeeId.trim()) {
+      extMap.set(e.employeeId.toLowerCase(), e);
+    }
+  }
 
   const vaultsRecord = getAllEmployeeDocVaults(actorRole);
   const vaultMap = new Map<string, DocumentVault>();

@@ -114,13 +114,42 @@ function getSessionStorageSafe(): Storage | null {
   return null;
 }
 
+export function normalizeExtendedProfilesArray(raw: unknown): Array<Record<string, any>> {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is Record<string, any> => Boolean(item && typeof item === 'object'));
+  }
+  if (raw && typeof raw === 'object') {
+    const out: Array<Record<string, any>> = [];
+    for (const [k, val] of Object.entries(raw as Record<string, any>)) {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const employeeId = String(val.employeeId || k || '').trim();
+      if (!employeeId) continue;
+      out.push({ ...val, employeeId });
+    }
+    return out;
+  }
+  return [];
+}
+
 function readJson<T>(key: string, fallback: T): T {
   const ls = getLocalStorageSafe();
   if (!ls) return fallback;
   try {
     const raw = ls.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      if (key === HR_EXT_PROFILES_KEY) {
+        return normalizeExtendedProfilesArray(parsed) as unknown as T;
+      }
+      return (Array.isArray(parsed) ? parsed : fallback) as T;
+    }
+    if (fallback !== null && typeof fallback === 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return fallback;
+      }
+    }
+    return parsed as T;
   } catch {
     return fallback;
   }
@@ -655,20 +684,35 @@ export function executeAtomicRelievingDeactivation(
   });
   if (masterChanged) writeJson(EMPLOYEES_MASTER_KEY, nextMaster);
 
-  // 3. Disable in HR Extended Profiles
-  const extProfiles = readJson<Record<string, any>>(HR_EXT_PROFILES_KEY, {});
-  const extKeys = Object.keys(extProfiles);
-  const matchingExtKey = extKeys.find((k) => normEmpId(k) === empId || normEmpId(extProfiles[k]?.employeeId) === empId);
-  if (matchingExtKey || empId) {
-    const keyToUse = matchingExtKey || empId;
-    extProfiles[keyToUse] = {
-      ...(extProfiles[keyToUse] || {}),
-      employeeId: empId,
-      employmentStatus: 'relieved',
-      relievingDate: params.effectiveRelievingDate,
-      updatedAt: nowIso,
-    };
-    writeJson(HR_EXT_PROFILES_KEY, extProfiles);
+  // 3. Disable in HR Extended Profiles (stored as EmployeeExtendedProfile[] array)
+  const extList = readJson<Array<Record<string, any>>>(HR_EXT_PROFILES_KEY, []);
+  const matchingExtIdx = extList.findIndex(
+    (entry) => entry && normEmpId(entry.employeeId) === empId
+  );
+  if (matchingExtIdx >= 0) {
+    const nextExtList = extList.map((entry, idx) =>
+      idx === matchingExtIdx
+        ? {
+            ...entry,
+            employeeId: entry.employeeId || empId,
+            employmentStatus: 'relieved',
+            relievingDate: params.effectiveRelievingDate,
+            updatedAt: nowIso,
+          }
+        : entry
+    );
+    writeJson(HR_EXT_PROFILES_KEY, nextExtList);
+  } else if (empId) {
+    const nextExtList = [
+      {
+        employeeId: empId,
+        employmentStatus: 'relieved',
+        relievingDate: params.effectiveRelievingDate,
+        updatedAt: nowIso,
+      },
+      ...extList,
+    ];
+    writeJson(HR_EXT_PROFILES_KEY, nextExtList);
   }
 
   // 4. Synchronize HR Exit Workflows record if one exists for this employee

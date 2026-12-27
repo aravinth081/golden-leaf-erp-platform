@@ -52,8 +52,9 @@ export function DataTable<T extends object = any>({
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
 
   const sortedData = useMemo(() => {
-    if (!sortKey) return data;
-    return [...data].sort((a, b) => {
+    const safeData = Array.isArray(data) ? data : [];
+    if (!sortKey) return safeData;
+    return [...safeData].sort((a, b) => {
       const aVal = (a as any)[sortKey];
       const bVal = (b as any)[sortKey];
       if (aVal == null) return 1;
