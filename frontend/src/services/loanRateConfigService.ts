@@ -40,6 +40,16 @@ export interface TaxableFeeConfig {
   internalDocumentationSharePercent?: number;
 }
 
+export interface PrecloseChargeConfig {
+  mode: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
+  value: number; // % when PERCENTAGE, INR when FLAT, 0 when WAIVED
+  minCharge?: number;
+  maxCharge?: number;
+  waiverReason?: string;
+  updatedAtIso?: string;
+  updatedByAdminName?: string;
+}
+
 export interface BusinessInsuranceConfig {
   arrangement:
     | 'FIXED_PREMIUM'
@@ -85,6 +95,7 @@ export interface LoanRateSlab {
   publishedAtIso?: string;
   appraiserCharge?: AppraiserChargeConfig;
   processingFee?: TaxableFeeConfig;
+  precloseCharge?: PrecloseChargeConfig;
   businessCombinedFee?: TaxableFeeConfig;
   businessInsurance?: BusinessInsuranceConfig;
 }
@@ -120,6 +131,7 @@ export interface RateConfigAuditLogEntry {
     | 'ARCHIVE_SLAB'
     | 'SAVE_BASELINE'
     | 'RESET_DEFAULTS'
+    | 'UPDATE_PRECLOSE_POLICY'
     | 'REJECTED_UNAUTHORIZED_ACCESS';
   product: RateLoanProduct;
   slabId?: string;
@@ -175,6 +187,7 @@ const HISTORY_STORAGE_KEY = 'glf_loan_rate_revision_history_v1';
 const AUDIT_STORAGE_KEY = 'glf_loan_rate_audit_logs_v1';
 const BASELINE_STORAGE_KEY = 'glf_loan_rate_approved_baselines_v1';
 const REFERENCED_SLABS_STORAGE_KEY = 'glf_loan_rate_referenced_ids_v1';
+const GOLD_PRECLOSE_POLICY_STORAGE_KEY = 'glf_gold_preclose_policy_v1';
 
 // ── Role Authority Helper ──
 
@@ -657,7 +670,14 @@ export function summarizeSlabCharges(slab: LoanRateSlab): string {
           ? `${slab.processingFee.value}%${slab.processingFee.taxPercent ? ` + ${slab.processingFee.taxPercent}% tax` : ''}`
           : `₹${slab.processingFee.value}${slab.processingFee.taxPercent ? ` + ${slab.processingFee.taxPercent}% tax` : ''}`
       : 'Waived';
-    return `Appraiser: ${app} | Processing: ${proc}`;
+    const pre = slab.precloseCharge
+      ? slab.precloseCharge.mode === 'WAIVED'
+        ? 'Waived (0%)'
+        : slab.precloseCharge.mode === 'FLAT'
+          ? `₹${slab.precloseCharge.value} Flat`
+          : `${slab.precloseCharge.value}%`
+      : 'Policy Default';
+    return `Appraiser: ${app} | Processing: ${proc} | Preclose: ${pre}`;
   }
   if (slab.product === 'BUSINESS') {
     const comb = slab.businessCombinedFee
@@ -1049,4 +1069,218 @@ export function restoreApprovedBaselineForProduct(params: {
   }
   emitLoanRateConfigUpdated(params.product);
   return restored;
+}
+
+// ── Admin-Only Gold Loan Pre-Close Charges & Waiver Policy ──
+
+export const DEFAULT_GOLD_PRECLOSE_POLICY: PrecloseChargeConfig = {
+  mode: 'PERCENTAGE',
+  value: 1,
+};
+
+/** Formats a PrecloseChargeConfig into a concise human-readable label. */
+export function formatPrecloseConfigLabel(cfg?: PrecloseChargeConfig): string {
+  if (!cfg) return 'Policy Default';
+  if (cfg.mode === 'WAIVED') return 'Waived (0% / ₹0)';
+  if (cfg.mode === 'FLAT') return `Flat ₹${Math.round(Number(cfg.value) || 0).toLocaleString('en-IN')}`;
+  return `${Number(cfg.value) || 0}% of Principal`;
+}
+
+/** Reads the Admin-configured Gold Loan Pre-Close Policy (defaults to 1% of Principal). */
+export function getGoldPreclosePolicy(): PrecloseChargeConfig {
+  try {
+    const store = getStorageSafe();
+    const raw = store?.getItem(GOLD_PRECLOSE_POLICY_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GOLD_PRECLOSE_POLICY };
+    const parsed = JSON.parse(raw) as PrecloseChargeConfig;
+    if (!parsed || !['PERCENTAGE', 'FLAT', 'WAIVED'].includes(parsed.mode)) {
+      return { ...DEFAULT_GOLD_PRECLOSE_POLICY };
+    }
+    return {
+      mode: parsed.mode,
+      value: parsed.mode === 'WAIVED' ? 0 : Math.max(0, Number(parsed.value) || 0),
+      minCharge: parsed.minCharge !== undefined ? Number(parsed.minCharge) : undefined,
+      maxCharge: parsed.maxCharge !== undefined ? Number(parsed.maxCharge) : undefined,
+      waiverReason: parsed.waiverReason,
+      updatedAtIso: parsed.updatedAtIso,
+      updatedByAdminName: parsed.updatedByAdminName,
+    };
+  } catch {
+    return { ...DEFAULT_GOLD_PRECLOSE_POLICY };
+  }
+}
+
+/** Saves or waives Gold Loan Pre-Close Charges (strictly enforced for Admin authority only). */
+export function saveGoldPreclosePolicy(params: {
+  config: Omit<PrecloseChargeConfig, 'updatedAtIso' | 'updatedByAdminName'>;
+  reason?: string;
+  applyToExistingSlabs?: boolean;
+  actor?: RateConfigActorContext | null;
+}): PrecloseChargeConfig {
+  assertAdminRateAuthority(params.actor, 'configure Gold Loan pre-close charges or waiver');
+
+  const mode = params.config.mode;
+  const rawValue = mode === 'WAIVED' ? 0 : Number(params.config.value);
+  if (!Number.isFinite(rawValue) || rawValue < 0) {
+    throw new Error('Pre-close charge value must be 0 or greater.');
+  }
+  if (mode === 'PERCENTAGE' && rawValue > 100) {
+    throw new Error('Pre-close percentage cannot exceed 100%.');
+  }
+
+  const adminLabel = params.actor?.displayName || params.actor?.email || params.actor?.uid || 'Administrator';
+  const nowIso = new Date().toISOString();
+  const prevPolicy = getGoldPreclosePolicy();
+
+  const saved: PrecloseChargeConfig = {
+    mode,
+    value: mode === 'WAIVED' ? 0 : Number(rawValue.toFixed(2)),
+    minCharge: params.config.minCharge !== undefined && Number.isFinite(Number(params.config.minCharge))
+      ? Math.max(0, Number(params.config.minCharge))
+      : undefined,
+    maxCharge: params.config.maxCharge !== undefined && Number.isFinite(Number(params.config.maxCharge))
+      ? Math.max(0, Number(params.config.maxCharge))
+      : undefined,
+    waiverReason: mode === 'WAIVED' ? (params.config.waiverReason || '').trim() || undefined : undefined,
+    updatedAtIso: nowIso,
+    updatedByAdminName: adminLabel,
+  };
+
+  writeJsonValue(GOLD_PRECLOSE_POLICY_STORAGE_KEY, saved);
+  syncCollectionToCloud('loanRatePolicies', 'GOLD_PRECLOSE', saved);
+
+  if (params.applyToExistingSlabs) {
+    const all = getLoanRateSlabs();
+    const updatedSlabs = all.map((s) =>
+      s.product === 'GOLD' && s.precloseCharge !== undefined
+        ? { ...s, precloseCharge: undefined }
+        : s
+    );
+    writeJsonValue(SLABS_STORAGE_KEY, updatedSlabs);
+  }
+
+  const auditReason = (params.reason || saved.waiverReason || 'Admin updated Gold Loan pre-close policy').trim();
+  appendRateConfigAuditLog({
+    action: 'UPDATE_PRECLOSE_POLICY',
+    product: 'GOLD',
+    actorUid: params.actor?.uid || 'ADMIN',
+    actorRole: params.actor?.role || 'admin',
+    actorLabel: adminLabel,
+    details: `Pre-close policy changed from [${formatPrecloseConfigLabel(prevPolicy)}] to [${formatPrecloseConfigLabel(saved)}]. Reason: ${auditReason}`,
+  });
+
+  emitLoanRateConfigUpdated('GOLD');
+  return saved;
+}
+
+/** Computes rupee pre-close charge amount and effective percentage from a PrecloseChargeConfig. */
+export function computeGoldPrecloseCharge(
+  principal: number,
+  cfg?: PrecloseChargeConfig
+): {
+  mode: PrecloseChargeConfig['mode'];
+  chargePercent: number;
+  chargeAmount: number;
+  label: string;
+  waiverReason?: string;
+} {
+  const effectiveCfg = cfg || getGoldPreclosePolicy();
+  const safePrincipal = Math.max(0, Number(principal) || 0);
+
+  if (effectiveCfg.mode === 'WAIVED' || safePrincipal <= 0) {
+    return {
+      mode: 'WAIVED',
+      chargePercent: 0,
+      chargeAmount: 0,
+      label: 'Preclose Waived (₹0)',
+      waiverReason: effectiveCfg.waiverReason,
+    };
+  }
+
+  if (effectiveCfg.mode === 'FLAT') {
+    const flatPaise = clampChargePaise(
+      toPaise(Math.max(0, Number(effectiveCfg.value) || 0)),
+      effectiveCfg.minCharge,
+      effectiveCfg.maxCharge
+    );
+    const chargeAmount = roundINRFromPaise(flatPaise);
+    const effectivePct = safePrincipal > 0 ? roundTwo((chargeAmount / safePrincipal) * 100) : 0;
+    return {
+      mode: 'FLAT',
+      chargePercent: effectivePct,
+      chargeAmount,
+      label: `Flat ₹${chargeAmount.toLocaleString('en-IN')}`,
+    };
+  }
+
+  const pct = Math.max(0, Number(effectiveCfg.value) || 0);
+  const rawPaise = Math.round((toPaise(safePrincipal) * pct) / 100);
+  const clamped = clampChargePaise(rawPaise, effectiveCfg.minCharge, effectiveCfg.maxCharge);
+  const chargeAmount = roundINRFromPaise(clamped);
+
+  if (chargeAmount <= 0 && pct === 0) {
+    return {
+      mode: 'WAIVED',
+      chargePercent: 0,
+      chargeAmount: 0,
+      label: 'Preclose Waived (0%)',
+      waiverReason: effectiveCfg.waiverReason,
+    };
+  }
+
+  return {
+    mode: 'PERCENTAGE',
+    chargePercent: pct,
+    chargeAmount,
+    label: `${pct}% Preclosure Charges`,
+  };
+}
+
+/** Resolves applicable Gold Loan pre-close charge for a specific loan (slab override or Admin policy). */
+export function resolveGoldLoanPrecloseCharge(params: {
+  loan?: {
+    rateSlabId?: string | null;
+    branchId?: string | null;
+    tenureMonths?: number;
+    sanctionedLoanAmount?: number;
+  } | null;
+  principal: number;
+}): {
+  mode: PrecloseChargeConfig['mode'];
+  chargePercent: number;
+  chargeAmount: number;
+  label: string;
+  waiverReason?: string;
+  source: 'SLAB' | 'POLICY';
+  slabName?: string;
+} {
+  const { loan, principal } = params;
+  const goldSlabs = getLoanRateSlabs('GOLD');
+  let matchedSlab: LoanRateSlab | null = null;
+
+  if (loan?.rateSlabId) {
+    matchedSlab = goldSlabs.find((s) => s.id === loan.rateSlabId) || null;
+  }
+  if (!matchedSlab && loan) {
+    matchedSlab = resolveActiveRateSlab({
+      product: 'GOLD',
+      tenure: loan.tenureMonths || 12,
+      tenureUnit: 'Months',
+      principal: loan.sanctionedLoanAmount || principal || 0,
+      branchId: loan.branchId || undefined,
+    });
+  }
+
+  if (matchedSlab?.precloseCharge) {
+    return {
+      ...computeGoldPrecloseCharge(principal, matchedSlab.precloseCharge),
+      source: 'SLAB',
+      slabName: matchedSlab.slabName,
+    };
+  }
+
+  return {
+    ...computeGoldPrecloseCharge(principal, getGoldPreclosePolicy()),
+    source: 'POLICY',
+  };
 }

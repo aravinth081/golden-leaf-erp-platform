@@ -20,15 +20,20 @@ import { getStoredBranches } from '../../services/branchService';
 import {
   calculateLoanPricingFromSlab,
   changeLoanRateSlabStatus,
+  computeGoldPrecloseCharge,
+  formatPrecloseConfigLabel,
   getApprovedBaselineForProduct,
   getCurrentISTDateKey,
+  getGoldPreclosePolicy,
   getLoanRateSlabs,
   isAuthorizedRateAdminRole,
   NO_AUTHORIZED_SLAB_ERROR,
   resolveActiveRateSlab,
   restoreApprovedBaselineForProduct,
   saveApprovedBaselineForProduct,
+  saveGoldPreclosePolicy,
   type LoanRateSlab,
+  type PrecloseChargeConfig,
   type RateConfigActorContext,
   type RateTenureUnit,
 } from '../../services/loanRateConfigService';
@@ -54,6 +59,15 @@ export const GoldLoanRateSlabsPage: React.FC = () => {
   const [editingSlab, setEditingSlab] = useState<LoanRateSlab | null>(null);
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [resetReason, setResetReason] = useState('Restore Admin-approved Gold Loan baseline');
+
+  // Admin-Only Pre-Close Charge & Waiver Policy
+  const [preclosePolicy, setPreclosePolicy] = useState<PrecloseChargeConfig>(() => getGoldPreclosePolicy());
+  const [precloseMode, setPrecloseMode] = useState<PrecloseChargeConfig['mode']>(() => preclosePolicy.mode);
+  const [precloseValue, setPrecloseValue] = useState<string>(() =>
+    preclosePolicy.mode === 'WAIVED' ? '0' : String(preclosePolicy.value)
+  );
+  const [precloseReason, setPrecloseReason] = useState<string>(() => preclosePolicy.waiverReason || '');
+  const [applyToSlabs, setApplyToSlabs] = useState<boolean>(false);
 
   // Live Registration Preview inputs
   const [previewPrincipal, setPreviewPrincipal] = useState<string>('100000');
@@ -163,6 +177,82 @@ export const GoldLoanRateSlabsPage: React.FC = () => {
     }
   };
 
+  const applyPreclosePolicyUpdate = (
+    nextConfig: Omit<PrecloseChargeConfig, 'updatedAtIso' | 'updatedByAdminName'>,
+    reasonText: string
+  ) => {
+    try {
+      const saved = saveGoldPreclosePolicy({
+        config: nextConfig,
+        reason: reasonText,
+        applyToExistingSlabs: applyToSlabs,
+        actor,
+      });
+      setPreclosePolicy(saved);
+      setPrecloseMode(saved.mode);
+      setPrecloseValue(saved.mode === 'WAIVED' ? '0' : String(saved.value));
+      setPrecloseReason(saved.waiverReason || '');
+      if (applyToSlabs) {
+        refreshSlabs();
+        setApplyToSlabs(false);
+      }
+      addToast({
+        type: 'success',
+        title: saved.mode === 'WAIVED' ? 'Pre-Close Charges Waived' : 'Pre-Close Charges Updated',
+        message: `Admin pre-close setting updated to ${formatPrecloseConfigLabel(saved)}.`,
+      });
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Pre-Close Update Failed', message: err?.message });
+    }
+  };
+
+  const handleSavePreclose = () => {
+    const numericVal = precloseMode === 'WAIVED' ? 0 : Number(precloseValue);
+    if (!Number.isFinite(numericVal) || numericVal < 0) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Charge',
+        message: 'Enter a valid pre-close charge value (>= 0).',
+      });
+      return;
+    }
+    if (precloseMode === 'PERCENTAGE' && numericVal > 100) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Percentage',
+        message: 'Pre-close percentage cannot exceed 100%.',
+      });
+      return;
+    }
+    applyPreclosePolicyUpdate(
+      {
+        mode: precloseMode,
+        value: numericVal,
+        waiverReason: precloseMode === 'WAIVED' ? precloseReason.trim() || undefined : undefined,
+      },
+      precloseReason.trim() || `Admin configured pre-close charges (${precloseMode})`
+    );
+  };
+
+  const handleQuickWaiveToggle = () => {
+    if (preclosePolicy.mode === 'WAIVED') {
+      applyPreclosePolicyUpdate(
+        { mode: 'PERCENTAGE', value: 1 },
+        'Admin restored standard 1% pre-close charge'
+      );
+      return;
+    }
+    applyPreclosePolicyUpdate(
+      {
+        mode: 'WAIVED',
+        value: 0,
+        waiverReason: precloseReason.trim() || 'Admin full pre-closure waiver',
+      },
+      precloseReason.trim() || 'Admin waived Gold Loan pre-close charges'
+    );
+  };
+
+  const slabsWithCustomPrecloseCount = slabs.filter((s) => s.precloseCharge !== undefined).length;
   const baselineSlabs = getApprovedBaselineForProduct('GOLD');
 
   return (
@@ -243,6 +333,133 @@ export const GoldLoanRateSlabsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Admin-Only Pre-Close Charge & Waiver Policy Card */}
+      <div className="bg-white rounded-2xl border border-[#D4AF37]/40 shadow-sm p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="font-display font-semibold text-sm text-[#0B1F3A]">
+                Gold Loan Pre-Close Charges &amp; Waiver Settings
+              </h3>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0B1F3A] text-[#F5D061]">
+                Admin Only Edit
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                  preclosePolicy.mode === 'WAIVED'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                Current: {formatPrecloseConfigLabel(preclosePolicy)}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Edit the pre-closure percentage/flat fee or waive pre-close charges completely during Vault Redemption &amp; Handover. Only Admin can modify or waive this setting.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleQuickWaiveToggle}
+            className={`h-9 px-3.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer ${
+              preclosePolicy.mode === 'WAIVED'
+                ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+            }`}
+          >
+            {preclosePolicy.mode === 'WAIVED' ? 'Restore 1% Charge' : 'Waive Pre-Close (0%)'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end text-xs">
+          <div className="sm:col-span-3">
+            <label className="block font-bold text-slate-700 mb-1">Pre-Close Charge Type</label>
+            <select
+              value={precloseMode}
+              onChange={(e) => {
+                const next = e.target.value as PrecloseChargeConfig['mode'];
+                setPrecloseMode(next);
+                if (next === 'WAIVED') setPrecloseValue('0');
+                else if (precloseValue === '0' || precloseValue === '') setPrecloseValue('1');
+              }}
+              className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white font-semibold text-[#0B1F3A]"
+            >
+              <option value="PERCENTAGE">Percentage of Principal (%)</option>
+              <option value="FLAT">Flat Amount (₹)</option>
+              <option value="WAIVED">Waiver (No Charge — ₹0)</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block font-bold text-slate-700 mb-1">
+              {precloseMode === 'FLAT' ? 'Charge Amount (₹)' : 'Charge Rate (%)'}
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={precloseMode === 'PERCENTAGE' ? 100 : undefined}
+              step="0.01"
+              disabled={precloseMode === 'WAIVED'}
+              value={precloseMode === 'WAIVED' ? '0' : precloseValue}
+              onChange={(e) => setPrecloseValue(e.target.value)}
+              className="w-full h-9 px-3 rounded-xl border border-slate-200 font-bold text-[#0B1F3A] disabled:bg-slate-100 disabled:text-slate-400"
+            />
+          </div>
+
+          <div className="sm:col-span-5">
+            <label className="block font-bold text-slate-700 mb-1">
+              {precloseMode === 'WAIVED' ? 'Waiver Reason / Note (Optional)' : 'Audit Note (Optional)'}
+            </label>
+            <input
+              type="text"
+              value={precloseReason}
+              onChange={(e) => setPrecloseReason(e.target.value)}
+              placeholder={
+                precloseMode === 'WAIVED'
+                  ? 'e.g. Goodwill / Festival full pre-close waiver'
+                  : 'e.g. Updated institutional pre-closure charge'
+              }
+              className="w-full h-9 px-3 rounded-xl border border-slate-200"
+            />
+          </div>
+
+          <div className="sm:col-span-2 flex justify-end">
+            <button
+              type="button"
+              onClick={handleSavePreclose}
+              className="w-full h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#143058] text-[#F5D061] font-bold text-xs shadow-xs cursor-pointer"
+            >
+              Save Pre-Close
+            </button>
+          </div>
+        </div>
+
+        {(slabsWithCustomPrecloseCount > 0 || preclosePolicy.updatedByAdminName) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
+            {slabsWithCustomPrecloseCount > 0 && (
+              <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+                <input
+                  type="checkbox"
+                  checked={applyToSlabs}
+                  onChange={(e) => setApplyToSlabs(e.target.checked)}
+                  className="rounded accent-[#0B1F3A]"
+                />
+                <span>
+                  Also clear custom pre-close overrides on {slabsWithCustomPrecloseCount} slab(s) so all slabs follow this policy
+                </span>
+              </label>
+            )}
+            {preclosePolicy.updatedByAdminName && preclosePolicy.updatedAtIso && (
+              <span className="ml-auto">
+                Last saved by <strong>{preclosePolicy.updatedByAdminName}</strong> on{' '}
+                {new Date(preclosePolicy.updatedAtIso).toLocaleString('en-IN')}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Gold Loan Slabs Table */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
@@ -266,6 +483,7 @@ export const GoldLoanRateSlabsPage: React.FC = () => {
                 <th className="py-3 px-3">Method</th>
                 <th className="py-3 px-3">Appraiser Charges</th>
                 <th className="py-3 px-3">Processing Fee</th>
+                <th className="py-3 px-3">Preclose Charges</th>
                 <th className="py-3 px-3">Branch Scope</th>
                 <th className="py-3 px-3">Effective Date</th>
                 <th className="py-3 px-3 text-center">Status</th>
@@ -275,7 +493,7 @@ export const GoldLoanRateSlabsPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {visibleSlabs.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 px-6 text-center text-slate-500 text-xs">
+                  <td colSpan={10} className="py-10 px-6 text-center text-slate-500 text-xs">
                     No Gold Loan rate slabs configured yet. Click <strong>Add Rate Slab</strong> to publish an authorized slab manually.
                   </td>
                 </tr>
@@ -303,6 +521,23 @@ export const GoldLoanRateSlabsPage: React.FC = () => {
                         : slab.processingFee?.mode === 'PERCENTAGE'
                           ? `${slab.processingFee.value}%${slab.processingFee.taxPercent ? ` + ${slab.processingFee.taxPercent}% tax` : ''}`
                           : `₹${slab.processingFee?.value || 0}${slab.processingFee?.taxPercent ? ` + ${slab.processingFee.taxPercent}% tax` : ''}`}
+                    </td>
+                    <td className="py-3 px-3 font-semibold">
+                      {slab.precloseCharge ? (
+                        <span
+                          className={
+                            slab.precloseCharge.mode === 'WAIVED'
+                              ? 'text-emerald-700'
+                              : 'text-amber-800'
+                          }
+                        >
+                          {formatPrecloseConfigLabel(slab.precloseCharge)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">
+                          Policy ({formatPrecloseConfigLabel(preclosePolicy)})
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       {slab.branchScopeMode === 'ALL' ? 'All Branches' : `${slab.branchIds.length} Branch(es)`}
@@ -422,6 +657,20 @@ export const GoldLoanRateSlabsPage: React.FC = () => {
             <div><span className="text-slate-500 block">Total Amount Payable</span><strong>₹{previewMatch.totalAmountPayable.toLocaleString('en-IN')}</strong></div>
             <div><span className="text-slate-500 block">Matched Slab</span><strong>{previewMatch.slab.slabName}</strong></div>
             <div><span className="text-slate-500 block">Effective Total Cost</span><strong>{previewMatch.effectiveAnnualizedCostPercent}% p.a.</strong></div>
+            <div>
+              <span className="text-slate-500 block">If Pre-Closed</span>
+              <strong className="text-amber-800">
+                {(() => {
+                  const res = computeGoldPrecloseCharge(
+                    Number(previewPrincipal) || 0,
+                    previewMatch.slab.precloseCharge || preclosePolicy
+                  );
+                  return res.mode === 'WAIVED'
+                    ? 'Waived (₹0)'
+                    : `₹${res.chargeAmount.toLocaleString('en-IN')} (${res.label})`;
+                })()}
+              </strong>
+            </div>
           </div>
         ) : (
           <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">

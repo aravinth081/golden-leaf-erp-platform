@@ -86,6 +86,20 @@ const navSpecs: SidebarNavItemSpec[] = [
       { path: '/hr-payroll?tab=ctc', label: 'Salary Structure & Revisions', roles: ['hr_payroll_manager'] },
     ],
   },
+  {
+    path: '/collections-hr',
+    label: 'Collections',
+    roles: ['hr_payroll_manager'],
+    subItems: [
+      { path: '/collections/dashboard', label: 'Collection Performance', roles: ['hr_payroll_manager'] },
+      { path: '/collections/daily', label: 'Daily Collections', roles: ['hr_payroll_manager'] },
+      { path: '/collections/weekly', label: 'Weekly Collection', roles: ['hr_payroll_manager'] },
+      { path: '/collections/weekly?view=today', label: "Today's Collections", roles: ['hr_payroll_manager'] },
+      { path: '/collections/advance', label: 'Advance Collection', roles: ['hr_payroll_manager'] },
+      { path: '/collections/pending', label: 'Pending Collection', roles: ['hr_payroll_manager'] },
+      { path: '/collections/history', label: 'Collection History', roles: ['hr_payroll_manager'] },
+    ],
+  },
 
   // Branch Manager
   { path: '/dashboard', label: 'Dashboard', roles: ['branch_manager'] },
@@ -123,6 +137,9 @@ const navSpecs: SidebarNavItemSpec[] = [
       { path: '/loans/business', label: 'Business Loans', roles: ['credit_manager'] },
     ],
   },
+  { path: '/customers', label: 'Manage Customers', roles: ['credit_manager'] },
+  { path: '/loans/group', label: 'Manage Group Loan', roles: ['credit_manager'] },
+  { path: '/loans/gold?view=manage', label: 'Manage Gold Loan', roles: ['credit_manager'] },
   { path: '/fixed-deposits/referral', label: 'FD Lead Referral', roles: ['credit_manager'] },
 
   // CRO
@@ -207,6 +224,10 @@ assertSingleActive('branch_manager', '/loans/gold', '', '/loans', 'Loans', '/loa
 for (const p of ['/verification/customer', '/verification/kyc', '/verification/docs', '/verification/recommend', '/verification/approval']) {
   assertSingleActive('credit_manager', p, '', '/loans', 'Loans', '/verification/customer');
 }
+assertSingleActive('credit_manager', '/customers', '', '/customers', 'Manage Customers', null);
+assertSingleActive('credit_manager', '/loans/group', '', '/loans/group', 'Manage Group Loan', null);
+assertSingleActive('credit_manager', '/loans/gold', '?view=manage', '/loans/gold?view=manage', 'Manage Gold Loan', null);
+assertSingleActive('credit_manager', '/loans/gold', '', '/loans', 'Loans', '/loans/gold');
 assertSingleActive('credit_manager', '/fixed-deposits/referral', '', '/fixed-deposits/referral', 'FD Lead Referral', null);
 
 // 4. CRO checks
@@ -217,6 +238,10 @@ assertSingleActive('collection_agent', '/client/enrollment', '', '/loans', 'Loan
 // 5. HR & Payroll Manager checks
 assertSingleActive('hr_payroll_manager', '/hr-payroll', '', '/hr-payroll', 'HR & Payroll Finance', '/hr-payroll');
 assertSingleActive('hr_payroll_manager', '/hr-payroll', '?tab=ctc', '/hr-payroll', 'HR & Payroll Finance', '/hr-payroll?tab=ctc');
+assertSingleActive('hr_payroll_manager', '/collections/dashboard', '', '/collections-hr', 'Collections', '/collections/dashboard');
+assertSingleActive('hr_payroll_manager', '/collections/daily', '', '/collections-hr', 'Collections', '/collections/daily');
+assertSingleActive('hr_payroll_manager', '/collections/weekly', '?view=today', '/collections-hr', 'Collections', '/collections/weekly?view=today');
+assertSingleActive('hr_payroll_manager', '/collections/weekly', '', '/collections-hr', 'Collections', '/collections/weekly');
 assertSingleActive('hr_payroll_manager', '/employee-management/directory', '', '/employee-management', 'Employee Management', '/employee-management/directory');
 assertSingleActive('hr_payroll_manager', '/employee-management/exit', '', '/employee-management', 'Employee Management', '/employee-management/exit');
 

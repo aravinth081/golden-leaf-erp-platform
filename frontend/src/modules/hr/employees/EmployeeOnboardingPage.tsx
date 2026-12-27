@@ -34,10 +34,13 @@ import {
   generateNextEmployeeIdForOnboarding,
   getOnboardingRecords,
   getOfferLetters,
+  getReportingManagersForBranch,
   subscribeOnboardingSync,
   verifyOnboardingKycAndBgv,
 } from '../../../services/onboardingOfferService';
 import type { OnboardingCandidateRecord } from '../../../types/offerLetter.types';
+import { DobInput, LocationPincodeFields, type LocationPatch } from '../../../components/ui';
+import { formatDobToIso, parseDobToDate } from '../../../utils/dateUtils';
 import { HREmployeeHeaderBar, useHREmployeeSync } from './HREmployeeShared';
 
 export const EmployeeOnboardingPage: React.FC = () => {
@@ -79,8 +82,20 @@ export const EmployeeOnboardingPage: React.FC = () => {
   const [gender, setGender] = useState<'Male' | 'Female' | 'Other' | ''>('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
-  const [residentialAddress, setResidentialAddress] = useState('');
+  const [addressLine1, setAddressLine1] = useState('');
+  const [addressLine2, setAddressLine2] = useState('');
+  const [city, setCity] = useState('');
+  const [district, setDistrict] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [pinCode, setPinCode] = useState('');
   const [emergencyContactName, setEmergencyContactName] = useState('');
+
+  const handleLocationChange = (patch: LocationPatch) => {
+    if (patch.city !== undefined) setCity(patch.city);
+    if (patch.district !== undefined) setDistrict(patch.district);
+    if (patch.state !== undefined) setStateName(patch.state);
+    if (patch.pinCode !== undefined) setPinCode(patch.pinCode);
+  };
   const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
   const [profilePhotoUrl, setProfilePhotoUrl] = useState('');
 
@@ -90,7 +105,30 @@ export const EmployeeOnboardingPage: React.FC = () => {
   const [department, setDepartment] = useState('Field Operations & Collections');
   const [designation, setDesignation] = useState('Customer Relationship Officer');
   const [role, setRole] = useState<OnboardingCandidateRecord['assignedRole']>('CRO');
-  const [reportingManagerName, setReportingManagerName] = useState('');
+  const initialManagers = useMemo(
+    () => getReportingManagersForBranch(branches[0]?.id || 'BR-01'),
+    [branches]
+  );
+  const [reportingManagerName, setReportingManagerName] = useState(() => initialManagers[0]?.name || '');
+  const [isCustomReportingManager, setIsCustomReportingManager] = useState(false);
+
+  const selectedBranchManagers = useMemo(() => {
+    void tick;
+    void localSync;
+    return getReportingManagersForBranch(branchId);
+  }, [branchId, tick, localSync]);
+
+  const handleBranchChange = (nextBranchId: string) => {
+    setBranchId(nextBranchId);
+    const nextManagers = getReportingManagersForBranch(nextBranchId);
+    if (nextManagers.length > 0) {
+      setReportingManagerName(nextManagers[0].name);
+      setIsCustomReportingManager(false);
+    } else {
+      setReportingManagerName('');
+      setIsCustomReportingManager(false);
+    }
+  };
   const [employmentType, setEmploymentType] = useState<EmploymentType>('full_time');
   const [joiningDate, setJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [workLocation, setWorkLocation] = useState('');
@@ -191,20 +229,112 @@ export const EmployeeOnboardingPage: React.FC = () => {
     );
   }
 
+  const sanitizeTenDigitPhone = (raw: string) => raw.replace(/\D/g, '').slice(0, 10);
+
+  const sanitizeAadhaarNumber = (raw: string) => raw.replace(/\D/g, '').slice(0, 12);
+
+  const sanitizePanNumber = (raw: string) => {
+    const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    let out = '';
+    for (let i = 0; i < clean.length && out.length < 10; i++) {
+      const ch = clean[i];
+      const pos = out.length;
+      if (pos < 5 || pos === 9) {
+        if (/[A-Z]/.test(ch)) out += ch;
+      } else if (/[0-9]/.test(ch)) {
+        out += ch;
+      }
+    }
+    return out;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (mobile.length !== 10) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Mobile Number',
+        message: 'Mobile Number must be exactly 10 digits.',
+      });
+      return;
+    }
+    if (emergencyContactPhone && emergencyContactPhone.length !== 10) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Emergency Contact Phone',
+        message: 'Emergency Contact Phone must be exactly 10 digits.',
+      });
+      return;
+    }
+    if (dob.trim() && !parseDobToDate(dob)) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Date of Birth',
+        message: 'Please enter a valid Date of Birth (DD-MM-YYYY) or pick one from the calendar.',
+      });
+      return;
+    }
+    if (panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber)) {
+      addToast({
+        type: 'error',
+        title: 'Invalid PAN Number',
+        message: 'PAN Number must follow the 10-character rule: ABCDE1234F (5 letters, 4 digits, 1 letter).',
+      });
+      return;
+    }
+    if (aadhaarNumber && !/^\d{12}$/.test(aadhaarNumber)) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Aadhaar Number',
+        message: 'Aadhaar Number must be exactly 12 numeric digits.',
+      });
+      return;
+    }
+    const cleanLine1 = addressLine1.trim();
+    const cleanLine2 = addressLine2.trim();
+    const cleanCity = city.trim();
+    const cleanDistrict = district.trim();
+    const cleanState = stateName.trim();
+    const cleanPin = pinCode.replace(/\D/g, '').slice(0, 6);
+    if (!cleanLine1) {
+      addToast({
+        type: 'error',
+        title: 'Address Required',
+        message: 'Please enter Address Line 1 (Door No / Building / Street).',
+      });
+      return;
+    }
+    if (cleanPin.length !== 6) {
+      addToast({
+        type: 'error',
+        title: 'Valid PIN Code Required',
+        message: 'Please enter a valid 6-digit PIN Code for the residential address.',
+      });
+      return;
+    }
+    if (!cleanCity || !cleanDistrict) {
+      addToast({
+        type: 'error',
+        title: 'City & District Required',
+        message: 'Please enter or auto-fill City and District.',
+      });
+      return;
+    }
+    const composedResidentialAddress = `${[cleanLine1, cleanLine2, cleanCity, cleanDistrict, cleanState]
+      .filter(Boolean)
+      .join(', ')} - ${cleanPin}`;
     setSubmitting(true);
     try {
       const res = await createAdminOnboardingEmployee(
         {
           employeeId,
           fullName,
-          dob: dob || undefined,
+          dob: dob.trim() ? formatDobToIso(dob) || dob.trim() : undefined,
           gender: gender || undefined,
           mobile,
           email,
-          residentialAddress,
+          residentialAddress: composedResidentialAddress,
           emergencyContactName: emergencyContactName || undefined,
           emergencyContactPhone: emergencyContactPhone || undefined,
           profilePhotoUrl: profilePhotoUrl || undefined,
@@ -212,7 +342,13 @@ export const EmployeeOnboardingPage: React.FC = () => {
           department,
           designation,
           role,
-          reportingManagerName: reportingManagerName || undefined,
+          reportingManagerName:
+            (isCustomReportingManager
+              ? reportingManagerName.trim()
+              : (selectedBranchManagers.some((m) => m.name === reportingManagerName)
+                  ? reportingManagerName
+                  : selectedBranchManagers[0]?.name || reportingManagerName
+                ).trim()) || undefined,
           employmentType,
           joiningDate,
           workLocation: workLocation || undefined,
@@ -251,9 +387,15 @@ export const EmployeeOnboardingPage: React.FC = () => {
       });
 
       setFullName('');
+      setDob('');
       setEmail('');
       setMobile('');
-      setResidentialAddress('');
+      setAddressLine1('');
+      setAddressLine2('');
+      setCity('');
+      setDistrict('');
+      setStateName('');
+      setPinCode('');
       setEmergencyContactName('');
       setEmergencyContactPhone('');
       setPanNumber('');
@@ -315,9 +457,27 @@ export const EmployeeOnboardingPage: React.FC = () => {
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
               <Field label="Employee Full Name *" value={fullName} onChange={setFullName} placeholder="Full Name" required />
-              <Field label="Mobile Number *" value={mobile} onChange={setMobile} placeholder="10-digit mobile" required />
+              <Field
+                label="Mobile Number *"
+                value={mobile}
+                onChange={(v) => setMobile(sanitizeTenDigitPhone(v))}
+                placeholder="10-digit mobile"
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                pattern="[0-9]{10}"
+                required
+              />
               <Field label="Email Address *" value={email} onChange={setEmail} placeholder="candidate@email.com" type="email" required />
-              <Field label="Date of Birth" value={dob} onChange={setDob} type="date" />
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">Date of Birth</label>
+                <DobInput
+                  value={dob}
+                  onChange={(e) => setDob(e.target.value)}
+                  placeholder="DD-MM-YYYY"
+                  className="!h-9 !py-1.5 !px-3 !rounded-xl !border-slate-200 !text-xs !font-semibold !shadow-none"
+                />
+              </div>
               <div>
                 <label className="block font-bold text-slate-600 mb-1">Gender</label>
                 <select
@@ -332,11 +492,45 @@ export const EmployeeOnboardingPage: React.FC = () => {
                 </select>
               </div>
               <Field label="Profile Photograph URL (optional)" value={profilePhotoUrl} onChange={setProfilePhotoUrl} placeholder="https://..." />
-              <div className="sm:col-span-2">
-                <Field label="Residential Address *" value={residentialAddress} onChange={setResidentialAddress} placeholder="Door No, Street, City, PIN" required />
-              </div>
               <Field label="Emergency Contact Name" value={emergencyContactName} onChange={setEmergencyContactName} placeholder="Parent / Spouse" />
-              <Field label="Emergency Contact Phone" value={emergencyContactPhone} onChange={setEmergencyContactPhone} placeholder="10-digit mobile" />
+              <Field
+                label="Emergency Contact Phone"
+                value={emergencyContactPhone}
+                onChange={(v) => setEmergencyContactPhone(sanitizeTenDigitPhone(v))}
+                placeholder="10-digit mobile"
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+              />
+              <div className="sm:col-span-2 lg:col-span-3 p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2.5">
+                <span className="block text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
+                  Residential Address Details *
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field
+                    label="Address Line 1 *"
+                    value={addressLine1}
+                    onChange={setAddressLine1}
+                    placeholder="Door No, Flat / Building, Street Name"
+                    required
+                  />
+                  <Field
+                    label="Address Line 2 (Locality / Landmark)"
+                    value={addressLine2}
+                    onChange={setAddressLine2}
+                    placeholder="Area, Colony, Near Landmark"
+                  />
+                </div>
+                <LocationPincodeFields
+                  pinFirst
+                  required
+                  city={city}
+                  district={district}
+                  state={stateName}
+                  pinCode={pinCode}
+                  onChange={handleLocationChange}
+                />
+              </div>
             </div>
           </div>
 
@@ -351,7 +545,7 @@ export const EmployeeOnboardingPage: React.FC = () => {
                 <label className="block font-bold text-slate-600 mb-1">Branch *</label>
                 <select
                   value={branchId}
-                  onChange={(e) => setBranchId(e.target.value)}
+                  onChange={(e) => handleBranchChange(e.target.value)}
                   className="w-full h-9 px-3 rounded-xl border border-slate-200 font-semibold text-[#0B1F3A]"
                 >
                   {branches.map((b) => (
@@ -377,7 +571,67 @@ export const EmployeeOnboardingPage: React.FC = () => {
               </div>
               <Field label="Department *" value={department} onChange={setDepartment} required />
               <Field label="Designation *" value={designation} onChange={setDesignation} required />
-              <Field label="Reporting Manager" value={reportingManagerName} onChange={setReportingManagerName} placeholder="Branch Manager / HO" />
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block font-bold text-slate-600">Reporting Manager</label>
+                  {selectedBranchManagers.length > 0 && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      Branch Manager Found
+                    </span>
+                  )}
+                </div>
+                {selectedBranchManagers.length > 0 && !isCustomReportingManager ? (
+                  <select
+                    value={
+                      selectedBranchManagers.some((m) => m.name === reportingManagerName)
+                        ? reportingManagerName
+                        : selectedBranchManagers[0].name
+                    }
+                    onChange={(e) => {
+                      if (e.target.value === '__CUSTOM__') {
+                        setIsCustomReportingManager(true);
+                        setReportingManagerName('');
+                      } else {
+                        setReportingManagerName(e.target.value);
+                      }
+                    }}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 font-semibold text-[#0B1F3A]"
+                  >
+                    {selectedBranchManagers.map((m) => (
+                      <option key={m.id} value={m.name}>
+                        {m.name} ({m.roleLabel})
+                      </option>
+                    ))}
+                    <option value="__CUSTOM__">+ Enter Custom Manager Name...</option>
+                  </select>
+                ) : (
+                  <div className="space-y-1">
+                    <input
+                      type="text"
+                      value={reportingManagerName}
+                      onChange={(e) => setReportingManagerName(e.target.value)}
+                      placeholder={
+                        selectedBranchManagers.length === 0
+                          ? 'No branch manager assigned — enter manually'
+                          : 'Enter custom reporting manager name'
+                      }
+                      className="w-full h-9 px-3 rounded-xl border border-slate-200 font-semibold text-[#0B1F3A]"
+                    />
+                    {selectedBranchManagers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCustomReportingManager(false);
+                          setReportingManagerName(selectedBranchManagers[0].name);
+                        }}
+                        className="text-[10px] font-bold text-[#0B1F3A] hover:underline cursor-pointer"
+                      >
+                        Select Branch Manager ({selectedBranchManagers[0].name})
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
               <Field label="Date of Joining *" value={joiningDate} onChange={setJoiningDate} type="date" required />
               <Field label="Work Location" value={workLocation} onChange={setWorkLocation} placeholder="Branch / Head Office" />
               <div>
@@ -475,11 +729,50 @@ export const EmployeeOnboardingPage: React.FC = () => {
               4. KYC Documentation (Digital KYC Vault Integration) & Offer Approval
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-              <Field label="PAN Number" value={panNumber} onChange={setPanNumber} placeholder="ABCDE1234F" />
-              <Field label="Aadhaar Number" value={aadhaarNumber} onChange={setAadhaarNumber} placeholder="12-digit Aadhaar" />
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-600">PAN Number</label>
+                  <span className={`text-[10px] font-mono font-bold ${panNumber.length === 10 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                    {panNumber.length}/10
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  maxLength={10}
+                  pattern="[A-Z]{5}[0-9]{4}[A-Z]"
+                  value={panNumber}
+                  onChange={(e) => setPanNumber(sanitizePanNumber(e.target.value))}
+                  placeholder="ABCDE1234F"
+                  className="w-full h-9 px-3 rounded-xl border border-slate-200 font-semibold font-mono uppercase text-[#0B1F3A]"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-600">Aadhaar Number</label>
+                  <span className={`text-[10px] font-mono font-bold ${aadhaarNumber.length === 12 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                    {aadhaarNumber.length}/12
+                  </span>
+                </div>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={12}
+                  pattern="[0-9]{12}"
+                  value={aadhaarNumber}
+                  onChange={(e) => setAadhaarNumber(sanitizeAadhaarNumber(e.target.value))}
+                  placeholder="12-digit numeric Aadhaar"
+                  className="w-full h-9 px-3 rounded-xl border border-slate-200 font-semibold font-mono text-[#0B1F3A]"
+                />
+              </div>
               <Field label="Bank Name" value={bankName} onChange={setBankName} placeholder="HDFC / SBI" />
               <Field label="Verified Bank Account No." value={bankAccountNumber} onChange={setBankAccountNumber} placeholder="Account Number" />
-              <Field label="IFSC Code" value={bankIfscCode} onChange={setBankIfscCode} placeholder="HDFC0001234" />
+              <Field
+                label="IFSC Code"
+                value={bankIfscCode}
+                onChange={(v) => setBankIfscCode(v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11))}
+                placeholder="HDFC0001234"
+                maxLength={11}
+              />
             </div>
 
             <div className="flex flex-wrap gap-4 text-xs font-semibold text-slate-700 pt-1">
@@ -706,13 +999,19 @@ const Field: React.FC<{
   placeholder?: string;
   type?: string;
   required?: boolean;
-}> = ({ label, value, onChange, placeholder, type = 'text', required }) => (
+  maxLength?: number;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+  pattern?: string;
+}> = ({ label, value, onChange, placeholder, type = 'text', required, maxLength, inputMode, pattern }) => (
   <div>
     <label className="block font-bold text-slate-600 mb-1">{label}</label>
     <input
       type={type}
       required={required}
       value={value}
+      maxLength={maxLength}
+      inputMode={inputMode}
+      pattern={pattern}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
       className="w-full h-9 px-3 rounded-xl border border-slate-200 font-semibold text-[#0B1F3A]"

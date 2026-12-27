@@ -19,9 +19,17 @@ import {
   AlertTriangle,
   History,
   ArrowRight,
+  Wallet,
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../../store';
 import { computeLiveAttendanceKPIs } from '../../../services/hrAttendanceService';
+import {
+  computeBranchWiseCollectionSummary,
+  computeMonthlyCollectionPerformance,
+  computeTodayCollectionSummary,
+  syncAllCollectionSourcesFromCloud,
+} from '../../../services/collectionPerformanceService';
+import { formatINRFull } from '../../../services/dashboardService';
 import { BranchSwitchPill } from '../../../components/layout/BranchSwitchPill';
 import { getStoredBranches } from '../../../services/branchService';
 import {
@@ -33,7 +41,10 @@ import {
   isBranchAuthorizedForActor,
   syncHRCrossVerificationsFromCloud,
 } from '../../../services/hrCrossVerificationService';
-import { refreshMonitoringDataFromCloud } from '../../../services/monitoringDataService';
+import {
+  refreshMonitoringDataFromCloud,
+  subscribeToLiveCollectionUpdates,
+} from '../../../services/monitoringDataService';
 import type { CrossVerificationStatus } from '../../../types/hrCrossVerification.types';
 import { HRGroupLoansView } from './HRGroupLoansView';
 import { HRGoldLoansView } from './HRGoldLoansView';
@@ -58,17 +69,23 @@ export const HRCrossVerificationDashboardPage: React.FC = () => {
   useEffect(() => {
     void refreshMonitoringDataFromCloud(false);
     void syncHRCrossVerificationsFromCloud();
+    void syncAllCollectionSourcesFromCloud(false);
     const bump = () => setRefreshTick((t) => t + 1);
+    const unsubCol = subscribeToLiveCollectionUpdates(bump);
     const events = [
       HR_CROSS_VERIFICATION_EVENT,
       'glf-collection-groups-updated',
       'glf-customers-updated',
       'glf-business-loan-updated',
+      'glf-gold-loans-updated',
       'glf-collections-updated',
       'storage',
     ];
     events.forEach((ev) => window.addEventListener(ev, bump));
-    return () => events.forEach((ev) => window.removeEventListener(ev, bump));
+    return () => {
+      unsubCol();
+      events.forEach((ev) => window.removeEventListener(ev, bump));
+    };
   }, []);
 
   const authorizedBranches = useMemo(() => {
@@ -197,6 +214,78 @@ export const HRCrossVerificationDashboardPage: React.FC = () => {
                 className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-bold transition-colors"
               >
                 Monthly Matrix
+              </Link>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Real-Time Collection Operations Snapshot (Today / Branch-Wise / Monthly) */}
+      {(() => {
+        void refreshTick;
+        const todayCol = computeTodayCollectionSummary(effectiveBranch);
+        const monthlyCol = computeMonthlyCollectionPerformance(effectiveBranch);
+        const branchCols = computeBranchWiseCollectionSummary(effectiveBranch);
+        return (
+          <div className="bg-white rounded-2xl border border-emerald-200/80 p-4 shadow-xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                <Wallet size={18} />
+              </div>
+              <div>
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-700">
+                  Real-Time Collections &bull; {monthlyCol.monthLabel}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 mt-1 text-xs font-bold text-[#0B1F3A]">
+                  <span>
+                    Today&apos;s Collection:{' '}
+                    <strong className="font-manrope text-emerald-700">
+                      {formatINRFull(todayCol.collectedAmount)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-600">
+                    Monthly (MTD):{' '}
+                    <strong className="font-manrope text-[#0B1F3A]">
+                      {formatINRFull(monthlyCol.monthCollected)}
+                    </strong>
+                  </span>
+                  <span className="text-amber-700">
+                    Pending:{' '}
+                    <strong className="font-manrope">
+                      {formatINRFull(todayCol.pendingAmount)}
+                    </strong>
+                  </span>
+                  <span className="text-blue-700">
+                    Branches Tracked:{' '}
+                    <strong className="font-manrope">{branchCols.length}</strong>
+                  </span>
+                  <span>
+                    Monthly Achievement:{' '}
+                    <strong className="font-manrope">{monthlyCol.monthAchievementPercent}%</strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Link
+                to="/collections/dashboard"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#142B4E] text-[#F5D061] text-xs font-extrabold transition-colors"
+              >
+                <span>Collection Performance</span>
+                <ArrowRight size={13} />
+              </Link>
+              <Link
+                to="/collections/daily"
+                className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-colors"
+              >
+                Daily Collections
+              </Link>
+              <Link
+                to="/collections/history"
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-bold transition-colors"
+              >
+                Collection History
               </Link>
             </div>
           </div>

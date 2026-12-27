@@ -20,6 +20,10 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { fetchLiveIndiaGoldRate } from './goldRateLiveService';
 import { matchBranchId } from './creditManagerService';
 import {
+  isAuthorizedRateAdminRole,
+  resolveGoldLoanPrecloseCharge,
+} from './loanRateConfigService';
+import {
   DEFAULT_INDIA_DUTY_PERCENT,
   deriveCaratRatesFrom22K,
   formatISTDisplayDateTime,
@@ -39,6 +43,34 @@ const LOANS_STORAGE_KEY = 'glf_gold_loans_v1';
 const REFERRALS_STORAGE_KEY = 'glf_cro_gold_referrals_v1';
 
 export const GOLD_RATE_UPDATED_EVENT = 'glf-gold-rate-updated';
+export const GOLD_LOANS_UPDATED_EVENT = 'glf-gold-loans-updated';
+
+const GOLD_STATUS_RANK: Record<GoldLoanStatus, number> = {
+  PENDING_APPRAISAL: 0,
+  APPRAISED_AWAITING_VAULT: 1,
+  BM_APPROVED_PENDING_ADMIN: 2,
+  ADMIN_APPROVED_PENDING_BM_FINAL: 3,
+  READY_FOR_DISPOSAL: 4,
+  VAULT_LOCKED_PENDING_UTR: 4,
+  ACTIVE_IN_VAULT: 5,
+  OVERDUE_NOTICE_1: 6,
+  OVERDUE_NOTICE_2: 7,
+  AUCTION_INTIMATION: 8,
+  RENEWED_REPLEDGED: 9,
+  REDEEMED_PACKET_RELEASED: 10,
+};
+
+function pickFresherGoldLoan(localLoan: GoldLoanRecord, cloudLoan: GoldLoanRecord): GoldLoanRecord {
+  const localRank = GOLD_STATUS_RANK[localLoan.status] ?? 0;
+  const cloudRank = GOLD_STATUS_RANK[cloudLoan.status] ?? 0;
+  if (cloudRank > localRank) return cloudLoan;
+  if (localRank > cloudRank) return localLoan;
+  // Equal stage: prefer cloud as authoritative shared state unless local has newer redemption/payments
+  const localPayments = localLoan.interestPayments?.length || 0;
+  const cloudPayments = cloudLoan.interestPayments?.length || 0;
+  if (localPayments > cloudPayments) return localLoan;
+  return cloudLoan;
+}
 
 export const DEFAULT_GOLD_RATE: GoldRateMaster = {
   daily22KRatePerGram: 5850,
@@ -58,6 +90,8 @@ export class GoldLoanService {
   private rateHistory: GoldRateDailyHistoryEntry[] = [];
   private loans: GoldLoanRecord[] = [];
   private referrals: CroGoldReferral[] = [];
+  private dirtyLoanIds: Set<string> = new Set();
+  private realtimeSeq = 0;
   private inFlightRateSync: Promise<{
     updated: boolean;
     skippedReason?: string;
@@ -89,6 +123,19 @@ export class GoldLoanService {
         window.dispatchEvent(new CustomEvent('glf-collections-updated'));
       } else if (typeof Event === 'function') {
         window.dispatchEvent(new Event('glf-collections-updated'));
+      }
+    } catch {
+      // Ignore event dispatch errors in headless test runners
+    }
+  }
+
+  private emitLoansUpdated() {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    try {
+      if (typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent(GOLD_LOANS_UPDATED_EVENT));
+      } else if (typeof Event === 'function') {
+        window.dispatchEvent(new Event(GOLD_LOANS_UPDATED_EVENT));
       }
     } catch {
       // Ignore event dispatch errors in headless test runners
@@ -234,6 +281,71 @@ export class GoldLoanService {
     }
   }
 
+  private async saveRateState() {
+    try {
+      localStorage.setItem(RATE_STORAGE_KEY, JSON.stringify(this.rateMaster));
+      localStorage.setItem(RATE_HISTORY_STORAGE_KEY, JSON.stringify(this.rateHistory));
+    } catch (e) {
+      console.warn('Failed to save gold rate state:', e);
+    }
+
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        const upsertRows = [
+          ...this.rateHistory.slice(0, 30).map((entry) => ({
+            collection: 'gold_rate_history',
+            id: entry.dateKey,
+            data: entry,
+            is_deleted: false,
+            updated_at: new Date().toISOString(),
+          })),
+          {
+            collection: 'gold_rate',
+            id: 'master_rate',
+            data: this.rateMaster,
+            is_deleted: false,
+            updated_at: new Date().toISOString(),
+          },
+        ];
+        const { error } = await supabase.from('documents').upsert(upsertRows);
+        if (error) {
+          console.warn('[Supabase] Gold rate sync error:', error.message);
+        }
+      } catch (err) {
+        console.warn('[Supabase] Gold rate sync error:', err);
+      }
+    }
+  }
+
+  private async persistSingleLoanToCloud(loan: GoldLoanRecord) {
+    try {
+      localStorage.setItem(LOANS_STORAGE_KEY, JSON.stringify(this.loans));
+      localStorage.setItem(REFERRALS_STORAGE_KEY, JSON.stringify(this.referrals));
+    } catch (e) {
+      console.warn('Failed to persist gold loan locally:', e);
+    }
+
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        const row = {
+          collection: 'gold_loans',
+          id: loan.id,
+          data: loan,
+          is_deleted: false,
+          updated_at: new Date().toISOString(),
+        };
+        const { error } = await supabase.from('documents').upsert([row]);
+        if (!error) {
+          this.dirtyLoanIds.delete(loan.id);
+        } else {
+          console.warn('[Supabase] Gold loan record sync error:', error.message);
+        }
+      } catch (err) {
+        console.warn('[Supabase] Gold loan record sync error:', err);
+      }
+    }
+  }
+
   private async saveState() {
     try {
       localStorage.setItem(RATE_STORAGE_KEY, JSON.stringify(this.rateMaster));
@@ -363,7 +475,7 @@ export class GoldLoanService {
 
         this.rateMaster = nextMaster;
         this.upsertRateHistoryEntry(nextMaster);
-        await this.saveState();
+        await this.saveRateState();
         this.emitRateUpdated();
 
         return {
@@ -397,7 +509,7 @@ export class GoldLoanService {
       ...this.rateMaster,
       autoUpdateDaily: enabled,
     };
-    void this.saveState();
+    void this.saveRateState();
     this.emitRateUpdated();
     return this.getRateMaster();
   }
@@ -430,7 +542,7 @@ export class GoldLoanService {
       updatedByAdminName: adminName,
     };
     this.upsertRateHistoryEntry(this.rateMaster);
-    void this.saveState();
+    void this.saveRateState();
     this.emitRateUpdated();
     return this.getRateMaster();
   }
@@ -482,37 +594,70 @@ export class GoldLoanService {
   }
 
   // ─── Gold Loans Core Operations ───
+  private reloadLoansFromStorage(): boolean {
+    try {
+      const raw = localStorage.getItem(LOANS_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return false;
+      const normalized = parsed.map((l: any) => normalizeGoldLoanRecord(l, this.rateMaster));
+      const localMap = new Map(this.loans.map((l) => [l.id, l]));
+      let changed = false;
+      for (const item of normalized) {
+        const cur = localMap.get(item.id);
+        if (!cur) {
+          localMap.set(item.id, item);
+          changed = true;
+        } else {
+          const picked = pickFresherGoldLoan(cur, item);
+          if (picked !== cur && JSON.stringify(picked) !== JSON.stringify(cur)) {
+            localMap.set(item.id, picked);
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        this.loans = Array.from(localMap.values());
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
   private async applyCloudLoans(cloudLoans: any[]): Promise<void> {
     const normalizedCloudLoans = cloudLoans.map((l: any) => normalizeGoldLoanRecord(l, this.rateMaster));
+    const mergedMap = new Map<string, GoldLoanRecord>();
+
+    // Preserve any locally created/updated dirty records while merging authoritative cloud state
+    for (const cloudLoan of normalizedCloudLoans) {
+      mergedMap.set(cloudLoan.id, cloudLoan);
+    }
+    for (const localLoan of this.loans) {
+      const existingCloud = mergedMap.get(localLoan.id);
+      if (existingCloud) {
+        mergedMap.set(localLoan.id, pickFresherGoldLoan(localLoan, existingCloud));
+      } else if (this.dirtyLoanIds.has(localLoan.id)) {
+        mergedMap.set(localLoan.id, localLoan);
+      }
+    }
+
+    const mergedList = Array.from(mergedMap.values());
     const prevSerialized = JSON.stringify(this.loans);
-    const nextSerialized = JSON.stringify(normalizedCloudLoans);
-    this.loans = normalizedCloudLoans;
+    const nextSerialized = JSON.stringify(mergedList);
+    this.loans = mergedList;
 
     if (prevSerialized !== nextSerialized) {
       try {
         localStorage.setItem(LOANS_STORAGE_KEY, nextSerialized);
       } catch {}
+      this.emitLoansUpdated();
       this.emitCollectionsUpdated();
-    }
-
-    if (isSupabaseConfigured() && supabase && nextSerialized !== JSON.stringify(cloudLoans)) {
-      try {
-        const nowIso = new Date().toISOString();
-        const healedRows = normalizedCloudLoans.map((l) => ({
-          collection: 'gold_loans',
-          id: l.id,
-          data: l,
-          is_deleted: false,
-          updated_at: nowIso,
-        }));
-        await supabase.from('documents').upsert(healedRows);
-      } catch (err) {
-        console.warn('[Supabase] Failed to persist healed gold loans:', err);
-      }
     }
   }
 
   public async syncFromSupabase(): Promise<GoldLoanRecord[]> {
+    this.reloadLoansFromStorage();
     if (!isSupabaseConfigured() || !supabase) return this.loans;
     try {
       const { data: rows, error } = await supabase
@@ -530,7 +675,83 @@ export class GoldLoanService {
     return this.loans;
   }
 
+  public subscribeRealtime(onUpdate: () => void): () => void {
+    const cleanups: Array<() => void> = [];
+
+    if (typeof window !== 'undefined') {
+      const handleStorage = (ev: StorageEvent) => {
+        if (ev.key === LOANS_STORAGE_KEY) {
+          this.reloadLoansFromStorage();
+          onUpdate();
+        }
+      };
+      const handleCustom = () => {
+        this.reloadLoansFromStorage();
+        onUpdate();
+      };
+      window.addEventListener('storage', handleStorage);
+      window.addEventListener(GOLD_LOANS_UPDATED_EVENT, handleCustom);
+      cleanups.push(() => {
+        window.removeEventListener('storage', handleStorage);
+        window.removeEventListener(GOLD_LOANS_UPDATED_EVENT, handleCustom);
+      });
+    }
+
+    if (
+      isSupabaseConfigured() &&
+      supabase &&
+      typeof (supabase as any).channel === 'function'
+    ) {
+      try {
+        const channelName = `gold_loans:live:${Date.now()}:${++this.realtimeSeq}:${Math.random().toString(36).slice(2, 6)}`;
+        const channel = supabase
+          .channel(channelName)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'documents',
+              filter: 'collection=eq.gold_loans',
+            },
+            (payload: any) => {
+              const incoming = payload?.new?.data as GoldLoanRecord | undefined;
+              if (incoming?.id) {
+                const normalized = normalizeGoldLoanRecord(incoming, this.rateMaster);
+                const idx = this.loans.findIndex((l) => l.id === normalized.id);
+                if (idx >= 0) {
+                  this.loans[idx] = pickFresherGoldLoan(this.loans[idx], normalized);
+                } else {
+                  this.loans.unshift(normalized);
+                }
+                try {
+                  localStorage.setItem(LOANS_STORAGE_KEY, JSON.stringify(this.loans));
+                } catch {}
+                this.emitLoansUpdated();
+                onUpdate();
+              } else {
+                void this.syncFromSupabase().then(() => onUpdate());
+              }
+            }
+          )
+          .subscribe();
+        cleanups.push(() => {
+          try {
+            void supabase?.removeChannel(channel);
+          } catch {}
+        });
+      } catch (err) {
+        console.warn('[Supabase] Gold loan realtime subscribe warning:', err);
+      }
+    }
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }
+
   public getLoans(): GoldLoanRecord[] {
+    this.reloadLoansFromStorage();
     return [...this.loans];
   }
 
@@ -643,7 +864,10 @@ export class GoldLoanService {
     }
 
     this.loans.unshift(newRecord);
-    this.saveState();
+    this.dirtyLoanIds.add(newRecord.id);
+    void this.persistSingleLoanToCloud(newRecord);
+    this.emitLoansUpdated();
+    this.emitCollectionsUpdated();
     return newRecord;
   }
 
@@ -868,8 +1092,11 @@ export class GoldLoanService {
       principalPaid: number;
       accruedInterestPaid: number;
       closureType?: 'MATURITY_CLOSE' | 'PRECLOSE';
+      preclosureChargeMode?: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
       preclosureChargePercent?: number;
       preclosureChargeAmount?: number;
+      preclosureWaiverReason?: string;
+      actorRole?: string;
       branchManagerName: string;
       borrowerSignatureName: string;
     }
@@ -878,18 +1105,49 @@ export class GoldLoanService {
     if (!loan) throw new Error('Loan not found');
 
     const closureType = data.closureType || 'MATURITY_CLOSE';
+    const resolvedPreclose = resolveGoldLoanPrecloseCharge({
+      loan,
+      principal: data.principalPaid,
+    });
+    const canOverride =
+      isAuthorizedRateAdminRole(data.actorRole) &&
+      (data.preclosureChargeMode !== undefined ||
+        data.preclosureChargeAmount !== undefined ||
+        data.preclosureChargePercent !== undefined);
+
+    const preclosureChargeMode =
+      closureType === 'PRECLOSE'
+        ? canOverride
+          ? data.preclosureChargeMode || resolvedPreclose.mode
+          : resolvedPreclose.mode
+        : undefined;
     const preclosureChargePercent =
-      closureType === 'PRECLOSE' ? (data.preclosureChargePercent ?? 1) : 0;
+      closureType === 'PRECLOSE'
+        ? canOverride
+          ? data.preclosureChargePercent ?? resolvedPreclose.chargePercent
+          : resolvedPreclose.chargePercent
+        : 0;
     const preclosureChargeAmount =
       closureType === 'PRECLOSE'
-        ? Math.round(data.preclosureChargeAmount ?? data.principalPaid * 0.01)
+        ? canOverride
+          ? Math.round(data.preclosureChargeAmount ?? resolvedPreclose.chargeAmount)
+          : resolvedPreclose.chargeAmount
         : 0;
+    const preclosureWaiverReason =
+      closureType === 'PRECLOSE'
+        ? canOverride
+          ? data.preclosureWaiverReason || resolvedPreclose.waiverReason
+          : resolvedPreclose.waiverReason
+        : undefined;
+
     const total = data.principalPaid + data.accruedInterestPaid + preclosureChargeAmount;
     const redemption: GoldRedemptionRecord = {
       redemptionDate: new Date().toLocaleString('en-IN'),
       closureType,
+      preclosureChargeMode,
       preclosureChargePercent,
       preclosureChargeAmount,
+      preclosureWaiverReason,
       totalPrincipalPaid: data.principalPaid,
       exactDayAccruedInterestPaid: data.accruedInterestPaid,
       totalSettledAmount: total,
@@ -918,8 +1176,12 @@ export class GoldLoanService {
       ...updates,
       updatedAt: new Date().toLocaleString('en-IN'),
     };
-    this.saveState();
-    return this.loans[idx];
+    const updated = this.loans[idx];
+    this.dirtyLoanIds.add(updated.id);
+    void this.persistSingleLoanToCloud(updated);
+    this.emitLoansUpdated();
+    this.emitCollectionsUpdated();
+    return updated;
   }
 
   // Vault Audit KPI stats across all branches

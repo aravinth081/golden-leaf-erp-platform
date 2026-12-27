@@ -53,6 +53,7 @@ import { fetchBranchesFromSupabase } from '../../services/branchService';
 import { fetchGPSAttendanceFromSupabase } from '../../services/gpsAttendanceService';
 import { creditManagerService } from '../../services/creditManagerService';
 import { businessLoanService } from '../../services/businessLoanService';
+import { goldLoanService } from '../../services/goldLoanService';
 import { useUIStore } from '../../store';
 import { filterByBranchIfScoped } from '../../utils/croAccessScope';
 
@@ -549,6 +550,7 @@ export const AdminDashboard: React.FC = () => {
           fetchGPSAttendanceFromSupabase(),
           creditManagerService.syncFromSupabase(),
           businessLoanService.syncFromSupabase(),
+          goldLoanService.syncFromSupabase(),
         ]);
         if (requestId !== syncRequestIdRef.current) return;
         await applyScopedDashboardSnapshot();

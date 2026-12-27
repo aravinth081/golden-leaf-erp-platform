@@ -6,12 +6,11 @@
 
 import React, { useState, useEffect, useRef, forwardRef } from 'react';
 import { clsx } from 'clsx';
-import { Calendar, AlertCircle } from 'lucide-react';
+import { Calendar, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   parseDobToDate,
   calculateAge,
   formatToStandardDob,
-  formatDobToIso,
 } from '../../utils/dateUtils';
 
 export interface DobInputProps
@@ -48,16 +47,30 @@ export const DobInput = forwardRef<HTMLInputElement, DobInputProps>(
     ref
   ) => {
     const inputId = id || `dob-input-${name}`;
-    const hiddenDateRef = useRef<HTMLInputElement>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
     const isDeletingRef = useRef(false);
 
     // Format display value to DD-MM-YYYY (e.g. if ISO '1980-01-01' is passed in)
     const [displayVal, setDisplayVal] = useState<string>(() => formatToStandardDob(value));
+    const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+    const [viewMode, setViewMode] = useState<'days' | 'months' | 'years'>('days');
+
+    const now = new Date();
+    const maxYear = now.getFullYear();
+    const minYear = 1940;
+    const initialParsed = parseDobToDate(value);
+    const [viewYear, setViewYear] = useState<number>(() => initialParsed?.getFullYear() || 1995);
+    const [viewMonth, setViewMonth] = useState<number>(() => initialParsed?.getMonth() ?? 0);
 
     // Keep internal display synced with external value changes
     useEffect(() => {
       const formatted = formatToStandardDob(value);
       setDisplayVal(formatted);
+      const parsed = parseDobToDate(formatted);
+      if (parsed) {
+        setViewYear(parsed.getFullYear());
+        setViewMonth(parsed.getMonth());
+      }
       if (formatted && onAgeCalculated) {
         const age = calculateAge(formatted);
         if (age > 0) {
@@ -65,6 +78,27 @@ export const DobInput = forwardRef<HTMLInputElement, DobInputProps>(
         }
       }
     }, [value, onAgeCalculated]);
+
+    // Close calendar popover when clicking outside or pressing Escape
+    useEffect(() => {
+      if (!isCalendarOpen) return;
+      const handleOutside = (ev: MouseEvent) => {
+        if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+          setIsCalendarOpen(false);
+        }
+      };
+      const handleEsc = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          setIsCalendarOpen(false);
+        }
+      };
+      document.addEventListener('mousedown', handleOutside);
+      window.addEventListener('keydown', handleEsc);
+      return () => {
+        document.removeEventListener('mousedown', handleOutside);
+        window.removeEventListener('keydown', handleEsc);
+      };
+    }, [isCalendarOpen]);
 
     // Track backspace / delete to prevent unwanted auto-dash insertion during deletion
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -138,31 +172,28 @@ export const DobInput = forwardRef<HTMLInputElement, DobInputProps>(
       }
     };
 
-    // Calendar picker button click: open native popup cleanly without blue segment UI
+    // Calendar picker toggle: opens custom React calendar with direct Month & Year selection
     const handleOpenCalendar = () => {
       if (disabled) return;
-      if (hiddenDateRef.current) {
-        try {
-          if (typeof hiddenDateRef.current.showPicker === 'function') {
-            hiddenDateRef.current.showPicker();
-          } else {
-            hiddenDateRef.current.focus();
-            hiddenDateRef.current.click();
+      setIsCalendarOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          const parsed = parseDobToDate(displayVal);
+          if (parsed) {
+            setViewYear(parsed.getFullYear());
+            setViewMonth(parsed.getMonth());
           }
-        } catch {
-          hiddenDateRef.current.focus();
-          hiddenDateRef.current.click();
+          setViewMode('days');
         }
-      }
+        return next;
+      });
     };
 
-    // When date is picked from the calendar popup
-    const handleCalendarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      const isoVal = e.target.value; // YYYY-MM-DD
-      if (!isoVal) return;
-
-      const formatted = formatToStandardDob(isoVal);
+    const handleSelectDay = (day: number) => {
+      const formatted = `${String(day).padStart(2, '0')}-${String(viewMonth + 1).padStart(2, '0')}-${viewYear}`;
       setDisplayVal(formatted);
+      setIsCalendarOpen(false);
+      setViewMode('days');
 
       onChange?.({
         target: {
@@ -179,11 +210,35 @@ export const DobInput = forwardRef<HTMLInputElement, DobInputProps>(
       }
     };
 
-    // ISO value for hidden input
-    const hiddenIsoVal = formatDobToIso(displayVal) || '';
+    const handlePrevMonth = () => {
+      if (viewMonth === 0) {
+        setViewMonth(11);
+        setViewYear((y) => Math.max(minYear, y - 1));
+      } else {
+        setViewMonth((m) => m - 1);
+      }
+    };
+
+    const handleNextMonth = () => {
+      if (viewMonth === 11) {
+        setViewMonth(0);
+        setViewYear((y) => Math.min(maxYear, y + 1));
+      } else {
+        setViewMonth((m) => m + 1);
+      }
+    };
+
+    const monthNames = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    const yearOptions = Array.from({ length: maxYear - minYear + 1 }, (_, idx) => maxYear - idx);
+    const daysInViewMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
+    const selectedDate = parseDobToDate(displayVal);
 
     return (
-      <div className={clsx('flex flex-col gap-1.5', containerClassName)}>
+      <div ref={containerRef} className={clsx('flex flex-col gap-1.5', containerClassName)}>
         {label && (
           <label
             htmlFor={inputId}
@@ -230,21 +285,146 @@ export const DobInput = forwardRef<HTMLInputElement, DobInputProps>(
                 onClick={handleOpenCalendar}
                 disabled={disabled}
                 title="Select date from calendar"
-                className="p-1 rounded-md text-gray-400 hover:text-[#0B1F3A] hover:bg-gray-100 transition-colors focus:outline-none"
+                aria-expanded={isCalendarOpen}
+                className="p-1 rounded-md text-gray-400 hover:text-[#0B1F3A] hover:bg-gray-100 transition-colors focus:outline-none cursor-pointer"
               >
                 <Calendar size={16} />
               </button>
+            </div>
+          )}
 
-              {/* Invisible native date picker off-screen for calendar popover */}
-              <input
-                ref={hiddenDateRef}
-                type="date"
-                tabIndex={-1}
-                aria-hidden="true"
-                value={hiddenIsoVal}
-                onChange={handleCalendarChange}
-                className="sr-only opacity-0 pointer-events-none absolute w-0 h-0"
-              />
+          {showCalendarPicker && isCalendarOpen && (
+            <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 z-50 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 text-xs select-none">
+              {/* Calendar Header with clickable Month & Year selectors */}
+              <div className="flex items-center justify-between gap-1 pb-2 mb-2 border-b border-slate-100">
+                <button
+                  type="button"
+                  onClick={handlePrevMonth}
+                  title="Previous Month"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode((m) => (m === 'months' ? 'days' : 'months'))}
+                    className={clsx(
+                      'px-2 py-1 rounded-lg font-bold transition-colors cursor-pointer',
+                      viewMode === 'months'
+                        ? 'bg-[#0B1F3A] text-[#F5D061]'
+                        : 'bg-slate-100 text-[#0B1F3A] hover:bg-slate-200'
+                    )}
+                  >
+                    {monthNames[viewMonth]}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode((m) => (m === 'years' ? 'days' : 'years'))}
+                    className={clsx(
+                      'px-2 py-1 rounded-lg font-bold font-mono transition-colors cursor-pointer',
+                      viewMode === 'years'
+                        ? 'bg-[#0B1F3A] text-[#F5D061]'
+                        : 'bg-amber-50 border border-amber-200 text-[#8C6808] hover:bg-amber-100'
+                    )}
+                  >
+                    {viewYear} ▾
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleNextMonth}
+                  title="Next Month"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+
+              {viewMode === 'years' && (
+                <div className="max-h-52 overflow-y-auto grid grid-cols-4 gap-1.5 pr-1">
+                  {yearOptions.map((yr) => (
+                    <button
+                      key={yr}
+                      type="button"
+                      onClick={() => {
+                        setViewYear(yr);
+                        setViewMode('months');
+                      }}
+                      className={clsx(
+                        'py-1.5 rounded-lg font-mono font-bold transition-colors cursor-pointer',
+                        yr === viewYear
+                          ? 'bg-[#0B1F3A] text-[#F5D061]'
+                          : 'bg-slate-50 text-[#0B1F3A] hover:bg-amber-50 hover:text-[#8C6808]'
+                      )}
+                    >
+                      {yr}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {viewMode === 'months' && (
+                <div className="grid grid-cols-3 gap-1.5 py-1">
+                  {monthNames.map((mName, mIdx) => (
+                    <button
+                      key={mName}
+                      type="button"
+                      onClick={() => {
+                        setViewMonth(mIdx);
+                        setViewMode('days');
+                      }}
+                      className={clsx(
+                        'py-2 rounded-lg font-semibold transition-colors cursor-pointer',
+                        mIdx === viewMonth
+                          ? 'bg-[#0B1F3A] text-[#F5D061]'
+                          : 'bg-slate-50 text-[#0B1F3A] hover:bg-amber-50'
+                      )}
+                    >
+                      {mName}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {viewMode === 'days' && (
+                <>
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400 mb-1">
+                    {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((wd) => (
+                      <span key={wd} className="py-0.5">{wd}</span>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1 text-center">
+                    {Array.from({ length: firstWeekday }).map((_, emptyIdx) => (
+                      <span key={`empty-${emptyIdx}`} />
+                    ))}
+                    {Array.from({ length: daysInViewMonth }, (_, i) => i + 1).map((day) => {
+                      const isSelected =
+                        selectedDate &&
+                        selectedDate.getFullYear() === viewYear &&
+                        selectedDate.getMonth() === viewMonth &&
+                        selectedDate.getDate() === day;
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => handleSelectDay(day)}
+                          className={clsx(
+                            'h-7 rounded-lg font-semibold transition-colors cursor-pointer',
+                            isSelected
+                              ? 'bg-[#0B1F3A] text-[#F5D061] font-bold'
+                              : 'text-[#0B1F3A] hover:bg-amber-50 hover:text-[#8C6808]'
+                          )}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

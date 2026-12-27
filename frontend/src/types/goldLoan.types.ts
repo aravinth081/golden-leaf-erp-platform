@@ -135,8 +135,10 @@ export interface GoldOverdueNoticeRecord {
 export interface GoldRedemptionRecord {
   redemptionDate: string;
   closureType?: 'MATURITY_CLOSE' | 'PRECLOSE';
+  preclosureChargeMode?: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
   preclosureChargePercent?: number;
   preclosureChargeAmount?: number;
+  preclosureWaiverReason?: string;
   totalPrincipalPaid: number;
   exactDayAccruedInterestPaid: number;
   totalSettledAmount: number;

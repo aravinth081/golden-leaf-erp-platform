@@ -25,8 +25,10 @@ import { getStoredBranches } from './branchService';
 import { getEmployeeDocVault, saveEmployeeDocVault, createSalaryRevision } from './hrPayrollService';
 import {
   createStaffProfile,
+  getActiveStaffProfiles,
   getStoredStaffProfiles,
 } from './staffService';
+import { matchBranchId } from './creditManagerService';
 import {
   isRelievedLockActive,
   normalizeExtendedProfilesArray,
@@ -1563,4 +1565,109 @@ export function getOnboardingOfferMetrics(actorRole?: UserRole | string | null) 
     revokedOffers: offers.filter((o) => o.status === 'REVOKED').length,
     supersededOffers: offers.filter((o) => o.status === 'SUPERSEDED').length,
   };
+}
+
+export interface BranchReportingManagerOption {
+  id: string;
+  name: string;
+  roleLabel: string;
+  source: 'STAFF_PROFILE' | 'EMPLOYEE_MASTER' | 'BRANCH_RECORD';
+}
+
+/** Returns active Branch Manager / supervisory manager options assigned to the selected branch. */
+export function getReportingManagersForBranch(branchId: string): BranchReportingManagerOption[] {
+  const branches = getStoredBranches();
+  const branch = branches.find(
+    (b) => matchBranchId(branchId, b.id) || (b.code && matchBranchId(branchId, b.code))
+  );
+  const targetTokens = [branchId, branch?.id, branch?.code, branch?.name]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean);
+
+  const matchesTargetBranch = (candidateBranch?: string | null) => {
+    const clean = String(candidateBranch || '').trim();
+    if (!clean) return false;
+    return targetTokens.some((tok) => matchBranchId(clean, tok));
+  };
+
+  const results: BranchReportingManagerOption[] = [];
+  const seenNames = new Set<string>();
+  const addUnique = (opt: BranchReportingManagerOption) => {
+    const cleanName = opt.name.trim();
+    if (!cleanName || cleanName.toLowerCase() === 'unassigned') return;
+    const key = cleanName.toLowerCase();
+    if (seenNames.has(key)) return;
+    seenNames.add(key);
+    results.push({ ...opt, name: cleanName });
+  };
+
+  // 1. Active Staff Profiles with Branch Manager role in this branch
+  const activeStaff = getActiveStaffProfiles('admin');
+  for (const sp of activeStaff) {
+    if (
+      sp.role === 'BRANCH_MANAGER' &&
+      (matchesTargetBranch(sp.branchId) || matchesTargetBranch(sp.branchName))
+    ) {
+      addUnique({
+        id: sp.employeeId || sp.id,
+        name: sp.fullName,
+        roleLabel: 'Branch Manager',
+        source: 'STAFF_PROFILE',
+      });
+    }
+  }
+
+  // 2. Active Employee Master entries with Branch Manager role in this branch
+  const masterEmps = readStore<Partial<PDFEmployee>[]>(MASTER_EMPLOYEES_KEY, []);
+  for (const emp of masterEmps) {
+    if (!emp || typeof emp !== 'object' || !emp.name) continue;
+    if (emp.status && emp.status !== 'active') continue;
+    if (
+      isRelievedLockActive({
+        uid: emp.id,
+        employeeId: emp.id,
+        email: emp.email,
+        mobile: emp.phone,
+      })
+    ) {
+      continue;
+    }
+    if (emp.role === 'branch_manager' && matchesTargetBranch(emp.branchId)) {
+      addUnique({
+        id: emp.id || emp.name,
+        name: emp.name,
+        roleLabel: 'Branch Manager',
+        source: 'EMPLOYEE_MASTER',
+      });
+    }
+  }
+
+  // 3. Branch Master's assigned manager field
+  if (branch?.manager && branch.manager.trim() && branch.manager.trim().toLowerCase() !== 'unassigned') {
+    addUnique({
+      id: `${branch.id}-mgr`,
+      name: branch.manager.trim(),
+      roleLabel: 'Branch Manager',
+      source: 'BRANCH_RECORD',
+    });
+  }
+
+  // 4. Fallback to branch Credit Manager / HR Manager if no Branch Manager exists yet
+  if (results.length === 0) {
+    for (const sp of activeStaff) {
+      if (
+        (sp.role === 'CREDIT_MANAGER' || sp.role === 'HR') &&
+        (matchesTargetBranch(sp.branchId) || matchesTargetBranch(sp.branchName))
+      ) {
+        addUnique({
+          id: sp.employeeId || sp.id,
+          name: sp.fullName,
+          roleLabel: sp.role === 'CREDIT_MANAGER' ? 'Credit Manager' : 'HR & Payroll Manager',
+          source: 'STAFF_PROFILE',
+        });
+      }
+    }
+  }
+
+  return results;
 }

@@ -1202,12 +1202,16 @@ export const router = createBrowserRouter([
       },
       {
         path: '/collections/dashboard',
-        element: <Navigate to="/collections/weekly" replace />,
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+            <SuspenseWrapper><CollectionsDashboard /></SuspenseWrapper>
+          </ProtectedRoute>
+        ),
       },
       {
         path: '/collections/weekly',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
             <SuspenseWrapper><WeeklyCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -1215,7 +1219,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/advance',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
             <SuspenseWrapper><AdvanceCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -1223,7 +1227,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/pending',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant']}>
             <SuspenseWrapper><PendingCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -1231,7 +1235,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/history',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant', 'auditor']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'collection_agent', 'recovery_officer', 'accountant', 'auditor']}>
             <SuspenseWrapper><CollectionListPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -1239,7 +1243,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/daily',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
             <SuspenseWrapper><DemandCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -1247,7 +1251,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/demand',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'collection_agent', 'recovery_officer']}>
             <SuspenseWrapper><DemandCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),
@@ -1255,7 +1259,7 @@ export const router = createBrowserRouter([
       {
         path: '/collections/late',
         element: (
-          <ProtectedRoute allowedRoles={['admin', 'area_manager', 'branch_manager', 'credit_manager', 'recovery_officer', 'collection_agent', 'accountant']}>
+          <ProtectedRoute allowedRoles={['admin', 'hr_payroll_manager', 'area_manager', 'branch_manager', 'credit_manager', 'recovery_officer', 'collection_agent', 'accountant']}>
             <SuspenseWrapper><LateCollectionPage /></SuspenseWrapper>
           </ProtectedRoute>
         ),

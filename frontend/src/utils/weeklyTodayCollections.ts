@@ -70,7 +70,7 @@ function norm(val?: string | null): string {
 
 /**
  * Normalizes a role string and determines whether the actor can access Today's Collections
- * under Weekly Collection (Admin, Branch Manager, Field Officer — explicitly excluding Credit Manager).
+ * under Weekly Collection (Admin, Branch Manager, Field Officer, HR — explicitly excluding Credit Manager).
  */
 export function canAccessWeeklyTodayCollections(rawRole?: string | null): boolean {
   const role = norm(rawRole);
@@ -78,6 +78,7 @@ export function canAccessWeeklyTodayCollections(rawRole?: string | null): boolea
   return (
     role === 'admin' ||
     role === 'super_admin' ||
+    role === 'hr_payroll_manager' ||
     role === 'area_manager' ||
     role === 'branch_manager' ||
     role === 'bm' ||
@@ -91,9 +92,11 @@ export function canAccessWeeklyTodayCollections(rawRole?: string | null): boolea
 
 /**
  * True when the actor can place new collection entries inside Weekly / Today's Collections
- * (Admin, Branch Manager, Field Officer — excluding Credit Manager).
+ * (Admin, Branch Manager, Field Officer — excluding Credit Manager and HR read-only view).
  */
 export function canPlaceTodayCollectionEntry(rawRole?: string | null): boolean {
+  const role = norm(rawRole);
+  if (role === 'hr_payroll_manager') return false;
   return canAccessWeeklyTodayCollections(rawRole);
 }
 

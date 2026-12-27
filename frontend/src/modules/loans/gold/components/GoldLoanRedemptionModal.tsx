@@ -9,6 +9,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Printer, CheckCircle2, ShieldCheck, Lock } from 'lucide-react';
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import { goldLoanService } from '../../../../services/goldLoanService';
+import {
+  LOAN_RATE_CONFIG_UPDATED_EVENT,
+  resolveGoldLoanPrecloseCharge,
+} from '../../../../services/loanRateConfigService';
 import { useAuthStore, useUIStore } from '../../../../store';
 import {
   computeDefaultAccruedInterest,
@@ -38,6 +42,13 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const [isPawnTicketSurrendered, setIsPawnTicketSurrendered] = useState(true);
   const [isTrayPhotoMatched, setIsTrayPhotoMatched] = useState(true);
   const [borrowerAcknowledgedName, setBorrowerAcknowledgedName] = useState('');
+  const [rateConfigVersion, setRateConfigVersion] = useState(0);
+
+  useEffect(() => {
+    const handleRateUpdate = () => setRateConfigVersion((v) => v + 1);
+    window.addEventListener(LOAN_RATE_CONFIG_UPDATED_EVENT, handleRateUpdate);
+    return () => window.removeEventListener(LOAN_RATE_CONFIG_UPDATED_EVENT, handleRateUpdate);
+  }, []);
 
   // Reset settlement figures whenever the modal opens or target loan changes
   useEffect(() => {
@@ -91,9 +102,14 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const parsedInterest = parseFloat(accruedInterestInput);
   const accruedInterestAmount =
     Number.isFinite(parsedInterest) && parsedInterest > 0 ? Math.round(parsedInterest) : 0;
-  const preclosureChargePercent = closureType === 'PRECLOSE' ? 1 : 0;
-  const preclosureChargeAmount =
-    closureType === 'PRECLOSE' ? Math.round(principalAmount * 0.01) : 0;
+  void rateConfigVersion;
+  const resolvedPreclose = resolveGoldLoanPrecloseCharge({
+    loan,
+    principal: principalAmount,
+  });
+  const isPrecloseWaived = resolvedPreclose.mode === 'WAIVED' || resolvedPreclose.chargeAmount === 0;
+  const preclosureChargePercent = closureType === 'PRECLOSE' ? resolvedPreclose.chargePercent : 0;
+  const preclosureChargeAmount = closureType === 'PRECLOSE' ? resolvedPreclose.chargeAmount : 0;
   const totalSettlement = principalAmount + accruedInterestAmount + preclosureChargeAmount;
   const isAlreadyRedeemed = loan.status === 'REDEEMED_PACKET_RELEASED';
 
@@ -141,8 +157,11 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
       principalPaid: principalAmount,
       accruedInterestPaid: accruedInterestAmount,
       closureType,
+      preclosureChargeMode: closureType === 'PRECLOSE' ? resolvedPreclose.mode : undefined,
       preclosureChargePercent,
       preclosureChargeAmount,
+      preclosureWaiverReason: closureType === 'PRECLOSE' ? resolvedPreclose.waiverReason : undefined,
+      actorRole: String(currentUser?.customClaims?.role || (currentUser as any)?.role || ''),
       branchManagerName: currentUser?.displayName || 'Branch Manager',
       borrowerSignatureName: borrowerAcknowledgedName.trim() || loan.customerName,
     });
@@ -194,7 +213,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
           </div>
           <div class="meta-grid" style="grid-template-columns: repeat(4, 1fr);">
             <div><span class="meta-label">Redemption Date</span><div class="meta-val">${loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}</div></div>
-            <div><span class="meta-label">Closure Type</span><div class="meta-val">${loan.redemption?.closureType === 'PRECLOSE' ? 'Preclose (1% Charge)' : 'Maturity Close (0% Charge)'}</div></div>
+            <div><span class="meta-label">Closure Type</span><div class="meta-val">${loan.redemption?.closureType === 'PRECLOSE' ? (Number(loan.redemption?.preclosureChargeAmount ?? preclosureChargeAmount) === 0 ? 'Preclose (Waived — ₹0)' : loan.redemption?.preclosureChargeMode === 'FLAT' ? `Preclose (Flat ₹${Number(loan.redemption?.preclosureChargeAmount || preclosureChargeAmount).toLocaleString('en-IN')})` : `Preclose (${loan.redemption?.preclosureChargePercent ?? preclosureChargePercent}% Charge)`) : 'Maturity Close (0% Charge)'}</div></div>
             <div><span class="meta-label">Total Amount Paid</span><div class="meta-val" style="color: #065F46;">₹${Number(loan.redemption?.totalSettledAmount || totalSettlement).toLocaleString('en-IN')}.00</div></div>
             <div><span class="meta-label">Receipt Number</span><div class="meta-val" style="font-family: monospace;">${loan.redemption?.receiptNo || 'REC-SETTLED'}</div></div>
           </div>
@@ -406,12 +425,16 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                         </span>
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            closureType === 'PRECLOSE'
-                              ? 'bg-amber-400/20 text-[#F5D061] border border-[#D4AF37]/50'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            isPrecloseWaived
+                              ? closureType === 'PRECLOSE'
+                                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : closureType === 'PRECLOSE'
+                                ? 'bg-amber-400/20 text-[#F5D061] border border-[#D4AF37]/50'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
                           }`}
                         >
-                          1% Preclosure Charges
+                          {resolvedPreclose.label}
                         </span>
                       </div>
                       <p
@@ -419,16 +442,36 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                           closureType === 'PRECLOSE' ? 'text-slate-300' : 'text-slate-500'
                         }`}
                       >
-                        1% pre-closure charges applicable (+₹{Math.round(principalAmount * 0.01).toLocaleString('en-IN')}) added to total settlement.
+                        {isPrecloseWaived
+                          ? `Pre-closure charges waived by Admin (₹0 added to settlement).${resolvedPreclose.waiverReason ? ` Reason: ${resolvedPreclose.waiverReason}` : ''}`
+                          : `${resolvedPreclose.label} applicable (+₹${resolvedPreclose.chargeAmount.toLocaleString('en-IN')}) added to total settlement.`}
                       </p>
                     </button>
                   </div>
 
                   {closureType === 'PRECLOSE' && (
-                    <div className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-900 flex items-center justify-between gap-2 flex-wrap">
-                      <span>1% Pre-Closure Charges Applicable (1% on Sanctioned Principal)</span>
-                      <span className="font-mono font-black text-amber-950">
-                        + ₹{preclosureChargeAmount.toLocaleString('en-IN')}.00 added to Total
+                    <div
+                      className={`px-3.5 py-2 rounded-xl border text-[11px] font-semibold flex items-center justify-between gap-2 flex-wrap ${
+                        isPrecloseWaived
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                          : 'bg-amber-50 border-amber-300 text-amber-900'
+                      }`}
+                    >
+                      <span>
+                        {isPrecloseWaived
+                          ? `Pre-Closure Charges Waived by Admin${resolvedPreclose.waiverReason ? ` (${resolvedPreclose.waiverReason})` : ''}`
+                          : resolvedPreclose.mode === 'FLAT'
+                            ? 'Flat Pre-Closure Charges Applicable (Admin Rate Policy)'
+                            : `${resolvedPreclose.chargePercent}% Pre-Closure Charges Applicable (${resolvedPreclose.chargePercent}% on Sanctioned Principal)`}
+                      </span>
+                      <span
+                        className={`font-mono font-black ${
+                          isPrecloseWaived ? 'text-emerald-950' : 'text-amber-950'
+                        }`}
+                      >
+                        {isPrecloseWaived
+                          ? '₹0.00 (Waived)'
+                          : `+ ₹${preclosureChargeAmount.toLocaleString('en-IN')}.00 added to Total`}
                       </span>
                     </div>
                   )}
@@ -472,17 +515,39 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                       </span>
                     </div>
 
-                    {/* 1% Pre-Closure Charges (shown when Preclose is selected) */}
+                    {/* Pre-Closure Charges (shown when Preclose is selected) */}
                     {closureType === 'PRECLOSE' && (
-                      <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-3 shadow-2xs">
-                        <span className="block text-[10px] font-bold text-amber-900 uppercase tracking-wider mb-1">
-                          Preclose Charges (1%)
+                      <div
+                        className={`border rounded-xl p-3 shadow-2xs ${
+                          isPrecloseWaived
+                            ? 'bg-emerald-50/90 border-emerald-300'
+                            : 'bg-amber-50/90 border-amber-300'
+                        }`}
+                      >
+                        <span
+                          className={`block text-[10px] font-bold uppercase tracking-wider mb-1 ${
+                            isPrecloseWaived ? 'text-emerald-900' : 'text-amber-900'
+                          }`}
+                        >
+                          Preclose Charges ({isPrecloseWaived ? 'Waived' : resolvedPreclose.mode === 'FLAT' ? 'Flat' : `${preclosureChargePercent}%`})
                         </span>
-                        <div className="text-base font-black font-mono text-amber-950 tabular-nums">
+                        <div
+                          className={`text-base font-black font-mono tabular-nums ${
+                            isPrecloseWaived ? 'text-emerald-950' : 'text-amber-950'
+                          }`}
+                        >
                           ₹{preclosureChargeAmount.toLocaleString('en-IN')}.00
                         </div>
-                        <span className="block text-[10px] text-amber-800 mt-0.5">
-                          1% pre-closure applicable
+                        <span
+                          className={`block text-[10px] mt-0.5 ${
+                            isPrecloseWaived ? 'text-emerald-800' : 'text-amber-800'
+                          }`}
+                        >
+                          {isPrecloseWaived
+                            ? resolvedPreclose.waiverReason || 'Waived by Admin'
+                            : resolvedPreclose.mode === 'FLAT'
+                              ? 'Flat pre-closure charge'
+                              : `${preclosureChargePercent}% pre-closure applicable`}
                         </span>
                       </div>
                     )}
@@ -497,7 +562,11 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                       </div>
                       <span className="block text-[10px] text-slate-300 mt-0.5">
                         {closureType === 'PRECLOSE'
-                          ? 'Principal + Interest + 1% Preclose'
+                          ? isPrecloseWaived
+                            ? 'Principal + Interest (Preclose Waived)'
+                            : resolvedPreclose.mode === 'FLAT'
+                              ? `Principal + Interest + ₹${preclosureChargeAmount.toLocaleString('en-IN')} Preclose`
+                              : `Principal + Interest + ${preclosureChargePercent}% Preclose`
                           : 'Principal + Interest (No Charges)'}
                       </span>
                     </div>
@@ -575,7 +644,11 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                     <span className="text-slate-500 block text-[9px] uppercase font-bold">Closure Type</span>
                     <strong className="text-[#0B1F3A]">
                       {loan.redemption?.closureType === 'PRECLOSE'
-                        ? `Preclose (1%: ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
+                        ? Number(loan.redemption?.preclosureChargeAmount || 0) === 0
+                          ? 'Preclose (Waived — ₹0)'
+                          : loan.redemption?.preclosureChargeMode === 'FLAT'
+                            ? `Preclose (Flat: ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
+                            : `Preclose (${loan.redemption?.preclosureChargePercent ?? 1}%: ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
                         : 'Maturity Close (0% Charge)'}
                     </strong>
                   </div>

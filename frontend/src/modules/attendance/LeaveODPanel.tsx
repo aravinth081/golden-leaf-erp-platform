@@ -1333,9 +1333,12 @@ export const LeaveODPanel: React.FC = () => {
                     Emergency Contact Phone
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     value={emergencyContact}
-                    onChange={(e) => setEmergencyContact(e.target.value)}
+                    onChange={(e) => setEmergencyContact(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="10-digit mobile"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#D4AF37]"
                   />
                 </div>

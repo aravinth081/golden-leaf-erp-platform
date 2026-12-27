@@ -72,11 +72,6 @@ const GoldLoanPageInner: React.FC = () => {
     return resolveEffectiveBranchId(selectedBranchId, currentUser);
   }, [userRole, assignedBmBranchId, selectedBranchId, currentUser]);
 
-  // If user is strictly a CRO / Collection Agent: render 3-Field Referral View Only
-  if (userRole === 'collection_agent') {
-    return <CroGoldReferralForm />;
-  }
-
   const showWaitingForApprovalTab = userRole === 'admin';
   const showCroReferralsTab = userRole === 'branch_manager' || userRole === 'credit_manager';
 
@@ -128,6 +123,9 @@ const GoldLoanPageInner: React.FC = () => {
     };
 
     void runAutoSync();
+    void goldLoanService.syncFromSupabase().then(() => {
+      if (active) setRefreshKey((k) => k + 1);
+    });
 
     const handleRateEvent = () => {
       if (active) setRefreshKey((k) => k + 1);
@@ -136,12 +134,24 @@ const GoldLoanPageInner: React.FC = () => {
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         void runAutoSync();
+        void goldLoanService.syncFromSupabase().then(() => {
+          if (active) setRefreshKey((k) => k + 1);
+        });
       }
     };
+
+    const unsubscribeRealtime = goldLoanService.subscribeRealtime(() => {
+      if (active) setRefreshKey((k) => k + 1);
+    });
 
     window.addEventListener(GOLD_RATE_UPDATED_EVENT, handleRateEvent);
     window.addEventListener('glf-collections-updated', handleRateEvent);
     document.addEventListener('visibilitychange', handleVisibility);
+
+    // Background polling every 15s for real-time BM <-> Admin approval delivery
+    const loanPollIntervalId = window.setInterval(() => {
+      void goldLoanService.syncFromSupabase();
+    }, 15 * 1000);
 
     // Check every 60s for IST date rollover or 15-minute intraday refresh
     const intervalId = window.setInterval(() => {
@@ -154,9 +164,11 @@ const GoldLoanPageInner: React.FC = () => {
 
     return () => {
       active = false;
+      unsubscribeRealtime();
       window.removeEventListener(GOLD_RATE_UPDATED_EVENT, handleRateEvent);
       window.removeEventListener('glf-collections-updated', handleRateEvent);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(loanPollIntervalId);
       window.clearInterval(intervalId);
     };
   }, []);
@@ -264,14 +276,45 @@ const GoldLoanPageInner: React.FC = () => {
     return goldLoanService.searchLoans(searchQuery, scopeBranch);
   }, [searchQuery, refreshKey, activeBranchId, userRole]);
 
-  // Admin: separate Pending Admin Approval list so Active Vault Register stays focused
+  // Admin: always surface ALL Pending Admin Approval requests company-wide (across branches)
+  // so no BM approval request is hidden if Admin's topbar currently selects a different branch.
   const waitingForApprovalLoans = useMemo(() => {
-    return filteredLoans.filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN');
-  }, [filteredLoans]);
+    void refreshKey;
+    const basePool =
+      userRole === 'admin'
+        ? goldLoanService.getLoans().filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN')
+        : filteredLoans.filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN');
+    const q = searchQuery.toLowerCase().trim();
+    const matched = !q
+      ? basePool
+      : basePool.filter(
+          (l) =>
+            l.customerName.toLowerCase().includes(q) ||
+            l.customerMobile.includes(q) ||
+            l.id.toLowerCase().includes(q) ||
+            l.tamperProofPacketSerialNo.toLowerCase().includes(q) ||
+            (l.branchName || '').toLowerCase().includes(q) ||
+            (l.branchId || '').toLowerCase().includes(q) ||
+            matchBranchId(q, l.branchId) ||
+            matchBranchId(q, l.branchName)
+        );
+    if (userRole === 'admin' && activeBranchId && activeBranchId !== 'all') {
+      return [...matched].sort((a, b) => {
+        const aCur = matchBranchId(activeBranchId, a.branchId) ? 0 : 1;
+        const bCur = matchBranchId(activeBranchId, b.branchId) ? 0 : 1;
+        return aCur - bCur;
+      });
+    }
+    return matched;
+  }, [filteredLoans, userRole, searchQuery, activeBranchId, refreshKey]);
 
   const waitingForApprovalBadgeCount = useMemo(() => {
+    void refreshKey;
+    if (userRole === 'admin') {
+      return goldLoanService.getLoans().filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN').length;
+    }
     return allLoans.filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN').length;
-  }, [allLoans]);
+  }, [allLoans, userRole, refreshKey]);
 
   const activeVaultLoans = useMemo(() => {
     if (userRole === 'admin') {

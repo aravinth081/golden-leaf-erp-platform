@@ -16,6 +16,7 @@ import {
   type BusinessInsuranceConfig,
   type FeeCollectionMethod,
   type LoanRateSlab,
+  type PrecloseChargeConfig,
   type RateConfigActorContext,
   type RateInterestMethod,
   type RateLoanProduct,
@@ -106,6 +107,25 @@ export const LoanRateSlabFormModal: React.FC<LoanRateSlabFormModalProps> = ({
   const [feeMax, setFeeMax] = useState(existingFeeCfg?.maxCharge !== undefined ? String(existingFeeCfg.maxCharge) : '');
   const [taxPercent, setTaxPercent] = useState(existingFeeCfg?.taxPercent !== undefined ? String(existingFeeCfg.taxPercent) : '0');
   const [waiverReason, setWaiverReason] = useState(existingFeeCfg?.waiverReason || '');
+  const [precloseMode, setPrecloseMode] = useState<'INHERIT' | PrecloseChargeConfig['mode']>(
+    editingSlab?.precloseCharge?.mode || 'INHERIT'
+  );
+  const [precloseVal, setPrecloseVal] = useState(
+    editingSlab?.precloseCharge ? String(editingSlab.precloseCharge.value) : '1'
+  );
+  const [precloseMin, setPrecloseMin] = useState(
+    editingSlab?.precloseCharge?.minCharge !== undefined
+      ? String(editingSlab.precloseCharge.minCharge)
+      : ''
+  );
+  const [precloseMax, setPrecloseMax] = useState(
+    editingSlab?.precloseCharge?.maxCharge !== undefined
+      ? String(editingSlab.precloseCharge.maxCharge)
+      : ''
+  );
+  const [precloseWaiverReason, setPrecloseWaiverReason] = useState(
+    editingSlab?.precloseCharge?.waiverReason || ''
+  );
   const [procSplitPct, setProcSplitPct] = useState(
     existingFeeCfg?.internalProcessingSharePercent !== undefined
       ? String(existingFeeCfg.internalProcessingSharePercent)
@@ -212,6 +232,19 @@ export const LoanRateSlabFormModal: React.FC<LoanRateSlabFormModalProps> = ({
               policyNote: appraiserPolicyNote.trim() || undefined,
             },
             processingFee: baseFeeCfg,
+            precloseCharge:
+              precloseMode === 'INHERIT'
+                ? undefined
+                : {
+                    mode: precloseMode,
+                    value: precloseMode === 'WAIVED' ? 0 : Math.max(0, Number(precloseVal) || 0),
+                    minCharge: precloseMin !== '' ? Math.max(0, Number(precloseMin)) : undefined,
+                    maxCharge: precloseMax !== '' ? Math.max(0, Number(precloseMax)) : undefined,
+                    waiverReason:
+                      precloseMode === 'WAIVED'
+                        ? precloseWaiverReason.trim() || undefined
+                        : undefined,
+                  },
           }
         : {
             businessCombinedFee: baseFeeCfg,
@@ -656,6 +689,63 @@ export const LoanRateSlabFormModal: React.FC<LoanRateSlabFormModalProps> = ({
                   value={waiverReason}
                   onChange={(e) => setWaiverReason(e.target.value)}
                   placeholder="Approved processing fee waiver reason"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                />
+              )}
+            </div>
+
+            <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/90 space-y-2">
+              <span className="font-bold text-[#0B1F3A] block">
+                Pre-Close Charges &amp; Waiver (Admin-Only Override)
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <select
+                  value={precloseMode}
+                  onChange={(e) =>
+                    setPrecloseMode(e.target.value as 'INHERIT' | PrecloseChargeConfig['mode'])
+                  }
+                  className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-medium"
+                >
+                  <option value="INHERIT">Follow Pre-Close Policy</option>
+                  <option value="PERCENTAGE">% of Principal</option>
+                  <option value="FLAT">Flat Amount (₹)</option>
+                  <option value="WAIVED">Waived (No Pre-Close Charge)</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  disabled={precloseMode === 'INHERIT' || precloseMode === 'WAIVED'}
+                  value={precloseMode === 'WAIVED' ? '0' : precloseVal}
+                  onChange={(e) => setPrecloseVal(e.target.value)}
+                  placeholder={precloseMode === 'FLAT' ? 'Amount (₹)' : '% (e.g. 1)'}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:bg-slate-100 disabled:text-slate-400"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  disabled={precloseMode === 'INHERIT' || precloseMode === 'WAIVED'}
+                  value={precloseMin}
+                  onChange={(e) => setPrecloseMin(e.target.value)}
+                  placeholder="Min Charge (₹)"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:bg-slate-100 disabled:text-slate-400"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  disabled={precloseMode === 'INHERIT' || precloseMode === 'WAIVED'}
+                  value={precloseMax}
+                  onChange={(e) => setPrecloseMax(e.target.value)}
+                  placeholder="Max Charge (₹)"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:bg-slate-100 disabled:text-slate-400"
+                />
+              </div>
+              {precloseMode === 'WAIVED' && (
+                <input
+                  type="text"
+                  value={precloseWaiverReason}
+                  onChange={(e) => setPrecloseWaiverReason(e.target.value)}
+                  placeholder="Admin waiver reason (optional, shown on redemption receipt)"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
                 />
               )}

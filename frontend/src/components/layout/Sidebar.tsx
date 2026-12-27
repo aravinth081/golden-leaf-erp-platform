@@ -16,7 +16,7 @@ import {
   Wallet, Clock, X, BarChart3, MapPin,
   AlertTriangle, Calendar, Shield, Eye, Briefcase,
   Database, Server, ClipboardList, TrendingUp, Banknote, Coins,
-  Landmark, Send, DollarSign, Building2, Percent
+  Landmark, Send, DollarSign, Building2, Percent, Layers
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
 import { canSwitchAllBranches, isAdminOrSuperAdminRole, normalizeUserRole, ROLE_LABELS, type UserRole } from '../../types';
@@ -229,6 +229,21 @@ const navItems: NavItem[] = [
     ],
   },
   {
+    path: '/collections-hr',
+    label: 'Collections',
+    icon: <Wallet size={20} />,
+    roles: ['hr_payroll_manager'],
+    subItems: [
+      { path: '/collections/dashboard', label: 'Collection Performance', roles: ['hr_payroll_manager'] },
+      { path: '/collections/daily', label: 'Daily Collections', roles: ['hr_payroll_manager'] },
+      { path: '/collections/weekly', label: 'Weekly Collection', roles: ['hr_payroll_manager'] },
+      { path: '/collections/weekly?view=today', label: "Today's Collections", roles: ['hr_payroll_manager'] },
+      { path: '/collections/advance', label: 'Advance Collection', roles: ['hr_payroll_manager'] },
+      { path: '/collections/pending', label: 'Pending Collection', roles: ['hr_payroll_manager'] },
+      { path: '/collections/history', label: 'Collection History', roles: ['hr_payroll_manager'] },
+    ],
+  },
+  {
     path: '/loans',
     label: 'Cross-Verification',
     icon: <Briefcase size={20} />,
@@ -324,6 +339,9 @@ const navItems: NavItem[] = [
       { path: '/loans/business', label: 'Business Loans', roles: ['credit_manager'] },
     ],
   },
+  { path: '/customers', label: 'Manage Customers', icon: <Users size={20} />, roles: ['credit_manager'] },
+  { path: '/loans/group', label: 'Manage Group Loan', icon: <Layers size={20} />, roles: ['credit_manager'] },
+  { path: '/loans/gold?view=manage', label: 'Manage Gold Loan', icon: <Coins size={20} />, roles: ['credit_manager'] },
   { path: '/fixed-deposits/referral', label: 'FD Lead Referral', icon: <Send size={20} />, roles: ['credit_manager'] },
   { path: '/sanction-letter', label: 'Sanction Letter & T&C', icon: <FileCheck size={20} />, roles: ['credit_manager'] },
   { path: '/attendance', label: 'Attendance, Leave & Exit', icon: <Clock size={20} />, roles: ['credit_manager'] },
@@ -382,6 +400,7 @@ export const Sidebar: React.FC = () => {
     '/loans': true,
     '/collections-menu': true,
     '/collections-bm': true,
+    '/collections-hr': true,
     '/branches': true,
     '/employee-management': true,
     '/employees': true,
