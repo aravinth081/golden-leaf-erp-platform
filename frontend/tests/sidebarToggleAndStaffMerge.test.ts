@@ -35,6 +35,12 @@ function run() {
     'Sidebar header and chevron should toggle expansion using fallbackExpanded state'
   );
 
+  // 3. All expandable main headings start minimized/closed by default until clicked
+  assert(
+    source.includes('React.useState<Record<string, boolean>>({})'),
+    'All expandable sidebar main headings must start collapsed/minimized by default'
+  );
+
   console.log('PASSED: Sidebar Staff Profile merge & collapse toggle test');
 }
 

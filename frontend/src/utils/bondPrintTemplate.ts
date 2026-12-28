@@ -392,3 +392,135 @@ export function openBondCertificatePrintWindow(data: PrintBondData): void {
     printWindow.close();
   }, 350);
 }
+
+export type BondMonthlyInterestMode = 'interest-pay' | 'no-pay-interest';
+
+export interface InvestorBondRowSpec extends PrintBondRow {
+  rightColorRgb?: [number, number, number];
+  rightBgRgb?: [number, number, number];
+  rightFontSize?: number;
+}
+
+export interface InvestorBondRowsParams {
+  payoutFreq: string;
+  principal: number;
+  category: string;
+  interestRate: number;
+  issueDateFormatted: string;
+  monthlyPayout: number;
+  tenureDisplay: string;
+  totalInterest: number;
+  maturityDateStr: string;
+  maturityValue: number;
+  showMonthlyPeriodicPayout: boolean;
+}
+
+export function shouldShowInvestorMonthlyPayout(
+  payoutFreq: string | undefined,
+  monthlyPayout: number,
+  mode: BondMonthlyInterestMode = 'interest-pay'
+): boolean {
+  if (mode === 'no-pay-interest') return true;
+  const freq = (payoutFreq || 'Monthly').trim();
+  return freq !== 'Cumulative' && monthlyPayout > 0;
+}
+
+export function buildInvestorBondRows(params: InvestorBondRowsParams): InvestorBondRowSpec[] {
+  const isCumulative = (params.payoutFreq || '').trim() === 'Cumulative' || params.monthlyPayout <= 0;
+
+  const rightEntries: Array<{
+    rightLabel: string;
+    rightValue: string;
+    rightColor?: string;
+    rightColorRgb?: [number, number, number];
+    rightBold?: boolean;
+    rightBg?: string;
+    rightBgRgb?: [number, number, number];
+    rightLarge?: boolean;
+    rightFontSize?: number;
+  }> = [
+    {
+      rightLabel: 'Principal Investment Amount',
+      rightValue: `Rs. ${params.principal.toLocaleString('en-IN')}`,
+      rightBold: true,
+    },
+    {
+      rightLabel: 'Agreed Annual Interest Rate',
+      rightValue: `${params.interestRate.toFixed(2)}% per annum`,
+      rightColor: '#059669',
+      rightColorRgb: [5, 150, 105],
+      rightBold: true,
+    },
+    ...(params.showMonthlyPeriodicPayout
+      ? [
+          {
+            rightLabel: 'Monthly Periodic Payout',
+            rightValue: isCumulative ? 'N.A. (At Maturity)' : `Rs. ${params.monthlyPayout.toLocaleString('en-IN')}`,
+            rightColor: '#1E40AF',
+            rightColorRgb: [30, 64, 175] as [number, number, number],
+            rightBold: true,
+          },
+        ]
+      : []),
+    {
+      rightLabel: 'Total Interest Yield',
+      rightValue: `Rs. ${params.totalInterest.toLocaleString('en-IN')}`,
+      rightBold: true,
+    },
+    {
+      rightLabel: 'Net Maturity / Total Return',
+      rightValue: `Rs. ${params.maturityValue.toLocaleString('en-IN')}`,
+      rightColor: '#8C6808',
+      rightColorRgb: [140, 104, 8],
+      rightBold: true,
+      rightBg: '#FAF6ED',
+      rightBgRgb: [250, 246, 237],
+      rightLarge: true,
+      rightFontSize: 9.2,
+    },
+  ];
+
+  const leftEntries: Array<{
+    leftLabel: string;
+    leftValue: string;
+    leftMono?: boolean;
+  }> = [
+    {
+      leftLabel: 'Investment Scheme & Payout',
+      leftValue: `Capital Contributor (${params.payoutFreq} Payout)`,
+    },
+    {
+      leftLabel: 'Investor Category',
+      leftValue: params.category,
+    },
+    {
+      leftLabel: 'Value Date (Commencement)',
+      leftValue: params.issueDateFormatted,
+      leftMono: true,
+    },
+    {
+      leftLabel: 'Investment Tenure',
+      leftValue: params.tenureDisplay,
+      leftMono: true,
+    },
+    {
+      leftLabel: 'Exact Maturity Date',
+      leftValue: params.maturityDateStr,
+      leftMono: true,
+    },
+  ];
+
+  return leftEntries.map((left, idx) => {
+    const right = rightEntries[idx];
+    if (!right) {
+      return {
+        ...left,
+        fullSpanValue: true,
+      };
+    }
+    return {
+      ...left,
+      ...right,
+    };
+  });
+}

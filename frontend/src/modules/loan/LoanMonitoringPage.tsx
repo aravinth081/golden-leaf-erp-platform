@@ -48,6 +48,7 @@ import {
   type CreditApplicant,
   matchBranchId,
 } from '../../services/creditManagerService';
+import { ReturnForCorrectionModal } from '../approval/components/ReturnForCorrectionModal';
 import { businessLoanService } from '../../services/businessLoanService';
 import type { BusinessLoanRecord } from '../../types/businessLoan.types';
 import { getStoredBranches } from '../../services/branchService';
@@ -125,6 +126,8 @@ export const LoanMonitoringPage: React.FC = () => {
   }, [selectedLoan]);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isAdminActionBusy, setIsAdminActionBusy] = useState(false);
+  const [returnToBmTarget, setReturnToBmTarget] = useState<AdminApprovalTarget | null>(null);
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -185,9 +188,7 @@ export const LoanMonitoringPage: React.FC = () => {
 
   const openApproveModal = (target: AdminApprovalTarget) => {
     setApprovalTarget(target);
-    setUtrInput(`UTR${Date.now().toString().slice(-8)}`);
-    setDisbursementMode('NEFT');
-    setAdminRemarks('Final Admin approval & bank disbursement verified.');
+    setAdminRemarks('Approved by Admin. Ready for Branch Manager disbursement.');
     const initialEmi =
       target.kind === 'group'
         ? target.applicant.proposedEmi || 0
@@ -198,12 +199,7 @@ export const LoanMonitoringPage: React.FC = () => {
 
   const handleConfirmAdminDisbursement = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!approvalTarget) return;
-    const cleanUtr = utrInput.trim();
-    if (!cleanUtr) {
-      addToast({ type: 'warning', title: 'UTR Required', message: 'Enter UTR / Transaction Reference before releasing.' });
-      return;
-    }
+    if (!approvalTarget || isAdminActionBusy) return;
     const parsedAdminEmi =
       isAdminEmiManual && adminManualEmiInput.trim() !== ''
         ? Math.round(Number(adminManualEmiInput) || 0)
@@ -213,57 +209,121 @@ export const LoanMonitoringPage: React.FC = () => {
       return;
     }
 
-    if (approvalTarget.kind === 'group') {
-      const updated = creditManagerService.adminFinalApproveAndDisburse(approvalTarget.applicant.id, {
-        utrNumber: cleanUtr,
-        disbursementMode,
-        remarks: adminRemarks.trim(),
-        adminName: adminActorName,
-        manualProposedEmi: parsedAdminEmi,
-      });
-      addToast({
-        type: 'success',
-        title: 'Group Loan Approved & TXN Released',
-        message: `${updated.customerName} • TXN ${updated.disbursementTransactionId || ''} (${disbursementMode} • UTR ${cleanUtr}) activated.`,
-      });
-    } else {
-      const bizMode = disbursementMode === 'Bank Transfer' || disbursementMode === 'Cash Counter' ? 'NEFT' : disbursementMode;
-      if (parsedAdminEmi) {
-        const tenor = Math.max(1, Number(approvalTarget.loan.totalInstallmentsCount || approvalTarget.loan.tenureUnits || 1));
-        const totalRepayable = parsedAdminEmi * tenor;
-        businessLoanService.updateApplication(approvalTarget.loan.id, {
-          exactEmiPerPeriod: parsedAdminEmi,
-          totalRepayableAmount: totalRepayable,
-          totalInterestPayable: Math.max(0, totalRepayable - (approvalTarget.loan.sanctionedAmount || 0)),
+    setIsAdminActionBusy(true);
+    try {
+      if (approvalTarget.kind === 'group') {
+        const updated = creditManagerService.adminApproveForDisbursement(approvalTarget.applicant.id, {
+          remarks: adminRemarks.trim(),
+          adminName: adminActorName,
+          manualProposedEmi: parsedAdminEmi,
+        });
+        addToast({
+          type: 'success',
+          title: 'Approved, Ready for Disbursement ✓',
+          message: `${updated.customerName} (${updated.id}) approved by Admin and sent to Branch Manager for disbursement.`,
+        });
+      } else {
+        if (parsedAdminEmi) {
+          const tenor = Math.max(1, Number(approvalTarget.loan.totalInstallmentsCount || approvalTarget.loan.tenureUnits || 1));
+          const totalRepayable = parsedAdminEmi * tenor;
+          businessLoanService.updateApplication(approvalTarget.loan.id, {
+            exactEmiPerPeriod: parsedAdminEmi,
+            totalRepayableAmount: totalRepayable,
+            totalInterestPayable: Math.max(0, totalRepayable - (approvalTarget.loan.sanctionedAmount || 0)),
+          });
+        }
+        const updated = businessLoanService.adminApproveForDisbursement(
+          approvalTarget.loan.id,
+          adminActorName,
+          adminRemarks.trim()
+        );
+        addToast({
+          type: 'success',
+          title: 'Approved, Ready for Disbursement ✓',
+          message: `${updated.customerName} (${updated.id}) approved by Admin and returned to Branch Manager for disbursement.`,
         });
       }
-      const updated = businessLoanService.disburseByAdmin(
-        approvalTarget.loan.id,
-        cleanUtr,
-        bizMode,
-        adminActorName
-      );
-      addToast({
-        type: 'success',
-        title: 'Business Loan Approved & TXN Released',
-        message: `${updated.customerName} (${updated.id}) disbursed via ${bizMode} • UTR ${cleanUtr}.`,
-      });
-    }
 
-    setApprovalTarget(null);
-    reloadAdminWorkspace();
+      setApprovalTarget(null);
+      reloadAdminWorkspace();
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Approval Blocked',
+        message: err?.message || 'Unable to approve application.',
+      });
+    } finally {
+      setIsAdminActionBusy(false);
+    }
+  };
+
+  const handleConfirmAdminReturnToBm = (notes: string) => {
+    if (!returnToBmTarget || isAdminActionBusy) return;
+    setIsAdminActionBusy(true);
+    try {
+      if (returnToBmTarget.kind === 'group') {
+        creditManagerService.returnApplicationForCorrection({
+          id: returnToBmTarget.applicant.id,
+          fromRole: 'admin',
+          toRole: 'branch_manager',
+          notes,
+          actorName: adminActorName,
+        });
+        addToast({
+          type: 'info',
+          title: 'Returned to Branch Manager',
+          message: `${returnToBmTarget.applicant.customerName} returned to Branch Manager with mandatory notes.`,
+        });
+      } else {
+        const biz = returnToBmTarget.loan;
+        const updated = businessLoanService.updateApplication(biz.id, {
+          status: 'SUBMITTED_BY_CRO',
+          bmRemarks: `Returned by Admin (${adminActorName}): ${notes}`,
+          returnReason: notes,
+        });
+        businessLoanService.syncToCreditManager(updated);
+        addToast({
+          type: 'info',
+          title: 'Returned to Branch Manager',
+          message: `${biz.customerName} (${biz.id}) returned to Branch Manager with notes.`,
+        });
+      }
+      setReturnToBmTarget(null);
+      setApprovalTarget(null);
+      reloadAdminWorkspace();
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Return Failed',
+        message: err?.message || 'Could not return application to Branch Manager.',
+      });
+    } finally {
+      setIsAdminActionBusy(false);
+    }
   };
 
   const handleRejectPendingGroupLoan = (app: CreditApplicant) => {
-    const reason = adminRemarks.trim() || 'Held / rejected at Admin final audit stage.';
-    creditManagerService.adminRejectApplication(app.id, reason, adminActorName);
-    addToast({
-      type: 'error',
-      title: 'Application Held by Admin',
-      message: `${app.customerName} (${app.id}) rejected at Admin final approval.`,
-    });
-    setApprovalTarget(null);
-    reloadAdminWorkspace();
+    if (isAdminActionBusy) return;
+    setIsAdminActionBusy(true);
+    try {
+      const reason = adminRemarks.trim() || 'Held / rejected at Admin final audit stage.';
+      creditManagerService.adminRejectApplication(app.id, reason, adminActorName);
+      addToast({
+        type: 'error',
+        title: 'Application Held by Admin',
+        message: `${app.customerName} (${app.id}) rejected at Admin final approval.`,
+      });
+      setApprovalTarget(null);
+      reloadAdminWorkspace();
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Action Blocked',
+        message: err?.message || 'Unable to reject application.',
+      });
+    } finally {
+      setIsAdminActionBusy(false);
+    }
   };
 
   const handleExportTransactionsCsv = () => {
@@ -1153,14 +1213,26 @@ export const LoanMonitoringPage: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openApproveModal({ kind: 'group', applicant: app })}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                          >
-                            <Send size={12} />
-                            <span>Final Approve &amp; Release TXN</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5 justify-end flex-wrap">
+                            <button
+                              type="button"
+                              disabled={isAdminActionBusy}
+                              onClick={() => openApproveModal({ kind: 'group', applicant: app })}
+                              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                            >
+                              <CheckCircle2 size={12} />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isAdminActionBusy}
+                              onClick={() => setReturnToBmTarget({ kind: 'group', applicant: app })}
+                              className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RefreshCw size={12} />
+                              <span>Return to BM</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1204,14 +1276,26 @@ export const LoanMonitoringPage: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openApproveModal({ kind: 'business', loan: biz })}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                          >
-                            <Send size={12} />
-                            <span>Final Approve &amp; Release TXN</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5 justify-end flex-wrap">
+                            <button
+                              type="button"
+                              disabled={isAdminActionBusy}
+                              onClick={() => openApproveModal({ kind: 'business', loan: biz })}
+                              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                            >
+                              <CheckCircle2 size={12} />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isAdminActionBusy}
+                              onClick={() => setReturnToBmTarget({ kind: 'business', loan: biz })}
+                              className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RefreshCw size={12} />
+                              <span>Return to BM</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1437,24 +1521,11 @@ export const LoanMonitoringPage: React.FC = () => {
                         </div>
                       )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
-                            Disbursement Mode
-                          </label>
-                          <select
-                            value={disbursementMode}
-                            onChange={(e) => setDisbursementMode(e.target.value as any)}
-                            className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white font-semibold text-[#0B1F3A]"
-                          >
-                            <option value="NEFT">NEFT Bank Transfer</option>
-                            <option value="IMPS">IMPS Instant Transfer</option>
-                            <option value="RTGS">RTGS High Value</option>
-                            <option value="Bank Transfer">Direct Account Credit</option>
-                            <option value="Cash Counter">Branch Cash Counter</option>
-                          </select>
-                        </div>
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold text-xs">
+                        On Admin approval, status moves to <strong>Approved, Ready for Disbursement</strong> and returns to the Branch Manager to execute disbursement.
+                      </div>
 
+                      <div className="grid grid-cols-1 gap-3">
                         <div>
                           <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
                             Installment EMI (₹ {approvalTarget.kind === 'group' ? getCyclePerInstallmentSuffix(approvalTarget.applicant.repaymentFrequency || 'Weekly') : getCyclePerInstallmentSuffix(approvalTarget.loan.collectionFrequency)})
@@ -1488,20 +1559,6 @@ export const LoanMonitoringPage: React.FC = () => {
                             )}
                           </div>
                         </div>
-
-                        <div>
-                          <label className="block text-[10.5px] font-bold text-slate-700 uppercase mb-1">
-                            UTR / Transaction Ref *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={utrInput}
-                            onChange={(e) => setUtrInput(e.target.value)}
-                            placeholder="e.g. UTR20261213001"
-                            className="w-full h-10 px-3 rounded-xl border border-slate-200 font-mono font-bold text-[#0B1F3A]"
-                          />
-                        </div>
                       </div>
 
                       <div>
@@ -1517,18 +1574,27 @@ export const LoanMonitoringPage: React.FC = () => {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                        {approvalTarget.kind === 'group' ? (
+                        <div className="flex items-center gap-2">
+                          {approvalTarget.kind === 'group' && (
+                            <button
+                              type="button"
+                              disabled={isAdminActionBusy}
+                              onClick={() => handleRejectPendingGroupLoan(approvalTarget.applicant)}
+                              className="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Ban size={13} />
+                              <span>Reject</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => handleRejectPendingGroupLoan(approvalTarget.applicant)}
-                            className="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            disabled={isAdminActionBusy}
+                            onClick={() => setReturnToBmTarget(approvalTarget)}
+                            className="px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold text-xs cursor-pointer"
                           >
-                            <Ban size={13} />
-                            <span>Hold / Reject</span>
+                            Return to BM
                           </button>
-                        ) : (
-                          <span />
-                        )}
+                        </div>
 
                         <div className="flex items-center gap-2">
                           <button
@@ -1540,10 +1606,11 @@ export const LoanMonitoringPage: React.FC = () => {
                           </button>
                           <button
                             type="submit"
-                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                            disabled={isAdminActionBusy}
+                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
                           >
-                            <Send size={13} />
-                            <span>Approve &amp; Disburse TXN</span>
+                            <CheckCircle2 size={13} />
+                            <span>Approve (Ready for Disbursement)</span>
                           </button>
                         </div>
                       </div>
@@ -1997,6 +2064,26 @@ export const LoanMonitoringPage: React.FC = () => {
             document.body
           )
         : null}
+
+      <ReturnForCorrectionModal
+        isOpen={Boolean(returnToBmTarget)}
+        title="Return to Branch Manager"
+        customerName={
+          returnToBmTarget?.kind === 'group'
+            ? returnToBmTarget.applicant.customerName
+            : returnToBmTarget?.loan.customerName || ''
+        }
+        applicationId={
+          returnToBmTarget?.kind === 'group'
+            ? returnToBmTarget.applicant.id
+            : returnToBmTarget?.loan.id || ''
+        }
+        targetRoleLabel="Branch Manager"
+        stageLabel="Branch Verification Re-Check"
+        isSubmitting={isAdminActionBusy}
+        onCancel={() => setReturnToBmTarget(null)}
+        onSend={handleConfirmAdminReturnToBm}
+      />
     </motion.div>
   );
 };

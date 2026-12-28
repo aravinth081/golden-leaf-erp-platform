@@ -21,7 +21,8 @@ export type BusinessRepaymentFrequency = LoanCollectionCycle;
 export type BusinessLoanStatus =
   | 'SUBMITTED_BY_CRO'        // Blue Badge: Created by CRO, waiting in CM queue
   | 'RETURNED_TO_CRO'         // Amber Badge: Returned by CM due to KYC/doc mistake
-  | 'BRANCH_VERIFIED'         // Purple Badge: CM verified & BM sanctioned; awaiting Admin UTR
+  | 'BRANCH_VERIFIED'         // Purple Badge: CM & BM verified; awaiting Admin Approval
+  | 'ADMIN_APPROVED_READY_FOR_DISBURSEMENT' // Emerald Badge: Admin approved; ready for BM disbursement
   | 'ACTIVE_COLLECTING'       // Emerald Green Badge: Disbursed, actively collecting
   | 'PRE_CLOSURE_REQUESTED'   // Crimson Badge: Pre-closure step 1 initiated by CRO
   | 'CLOSED_NOC_ISSUED';      // Slate Blue Badge: Admin approved closure, NOC issued

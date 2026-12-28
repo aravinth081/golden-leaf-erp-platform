@@ -587,20 +587,24 @@ export const CreditDashboard: React.FC = () => {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please provide reason for customer rejection.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    creditManagerService.updateCustomerVerification(
-      selectedApplicant.id,
-      status,
-      actionRemarks || 'Customer profile & residence verified.',
-      managerName
-    );
-    addToast({
-      type: status === 'Verified' ? 'success' : 'error',
-      title: `Customer ${status}`,
-      message: `${selectedApplicant.customerName}'s customer verification marked as ${status}.`,
-    });
-    setActiveActionStage('view');
-    loadData(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      creditManagerService.updateCustomerVerification(
+        selectedApplicant.id,
+        status,
+        actionRemarks || 'Customer profile & residence verified.',
+        managerName
+      );
+      addToast({
+        type: status === 'Verified' ? 'success' : 'error',
+        title: `Customer ${status}`,
+        message: `${selectedApplicant.customerName}'s customer verification marked as ${status}.`,
+      });
+      setActiveActionStage('view');
+      loadData(true);
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Action Blocked', message: err?.message || 'Stage already approved or locked.' });
+    }
   };
 
   const handleKycVerify = (status: 'Verified' | 'Rejected') => {
@@ -609,31 +613,39 @@ export const CreditDashboard: React.FC = () => {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please provide reason for KYC rejection.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    creditManagerService.updateKycVerification(
-      selectedApplicant.id,
-      status,
-      actionRemarks || 'Aadhaar, PAN & Digital KYC records validated.',
-      managerName
-    );
-    addToast({
-      type: status === 'Verified' ? 'success' : 'error',
-      title: `KYC ${status}`,
-      message: `${selectedApplicant.customerName}'s Digital KYC marked as ${status}.`,
-    });
-    setActiveActionStage('view');
-    loadData(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      creditManagerService.updateKycVerification(
+        selectedApplicant.id,
+        status,
+        actionRemarks || 'Aadhaar, PAN & Digital KYC records validated.',
+        managerName
+      );
+      addToast({
+        type: status === 'Verified' ? 'success' : 'error',
+        title: `KYC ${status}`,
+        message: `${selectedApplicant.customerName}'s Digital KYC marked as ${status}.`,
+      });
+      setActiveActionStage('view');
+      loadData(true);
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Action Blocked', message: err?.message || 'KYC stage already approved or locked.' });
+    }
   };
 
   const handleToggleDoc = (docId: string, status: 'verified' | 'rejected' | 'pending') => {
     if (!selectedApplicant) return;
-    creditManagerService.updateDocumentStatus(selectedApplicant.id, docId, status);
-    addToast({
-      type: status === 'verified' ? 'success' : 'warning',
-      title: 'Document Updated',
-      message: `Document status set to ${status.toUpperCase()}.`,
-    });
-    loadData(true);
+    try {
+      creditManagerService.updateDocumentStatus(selectedApplicant.id, docId, status);
+      addToast({
+        type: status === 'verified' ? 'success' : 'warning',
+        title: 'Document Updated',
+        message: `Document status set to ${status.toUpperCase()}.`,
+      });
+      loadData(true);
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Document Locked', message: err?.message || 'Documents are read-only.' });
+    }
   };
 
   const handleLoanRecommend = (status: 'Approved' | 'Rejected') => {
@@ -642,22 +654,26 @@ export const CreditDashboard: React.FC = () => {
       addToast({ type: 'warning', title: 'Notes Required', message: 'Please enter recommendation notes.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    creditManagerService.updateLoanRecommendation(
-      selectedApplicant.id,
-      status,
-      actionRemarks,
-      recAmount || selectedApplicant.loanAmount,
-      recTenor || selectedApplicant.tenorWeeks,
-      managerName
-    );
-    addToast({
-      type: status === 'Approved' ? 'success' : 'error',
-      title: `Recommendation ${status}`,
-      message: `Loan recommendation for ${selectedApplicant.customerName} marked as ${status}.`,
-    });
-    setActiveActionStage('view');
-    loadData(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      creditManagerService.updateLoanRecommendation(
+        selectedApplicant.id,
+        status,
+        actionRemarks,
+        recAmount || selectedApplicant.loanAmount,
+        recTenor || selectedApplicant.tenorWeeks,
+        managerName
+      );
+      addToast({
+        type: status === 'Approved' ? 'success' : 'error',
+        title: `Recommendation ${status}`,
+        message: `Loan recommendation for ${selectedApplicant.customerName} marked as ${status}.`,
+      });
+      setActiveActionStage('view');
+      loadData(true);
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Action Blocked', message: err?.message || 'Recommendation already approved or locked.' });
+    }
   };
 
   const handleCustomerApproval = (status: 'Approved' | 'Rejected') => {
@@ -666,22 +682,26 @@ export const CreditDashboard: React.FC = () => {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please enter remarks for rejection.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    creditManagerService.finalizeCustomerApproval(
-      selectedApplicant.id,
-      status,
-      actionRemarks || 'Customer approved by Credit Manager for Branch Manager review.',
-      managerName
-    );
-    addToast({
-      type: status === 'Approved' ? 'success' : 'error',
-      title: `Customer ${status}`,
-      message: status === 'Approved'
-        ? `${selectedApplicant.customerName} approved. Moved to Branch Manager queue.`
-        : `${selectedApplicant.customerName} rejected.`,
-    });
-    setActiveActionStage('view');
-    loadData(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      creditManagerService.finalizeCustomerApproval(
+        selectedApplicant.id,
+        status,
+        actionRemarks || 'Customer approved by Credit Manager for Branch Manager review.',
+        managerName
+      );
+      addToast({
+        type: status === 'Approved' ? 'success' : 'error',
+        title: `Customer ${status}`,
+        message: status === 'Approved'
+          ? `${selectedApplicant.customerName} approved. Moved to Branch Manager queue.`
+          : `${selectedApplicant.customerName} rejected.`,
+      });
+      setActiveActionStage('view');
+      loadData(true);
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Approval Blocked', message: err?.message || 'Application already finalized or locked.' });
+    }
   };
 
   return (

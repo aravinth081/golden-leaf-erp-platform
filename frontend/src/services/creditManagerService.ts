@@ -15,6 +15,7 @@ import {
   type BranchCollectionGroup,
 } from './monitoringDataService';
 import { normalizeDefaultGroupEmi, normalizeLoanCycle, type LoanCollectionCycle } from '../utils/loanCycleRules';
+import { emitLoanWorkflowNotification } from './loanWorkflowNotifications';
 
 export interface VerificationDocument {
   id: string;
@@ -129,6 +130,9 @@ export interface CreditApplicant {
   // Stage 3: Documents (Strict PDF Module 5 Digital KYC Artifacts)
   documents: VerificationDocument[];
   documentStatus: 'Pending' | 'Verified' | 'Rejected' | 'Incomplete';
+  documentVerificationRemarks?: string;
+  documentVerifiedBy?: string;
+  documentVerifiedAt?: string;
 
   // Stage 4: Loan Recommendation
   recommendationStatus: 'Pending' | 'Approved' | 'Rejected' | 'Escalated';
@@ -162,8 +166,17 @@ export interface CreditApplicant {
   disbursementMode?: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
   disbursedAmount?: number;
   disbursedAt?: string;
+  disbursedByBm?: string;
 
   appliedDate: string;
+
+  // Authoritative 4-Step Sequential Role Status & Return Tracking
+  workflowStageStatus?: LoanWorkflowStageStatus;
+  returnedToRole?: 'field_officer' | 'credit_manager' | 'branch_manager';
+  returnedFromRole?: 'credit_manager' | 'branch_manager' | 'admin';
+  returnedStages?: WorkflowStageKey[];
+  resubmittedAt?: string;
+  resubmittedBy?: string;
 
   // Overall status & rejection/correction tracking (preserved in database for Rejection List & history)
   status?: 'Pending' | 'Approved' | 'Rejected' | 'Correction Requested';
@@ -178,6 +191,80 @@ export interface CreditApplicant {
   correctionRequestedBy?: string;
   correctionRequestedAt?: string;
   finalApprovedAmount?: number;
+}
+
+export type LoanWorkflowStageStatus =
+  | 'PENDING_CM_VERIFICATION'
+  | 'RETURNED_FOR_CORRECTION'
+  | 'PENDING_BM_VERIFICATION'
+  | 'PENDING_ADMIN_APPROVAL'
+  | 'READY_FOR_DISBURSEMENT'
+  | 'DISBURSED'
+  | 'REJECTED';
+
+export function resolveApplicantWorkflowStage(app: CreditApplicant): LoanWorkflowStageStatus {
+  if (
+    app.workflowStageStatus === 'REJECTED' ||
+    isCreditManagerRejected(app) ||
+    app.branchManagerApprovalStatus === 'Rejected' ||
+    app.adminApprovalStatus === 'Rejected'
+  ) {
+    return 'REJECTED';
+  }
+  if (
+    app.workflowStageStatus === 'DISBURSED' ||
+    Boolean(app.disbursementTransactionId) ||
+    Boolean(app.disbursedAt)
+  ) {
+    return 'DISBURSED';
+  }
+  if (
+    app.workflowStageStatus === 'READY_FOR_DISBURSEMENT' ||
+    app.adminApprovalStatus === 'Approved'
+  ) {
+    return 'READY_FOR_DISBURSEMENT';
+  }
+  if (
+    app.workflowStageStatus === 'PENDING_ADMIN_APPROVAL' ||
+    (app.finalApprovalStatus === 'Approved' &&
+      app.branchManagerApprovalStatus === 'Approved' &&
+      app.adminApprovalStatus === 'Pending')
+  ) {
+    return 'PENDING_ADMIN_APPROVAL';
+  }
+  if (
+    app.workflowStageStatus === 'RETURNED_FOR_CORRECTION' ||
+    (!app.workflowStageStatus && (app.status === 'Correction Requested' || Boolean(app.correctionRequested)))
+  ) {
+    return 'RETURNED_FOR_CORRECTION';
+  }
+  if (
+    app.workflowStageStatus === 'PENDING_BM_VERIFICATION' ||
+    (app.finalApprovalStatus === 'Approved' && app.branchManagerApprovalStatus === 'Pending')
+  ) {
+    return 'PENDING_BM_VERIFICATION';
+  }
+  return 'PENDING_CM_VERIFICATION';
+}
+
+export function getWorkflowStageDisplayLabel(stage: LoanWorkflowStageStatus): string {
+  switch (stage) {
+    case 'RETURNED_FOR_CORRECTION':
+      return 'Returned for Correction';
+    case 'PENDING_BM_VERIFICATION':
+      return 'Pending BM Verification';
+    case 'PENDING_ADMIN_APPROVAL':
+      return 'Pending Admin Approval';
+    case 'READY_FOR_DISBURSEMENT':
+      return 'Approved, Ready for Disbursement';
+    case 'DISBURSED':
+      return 'Disbursed';
+    case 'REJECTED':
+      return 'Rejected';
+    case 'PENDING_CM_VERIFICATION':
+    default:
+      return 'Pending Review';
+  }
 }
 
 export function createPdfCompliantDocuments(app: {
@@ -463,6 +550,12 @@ export function computeCustomerWorkflowSummary(app: CreditApplicant): CustomerWo
 
   const s5Locked = !isAllPrecedingVerified && !s5Rej && !s5Done;
 
+  const workflowStage = resolveApplicantWorkflowStage(app);
+  const isReturnedForCorrection = workflowStage === 'RETURNED_FOR_CORRECTION';
+  const isStageReturned = (key: WorkflowStageKey, label: string) =>
+    isReturnedForCorrection &&
+    (app.returnedStages?.includes(key) || app.correctionStage === label);
+
   return {
     verifiedCount,
     totalStages: 5,
@@ -477,8 +570,8 @@ export function computeCustomerWorkflowSummary(app: CreditApplicant): CustomerWo
           ? 'Rejected'
           : s1Done
           ? 'Verified'
-          : app.correctionRequested && app.correctionStage === 'Customer Verification'
-          ? 'Correction Requested'
+          : isStageReturned('customer', 'Customer Verification')
+          ? 'Returned for Correction'
           : nextActionableStage === 'customer'
           ? 'In Progress'
           : 'Pending Review',
@@ -490,8 +583,8 @@ export function computeCustomerWorkflowSummary(app: CreditApplicant): CustomerWo
           ? 'Rejected'
           : s2Done
           ? 'Verified'
-          : app.correctionRequested && app.correctionStage === 'KYC Verification'
-          ? 'Correction Requested'
+          : isStageReturned('kyc', 'KYC Verification')
+          ? 'Returned for Correction'
           : nextActionableStage === 'kyc'
           ? 'In Progress'
           : 'Pending Review',
@@ -503,8 +596,8 @@ export function computeCustomerWorkflowSummary(app: CreditApplicant): CustomerWo
           ? 'Rejected'
           : s3Done
           ? 'Verified'
-          : app.correctionRequested && app.correctionStage === 'Document Verification'
-          ? 'Correction Requested'
+          : isStageReturned('docs', 'Document Verification')
+          ? 'Returned for Correction'
           : nextActionableStage === 'docs'
           ? 'In Progress'
           : 'Pending Review',
@@ -516,8 +609,8 @@ export function computeCustomerWorkflowSummary(app: CreditApplicant): CustomerWo
           ? 'Rejected'
           : s4Done
           ? 'Recommended'
-          : app.correctionRequested && app.correctionStage === 'Loan Recommendation'
-          ? 'Correction Requested'
+          : isStageReturned('recommend', 'Loan Recommendation')
+          ? 'Returned for Correction'
           : nextActionableStage === 'recommend'
           ? 'In Progress'
           : 'Pending Review',
@@ -531,8 +624,8 @@ export function computeCustomerWorkflowSummary(app: CreditApplicant): CustomerWo
           ? 'Approved'
           : s5Locked
           ? 'Locked / Pending Stages 1-4'
-          : app.correctionRequested && app.correctionStage === 'Customer Approval'
-          ? 'Correction Requested'
+          : isStageReturned('approval', 'Customer Approval')
+          ? 'Returned for Correction'
           : 'Ready for Final Approval',
         tone: resolveTone('approval', s5Done, s5Rej, s5Locked),
         locked: s5Locked,
@@ -1121,6 +1214,16 @@ class CreditManagerService {
     remarks: string,
     managerName = 'Credit Manager'
   ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_CM_VERIFICATION') {
+      throw new Error(`Customer Verification is locked (status: ${getWorkflowStageDisplayLabel(stageState)}).`);
+    }
+    if (existing.customerVerificationStatus === 'Verified') {
+      throw new Error('Stage 1 (Customer Verification) is already approved and cannot be approved twice.');
+    }
+
     const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
     const nowStamp = new Date().toLocaleString();
     this.applicants = this.applicants.map(app => {
@@ -1157,6 +1260,7 @@ class CreditManagerService {
             : {}),
           ...(status === 'Rejected'
             ? {
+                workflowStageStatus: 'REJECTED' as const,
                 status: 'Rejected' as const,
                 rejectionReason: remarks || `Customer verification rejected by ${managerName}`,
                 rejectedDate: nowDate,
@@ -1206,6 +1310,16 @@ class CreditManagerService {
     remarks: string,
     managerName = 'Credit Manager'
   ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_CM_VERIFICATION') {
+      throw new Error(`KYC Verification is locked (status: ${getWorkflowStageDisplayLabel(stageState)}).`);
+    }
+    if (existing.kycStatus === 'Verified') {
+      throw new Error('Stage 2 (KYC Verification) is already approved and cannot be approved twice.');
+    }
+
     const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
     const nowStamp = new Date().toLocaleString();
     this.applicants = this.applicants.map(app => {
@@ -1246,6 +1360,7 @@ class CreditManagerService {
             : {}),
           ...(status === 'Rejected'
             ? {
+                workflowStageStatus: 'REJECTED' as const,
                 status: 'Rejected' as const,
                 rejectionReason: remarks || `KYC rejected by ${managerName}`,
                 rejectedDate: nowDate,
@@ -1280,6 +1395,16 @@ class CreditManagerService {
     remarks?: string,
     managerName = 'Credit Manager'
   ): CreditApplicant {
+    const existing = this.getApplicantById(applicantId);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_CM_VERIFICATION') {
+      throw new Error(`Documents are read-only (status: ${getWorkflowStageDisplayLabel(stageState)}).`);
+    }
+    if (existing.documentStatus === 'Verified') {
+      throw new Error('Stage 3 (Document Verification) is already verified and locked.');
+    }
+
     this.applicants = this.applicants.map(app => {
       if (app.id === applicantId) {
         // Preserve existing/synced multi-document checklist (4-doc JLG/Customer or 5-doc Business Loan)
@@ -1375,6 +1500,16 @@ class CreditManagerService {
     remarks: string,
     managerName = 'Credit Manager'
   ): CreditApplicant {
+    const existing = this.getApplicantById(applicantId);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_CM_VERIFICATION') {
+      throw new Error(`Document Verification is locked (status: ${getWorkflowStageDisplayLabel(stageState)}).`);
+    }
+    if (existing.documentStatus === 'Verified') {
+      throw new Error('Stage 3 (Document Verification) is already verified and cannot be approved twice.');
+    }
+
     const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
     const nowStamp = new Date().toLocaleString();
     this.applicants = this.applicants.map((app) => {
@@ -1404,11 +1539,15 @@ class CreditManagerService {
         ...app,
         documents: updatedDocs,
         documentStatus: status,
+        documentVerificationRemarks: remarks,
+        documentVerifiedBy: managerName,
+        documentVerifiedAt: nowStamp,
         ...(status === 'Verified' && app.correctionStage === 'Document Verification'
           ? { correctionRequested: false, correctionStage: undefined, correctionRemarks: undefined }
           : {}),
         ...(status === 'Rejected'
           ? {
+              workflowStageStatus: 'REJECTED' as const,
               status: 'Rejected' as const,
               rejectionReason: remarks || `Documents rejected by ${managerName}`,
               rejectedDate: nowDate,
@@ -1435,6 +1574,16 @@ class CreditManagerService {
     managerName = 'Credit Manager',
     manualProposedEmi?: number
   ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_CM_VERIFICATION') {
+      throw new Error(`Loan Recommendation is locked (status: ${getWorkflowStageDisplayLabel(stageState)}).`);
+    }
+    if (existing.recommendationStatus === 'Approved') {
+      throw new Error('Stage 4 (Loan Recommendation) is already approved and cannot be approved twice.');
+    }
+
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
         const previousStatus = app.recommendationStatus || 'Pending';
@@ -1484,6 +1633,7 @@ class CreditManagerService {
             : {}),
           ...(status === 'Rejected'
             ? {
+                workflowStageStatus: 'REJECTED' as const,
                 status: 'Rejected' as const,
                 rejectionReason: notes || `Loan appraisal rejected by ${managerName}`,
                 rejectedDate: nowDate,
@@ -1520,7 +1670,7 @@ class CreditManagerService {
     return this.getApplicantById(id)!;
   }
 
-  // 5. Final Customer Approval (Strict PDF Workflow: Credit Manager → Branch Manager)
+  // 5. Final Customer Approval (Strict Sequential Workflow: Credit Manager -> Pending BM Verification)
   public finalizeCustomerApproval(
     id: string,
     action: 'Approved' | 'Rejected',
@@ -1529,7 +1679,19 @@ class CreditManagerService {
     finalApprovedAmount?: number
   ): CreditApplicant {
     const existingApp = this.getApplicantById(id);
-    if (action === 'Approved' && existingApp) {
+    if (!existingApp) throw new Error('Application not found.');
+
+    const currentWorkflowStage = resolveApplicantWorkflowStage(existingApp);
+    if (currentWorkflowStage !== 'PENDING_CM_VERIFICATION') {
+      throw new Error(
+        `Final Approval cannot be performed at stage "${getWorkflowStageDisplayLabel(currentWorkflowStage)}".`
+      );
+    }
+    if (existingApp.finalApprovalStatus === 'Approved') {
+      throw new Error('Final Customer Approval has already been completed and forwarded to Branch Manager.');
+    }
+
+    if (action === 'Approved') {
       if (
         existingApp.customerVerificationStatus !== 'Verified' ||
         existingApp.kycStatus !== 'Verified' ||
@@ -1549,23 +1711,23 @@ class CreditManagerService {
 
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
-        const previousStatus = app.finalApprovalStatus || 'Pending';
         const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
         const nowStamp = new Date().toLocaleString();
         const approvedAmt = finalApprovedAmount && finalApprovedAmount > 0
           ? finalApprovedAmount
           : app.recommendedAmount || app.loanAmount;
+        const nextStatusLabel = action === 'Approved' ? 'Pending BM Verification' : 'Rejected';
         const historyItem = {
           date: nowStamp,
           event: action === 'Approved' ? 'Customer Approval Completed' : 'Customer Approval Rejected',
-          remarks: `Credit Manager (${managerName}): ${remarks}. Next stage: ${
-            action === 'Approved' ? 'Submitted to Branch Manager for Sanction Approval' : 'Application Held'
-          }.`,
+          remarks: `Credit Manager (${managerName}): ${remarks}. ${
+            action === 'Approved' ? 'Moved to Branch Manager Pending Verification.' : 'Application Rejected.'
+          }`,
           stage: 'Customer Approval',
           action,
           actor: managerName,
-          previousStatus,
-          updatedStatus: action,
+          previousStatus: getWorkflowStageDisplayLabel(currentWorkflowStage),
+          updatedStatus: nextStatusLabel,
         };
 
         return {
@@ -1577,6 +1739,11 @@ class CreditManagerService {
           sanctionLetterNo: app.sanctionLetterNo || sanctionNo,
           finalApprovedAmount: action === 'Approved' ? approvedAmt : app.finalApprovedAmount,
           branchManagerApprovalStatus: action === 'Approved' ? 'Pending' : 'Rejected',
+          adminApprovalStatus: 'Not Reached' as const,
+          workflowStageStatus: action === 'Approved' ? ('PENDING_BM_VERIFICATION' as const) : ('REJECTED' as const),
+          returnedToRole: undefined,
+          returnedFromRole: undefined,
+          returnedStages: undefined,
           ...(action === 'Approved'
             ? {
                 status: 'Approved' as const,
@@ -1598,16 +1765,55 @@ class CreditManagerService {
       return app;
     });
     this.saveState();
-    return this.getApplicantById(id)!;
+    const updated = this.getApplicantById(id)!;
+
+    if (action === 'Approved') {
+      emitLoanWorkflowNotification({
+        dedupeKey: `${updated.id}:CM_FINAL:${updated.approvedAt || updated.history?.length || 1}`,
+        applicationId: updated.id,
+        customerId: updated.customerId,
+        customerName: updated.customerName,
+        branchId: updated.branchId,
+        targetRole: 'branch_manager',
+        title: 'Pending BM Verification',
+        message: `${updated.customerName} (${updated.id}) verified by Credit Manager ${managerName}. Awaiting Branch Manager verification.`,
+        statusLabel: 'Pending BM Verification',
+        actorName: managerName,
+      });
+    }
+
+    return updated;
   }
 
-  // 6. Request Correction / Return for Correction on any stage (resets dependent downstream approvals)
-  public requestStageCorrection(
-    id: string,
-    stage: WorkflowStageKey,
-    remarks: string,
-    managerName = 'Credit Manager'
-  ): CreditApplicant {
+  // 6. Authoritative Return for Correction across all roles (Credit Manager -> Field Officer, BM -> CM, Admin -> BM)
+  public returnApplicationForCorrection(params: {
+    id: string;
+    fromRole: 'credit_manager' | 'branch_manager' | 'admin';
+    toRole: 'field_officer' | 'credit_manager' | 'branch_manager';
+    stage?: WorkflowStageKey;
+    targetStages?: WorkflowStageKey[];
+    notes: string;
+    actorName: string;
+  }): CreditApplicant {
+    const cleanNotes = params.notes.trim();
+    if (!cleanNotes) {
+      throw new Error('Reason / Correction Notes is mandatory when returning an application.');
+    }
+
+    const existing = this.getApplicantById(params.id);
+    if (!existing) throw new Error('Application not found.');
+    const currentWorkflow = resolveApplicantWorkflowStage(existing);
+
+    if (params.fromRole === 'credit_manager' && currentWorkflow !== 'PENDING_CM_VERIFICATION') {
+      throw new Error(`Credit Manager cannot return application in "${getWorkflowStageDisplayLabel(currentWorkflow)}" status.`);
+    }
+    if (params.fromRole === 'branch_manager' && currentWorkflow !== 'PENDING_BM_VERIFICATION') {
+      throw new Error(`Branch Manager can only return applications pending BM verification.`);
+    }
+    if (params.fromRole === 'admin' && currentWorkflow !== 'PENDING_ADMIN_APPROVAL') {
+      throw new Error(`Admin can only return applications pending Admin approval.`);
+    }
+
     const nowStamp = new Date().toLocaleString();
     const stageLabels: Record<WorkflowStageKey, string> = {
       customer: 'Customer Verification',
@@ -1616,53 +1822,88 @@ class CreditManagerService {
       recommend: 'Loan Recommendation',
       approval: 'Customer Approval',
     };
-    const stageLabel = stageLabels[stage];
+
+    const resolvedStages: WorkflowStageKey[] =
+      params.targetStages && params.targetStages.length > 0
+        ? params.targetStages
+        : params.stage
+        ? [params.stage]
+        : params.toRole === 'credit_manager'
+        ? ['approval']
+        : ['customer'];
+
+    const primaryStage = resolvedStages[0];
+    const stageLabel =
+      params.fromRole === 'branch_manager'
+        ? 'Branch Manager Return to Credit Manager'
+        : params.fromRole === 'admin'
+        ? 'Admin Return to Branch Manager'
+        : stageLabels[primaryStage];
 
     this.applicants = this.applicants.map((app) => {
-      if (app.id !== id) return app;
+      if (app.id !== params.id) return app;
 
-      let previousStatus = 'Pending';
       const patch: Partial<CreditApplicant> = {
         status: 'Correction Requested',
         correctionRequested: true,
         correctionStage: stageLabel,
-        correctionRemarks: remarks,
-        correctionRequestedBy: managerName,
+        correctionRemarks: cleanNotes,
+        correctionRequestedBy: params.actorName,
         correctionRequestedAt: nowStamp,
-        finalApprovalStatus: 'Pending',
-        branchManagerApprovalStatus: 'Not Reached',
+        returnedFromRole: params.fromRole,
+        returnedToRole: params.toRole,
       };
 
-      if (stage === 'customer') {
-        previousStatus = app.customerVerificationStatus;
-        patch.customerVerificationStatus = 'Pending';
-        patch.customerVerificationRemarks = remarks;
-      } else if (stage === 'kyc') {
-        previousStatus = app.kycStatus;
-        patch.kycStatus = 'Pending';
-        patch.kycRemarks = remarks;
-      } else if (stage === 'docs') {
-        previousStatus = app.documentStatus;
-        patch.documentStatus = 'Incomplete';
-      } else if (stage === 'recommend') {
-        previousStatus = app.recommendationStatus;
-        patch.recommendationStatus = 'Pending';
-        patch.recommendationNotes = remarks;
-      } else if (stage === 'approval') {
-        previousStatus = app.finalApprovalStatus;
+      if (params.toRole === 'field_officer') {
+        patch.workflowStageStatus = 'RETURNED_FOR_CORRECTION';
+        patch.returnedStages = resolvedStages;
         patch.finalApprovalStatus = 'Pending';
-        patch.finalApprovalRemarks = remarks;
+        patch.branchManagerApprovalStatus = 'Not Reached';
+        patch.adminApprovalStatus = 'Not Reached';
+        if (resolvedStages.includes('customer')) {
+          patch.customerVerificationStatus = 'Pending';
+        }
+        if (resolvedStages.includes('kyc')) {
+          patch.kycStatus = 'Pending';
+        }
+        if (resolvedStages.includes('docs')) {
+          patch.documentStatus = 'Incomplete';
+        }
+        if (resolvedStages.includes('recommend')) {
+          patch.recommendationStatus = 'Pending';
+        }
+      } else if (params.toRole === 'credit_manager') {
+        patch.workflowStageStatus = 'PENDING_CM_VERIFICATION';
+        patch.returnedStages = resolvedStages;
+        patch.finalApprovalStatus = 'Pending';
+        patch.branchManagerApprovalStatus = 'Not Reached';
+        patch.branchManagerApprovedAt = undefined;
+        patch.branchManagerApprovedBy = undefined;
+        patch.adminApprovalStatus = 'Not Reached';
+        if (resolvedStages.includes('customer')) patch.customerVerificationStatus = 'Pending';
+        if (resolvedStages.includes('kyc')) patch.kycStatus = 'Pending';
+        if (resolvedStages.includes('docs')) patch.documentStatus = 'Incomplete';
+        if (resolvedStages.includes('recommend')) patch.recommendationStatus = 'Pending';
+      } else if (params.toRole === 'branch_manager') {
+        patch.workflowStageStatus = 'PENDING_BM_VERIFICATION';
+        patch.returnedStages = undefined;
+        patch.branchManagerApprovalStatus = 'Pending';
+        patch.branchManagerApprovedAt = undefined;
+        patch.branchManagerApprovedBy = undefined;
+        patch.adminApprovalStatus = 'Not Reached';
+        patch.adminApprovedAt = undefined;
+        patch.adminApprovedBy = undefined;
       }
 
       const historyEntry = {
         date: nowStamp,
-        event: `${stageLabel} — Correction Requested`,
-        remarks: remarks || `Returned for correction by ${managerName}`,
+        event: `${stageLabel} — Returned for Correction`,
+        remarks: cleanNotes,
         stage: stageLabel,
-        action: 'Correction Requested',
-        actor: managerName,
-        previousStatus,
-        updatedStatus: 'Correction Requested',
+        action: 'Returned for Correction',
+        actor: params.actorName,
+        previousStatus: getWorkflowStageDisplayLabel(currentWorkflow),
+        updatedStatus: 'Returned for Correction',
       };
 
       return {
@@ -1673,12 +1914,142 @@ class CreditManagerService {
     });
 
     this.saveState();
-    return this.getApplicantById(id)!;
+    const updated = this.getApplicantById(params.id)!;
+
+    const targetNotifRole =
+      params.toRole === 'field_officer'
+        ? 'collection_agent'
+        : params.toRole === 'credit_manager'
+        ? 'credit_manager'
+        : 'branch_manager';
+
+    emitLoanWorkflowNotification({
+      dedupeKey: `${updated.id}:RETURN:${params.toRole}:${updated.history?.length || 1}`,
+      applicationId: updated.id,
+      customerId: updated.customerId,
+      customerName: updated.customerName,
+      branchId: updated.branchId,
+      targetRole: targetNotifRole,
+      title: 'Application Returned for Correction',
+      message: `${updated.customerName} (${updated.id}) returned by ${params.actorName}: ${cleanNotes}`,
+      statusLabel: 'Returned for Correction',
+      actorName: params.actorName,
+    });
+
+    return updated;
   }
 
-  // Update applicant profile fields (for corrections & edits)
-  public updateApplicant(id: string, updates: Partial<CreditApplicant>): CreditApplicant {
+  // Backward-compatible wrapper calling the unified return handler
+  public requestStageCorrection(
+    id: string,
+    stage: WorkflowStageKey,
+    remarks: string,
+    managerName = 'Credit Manager'
+  ): CreditApplicant {
+    return this.returnApplicationForCorrection({
+      id,
+      fromRole: 'credit_manager',
+      toRole: 'field_officer',
+      stage,
+      targetStages: [stage],
+      notes: remarks,
+      actorName: managerName,
+    });
+  }
+
+  // Field Officer resubmits corrected application back to Credit Manager (reactivating ONLY returned stage(s))
+  public resubmitReturnedApplication(
+    id: string,
+    updates: Partial<CreditApplicant>,
+    resubmissionNotes: string,
+    officerName = 'Field Officer'
+  ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'RETURNED_FOR_CORRECTION' || existing.returnedToRole !== 'field_officer') {
+      throw new Error('Only applications returned to Field Officer can be resubmitted.');
+    }
+
+    const nowStamp = new Date().toLocaleString();
+    const noteText = resubmissionNotes.trim() || 'Corrections completed and resubmitted for Credit Manager verification.';
+
+    this.applicants = this.applicants.map((app) => {
+      if (app.id !== id) return app;
+      const historyEntry = {
+        date: nowStamp,
+        event: 'Resubmitted after Correction',
+        remarks: noteText,
+        stage: 'Field Officer Resubmission',
+        action: 'Resubmitted',
+        actor: officerName,
+        previousStatus: 'Returned for Correction',
+        updatedStatus: 'Pending Review',
+      };
+      return {
+        ...app,
+        ...updates,
+        id: app.id,
+        customerId: app.customerId,
+        workflowStageStatus: 'PENDING_CM_VERIFICATION' as const,
+        status: 'Pending' as const,
+        correctionRequested: false,
+        returnedToRole: undefined,
+        resubmittedAt: nowStamp,
+        resubmittedBy: officerName,
+        history: [historyEntry, ...(app.history || [])],
+      };
+    });
+
+    this.saveState();
+    const updated = this.getApplicantById(id)!;
+    emitLoanWorkflowNotification({
+      dedupeKey: `${updated.id}:RESUBMIT:${updated.history?.length || 1}`,
+      applicationId: updated.id,
+      customerId: updated.customerId,
+      customerName: updated.customerName,
+      branchId: updated.branchId,
+      targetRole: 'credit_manager',
+      title: 'Corrected Application Resubmitted',
+      message: `${updated.customerName} (${updated.id}) resubmitted by ${officerName}. Returned stage(s) ready for review.`,
+      statusLabel: 'Pending Review',
+      actorName: officerName,
+    });
+    return updated;
+  }
+
+  public getApplicationsReturnedForCro(branchId?: string): CreditApplicant[] {
+    return this.applicants.filter((app) => {
+      if (branchId && branchId !== 'all' && !matchBranchId(branchId, app.branchId)) {
+        return false;
+      }
+      return (
+        resolveApplicantWorkflowStage(app) === 'RETURNED_FOR_CORRECTION' &&
+        app.returnedToRole === 'field_officer'
+      );
+    });
+  }
+
+  // Update applicant profile fields (blocked after CM Final Approval unless explicitly flagged)
+  public updateApplicant(
+    id: string,
+    updates: Partial<CreditApplicant>,
+    opts?: { allowCorrectionEdit?: boolean }
+  ): CreditApplicant {
     const cleanId = id.trim();
+    const target = this.getApplicantById(cleanId);
+    if (target && !opts?.allowCorrectionEdit) {
+      const stageState = resolveApplicantWorkflowStage(target);
+      if (
+        stageState === 'PENDING_BM_VERIFICATION' ||
+        stageState === 'PENDING_ADMIN_APPROVAL' ||
+        stageState === 'READY_FOR_DISBURSEMENT' ||
+        stageState === 'DISBURSED' ||
+        target.finalApprovalStatus === 'Approved'
+      ) {
+        throw new Error('Application details are read-only after Credit Manager Final Approval.');
+      }
+    }
     this.applicants = this.applicants.map(app => {
       if (app.id === cleanId || app.customerId === cleanId) {
         const hasEmiPatch =
@@ -1955,20 +2326,22 @@ class CreditManagerService {
     const groups = getBranchCollectionGroups(null);
     return this.applicants
       .filter(app => {
-        const cmComplete =
-          app.customerVerificationStatus === 'Verified' &&
-          app.kycStatus === 'Verified' &&
-          app.documentStatus === 'Verified' &&
-          app.recommendationStatus === 'Approved' &&
-          app.finalApprovalStatus === 'Approved';
-
-        if (!cmComplete) return false;
-
         if (branchId && branchId !== 'all') {
           if (!matchBranchId(branchId, app.branchId)) return false;
         }
+        return resolveApplicantWorkflowStage(app) === 'PENDING_BM_VERIFICATION';
+      })
+      .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
+  }
 
-        return app.branchManagerApprovalStatus === 'Pending';
+  public getApplicationsReadyForBmDisbursement(branchId?: string): CreditApplicant[] {
+    const groups = getBranchCollectionGroups(null);
+    return this.applicants
+      .filter(app => {
+        if (branchId && branchId !== 'all') {
+          if (!matchBranchId(branchId, app.branchId)) return false;
+        }
+        return resolveApplicantWorkflowStage(app) === 'READY_FOR_DISBURSEMENT';
       })
       .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
   }
@@ -1981,20 +2354,18 @@ class CreditManagerService {
     const groups = getBranchCollectionGroups(null);
     return this.applicants
       .filter(app => {
-        const cmComplete =
-          app.customerVerificationStatus === 'Verified' &&
-          app.kycStatus === 'Verified' &&
-          app.documentStatus === 'Verified' &&
-          app.recommendationStatus === 'Approved' &&
-          app.finalApprovalStatus === 'Approved';
-
-        if (!cmComplete) return false;
-
         if (branchId && branchId !== 'all') {
           if (!matchBranchId(branchId, app.branchId)) return false;
         }
-
-        return app.branchManagerApprovalStatus !== 'Not Reached';
+        const stage = resolveApplicantWorkflowStage(app);
+        return (
+          stage === 'PENDING_BM_VERIFICATION' ||
+          stage === 'PENDING_ADMIN_APPROVAL' ||
+          stage === 'READY_FOR_DISBURSEMENT' ||
+          stage === 'DISBURSED' ||
+          app.branchManagerApprovalStatus === 'Approved' ||
+          app.branchManagerApprovalStatus === 'Rejected'
+        );
       })
       .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
   }
@@ -2016,9 +2387,9 @@ class CreditManagerService {
   }
 
   /**
-   * Branch Manager approves a loan application.
-   * Moves application to Stage 4: "Pending Admin Final Approval & TXN Disbursement".
-   * Does NOT auto-disburse until Admin releases the transaction.
+   * Branch Manager verifies a loan application (Step 2 of 4-step pipeline).
+   * Strictly transitions PENDING_BM_VERIFICATION -> PENDING_ADMIN_APPROVAL.
+   * Rejects duplicate verification.
    */
   public branchManagerApprove(
     id: string,
@@ -2027,7 +2398,20 @@ class CreditManagerService {
     branchId: string,
     manualProposedEmi?: number
   ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_BM_VERIFICATION') {
+      throw new Error(
+        `Branch Manager verification blocked: application status is "${getWorkflowStageDisplayLabel(stageState)}".`
+      );
+    }
+    if (existing.branchManagerApprovalStatus === 'Approved') {
+      throw new Error('Branch Manager has already verified and forwarded this application to Admin.');
+    }
+
     const groups = getBranchCollectionGroups(null);
+    const nowStamp = new Date().toLocaleString();
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
         const resolved = this.resolveApplicantWithBmGroupPlan(app, groups);
@@ -2042,9 +2426,14 @@ class CreditManagerService {
           ? finalEmi * tenor
           : resolved.totalPayable || finalEmi * tenor;
         const historyItem = {
-          date: new Date().toLocaleString(),
-          event: 'Branch Manager Sanctioned',
-          remarks: `Branch Manager (${managerName}): ${remarks}. Forwarded for Admin Final Approval & Transaction Release.`,
+          date: nowStamp,
+          event: 'Branch Manager Verified',
+          remarks: `Branch Manager (${managerName}): ${remarks}. Forwarded to Admin for Approval.`,
+          stage: 'Branch Manager Verification',
+          action: 'Verified',
+          actor: managerName,
+          previousStatus: 'Pending BM Verification',
+          updatedStatus: 'Pending Admin Approval',
         };
         return {
           ...resolved,
@@ -2052,19 +2441,40 @@ class CreditManagerService {
           totalPayable: finalTotalPayable,
           ...(principal > 0 ? { totalInterest: Math.max(0, finalTotalPayable - principal) } : {}),
           ...(hasManual ? { manualEmiOverride: true } : {}),
+          workflowStageStatus: 'PENDING_ADMIN_APPROVAL' as const,
           branchManagerApprovalStatus: 'Approved' as const,
           branchManagerRemarks: remarks,
           branchManagerApprovedBy: managerName,
-          branchManagerApprovedAt: new Date().toLocaleString(),
+          branchManagerApprovedAt: nowStamp,
           branchManagerBranchId: branchId,
           adminApprovalStatus: 'Pending' as const,
+          correctionRequested: false,
+          correctionStage: undefined,
+          correctionRemarks: undefined,
+          returnedToRole: undefined,
+          returnedFromRole: undefined,
           history: [historyItem, ...(resolved.history || [])],
         };
       }
       return app;
     });
     this.saveState();
-    return this.getApplicantById(id)!;
+    const updated = this.getApplicantById(id)!;
+
+    emitLoanWorkflowNotification({
+      dedupeKey: `${updated.id}:BM_VERIFY:${updated.branchManagerApprovedAt || updated.history?.length || 1}`,
+      applicationId: updated.id,
+      customerId: updated.customerId,
+      customerName: updated.customerName,
+      branchId: updated.branchId,
+      targetRole: 'admin',
+      title: 'Pending Admin Approval',
+      message: `${updated.customerName} (${updated.id}) verified by BM ${managerName}. Awaiting Admin approval.`,
+      statusLabel: 'Pending Admin Approval',
+      actorName: managerName,
+    });
+
+    return updated;
   }
 
   /**
@@ -2076,16 +2486,45 @@ class CreditManagerService {
     managerName: string,
     branchId: string
   ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_BM_VERIFICATION') {
+      throw new Error(`Cannot reject at stage "${getWorkflowStageDisplayLabel(stageState)}".`);
+    }
+
+    const nowStamp = new Date().toLocaleString();
+    const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
     this.applicants = this.applicants.map(app => {
       if (app.id === id) {
         return {
           ...app,
+          workflowStageStatus: 'REJECTED' as const,
+          status: 'Rejected' as const,
+          rejectionReason: remarks,
+          rejectedDate: nowDate,
+          rejectedAt: nowStamp,
+          rejectedBy: managerName,
+          rejectedStage: 'Branch Manager Verification',
           branchManagerApprovalStatus: 'Rejected' as const,
           branchManagerRemarks: remarks,
           branchManagerApprovedBy: managerName,
-          branchManagerApprovedAt: new Date().toLocaleString(),
+          branchManagerApprovedAt: nowStamp,
           branchManagerBranchId: branchId,
           adminApprovalStatus: 'Not Reached' as const,
+          history: [
+            {
+              date: nowStamp,
+              event: 'Branch Manager Rejected',
+              remarks: `Branch Manager (${managerName}): ${remarks}`,
+              stage: 'Branch Manager Verification',
+              action: 'Rejected',
+              actor: managerName,
+              previousStatus: 'Pending BM Verification',
+              updatedStatus: 'Rejected',
+            },
+            ...(app.history || []),
+          ],
         };
       }
       return app;
@@ -2095,7 +2534,7 @@ class CreditManagerService {
   }
 
   /**
-   * Stage 4 (Final Admin Queue): BM-approved Group Loan applications awaiting Admin Final Approval & TXN.
+   * Step 3 Queue (Admin): BM-verified applications awaiting Admin Approval.
    */
   public getApplicationsForAdminFinalApproval(branchId?: string): CreditApplicant[] {
     const groups = getBranchCollectionGroups(null);
@@ -2104,35 +2543,165 @@ class CreditManagerService {
         if (branchId && branchId !== 'all' && !matchBranchId(branchId, app.branchId)) {
           return false;
         }
-        return (
-          app.branchManagerApprovalStatus === 'Approved' &&
-          app.adminApprovalStatus !== 'Approved' &&
-          app.adminApprovalStatus !== 'Rejected'
-        );
+        return resolveApplicantWorkflowStage(app) === 'PENDING_ADMIN_APPROVAL';
       })
       .map((app) => this.resolveApplicantWithBmGroupPlan(app, groups));
   }
 
   /**
-   * Admin Final Approval & Transaction Release for BM-approved Group Loans:
-   * 1. Marks applicant as Admin-approved with UTR & Transaction ID
-   * 2. Writes immutable entry into unified LoanDisbursementTransactions ledger
-   * 3. Activates MonitoredLoan with cycle-aware installment schedule
-   * 4. Updates MonitoredCustomer active loan summary
+   * Step 3 (Admin): Approves loan WITHOUT disbursing, advancing to "Approved, Ready for Disbursement"
+   * and routing back to Branch Manager for Step 4 Disbursement.
    */
-  public adminFinalApproveAndDisburse(
+  public adminApproveForDisbursement(
     id: string,
     params: {
-      utrNumber: string;
-      disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
       remarks?: string;
       adminName: string;
       manualProposedEmi?: number;
     }
   ): CreditApplicant {
     const existing = this.getApplicantById(id);
-    if (!existing) throw new Error('Application not found');
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_ADMIN_APPROVAL') {
+      throw new Error(
+        `Admin approval blocked: application status is "${getWorkflowStageDisplayLabel(stageState)}".`
+      );
+    }
+    if (existing.adminApprovalStatus === 'Approved') {
+      throw new Error('Admin has already approved this application.');
+    }
 
+    const groups = getBranchCollectionGroups(null);
+    const nowStamp = new Date().toLocaleString();
+    const cleanRemarks = params.remarks?.trim() || 'Approved by Admin. Ready for Branch Manager disbursement.';
+
+    this.applicants = this.applicants.map((app) => {
+      if (app.id !== id) return app;
+      const resolved = this.resolveApplicantWithBmGroupPlan(app, groups);
+      const tenor = Math.max(1, Number(resolved.recommendedTenor || resolved.tenorWeeks || 25));
+      const principal = Math.max(0, Number(resolved.recommendedAmount || resolved.loanAmount || 0));
+      const hasManual =
+        params.manualProposedEmi !== undefined &&
+        Number.isFinite(Number(params.manualProposedEmi)) &&
+        Number(params.manualProposedEmi) > 0;
+      const finalEmi = hasManual ? Math.round(Number(params.manualProposedEmi)) : resolved.proposedEmi;
+      const finalTotal = hasManual ? finalEmi * tenor : resolved.totalPayable || finalEmi * tenor;
+
+      return {
+        ...resolved,
+        proposedEmi: finalEmi,
+        totalPayable: finalTotal,
+        ...(principal > 0 ? { totalInterest: Math.max(0, finalTotal - principal) } : {}),
+        ...(hasManual ? { manualEmiOverride: true } : {}),
+        workflowStageStatus: 'READY_FOR_DISBURSEMENT' as const,
+        adminApprovalStatus: 'Approved' as const,
+        adminApprovedBy: params.adminName,
+        adminApprovedAt: nowStamp,
+        adminRemarks: cleanRemarks,
+        correctionRequested: false,
+        returnedToRole: undefined,
+        returnedFromRole: undefined,
+        history: [
+          {
+            date: nowStamp,
+            event: 'Admin Approved (Ready for Disbursement)',
+            remarks: `Admin (${params.adminName}): ${cleanRemarks}`,
+            stage: 'Admin Approval',
+            action: 'Approved',
+            actor: params.adminName,
+            previousStatus: 'Pending Admin Approval',
+            updatedStatus: 'Approved, Ready for Disbursement',
+          },
+          ...(resolved.history || []),
+        ],
+      };
+    });
+
+    this.saveState();
+    const updated = this.getApplicantById(id)!;
+
+    emitLoanWorkflowNotification({
+      dedupeKey: `${updated.id}:ADMIN_APPROVE:${updated.adminApprovedAt || updated.history?.length || 1}`,
+      applicationId: updated.id,
+      customerId: updated.customerId,
+      customerName: updated.customerName,
+      branchId: updated.branchId,
+      targetRole: 'branch_manager',
+      title: 'Approved, Ready for Disbursement',
+      message: `${updated.customerName} (${updated.id}) approved by Admin ${params.adminName}. Ready for Branch Manager disbursement.`,
+      statusLabel: 'Approved, Ready for Disbursement',
+      actorName: params.adminName,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Step 4 (Branch Manager Final Disbursement):
+   * Strictly blocked before Admin approval and strictly one-time only.
+   */
+  public branchManagerDisburseLoan(
+    id: string,
+    params: {
+      utrNumber: string;
+      disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
+      remarks?: string;
+      bmName: string;
+      manualProposedEmi?: number;
+    }
+  ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState === 'DISBURSED' || existing.disbursementTransactionId || existing.disbursedAt) {
+      throw new Error('This loan has already been disbursed and cannot be disbursed again.');
+    }
+    if (stageState !== 'READY_FOR_DISBURSEMENT' || existing.adminApprovalStatus !== 'Approved') {
+      throw new Error(
+        `Disbursement is blocked before Admin approval (current status: "${getWorkflowStageDisplayLabel(stageState)}").`
+      );
+    }
+    if (!params.utrNumber.trim()) {
+      throw new Error('Transaction Reference / UTR number is required to complete disbursement.');
+    }
+
+    const disbursed = this.executeSingleDisbursementTransaction(existing, {
+      utrNumber: params.utrNumber.trim(),
+      disbursementMode: params.disbursementMode,
+      remarks: params.remarks,
+      disbursingActorName: params.bmName,
+      adminActorName: existing.adminApprovedBy || 'Admin',
+      manualProposedEmi: params.manualProposedEmi,
+    });
+
+    emitLoanWorkflowNotification({
+      dedupeKey: `${disbursed.id}:BM_DISBURSED:${disbursed.disbursementTransactionId || 1}`,
+      applicationId: disbursed.id,
+      customerId: disbursed.customerId,
+      customerName: disbursed.customerName,
+      branchId: disbursed.branchId,
+      targetRole: 'collection_agent',
+      title: 'Loan Disbursed',
+      message: `${disbursed.customerName} (${disbursed.id}) disbursed by BM ${params.bmName} (UTR ${params.utrNumber.trim()}).`,
+      statusLabel: 'Disbursed',
+      actorName: params.bmName,
+    });
+
+    return disbursed;
+  }
+
+  private executeSingleDisbursementTransaction(
+    existing: CreditApplicant,
+    params: {
+      utrNumber: string;
+      disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
+      remarks?: string;
+      disbursingActorName: string;
+      adminActorName: string;
+      manualProposedEmi?: number;
+    }
+  ): CreditApplicant {
     const cycle = normalizeLoanCycle(existing.repaymentFrequency || 'Weekly');
     const principal = existing.recommendedAmount || existing.loanAmount || 25000;
     const tenor = existing.recommendedTenor || existing.tenorWeeks || 25;
@@ -2159,7 +2728,7 @@ class CreditManagerService {
     const resolvedBranchName = matchedBranch?.name || existing.branchId || 'Main Branch';
 
     const txn = recordLoanDisbursementTransaction({
-      loanCategory: 'Group Loan',
+      loanCategory: existing.customerId?.startsWith('GLF-BL-') ? 'Business Loan' : 'Group Loan',
       applicationId: existing.id,
       applicationNumber: existing.sanctionLetterNo || existing.id,
       customerId: existing.customerId,
@@ -2176,10 +2745,10 @@ class CreditManagerService {
       tenorUnits: tenor,
       utrNumber: params.utrNumber.trim(),
       disbursementMode: params.disbursementMode,
-      approvedByAdmin: params.adminName,
-      branchManagerApprovedBy: existing.branchManagerApprovedBy,
+      approvedByAdmin: params.adminActorName,
+      branchManagerApprovedBy: existing.branchManagerApprovedBy || params.disbursingActorName,
       creditManagerVerifiedBy: existing.approvedBy || existing.recommendedBy,
-      originatedByCro: 'Field Officer (CRO)',
+      originatedByCro: existing.registeredBy || 'Field Officer (CRO)',
       status: 'Disbursed',
       disbursedAt: disbursedAtIso,
     });
@@ -2215,7 +2784,6 @@ class CreditManagerService {
       disbursementMode: params.disbursementMode,
     });
 
-    // Update customer active loan snapshot if present in monitoring master
     const custs = getMonitoredCustomers('all');
     let custUpdated = false;
     const nextCusts = custs.map((c) => {
@@ -2229,7 +2797,7 @@ class CreditManagerService {
           history: [
             {
               date: disbursedAtIso.slice(0, 10),
-              event: 'Admin Final Approval & Disbursement',
+              event: 'Loan Disbursed by Branch Manager',
               remarks: `TXN ${txn.id} (${params.disbursementMode} • UTR ${params.utrNumber.trim()}) • Net ₹${feeBreakdown.netDisbursement.toLocaleString('en-IN')}`,
             },
             ...(c.history || []),
@@ -2242,44 +2810,99 @@ class CreditManagerService {
       saveMonitoredCustomers(nextCusts);
     }
 
-    const approvedAtLabel = new Date(disbursedAtIso).toLocaleString();
+    const disbursedAtLabel = new Date(disbursedAtIso).toLocaleString();
     const historyItem = {
-      date: approvedAtLabel,
-      event: 'Admin Final Approval & TXN Disbursed',
-      remarks: `Admin (${params.adminName}) released ${params.disbursementMode} TXN ${txn.id} / UTR ${params.utrNumber.trim()} (₹${feeBreakdown.netDisbursement.toLocaleString('en-IN')}). ${params.remarks || ''}`.trim(),
+      date: disbursedAtLabel,
+      event: 'Loan Disbursed',
+      remarks: `${params.disbursingActorName} released ${params.disbursementMode} TXN ${txn.id} / UTR ${params.utrNumber.trim()} (₹${feeBreakdown.netDisbursement.toLocaleString('en-IN')}). ${params.remarks || ''}`.trim(),
+      stage: 'Branch Manager Disbursement',
+      action: 'Disbursed',
+      actor: params.disbursingActorName,
+      previousStatus: 'Approved, Ready for Disbursement',
+      updatedStatus: 'Disbursed',
     };
 
     this.applicants = this.applicants.map((app) => {
-      if (app.id === id) {
+      if (app.id === existing.id) {
         return {
           ...app,
           proposedEmi: installmentAmount,
           totalPayable: resolvedTotalPayable,
           ...(manualEmiOverride ? { manualEmiOverride } : {}),
+          workflowStageStatus: 'DISBURSED' as const,
           adminApprovalStatus: 'Approved' as const,
-          adminApprovedBy: params.adminName,
-          adminApprovedAt: approvedAtLabel,
-          adminRemarks: params.remarks || 'Final sanction & disbursement TXN verified.',
           disbursementTransactionId: txn.id,
           disbursementUtr: params.utrNumber.trim(),
           disbursementMode: params.disbursementMode,
           disbursedAmount: feeBreakdown.netDisbursement,
-          disbursedAt: approvedAtLabel,
+          disbursedAt: disbursedAtLabel,
+          disbursedByBm: params.disbursingActorName,
           history: [historyItem, ...(app.history || [])],
         };
       }
       return app;
     });
     this.saveState();
-    return this.getApplicantById(id)!;
+    return this.getApplicantById(existing.id)!;
+  }
+
+  /**
+   * Backward-compatible Admin disbursement entry (strictly guarded against repeat or premature calls).
+   */
+  public adminFinalApproveAndDisburse(
+    id: string,
+    params: {
+      utrNumber: string;
+      disbursementMode: 'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter';
+      remarks?: string;
+      adminName: string;
+      manualProposedEmi?: number;
+    }
+  ): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState === 'DISBURSED' || existing.disbursementTransactionId || existing.disbursedAt) {
+      throw new Error('Application has already been disbursed.');
+    }
+    if (stageState === 'PENDING_ADMIN_APPROVAL') {
+      const approved = this.adminApproveForDisbursement(id, {
+        remarks: params.remarks,
+        adminName: params.adminName,
+        manualProposedEmi: params.manualProposedEmi,
+      });
+      return this.executeSingleDisbursementTransaction(approved, {
+        utrNumber: params.utrNumber,
+        disbursementMode: params.disbursementMode,
+        remarks: params.remarks,
+        disbursingActorName: params.adminName,
+        adminActorName: params.adminName,
+        manualProposedEmi: params.manualProposedEmi,
+      });
+    }
+    throw new Error(`Cannot approve/disburse at stage "${getWorkflowStageDisplayLabel(stageState)}".`);
   }
 
   public adminRejectApplication(id: string, remarks: string, adminName: string): CreditApplicant {
+    const existing = this.getApplicantById(id);
+    if (!existing) throw new Error('Application not found.');
+    const stageState = resolveApplicantWorkflowStage(existing);
+    if (stageState !== 'PENDING_ADMIN_APPROVAL') {
+      throw new Error(`Cannot reject at stage "${getWorkflowStageDisplayLabel(stageState)}".`);
+    }
     const nowLabel = new Date().toLocaleString();
+    const nowDate = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
     this.applicants = this.applicants.map((app) => {
       if (app.id === id) {
         return {
           ...app,
+          workflowStageStatus: 'REJECTED' as const,
+          status: 'Rejected' as const,
+          rejectionReason: remarks,
+          rejectedDate: nowDate,
+          rejectedAt: nowLabel,
+          rejectedBy: adminName,
+          rejectedStage: 'Admin Approval',
           adminApprovalStatus: 'Rejected' as const,
           adminApprovedBy: adminName,
           adminApprovedAt: nowLabel,
@@ -2287,8 +2910,13 @@ class CreditManagerService {
           history: [
             {
               date: nowLabel,
-              event: 'Admin Final Approval Rejected',
+              event: 'Admin Approval Rejected',
               remarks: `Admin (${adminName}): ${remarks}`,
+              stage: 'Admin Approval',
+              action: 'Rejected',
+              actor: adminName,
+              previousStatus: 'Pending Admin Approval',
+              updatedStatus: 'Rejected',
             },
             ...(app.history || []),
           ],

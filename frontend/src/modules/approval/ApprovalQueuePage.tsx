@@ -18,7 +18,16 @@ import { useUIStore, useAuthStore } from '../../store';
 import { canSwitchAllBranches, normalizeUserRole } from '../../types';
 import { isCreditManagerOnlyRole } from '../../types/auth.types';
 import { HRGroupLoansView } from '../hr/verification/HRGroupLoansView';
-import { creditManagerService, normalizeBranchId, matchBranchId, type CreditApplicant } from '../../services/creditManagerService';
+import {
+  creditManagerService,
+  getWorkflowStageDisplayLabel,
+  normalizeBranchId,
+  matchBranchId,
+  resolveApplicantWorkflowStage,
+  type CreditApplicant,
+} from '../../services/creditManagerService';
+import { businessLoanService } from '../../services/businessLoanService';
+import { ReturnForCorrectionModal } from './components/ReturnForCorrectionModal';
 import { getStoredBranches, fetchBranchesFromSupabase, type DetailedBranch } from '../../services/branchService';
 import {
   getBranchCollectionGroups,
@@ -80,18 +89,24 @@ function addBMAuditEntry(entry: Omit<BMAuditEntry, 'id' | 'timestamp'>): void {
 }
 
 // ─── Status Badge Component ───
-const StatusBadge: React.FC<{ status: CreditApplicant['branchManagerApprovalStatus'] }> = ({ status }) => {
-  const config = {
-    Pending: { bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-800', dot: 'bg-amber-500', label: 'Pending BM Approval' },
-    Approved: { bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-800', dot: 'bg-emerald-500', label: 'BM Approved' },
-    Rejected: { bg: 'bg-red-50', border: 'border-red-200', text: 'text-red-800', dot: 'bg-red-500', label: 'BM Rejected' },
-    'Not Reached': { bg: 'bg-gray-50', border: 'border-gray-200', text: 'text-gray-500', dot: 'bg-gray-400', label: 'Not Reached' },
-  }[status];
+const StatusBadge: React.FC<{ applicant: CreditApplicant }> = ({ applicant }) => {
+  const wfStage = resolveApplicantWorkflowStage(applicant);
+  const label = getWorkflowStageDisplayLabel(wfStage);
+  const style =
+    wfStage === 'DISBURSED' || wfStage === 'READY_FOR_DISBURSEMENT'
+      ? { bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-800', dot: 'bg-emerald-500' }
+      : wfStage === 'PENDING_ADMIN_APPROVAL'
+      ? { bg: 'bg-blue-50', border: 'border-blue-200', text: 'text-blue-800', dot: 'bg-blue-600' }
+      : wfStage === 'REJECTED'
+      ? { bg: 'bg-red-50', border: 'border-red-200', text: 'text-red-800', dot: 'bg-red-500' }
+      : wfStage === 'PENDING_BM_VERIFICATION'
+      ? { bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-800', dot: 'bg-amber-500' }
+      : { bg: 'bg-gray-50', border: 'border-gray-200', text: 'text-gray-600', dot: 'bg-gray-400' };
 
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full ${config.bg} ${config.border} ${config.text} border`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${config.dot}`} />
-      {config.label}
+    <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full ${style.bg} ${style.border} ${style.text} border`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+      {label}
     </span>
   );
 };
@@ -111,7 +126,7 @@ const VerificationPill: React.FC<{ label: string; status: string }> = ({ label, 
   );
 };
 
-type ApprovalTabKey = 'Pending' | 'Approved' | 'Rejected' | 'All' | 'Groups';
+type ApprovalTabKey = 'Pending' | 'ReadyForDisbursement' | 'Approved' | 'Rejected' | 'All' | 'Groups';
 
 // ─── Main Component ───
 export const ApprovalQueuePage: React.FC = () => {
@@ -341,6 +356,12 @@ const ApprovalQueuePageInner: React.FC = () => {
   const [remarksInput, setRemarksInput] = useState('');
   const [bmEmiInput, setBmEmiInput] = useState<string>('');
   const [isBmEmiManual, setIsBmEmiManual] = useState<boolean>(false);
+  const [isProcessingBmAction, setIsProcessingBmAction] = useState<boolean>(false);
+  const [returnToCmApp, setReturnToCmApp] = useState<CreditApplicant | null>(null);
+  const [disburseModalApp, setDisburseModalApp] = useState<CreditApplicant | null>(null);
+  const [disburseMode, setDisburseMode] = useState<'NEFT' | 'IMPS' | 'RTGS' | 'Bank Transfer' | 'Cash Counter'>('NEFT');
+  const [disburseUtr, setDisburseUtr] = useState('');
+  const [disburseRemarks, setDisburseRemarks] = useState('');
 
   // View Details Modal
   const [viewDetailsApp, setViewDetailsApp] = useState<CreditApplicant | null>(null);
@@ -379,11 +400,17 @@ const ApprovalQueuePageInner: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBranchId, refreshKey]);
 
+  const readyDisburseApps = useMemo(() => {
+    return creditManagerService.getApplicationsReadyForBmDisbursement(activeBranchId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBranchId, refreshKey]);
+
   const approvedApps = useMemo(() => allBMQueue.filter(a => a.branchManagerApprovalStatus === 'Approved'), [allBMQueue]);
   const rejectedApps = useMemo(() => allBMQueue.filter(a => a.branchManagerApprovalStatus === 'Rejected'), [allBMQueue]);
 
   const counts: Record<ApprovalTabKey, number> = {
     Pending: pendingApps.length,
+    ReadyForDisbursement: readyDisburseApps.length,
     Approved: approvedApps.length,
     Rejected: rejectedApps.length,
     All: allBMQueue.length,
@@ -513,6 +540,7 @@ const ApprovalQueuePageInner: React.FC = () => {
   // ─── Active list based on tab ───
   const activeList = useMemo(() => {
     const list = activeTab === 'Pending' ? pendingApps
+      : activeTab === 'ReadyForDisbursement' ? readyDisburseApps
       : activeTab === 'Approved' ? approvedApps
       : activeTab === 'Rejected' ? rejectedApps
       : allBMQueue;
@@ -525,7 +553,7 @@ const ApprovalQueuePageInner: React.FC = () => {
       app.id.toLowerCase().includes(q) ||
       app.phone.includes(q)
     );
-  }, [activeTab, pendingApps, approvedApps, rejectedApps, allBMQueue, searchQuery]);
+  }, [activeTab, pendingApps, readyDisburseApps, approvedApps, rejectedApps, allBMQueue, searchQuery]);
 
   // ─── Action Handlers ───
   const handleOpenActionModal = useCallback((app: CreditApplicant, action: 'Approved' | 'Rejected') => {
@@ -556,7 +584,7 @@ const ApprovalQueuePageInner: React.FC = () => {
   }, [viewDetailsApp, detailEmiInput, addToast]);
 
   const handleExecuteAction = useCallback(() => {
-    if (!modalState.app) return;
+    if (!modalState.app || isProcessingBmAction) return;
     const { action, app } = modalState;
     const remarks = remarksInput.trim();
     const parsedManualEmi =
@@ -574,51 +602,147 @@ const ApprovalQueuePageInner: React.FC = () => {
       return;
     }
 
-    const managerName = currentUser?.displayName || 'Branch Manager';
-    const branchId = app.branchId || activeBranchId || 'BR-01';
-    const finalRemarks = remarks || `${action} by ${managerName}`;
+    setIsProcessingBmAction(true);
+    try {
+      const managerName = currentUser?.displayName || 'Branch Manager';
+      const branchId = app.branchId || activeBranchId || 'BR-01';
+      const finalRemarks = remarks || `${action} by ${managerName}`;
 
-    // Execute via service
-    if (action === 'Approved') {
-      creditManagerService.branchManagerApprove(app.id, finalRemarks, managerName, branchId, parsedManualEmi);
-    } else {
-      creditManagerService.branchManagerReject(app.id, finalRemarks, managerName, branchId);
+      if (action === 'Approved') {
+        creditManagerService.branchManagerApprove(app.id, finalRemarks, managerName, branchId, parsedManualEmi);
+        if (app.customerId?.startsWith('GLF-BL-')) {
+          try {
+            businessLoanService.sanctionByBranchManager(app.customerId, managerName, finalRemarks);
+          } catch (e) {
+            console.warn('Business loan BM sync note:', e);
+          }
+        }
+      } else {
+        creditManagerService.branchManagerReject(app.id, finalRemarks, managerName, branchId);
+      }
+
+      addBMAuditEntry({
+        actor: managerName,
+        role: 'Branch Manager',
+        action: action === 'Approved' ? 'approve' : 'reject',
+        entity: 'Loan Application',
+        entityId: app.id,
+        details: `${action} loan application for ${app.customerName} (${app.customerId}) — ₹${app.loanAmount.toLocaleString('en-IN')} ${app.loanProduct}. Remarks: ${finalRemarks}`,
+        branch: app.centerName,
+        changes: [{
+          field: 'branchManagerApprovalStatus',
+          oldVal: 'Pending',
+          newVal: action,
+        }],
+      });
+
+      addToast({
+        type: action === 'Approved' ? 'success' : 'error',
+        title: action === 'Approved' ? 'Pending Admin Approval ✓' : 'Loan Application Rejected',
+        message: action === 'Approved'
+          ? `${app.customerName}'s loan verified by BM and moved to Pending Admin Approval.`
+          : `${app.customerName}'s loan application rejected. Reason: ${finalRemarks}`,
+      });
+
+      setModalState({ isOpen: false, app: null, action: 'Approved' });
+      setRefreshKey(k => k + 1);
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Action Blocked',
+        message: err?.message || 'Unable to process Branch Manager decision.',
+      });
+    } finally {
+      setIsProcessingBmAction(false);
     }
+  }, [modalState, remarksInput, bmEmiInput, isBmEmiManual, currentUser, activeBranchId, addToast, isProcessingBmAction]);
 
-    // Audit log entry
-    addBMAuditEntry({
-      actor: managerName,
-      role: 'Branch Manager',
-      action: action === 'Approved' ? 'approve' : 'reject',
-      entity: 'Loan Application',
-      entityId: app.id,
-      details: `${action} loan application for ${app.customerName} (${app.customerId}) — ₹${app.loanAmount.toLocaleString('en-IN')} ${app.loanProduct}. Remarks: ${finalRemarks}`,
-      branch: app.centerName,
-      changes: [{
-        field: 'branchManagerApprovalStatus',
-        oldVal: 'Pending',
-        newVal: action,
-      }],
-    });
+  const handleConfirmReturnToCm = useCallback((notes: string) => {
+    if (!returnToCmApp || isProcessingBmAction) return;
+    setIsProcessingBmAction(true);
+    try {
+      const managerName = currentUser?.displayName || 'Branch Manager';
+      creditManagerService.returnApplicationForCorrection({
+        id: returnToCmApp.id,
+        fromRole: 'branch_manager',
+        toRole: 'credit_manager',
+        targetStages: ['approval'],
+        notes,
+        actorName: managerName,
+      });
+      addToast({
+        type: 'info',
+        title: 'Returned to Credit Manager',
+        message: `${returnToCmApp.customerName} returned to Credit Manager with correction notes.`,
+      });
+      setReturnToCmApp(null);
+      setRefreshKey((k) => k + 1);
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Return Failed',
+        message: err?.message || 'Could not return application to Credit Manager.',
+      });
+    } finally {
+      setIsProcessingBmAction(false);
+    }
+  }, [returnToCmApp, isProcessingBmAction, currentUser, addToast]);
 
-    // Toast notification
-    addToast({
-      type: action === 'Approved' ? 'success' : 'error',
-      title: `Loan Application ${action}`,
-      message: action === 'Approved'
-        ? `${app.customerName}'s loan of ₹${app.loanAmount.toLocaleString('en-IN')} has been BM-approved. Application is now forwarded for Admin Final Approval & Transaction Disbursement.`
-        : `${app.customerName}'s loan application has been rejected. Reason: ${finalRemarks}`,
-    });
+  const handleOpenDisburseModal = useCallback((app: CreditApplicant) => {
+    setDisburseModalApp(app);
+    setDisburseMode('NEFT');
+    setDisburseUtr(`UTR${Date.now().toString().slice(-8)}`);
+    setDisburseRemarks('Disbursed by Branch Manager after Admin approval.');
+  }, []);
 
-    // Reset state & trigger re-render
-    setModalState({ isOpen: false, app: null, action: 'Approved' });
-    setRefreshKey(k => k + 1);
-  }, [modalState, remarksInput, bmEmiInput, isBmEmiManual, currentUser, activeBranchId, addToast]);
+  const handleExecuteDisbursement = useCallback((e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disburseModalApp || isProcessingBmAction) return;
+    const cleanUtr = disburseUtr.trim();
+    if (!cleanUtr) {
+      addToast({ type: 'warning', title: 'UTR Required', message: 'Enter UTR / Reference before disbursing loan.' });
+      return;
+    }
+    setIsProcessingBmAction(true);
+    try {
+      const managerName = currentUser?.displayName || 'Branch Manager';
+      const updated = creditManagerService.branchManagerDisburseLoan(disburseModalApp.id, {
+        utrNumber: cleanUtr,
+        disbursementMode: disburseMode,
+        remarks: disburseRemarks.trim(),
+        bmName: managerName,
+      });
+      if (disburseModalApp.customerId?.startsWith('GLF-BL-')) {
+        try {
+          const bizMode = disburseMode === 'Bank Transfer' || disburseMode === 'Cash Counter' ? 'NEFT' : disburseMode;
+          businessLoanService.disburseByBranchManager(disburseModalApp.customerId, cleanUtr, bizMode, managerName);
+        } catch (err) {
+          console.warn('Business loan BM disbursement sync note:', err);
+        }
+      }
+      addToast({
+        type: 'success',
+        title: 'Loan Disbursed ✓',
+        message: `${updated.customerName} (${updated.id}) disbursed via ${disburseMode} • UTR ${cleanUtr}.`,
+      });
+      setDisburseModalApp(null);
+      setRefreshKey((k) => k + 1);
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Disbursement Blocked',
+        message: err?.message || 'Disbursement is blocked before Admin approval or already completed.',
+      });
+    } finally {
+      setIsProcessingBmAction(false);
+    }
+  }, [disburseModalApp, disburseMode, disburseUtr, disburseRemarks, isProcessingBmAction, currentUser, addToast]);
 
   // ─── Tab config ───
   const tabConfig: { key: ApprovalTabKey; icon: React.ComponentType<{ size?: number }>; label: string }[] = [
-    { key: 'Pending', icon: Clock, label: 'Pending Approval' },
-    { key: 'Approved', icon: CheckCircle2, label: 'Approved' },
+    { key: 'Pending', icon: Clock, label: 'Pending Verification' },
+    { key: 'ReadyForDisbursement', icon: CheckSquare, label: 'Ready for Disbursement' },
+    { key: 'Approved', icon: CheckCircle2, label: 'Verified / Disbursed' },
     { key: 'Rejected', icon: XCircle, label: 'Rejected' },
     { key: 'All', icon: FileText, label: 'All Applications' },
     ...(isCreditManagerRole ? [] : [{ key: 'Groups' as ApprovalTabKey, icon: Users, label: 'Collection Groups' }]),
@@ -891,7 +1015,7 @@ const ApprovalQueuePageInner: React.FC = () => {
                     <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 border border-gray-200">
                       {app.id}
                     </span>
-                    <StatusBadge status={app.branchManagerApprovalStatus} />
+                    <StatusBadge applicant={app} />
                     {/* Branch Badge on Card */}
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 flex items-center gap-1 font-semibold">
                       <Building size={10} />
@@ -926,21 +1050,42 @@ const ApprovalQueuePageInner: React.FC = () => {
                     <span>Sanction Letter</span>
                   </button>
 
-                  {app.branchManagerApprovalStatus === 'Pending' && (
+                  {resolveApplicantWorkflowStage(app) === 'PENDING_BM_VERIFICATION' && (
                     <>
                       <button
+                        disabled={isProcessingBmAction}
                         onClick={() => handleOpenActionModal(app, 'Approved')}
-                        className="px-4 py-2 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] uppercase tracking-wider transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+                        className="px-4 py-2 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] uppercase tracking-wider transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
                       >
-                        <CheckCircle2 size={13} /> Approve
+                        <CheckCircle2 size={13} /> Verify &amp; Forward
                       </button>
                       <button
+                        type="button"
+                        disabled={isProcessingBmAction}
+                        onClick={() => setReturnToCmApp(app)}
+                        className="px-3.5 py-2 min-h-[44px] rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5"
+                      >
+                        <RotateCcw size={13} /> Return to Credit Manager
+                      </button>
+                      <button
+                        disabled={isProcessingBmAction}
                         onClick={() => handleOpenActionModal(app, 'Rejected')}
-                        className="px-3.5 py-2 min-h-[44px] rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] uppercase tracking-wider transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+                        className="px-3.5 py-2 min-h-[44px] rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-[11px] uppercase tracking-wider transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
                       >
                         <XCircle size={13} /> Reject
                       </button>
                     </>
+                  )}
+
+                  {resolveApplicantWorkflowStage(app) === 'READY_FOR_DISBURSEMENT' && (
+                    <button
+                      type="button"
+                      disabled={isProcessingBmAction}
+                      onClick={() => handleOpenDisburseModal(app)}
+                      className="px-4 py-2 min-h-[44px] rounded-xl bg-[#0B1F3A] hover:bg-[#142D52] disabled:opacity-50 text-[#F5D061] font-bold text-[11px] uppercase tracking-wider transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+                    >
+                      <ArrowRight size={13} /> Disburse Loan
+                    </button>
                   )}
                 </div>
               </div>
@@ -986,9 +1131,23 @@ const ApprovalQueuePageInner: React.FC = () => {
                 </div>
               )}
 
-              {/* BM Decision (if already acted) */}
+              {/* Admin Return Notice Banner on BM Queue */}
+              {app.returnedFromRole === 'admin' && app.correctionRemarks && resolveApplicantWorkflowStage(app) === 'PENDING_BM_VERIFICATION' && (
+                <div className="px-4 sm:px-5 pb-3">
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold uppercase text-[10px] text-amber-800 block">
+                        Returned by Admin ({app.correctionRequestedBy || 'Admin'} — {app.correctionRequestedAt})
+                      </span>
+                      <span className="text-amber-950 font-medium">{app.correctionRemarks}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* BM Decision / Admin / Disbursement Read-Only Status */}
               {app.branchManagerApprovalStatus !== 'Pending' && app.branchManagerApprovalStatus !== 'Not Reached' && app.branchManagerRemarks && (
-                <div className="px-4 sm:px-5 pb-4">
+                <div className="px-4 sm:px-5 pb-4 space-y-2">
                   <div className={`p-2.5 rounded-xl border text-xs ${
                     app.branchManagerApprovalStatus === 'Approved'
                       ? 'bg-emerald-50 border-emerald-200'
@@ -1003,6 +1162,14 @@ const ApprovalQueuePageInner: React.FC = () => {
                       {app.branchManagerRemarks}
                     </span>
                   </div>
+                  {app.disbursedAt && (
+                    <div className="p-2.5 rounded-xl border bg-emerald-50/70 border-emerald-200 text-xs text-emerald-900">
+                      <span className="font-bold uppercase text-[10px] text-emerald-700 block">
+                        Disbursed ({app.disbursementTransactionId} • UTR {app.disbursementUtr})
+                      </span>
+                      Disbursed by {app.disbursedByBm || app.branchManagerApprovedBy} on {app.disbursedAt} ({app.disbursementMode || 'NEFT'})
+                    </div>
+                  )}
                 </div>
               )}
             </motion.div>
@@ -1120,7 +1287,7 @@ const ApprovalQueuePageInner: React.FC = () => {
                 {modalState.action === 'Approved' && (
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
                     <ArrowRight size={14} />
-                    <span>On approval, this application moves to <strong>Loan Disbursement</strong> stage. Funds will NOT be auto-disbursed.</span>
+                    <span>On verification, status moves to <strong>Pending Admin Approval</strong>. Disbursement only opens after Admin approves.</span>
                   </div>
                 )}
 
@@ -1398,6 +1565,108 @@ const ApprovalQueuePageInner: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {/* ═══ BM Disbursement Modal (Strictly after Admin Approval) ═══ */}
+      <AnimatePresence>
+        {disburseModalApp && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm font-body">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-2xl border border-gray-200 shadow-2xl w-[min(94vw,520px)] overflow-hidden"
+            >
+              <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between text-white border-b border-[#D4AF37]/30">
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider">Disburse Admin-Approved Loan</h3>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    {disburseModalApp.customerName} ({disburseModalApp.id})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDisburseModalApp(null)}
+                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <form onSubmit={handleExecuteDisbursement} className="p-5 space-y-4 text-xs">
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+                  <div className="font-bold">Admin Approved: {disburseModalApp.adminApprovedBy || 'Admin'}</div>
+                  <div className="text-[11px]">
+                    Amount: <strong>₹{(disburseModalApp.recommendedAmount || disburseModalApp.loanAmount).toLocaleString('en-IN')}</strong> • EMI ₹{(disburseModalApp.proposedEmi || 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#0B1F3A] uppercase mb-1">Disbursement Mode</label>
+                    <select
+                      value={disburseMode}
+                      onChange={(e) => setDisburseMode(e.target.value as any)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white font-semibold text-[#0B1F3A]"
+                    >
+                      <option value="NEFT">NEFT Bank Transfer</option>
+                      <option value="IMPS">IMPS Instant Transfer</option>
+                      <option value="RTGS">RTGS High Value</option>
+                      <option value="Bank Transfer">Direct Account Credit</option>
+                      <option value="Cash Counter">Branch Cash Counter</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#0B1F3A] uppercase mb-1">UTR / Reference *</label>
+                    <input
+                      type="text"
+                      required
+                      value={disburseUtr}
+                      onChange={(e) => setDisburseUtr(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 font-mono font-bold text-[#0B1F3A]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#0B1F3A] uppercase mb-1">Disbursement Remarks</label>
+                  <textarea
+                    rows={2}
+                    value={disburseRemarks}
+                    onChange={(e) => setDisburseRemarks(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 text-xs text-[#0B1F3A]"
+                  />
+                </div>
+                <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setDisburseModalApp(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isProcessingBmAction}
+                    className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 size={14} /> Confirm Disbursement
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ═══ BM Return to Credit Manager Modal ═══ */}
+      <ReturnForCorrectionModal
+        isOpen={Boolean(returnToCmApp)}
+        title="Return to Credit Manager"
+        customerName={returnToCmApp?.customerName || ''}
+        applicationId={returnToCmApp?.id || ''}
+        targetRoleLabel="Credit Manager"
+        stageLabel="Re-verification / Final Approval Adjustment"
+        isSubmitting={isProcessingBmAction}
+        onCancel={() => setReturnToCmApp(null)}
+        onSend={handleConfirmReturnToCm}
+      />
 
       {/* ═══ Sanction Letter & Terms Modal ═══ */}
       <SanctionLetterModal

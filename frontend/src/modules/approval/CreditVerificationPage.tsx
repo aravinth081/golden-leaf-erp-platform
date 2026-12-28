@@ -21,6 +21,7 @@ import {
   getCreditManagerRejectionDetails,
   isCreditManagerRejected,
   matchBranchId,
+  resolveApplicantWorkflowStage,
 } from '../../services/creditManagerService';
 import { businessLoanService } from '../../services/businessLoanService';
 import { refreshMonitoringDataFromCloud } from '../../services/monitoringDataService';
@@ -30,6 +31,7 @@ import { isCreditManagerOnlyRole } from '../../types/auth.types';
 import { BranchSwitchPill } from '../../components/layout/BranchSwitchPill';
 import { BranchCollectionGroupsPanel } from '../collection/components/BranchCollectionGroupsPanel';
 import { UnifiedCustomerWorkflowCard } from './components/UnifiedCustomerWorkflowCard';
+import { ReturnForCorrectionModal } from './components/ReturnForCorrectionModal';
 import {
   getAadhaarDocUrl,
   getPanDocUrl,
@@ -47,6 +49,7 @@ type UnifiedStageFilter =
   | 'recommend'
   | 'approval'
   | 'approved'
+  | 'returned'
   | 'rejected';
 
 export const CreditVerificationPage: React.FC = () => {
@@ -85,7 +88,7 @@ export const CreditVerificationPage: React.FC = () => {
     if (pathname.includes('/verification/docs')) return 'docs';
     if (pathname.includes('/verification/recommend')) return 'recommend';
     if (pathname.includes('/verification/approval')) return 'approval';
-    return 'all';
+    return 'pending';
   };
 
   const [activeTab, setActiveTab] = useState<VerificationTab>('customer');
@@ -102,6 +105,13 @@ export const CreditVerificationPage: React.FC = () => {
   const [expandedCustomerId, setExpandedCustomerId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const [isProcessingAction, setIsProcessingAction] = useState(false);
+  const [returnModalState, setReturnModalState] = useState<{
+    isOpen: boolean;
+    app: CreditApplicant;
+    stage: WorkflowStageKey;
+    initialNotes: string;
+  } | null>(null);
 
   // Floating Document Lightbox Preview
   const [previewDocument, setPreviewDocument] = useState<{
@@ -324,22 +334,34 @@ export const CreditVerificationPage: React.FC = () => {
     status: 'verified' | 'rejected' | 'pending',
     remarks?: string
   ) => {
-    creditManagerService.updateDocumentStatus(
-      applicantId,
-      docId,
-      status,
-      remarks,
-      currentUser?.displayName || 'Credit Manager'
-    );
-    addToast({
-      type: status === 'verified' ? 'success' : 'warning',
-      title: 'Document Status Updated',
-      message: `Document marked as ${status.toUpperCase()}.${remarks ? ` (${remarks})` : ''}`,
-    });
-    if (status === 'rejected' && expandedCustomerId === applicantId) {
-      setExpandedCustomerId(null);
+    if (isProcessingAction) return;
+    setIsProcessingAction(true);
+    try {
+      creditManagerService.updateDocumentStatus(
+        applicantId,
+        docId,
+        status,
+        remarks,
+        currentUser?.displayName || 'Credit Manager'
+      );
+      addToast({
+        type: status === 'verified' ? 'success' : 'warning',
+        title: 'Document Status Updated',
+        message: `Document marked as ${status.toUpperCase()}.${remarks ? ` (${remarks})` : ''}`,
+      });
+      if (status === 'rejected' && expandedCustomerId === applicantId) {
+        setExpandedCustomerId(null);
+      }
+      refreshList();
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Document Locked',
+        message: err?.message || 'Document cannot be modified after approval.',
+      });
+    } finally {
+      setIsProcessingAction(false);
     }
-    refreshList();
   };
 
   // Document downloader
@@ -400,38 +422,45 @@ export const CreditVerificationPage: React.FC = () => {
   };
 
   const handleStageCustomerAction = (app: CreditApplicant, status: 'Verified' | 'Rejected', remarks: string) => {
-    if (!requireManagerRole()) return;
+    if (!requireManagerRole() || isProcessingAction) return;
     if (status === 'Rejected' && !remarks.trim()) {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please provide reason for customer rejection.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    const finalRemarks = remarks.trim() || (status === 'Verified' ? 'Customer profile verified by Credit Manager.' : 'Profile verification rejected.');
-    creditManagerService.updateCustomerVerification(app.id, status, finalRemarks, managerName);
+    setIsProcessingAction(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      const finalRemarks = remarks.trim() || (status === 'Verified' ? 'Customer profile verified by Credit Manager.' : 'Profile verification rejected.');
+      creditManagerService.updateCustomerVerification(app.id, status, finalRemarks, managerName);
 
-    if (app.customerId?.startsWith('GLF-BL-')) {
-      try {
-        if (status === 'Verified') businessLoanService.verifyByCreditManager(app.customerId, managerName, finalRemarks);
-        else businessLoanService.returnToCro(app.customerId, finalRemarks, managerName);
-      } catch (e) {
-        console.warn('Business loan sync note:', e);
+      if (app.customerId?.startsWith('GLF-BL-')) {
+        try {
+          if (status === 'Verified') businessLoanService.verifyByCreditManager(app.customerId, managerName, finalRemarks);
+          else businessLoanService.returnToCro(app.customerId, finalRemarks, managerName);
+        } catch (e) {
+          console.warn('Business loan sync note:', e);
+        }
       }
-    }
 
-    addToast({
-      type: status === 'Verified' ? 'success' : 'error',
-      title: `Customer ${status}`,
-      message:
-        status === 'Rejected'
-          ? `${app.customerName} rejected and moved to Rejection List.`
-          : `${app.customerName}'s Customer Verification completed.`,
-    });
-    if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
-    refreshList();
+      addToast({
+        type: status === 'Verified' ? 'success' : 'error',
+        title: `Customer ${status}`,
+        message:
+          status === 'Rejected'
+            ? `${app.customerName} rejected and moved to Rejection List.`
+            : `${app.customerName}'s Customer Verification completed.`,
+      });
+      if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
+      refreshList();
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Action Blocked', message: err?.message || 'Stage already completed or locked.' });
+    } finally {
+      setIsProcessingAction(false);
+    }
   };
 
   const handleStageKycAction = (app: CreditApplicant, status: 'Verified' | 'Rejected', remarks: string) => {
-    if (!requireManagerRole()) return;
+    if (!requireManagerRole() || isProcessingAction) return;
     if (status === 'Verified' && (!app.phone || !app.address || !app.aadhaarNumber)) {
       addToast({ type: 'error', title: 'Validation Failed', message: 'Mobile, address, and Aadhaar number are required for KYC verification.' });
       return;
@@ -440,45 +469,59 @@ export const CreditVerificationPage: React.FC = () => {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please enter reason for KYC rejection.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    const finalRemarks = remarks.trim() || (status === 'Verified' ? 'KYC documents validated.' : 'KYC rejected.');
-    creditManagerService.updateKycVerification(app.id, status, finalRemarks, managerName);
+    setIsProcessingAction(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      const finalRemarks = remarks.trim() || (status === 'Verified' ? 'KYC documents validated.' : 'KYC rejected.');
+      creditManagerService.updateKycVerification(app.id, status, finalRemarks, managerName);
 
-    if (app.customerId?.startsWith('GLF-BL-')) {
-      try {
-        if (status === 'Verified') businessLoanService.verifyByCreditManager(app.customerId, managerName, finalRemarks);
-        else businessLoanService.returnToCro(app.customerId, finalRemarks, managerName);
-      } catch (e) {
-        console.warn('Business loan sync note:', e);
+      if (app.customerId?.startsWith('GLF-BL-')) {
+        try {
+          if (status === 'Verified') businessLoanService.verifyByCreditManager(app.customerId, managerName, finalRemarks);
+          else businessLoanService.returnToCro(app.customerId, finalRemarks, managerName);
+        } catch (e) {
+          console.warn('Business loan sync note:', e);
+        }
       }
-    }
 
-    addToast({
-      type: status === 'Verified' ? 'success' : 'error',
-      title: `KYC ${status}`,
-      message: status === 'Rejected' ? `${app.customerName} rejected and moved to Rejection List.` : `KYC verified for ${app.customerName}.`,
-    });
-    if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
-    refreshList();
+      addToast({
+        type: status === 'Verified' ? 'success' : 'error',
+        title: `KYC ${status}`,
+        message: status === 'Rejected' ? `${app.customerName} rejected and moved to Rejection List.` : `KYC verified for ${app.customerName}.`,
+      });
+      if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
+      refreshList();
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Action Blocked', message: err?.message || 'KYC stage already completed or locked.' });
+    } finally {
+      setIsProcessingAction(false);
+    }
   };
 
   const handleStageDocsAction = (app: CreditApplicant, status: 'Verified' | 'Rejected', remarks: string) => {
-    if (!requireManagerRole()) return;
+    if (!requireManagerRole() || isProcessingAction) return;
     if (status === 'Rejected' && !remarks.trim()) {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please provide rejection reason for documents.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    const finalRemarks = remarks.trim() || (status === 'Verified' ? 'All required documents verified.' : 'Document discrepancy rejected.');
-    creditManagerService.verifyAllStageDocuments(app.id, status, finalRemarks, managerName);
+    setIsProcessingAction(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      const finalRemarks = remarks.trim() || (status === 'Verified' ? 'All required documents verified.' : 'Document discrepancy rejected.');
+      creditManagerService.verifyAllStageDocuments(app.id, status, finalRemarks, managerName);
 
-    addToast({
-      type: status === 'Verified' ? 'success' : 'error',
-      title: `Documents ${status}`,
-      message: status === 'Rejected' ? `${app.customerName} rejected and moved to Rejection List.` : `Document Verification approved for ${app.customerName}.`,
-    });
-    if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
-    refreshList();
+      addToast({
+        type: status === 'Verified' ? 'success' : 'error',
+        title: `Documents ${status}`,
+        message: status === 'Rejected' ? `${app.customerName} rejected and moved to Rejection List.` : `Document Verification approved for ${app.customerName}.`,
+      });
+      if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
+      refreshList();
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Action Blocked', message: err?.message || 'Document stage already completed or locked.' });
+    } finally {
+      setIsProcessingAction(false);
+    }
   };
 
   const handleStageRecommendAction = (
@@ -489,37 +532,44 @@ export const CreditVerificationPage: React.FC = () => {
     tenor: number,
     manualProposedEmi?: number
   ) => {
-    if (!requireManagerRole()) return;
+    if (!requireManagerRole() || isProcessingAction) return;
     if (status === 'Rejected' && !notes.trim()) {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please provide reason for rejecting loan recommendation.' });
       return;
     }
-    const managerName = currentUser?.displayName || 'Credit Manager';
-    const finalNotes =
-      notes.trim() ||
-      (status === 'Approved'
-        ? `Recommended ₹${amount.toLocaleString('en-IN')} / ${tenor} cycles by ${managerName}.`
-        : 'Loan recommendation rejected.');
-    creditManagerService.updateLoanRecommendation(
-      app.id,
-      status,
-      finalNotes,
-      amount,
-      tenor,
-      managerName,
-      manualProposedEmi
-    );
+    setIsProcessingAction(true);
+    try {
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      const finalNotes =
+        notes.trim() ||
+        (status === 'Approved'
+          ? `Recommended ₹${amount.toLocaleString('en-IN')} / ${tenor} cycles by ${managerName}.`
+          : 'Loan recommendation rejected.');
+      creditManagerService.updateLoanRecommendation(
+        app.id,
+        status,
+        finalNotes,
+        amount,
+        tenor,
+        managerName,
+        manualProposedEmi
+      );
 
-    addToast({
-      type: status === 'Approved' ? 'success' : 'error',
-      title: status === 'Approved' ? 'Loan Recommended ✓' : 'Loan Appraisal Rejected',
-      message:
-        status === 'Rejected'
-          ? `${app.customerName} rejected and moved to Rejection List.`
-          : `Loan Recommendation saved for ${app.customerName}.`,
-    });
-    if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
-    refreshList();
+      addToast({
+        type: status === 'Approved' ? 'success' : 'error',
+        title: status === 'Approved' ? 'Loan Recommended ✓' : 'Loan Appraisal Rejected',
+        message:
+          status === 'Rejected'
+            ? `${app.customerName} rejected and moved to Rejection List.`
+            : `Loan Recommendation saved for ${app.customerName}.`,
+      });
+      if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
+      refreshList();
+    } catch (err: any) {
+      addToast({ type: 'warning', title: 'Action Blocked', message: err?.message || 'Recommendation stage already completed or locked.' });
+    } finally {
+      setIsProcessingAction(false);
+    }
   };
 
   const handleStageFinalApprovalAction = (
@@ -528,11 +578,12 @@ export const CreditVerificationPage: React.FC = () => {
     remarks: string,
     approvedAmount: number
   ) => {
-    if (!requireManagerRole()) return;
+    if (!requireManagerRole() || isProcessingAction) return;
     if (status === 'Rejected' && !remarks.trim()) {
       addToast({ type: 'warning', title: 'Remarks Required', message: 'Please provide reason for application rejection.' });
       return;
     }
+    setIsProcessingAction(true);
     const managerName = currentUser?.displayName || 'Credit Manager';
     const finalRemarks =
       remarks.trim() ||
@@ -551,13 +602,13 @@ export const CreditVerificationPage: React.FC = () => {
       }
       addToast({
         type: status === 'Approved' ? 'success' : 'error',
-        title: status === 'Approved' ? 'Customer Approval Completed ✓' : 'Application Rejected',
+        title: status === 'Approved' ? 'Pending BM Verification ✓' : 'Application Rejected',
         message:
           status === 'Approved'
-            ? `${app.customerName} approved and forwarded to Branch Manager.`
+            ? `${app.customerName} moved to Approved tab and sent to Branch Manager Pending Verification.`
             : `${app.customerName} rejected and moved to Rejection List.`,
       });
-      if (status === 'Rejected' && expandedCustomerId === app.id) setExpandedCustomerId(null);
+      if (expandedCustomerId === app.id) setExpandedCustomerId(null);
       refreshList();
     } catch (err: any) {
       addToast({
@@ -565,31 +616,60 @@ export const CreditVerificationPage: React.FC = () => {
         title: 'Approval Blocked',
         message: err?.message || 'Complete preceding verification stages before final approval.',
       });
+    } finally {
+      setIsProcessingAction(false);
     }
   };
 
   const handleRequestCorrection = (app: CreditApplicant, stage: WorkflowStageKey, remarks: string) => {
-    if (!requireManagerRole()) return;
-    if (!remarks.trim()) {
+    if (!requireManagerRole() || isProcessingAction) return;
+    setReturnModalState({
+      isOpen: true,
+      app,
+      stage,
+      initialNotes: remarks || '',
+    });
+  };
+
+  const handleConfirmReturnToCro = (notes: string) => {
+    if (!returnModalState || isProcessingAction) return;
+    setIsProcessingAction(true);
+    try {
+      const { app, stage } = returnModalState;
+      const managerName = currentUser?.displayName || 'Credit Manager';
+      creditManagerService.returnApplicationForCorrection({
+        id: app.id,
+        fromRole: 'credit_manager',
+        toRole: 'field_officer',
+        stage,
+        targetStages: [stage],
+        notes,
+        actorName: managerName,
+      });
+      if (app.customerId?.startsWith('GLF-BL-')) {
+        try {
+          businessLoanService.returnToCro(app.customerId, notes, managerName);
+        } catch (e) {
+          console.warn('Business loan return sync note:', e);
+        }
+      }
+      addToast({
+        type: 'info',
+        title: 'Returned for Correction',
+        message: `${app.customerName} returned to Field Officer (${app.registeredBy || 'CRO'}) with mandatory notes.`,
+      });
+      if (expandedCustomerId === app.id) setExpandedCustomerId(null);
+      setReturnModalState(null);
+      refreshList();
+    } catch (err: any) {
       addToast({
         type: 'warning',
-        title: 'Correction Remarks Required',
-        message: 'Please specify what needs to be corrected before requesting correction.',
+        title: 'Return Failed',
+        message: err?.message || 'Unable to return application for correction.',
       });
-      return;
+    } finally {
+      setIsProcessingAction(false);
     }
-    creditManagerService.requestStageCorrection(
-      app.id,
-      stage,
-      remarks.trim(),
-      currentUser?.displayName || 'Credit Manager'
-    );
-    addToast({
-      type: 'info',
-      title: 'Correction Requested',
-      message: `${app.customerName} marked for correction (${stage}). Dependent approvals updated automatically.`,
-    });
-    refreshList();
   };
 
   // ── BRANCH SCOPING & REJECTION ISOLATION ──
@@ -620,23 +700,33 @@ export const CreditVerificationPage: React.FC = () => {
     new Set(applicants.map((a) => a.loanProduct || 'Group Loan').filter(Boolean))
   );
 
+  const pendingCmApps = activeApplicants.filter(
+    (a) => resolveApplicantWorkflowStage(a) === 'PENDING_CM_VERIFICATION'
+  );
+  const approvedCmApps = activeApplicants.filter((a) => {
+    const st = resolveApplicantWorkflowStage(a);
+    return (
+      st === 'PENDING_BM_VERIFICATION' ||
+      st === 'PENDING_ADMIN_APPROVAL' ||
+      st === 'READY_FOR_DISBURSEMENT' ||
+      st === 'DISBURSED'
+    );
+  });
+  const returnedToCroApps = activeApplicants.filter(
+    (a) =>
+      resolveApplicantWorkflowStage(a) === 'RETURNED_FOR_CORRECTION' &&
+      a.returnedToRole === 'field_officer'
+  );
+
   // Live filter counts
   const stageCounts = {
     all: activeApplicants.length,
-    pending: activeApplicants.filter(
-      (a) =>
-        a.customerVerificationStatus === 'Pending' ||
-        a.kycStatus === 'Pending' ||
-        a.documentStatus === 'Pending' ||
-        a.documentStatus === 'Incomplete' ||
-        a.recommendationStatus === 'Pending' ||
-        a.finalApprovalStatus === 'Pending'
-    ).length,
-    customer: activeApplicants.filter((a) => a.customerVerificationStatus === 'Pending').length,
-    kyc: activeApplicants.filter((a) => a.kycStatus === 'Pending').length,
-    docs: activeApplicants.filter((a) => a.documentStatus === 'Pending' || a.documentStatus === 'Incomplete').length,
-    recommend: activeApplicants.filter((a) => a.recommendationStatus === 'Pending').length,
-    approval: activeApplicants.filter(
+    pending: pendingCmApps.length,
+    customer: pendingCmApps.filter((a) => a.customerVerificationStatus === 'Pending').length,
+    kyc: pendingCmApps.filter((a) => a.kycStatus === 'Pending').length,
+    docs: pendingCmApps.filter((a) => a.documentStatus === 'Pending' || a.documentStatus === 'Incomplete').length,
+    recommend: pendingCmApps.filter((a) => a.recommendationStatus === 'Pending').length,
+    approval: pendingCmApps.filter(
       (a) =>
         a.finalApprovalStatus === 'Pending' &&
         a.customerVerificationStatus === 'Verified' &&
@@ -644,7 +734,8 @@ export const CreditVerificationPage: React.FC = () => {
         a.documentStatus === 'Verified' &&
         a.recommendationStatus === 'Approved'
     ).length,
-    approved: activeApplicants.filter((a) => a.finalApprovalStatus === 'Approved').length,
+    approved: approvedCmApps.length,
+    returned: returnedToCroApps.length,
     rejected: rejectedApplicants.length,
   };
 
@@ -669,22 +760,16 @@ export const CreditVerificationPage: React.FC = () => {
     if (!matchesSearch) return false;
     if (isViewingRejectionList) return true;
 
-    if (stageFilter === 'pending') {
-      return (
-        app.customerVerificationStatus === 'Pending' ||
-        app.kycStatus === 'Pending' ||
-        app.documentStatus === 'Pending' ||
-        app.documentStatus === 'Incomplete' ||
-        app.recommendationStatus === 'Pending' ||
-        app.finalApprovalStatus === 'Pending'
-      );
-    }
-    if (stageFilter === 'customer') return app.customerVerificationStatus === 'Pending';
-    if (stageFilter === 'kyc') return app.kycStatus === 'Pending';
-    if (stageFilter === 'docs') return app.documentStatus === 'Pending' || app.documentStatus === 'Incomplete';
-    if (stageFilter === 'recommend') return app.recommendationStatus === 'Pending';
+    const wfStage = resolveApplicantWorkflowStage(app);
+
+    if (stageFilter === 'pending') return wfStage === 'PENDING_CM_VERIFICATION';
+    if (stageFilter === 'customer') return wfStage === 'PENDING_CM_VERIFICATION' && app.customerVerificationStatus === 'Pending';
+    if (stageFilter === 'kyc') return wfStage === 'PENDING_CM_VERIFICATION' && app.kycStatus === 'Pending';
+    if (stageFilter === 'docs') return wfStage === 'PENDING_CM_VERIFICATION' && (app.documentStatus === 'Pending' || app.documentStatus === 'Incomplete');
+    if (stageFilter === 'recommend') return wfStage === 'PENDING_CM_VERIFICATION' && app.recommendationStatus === 'Pending';
     if (stageFilter === 'approval') {
       return (
+        wfStage === 'PENDING_CM_VERIFICATION' &&
         app.finalApprovalStatus === 'Pending' &&
         app.customerVerificationStatus === 'Verified' &&
         app.kycStatus === 'Verified' &&
@@ -692,7 +777,17 @@ export const CreditVerificationPage: React.FC = () => {
         app.recommendationStatus === 'Approved'
       );
     }
-    if (stageFilter === 'approved') return app.finalApprovalStatus === 'Approved';
+    if (stageFilter === 'approved') {
+      return (
+        wfStage === 'PENDING_BM_VERIFICATION' ||
+        wfStage === 'PENDING_ADMIN_APPROVAL' ||
+        wfStage === 'READY_FOR_DISBURSEMENT' ||
+        wfStage === 'DISBURSED'
+      );
+    }
+    if (stageFilter === 'returned') {
+      return wfStage === 'RETURNED_FOR_CORRECTION' && app.returnedToRole === 'field_officer';
+    }
 
     return true;
   });
@@ -705,7 +800,6 @@ export const CreditVerificationPage: React.FC = () => {
   }, [searchQuery, filteredApplicants.length]);
 
   const filterChips: { id: UnifiedStageFilter; label: string; count: number }[] = [
-    { id: 'all', label: 'All Applications', count: stageCounts.all },
     { id: 'pending', label: 'Pending Review', count: stageCounts.pending },
     { id: 'customer', label: '1. Customer', count: stageCounts.customer },
     { id: 'kyc', label: '2. KYC', count: stageCounts.kyc },
@@ -713,6 +807,8 @@ export const CreditVerificationPage: React.FC = () => {
     { id: 'recommend', label: '4. Appraisal', count: stageCounts.recommend },
     { id: 'approval', label: '5. Final Approval Ready', count: stageCounts.approval },
     { id: 'approved', label: 'Approved', count: stageCounts.approved },
+    { id: 'returned', label: 'Returned to Officer', count: stageCounts.returned },
+    { id: 'all', label: 'All Applications', count: stageCounts.all },
     { id: 'rejected', label: 'Rejection List', count: stageCounts.rejected },
   ];
 
@@ -973,6 +1069,7 @@ export const CreditVerificationPage: React.FC = () => {
                   branchLabel={resolveBranchLabel(app.branchId)}
                   isExpanded={expandedCustomerId === app.id}
                   canAct={isCreditManager}
+                  isProcessingAction={isProcessingAction}
                   defaultOpenStage={
                     stageFilter === 'customer' ||
                     stageFilter === 'kyc' ||
@@ -1496,6 +1593,28 @@ export const CreditVerificationPage: React.FC = () => {
         </AnimatePresence>,
         document.body
       )}
+      <ReturnForCorrectionModal
+        isOpen={Boolean(returnModalState?.isOpen)}
+        customerName={returnModalState?.app.customerName || ''}
+        applicationId={returnModalState?.app.id || ''}
+        targetRoleLabel={`Field Officer (${returnModalState?.app.registeredBy || 'CRO'})`}
+        stageLabel={
+          returnModalState?.stage === 'customer'
+            ? 'Stage 1 — Customer Verification'
+            : returnModalState?.stage === 'kyc'
+            ? 'Stage 2 — KYC Verification'
+            : returnModalState?.stage === 'docs'
+            ? 'Stage 3 — Document Verification'
+            : returnModalState?.stage === 'recommend'
+            ? 'Stage 4 — Loan Recommendation'
+            : 'Stage 5 — Customer Final Approval'
+        }
+        initialNotes={returnModalState?.initialNotes || ''}
+        isSubmitting={isProcessingAction}
+        onCancel={() => setReturnModalState(null)}
+        onSend={handleConfirmReturnToCro}
+      />
+
         </>
       )}
     </motion.div>

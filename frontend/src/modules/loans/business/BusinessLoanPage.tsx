@@ -506,7 +506,13 @@ const BusinessLoanPageInner: React.FC = () => {
                       {loan.status === 'BRANCH_VERIFIED' && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
                           <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-                          Branch Verified
+                          Pending Admin Approval
+                        </span>
+                      )}
+                      {loan.status === 'ADMIN_APPROVED_READY_FOR_DISBURSEMENT' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          Approved, Ready for Disbursement
                         </span>
                       )}
                       {loan.status === 'PRE_CLOSURE_REQUESTED' && (

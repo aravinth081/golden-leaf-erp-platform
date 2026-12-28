@@ -125,17 +125,38 @@ async function main() {
     'Stage 5 Final Approval completes at 100% and forwards to Branch Manager'
   );
 
-  // 5. Request Correction resets dependent Stage 5 / BM status & logs structured audit entry
-  const corr = creditManagerService.requestStageCorrection(app.id, 'kyc', 'Re-upload clearer PAN image', 'CM Abirami');
+  // 5. Post-Final-Approval CM return is blocked; pre-Final-Approval Request Correction resets KYC & logs structured audit entry
+  let cmReturnBlockedAfterFinal = false;
+  try {
+    creditManagerService.requestStageCorrection(app.id, 'kyc', 'Should block after Final Approval', 'CM Abirami');
+  } catch {
+    cmReturnBlockedAfterFinal = true;
+  }
+  const corrApp = creditManagerService.addApplicant({
+    id: 'APP-UNI-CORR',
+    customerId: 'GLF-C-UNICORR',
+    customerName: 'Correction Applicant',
+    branchId: 'BR-01',
+    phone: '9999977777',
+    loanAmount: 20000,
+    loanProduct: 'Weekly Micro-Loan (JLG)',
+    tenorWeeks: 20,
+    proposedEmi: 1100,
+    appliedDate: '24-12-2026',
+    aadhaarNumber: '123412349999',
+  } as any);
+  creditManagerService.updateCustomerVerification(corrApp.id, 'Verified', 'OK', 'CM Abirami');
+  creditManagerService.updateKycVerification(corrApp.id, 'Verified', 'OK', 'CM Abirami');
+  const corr = creditManagerService.requestStageCorrection(corrApp.id, 'kyc', 'Re-upload clearer PAN image', 'CM Abirami');
   check(
-    corr.correctionRequested === true &&
+    cmReturnBlockedAfterFinal &&
+      corr.correctionRequested === true &&
       corr.kycStatus === 'Pending' &&
       corr.finalApprovalStatus === 'Pending' &&
-      corr.branchManagerApprovalStatus === 'Not Reached' &&
+      corr.returnedToRole === 'field_officer' &&
       corr.history?.[0]?.stage === 'KYC Verification' &&
-      corr.history?.[0]?.action === 'Correction Requested' &&
-      corr.history?.[0]?.previousStatus === 'Verified',
-    'Request Correction resets KYC + dependent Stage 5/BM status and records structured audit history'
+      corr.history?.[0]?.action === 'Returned for Correction',
+    'Post-Final-Approval return is blocked for CM & Request Correction resets KYC and records structured audit history'
   );
 
   // 6. Rejecting updates status immediately & isolates from active records

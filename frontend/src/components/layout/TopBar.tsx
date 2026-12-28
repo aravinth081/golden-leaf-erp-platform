@@ -7,7 +7,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Search, Menu, LogOut, ChevronDown, ChevronRight,
   Shield, User, Key, CheckCircle2, FileText, DollarSign,
-  Building2, Clock, UserCog, Calendar
+  Building2, Clock, UserCog, Calendar, Bell
 } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 const goldenLeafLogoUrl = '/logo-icon.png';
@@ -17,6 +17,13 @@ import { canSwitchAllBranches, ROLE_LABELS } from '../../types';
 import { getStoredBranches, type DetailedBranch } from '../../services/branchService';
 import { matchBranchId } from '../../services/creditManagerService';
 import { checkUserAccessEligibility } from '../../services/employeeOffboardingSecurityService';
+import {
+  getNotificationsForRole,
+  LOAN_WORKFLOW_NOTIFICATIONS_EVENT,
+  markAllWorkflowNotificationsRead,
+  markWorkflowNotificationRead,
+  type LoanWorkflowNotification,
+} from '../../services/loanWorkflowNotifications';
 
 // Isolated self-updating clock component for 2xl screens to avoid whole-TopBar re-renders
 const TopBarFinancialClock: React.FC = React.memo(() => {
@@ -60,6 +67,8 @@ export const TopBar: React.FC = () => {
   const navigate = useNavigate();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showBranchMenu, setShowBranchMenu] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [workflowNotifications, setWorkflowNotifications] = useState<LoanWorkflowNotification[]>([]);
   const [branches, setBranches] = useState<DetailedBranch[]>(() => {
     try {
       return getStoredBranches();
@@ -69,8 +78,24 @@ export const TopBar: React.FC = () => {
   });
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const branchMenuRef = useRef<HTMLDivElement>(null);
+  const notifMenuRef = useRef<HTMLDivElement>(null);
 
   const userRole = user?.customClaims?.role;
+
+  useEffect(() => {
+    const syncNotifs = () => {
+      setWorkflowNotifications(
+        getNotificationsForRole(user?.customClaims?.role, selectedBranchId || user?.customClaims?.branchId)
+      );
+    };
+    syncNotifs();
+    window.addEventListener(LOAN_WORKFLOW_NOTIFICATIONS_EVENT, syncNotifs);
+    window.addEventListener('storage', syncNotifs);
+    return () => {
+      window.removeEventListener(LOAN_WORKFLOW_NOTIFICATIONS_EVENT, syncNotifs);
+      window.removeEventListener('storage', syncNotifs);
+    };
+  }, [user?.customClaims?.role, user?.customClaims?.branchId, selectedBranchId]);
   const homeBranchId = user?.customClaims?.homeBranchId || user?.customClaims?.branchId;
   const homeBranchName = user?.customClaims?.homeBranchName || user?.customClaims?.branchName;
   const hasBranchSwitchAccess = canSwitchAllBranches(userRole, homeBranchId, homeBranchName);
@@ -116,11 +141,15 @@ export const TopBar: React.FC = () => {
       if (branchMenuRef.current && !branchMenuRef.current.contains(event.target as Node)) {
         setShowBranchMenu(false);
       }
+      if (notifMenuRef.current && !notifMenuRef.current.contains(event.target as Node)) {
+        setShowNotifications(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setShowProfileMenu(false);
         setShowBranchMenu(false);
+        setShowNotifications(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -432,6 +461,67 @@ export const TopBar: React.FC = () => {
               <span>Shift Active</span>
             </Link>
           )}
+
+          {/* Workflow Notification Bell */}
+          <div className="relative" ref={notifMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowNotifications((prev) => !prev)}
+              aria-label="Workflow notifications"
+              className="relative p-2 rounded-xl text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-100 border border-slate-200/80 transition-colors cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
+            >
+              <Bell size={16} />
+              {workflowNotifications.filter((n) => !n.isRead).length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center">
+                  {workflowNotifications.filter((n) => !n.isRead).length}
+                </span>
+              )}
+            </button>
+            {showNotifications && (
+              <div className="absolute right-0 mt-2 w-[min(320px,calc(100vw-24px))] bg-white rounded-2xl border border-slate-200 shadow-2xl p-2 z-50 text-xs">
+                <div className="px-2.5 py-2 border-b border-slate-100 flex items-center justify-between">
+                  <span className="font-extrabold text-[#0B1F3A] uppercase tracking-wider text-[10.5px]">
+                    Workflow Alerts ({workflowNotifications.length})
+                  </span>
+                  {workflowNotifications.some((n) => !n.isRead) && (
+                    <button
+                      type="button"
+                      onClick={() => markAllWorkflowNotificationsRead(userRole, selectedBranchId || user?.customClaims?.branchId)}
+                      className="text-[10.5px] font-bold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  {workflowNotifications.length === 0 ? (
+                    <div className="p-4 text-center text-slate-400">No workflow notifications yet.</div>
+                  ) : (
+                    workflowNotifications.slice(0, 15).map((notif) => (
+                      <button
+                        key={notif.id}
+                        type="button"
+                        onClick={() => {
+                          markWorkflowNotificationRead(notif.id);
+                          setShowNotifications(false);
+                        }}
+                        className={`w-full text-left p-2.5 hover:bg-slate-50 transition-colors cursor-pointer ${
+                          notif.isRead ? 'opacity-70' : 'bg-amber-50/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#0B1F3A]">{notif.title}</span>
+                          <span className="text-[10px] text-slate-400">{notif.statusLabel}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5">{notif.message}</p>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">{notif.createdAtLabel}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Executive User Profile Trigger */}
           <div className="relative" ref={profileMenuRef}>

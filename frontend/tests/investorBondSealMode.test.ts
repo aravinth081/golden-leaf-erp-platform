@@ -4,7 +4,12 @@ declare const process: any;
 declare const require: any;
 declare const __dirname: string;
 
-import { buildBondCertificatePrintHtml, type PrintBondData } from '../src/utils/bondPrintTemplate';
+import {
+  buildBondCertificatePrintHtml,
+  buildInvestorBondRows,
+  shouldShowInvestorMonthlyPayout,
+  type PrintBondData,
+} from '../src/utils/bondPrintTemplate';
 import { buildInvestorBondPDFDoc } from '../src/utils/pdfGenerator';
 import type { Investor } from '../src/types/investor.types';
 
@@ -167,8 +172,8 @@ function main() {
     'includeSeal: false buildInvestorBondPDFDoc completely omits official seal image and Official Seal text'
   );
   assert(
-    nonSealPdfText.includes('Authorized Signatory') && nonSealPdfText.includes('For Goldenleaf Finance'),
-    'includeSeal: false buildInvestorBondPDFDoc retains clean Authorized Signatory space'
+    nonSealPdfText.includes('Authorised By') && nonSealPdfText.includes('Golden Leaf Finance'),
+    'includeSeal: false buildInvestorBondPDFDoc retains clean Authorised By space'
   );
 
   // ── 3. Modal UI & Lazy Import Boundary Checks ──
@@ -185,6 +190,116 @@ function main() {
   assert(
     modalSrc.includes("from '../../../utils/pdfLazy'") && !modalSrc.includes('pdfGenerator'),
     'InvestorBondCertificateModal keeps lazy PDF import boundary intact'
+  );
+  assert(
+    modalSrc.includes('Interest Pay') &&
+      modalSrc.includes('No Pay Interest') &&
+      modalSrc.includes("setMonthlyInterestMode('interest-pay')") &&
+      modalSrc.includes("setMonthlyInterestMode('no-pay-interest')"),
+    'InvestorBondCertificateModal exposes both Interest Pay and No Pay Interest options'
+  );
+
+  // ── 4. Monthly Periodic Payout Conditional Visibility (Interest Pay vs No Pay Interest) ──
+  const cumulativeInvestor: Investor = {
+    ...sampleInvestor,
+    id: 'inv-ram-cum',
+    investorId: 'GLF-INV-0009',
+    fullName: 'RAM',
+    payoutFrequency: 'Cumulative',
+    monthlyInterest: 0,
+    investmentAmount: 500000,
+    totalPrincipal: 500000,
+    interestRate: 12,
+    totalInterestPayable: 60000,
+    maturityAmount: 560000,
+  };
+
+  assert(
+    shouldShowInvestorMonthlyPayout('Monthly', 12500, 'interest-pay') === true &&
+      shouldShowInvestorMonthlyPayout('Cumulative', 0, 'interest-pay') === false &&
+      shouldShowInvestorMonthlyPayout('Cumulative', 0, 'no-pay-interest') === true,
+    'shouldShowInvestorMonthlyPayout hides Monthly Periodic Payout when Cumulative in Interest Pay mode and shows it in No Pay Interest mode'
+  );
+
+  const cumHiddenRows = buildInvestorBondRows({
+    payoutFreq: 'Cumulative',
+    principal: 500000,
+    category: 'Individual',
+    interestRate: 12,
+    issueDateFormatted: '10/12/2026',
+    monthlyPayout: 0,
+    tenureDisplay: '1 Year',
+    totalInterest: 60000,
+    maturityDateStr: '10/12/2027',
+    maturityValue: 560000,
+    showMonthlyPeriodicPayout: false,
+  });
+  const cumHiddenHtml = buildBondCertificatePrintHtml({
+    ...basePrintData,
+    metaLeftLabel: undefined,
+    metaLeftValue: undefined,
+    metaCenterLabel: undefined,
+    metaCenterValue: undefined,
+    rows: cumHiddenRows,
+  });
+  assert(
+    !cumHiddenHtml.includes('Monthly Periodic Payout') &&
+      !cumHiddenHtml.includes('N.A. (At Maturity)') &&
+      !cumHiddenHtml.includes('Investor Bond No:') &&
+      !cumHiddenHtml.includes('Investor ID:') &&
+      !cumHiddenHtml.includes('Payout Bank &amp; Mode') &&
+      !cumHiddenHtml.includes('Bank Account &amp; IFSC') &&
+      !cumHiddenHtml.includes('TDS Declaration Status') &&
+      !cumHiddenHtml.includes('KYC &amp; Governance Status') &&
+      cumHiddenHtml.includes('colspan="3"'),
+    'Print HTML hides Monthly Periodic Payout and all 6 removed Investor Bond fields'
+  );
+
+  const cumShownRows = buildInvestorBondRows({
+    payoutFreq: 'Cumulative',
+    principal: 500000,
+    category: 'Individual',
+    interestRate: 12,
+    issueDateFormatted: '10/12/2026',
+    monthlyPayout: 0,
+    tenureDisplay: '1 Year',
+    totalInterest: 60000,
+    maturityDateStr: '10/12/2027',
+    maturityValue: 560000,
+    showMonthlyPeriodicPayout: true,
+  });
+  const cumShownHtml = buildBondCertificatePrintHtml({
+    ...basePrintData,
+    metaLeftLabel: undefined,
+    metaLeftValue: undefined,
+    metaCenterLabel: undefined,
+    metaCenterValue: undefined,
+    rows: cumShownRows,
+  });
+  assert(
+    cumShownHtml.includes('Monthly Periodic Payout') && cumShownHtml.includes('N.A. (At Maturity)'),
+    'Print HTML renders Monthly Periodic Payout & N.A. (At Maturity) when No Pay Interest mode enables it'
+  );
+
+  const cumDefaultPdf = extractPdfContent(buildInvestorBondPDFDoc(cumulativeInvestor));
+  assert(
+    !cumDefaultPdf.includes('Monthly Periodic') &&
+      !cumDefaultPdf.includes('N.A.') &&
+      !cumDefaultPdf.includes('Investor Bond No') &&
+      !cumDefaultPdf.includes('Investor ID') &&
+      !cumDefaultPdf.includes('Payout Bank') &&
+      !cumDefaultPdf.includes('Bank Account') &&
+      !cumDefaultPdf.includes('TDS Declaration') &&
+      !cumDefaultPdf.includes('KYC & Governance'),
+    'Default Cumulative Investor PDF omits Monthly Periodic Payout and all 6 removed Investor Bond fields'
+  );
+
+  const cumOverridePdf = extractPdfContent(
+    buildInvestorBondPDFDoc(cumulativeInvestor, { showMonthlyPeriodicPayout: true })
+  );
+  assert(
+    cumOverridePdf.includes('Monthly Periodic') && cumOverridePdf.includes('N.A.') && cumOverridePdf.includes('At Maturity'),
+    'Cumulative Investor PDF includes Monthly Periodic Payout when showMonthlyPeriodicPayout: true'
   );
 
   console.log(`\n=== ${passed} passed, ${failed} failed ===`);

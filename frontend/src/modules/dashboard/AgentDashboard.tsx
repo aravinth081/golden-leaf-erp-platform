@@ -10,9 +10,13 @@ import {
   Users, Wallet, Clock, CheckCircle2,
   Phone, Navigation, Check,
   CreditCard, X, UserPlus, FileText,
-  Banknote, Calendar, ArrowRight, ShieldCheck
+  Banknote, Calendar, ArrowRight, ShieldCheck, RotateCcw, Send
 } from 'lucide-react';
 import { useAuthStore, useUIStore } from '../../store';
+import {
+  creditManagerService,
+  type CreditApplicant,
+} from '../../services/creditManagerService';
 import {
   fetchAttendanceCheckInsFromSupabase,
   getTodayCheckInRecord,
@@ -83,6 +87,79 @@ export const AgentDashboard: React.FC = () => {
   const [collectingStop, setCollectingStop] = useState<FieldStop | null>(null);
   const [collectMode, setCollectMode] = useState<'Cash' | 'UPI'>('UPI');
   const [attendanceTick, setAttendanceTick] = useState<number>(0);
+  const [returnedApps, setReturnedApps] = useState<CreditApplicant[]>(() =>
+    creditManagerService.getApplicationsReturnedForCro(userBranchClaim)
+  );
+  const [editingReturnedApp, setEditingReturnedApp] = useState<CreditApplicant | null>(null);
+  const [resubmitForm, setResubmitForm] = useState({
+    customerName: '',
+    phone: '',
+    address: '',
+    loanAmount: '',
+    resubmissionNotes: '',
+  });
+  const [isResubmitting, setIsResubmitting] = useState(false);
+
+  useEffect(() => {
+    const syncReturned = () => {
+      setReturnedApps(creditManagerService.getApplicationsReturnedForCro(userBranchClaim));
+    };
+    syncReturned();
+    const unsubCm = creditManagerService.subscribe(syncReturned);
+    window.addEventListener('glf_credit_manager_updated', syncReturned);
+    window.addEventListener('storage', syncReturned);
+    return () => {
+      unsubCm();
+      window.removeEventListener('glf_credit_manager_updated', syncReturned);
+      window.removeEventListener('storage', syncReturned);
+    };
+  }, [userBranchClaim]);
+
+  const openResubmitModal = (app: CreditApplicant) => {
+    setEditingReturnedApp(app);
+    setResubmitForm({
+      customerName: app.customerName || '',
+      phone: app.phone || '',
+      address: app.address || '',
+      loanAmount: String(app.loanAmount || ''),
+      resubmissionNotes: '',
+    });
+  };
+
+  const handleResubmitReturnedApp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingReturnedApp || isResubmitting) return;
+    setIsResubmitting(true);
+    try {
+      const officerName = currentUser?.displayName || 'Field Officer';
+      creditManagerService.resubmitReturnedApplication(
+        editingReturnedApp.id,
+        {
+          customerName: resubmitForm.customerName.trim() || editingReturnedApp.customerName,
+          phone: resubmitForm.phone.trim() || editingReturnedApp.phone,
+          address: resubmitForm.address.trim() || editingReturnedApp.address,
+          loanAmount: Number(resubmitForm.loanAmount) || editingReturnedApp.loanAmount,
+        },
+        resubmitForm.resubmissionNotes.trim() || 'Corrected requested details and resubmitted.',
+        officerName
+      );
+      addToast({
+        type: 'success',
+        title: 'Resubmitted to Credit Manager ✓',
+        message: `${editingReturnedApp.customerName} sent back to Credit Manager for re-verification.`,
+      });
+      setEditingReturnedApp(null);
+      setReturnedApps(creditManagerService.getApplicationsReturnedForCro(userBranchClaim));
+    } catch (err: any) {
+      addToast({
+        type: 'warning',
+        title: 'Resubmission Blocked',
+        message: err?.message || 'Could not resubmit application.',
+      });
+    } finally {
+      setIsResubmitting(false);
+    }
+  };
 
   // Load genuine field stops & BM-created Collection Groups from live sync
   useEffect(() => {
@@ -421,6 +498,57 @@ export const AgentDashboard: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Returned Applications Requiring Correction (From Credit Manager) */}
+      {returnedApps.length > 0 && (
+        <div className="bg-amber-50/90 rounded-2xl border border-amber-300 p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0">
+                <RotateCcw size={16} />
+              </div>
+              <div>
+                <h2 className="text-sm font-extrabold text-amber-950 uppercase tracking-wide">
+                  Returned for Correction ({returnedApps.length})
+                </h2>
+                <p className="text-xs text-amber-800">
+                  Review Credit Manager remarks, correct the flagged details, and resubmit.
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {returnedApps.map((app) => (
+              <div key={app.id} className="bg-white rounded-xl border border-amber-200 p-3.5 space-y-2 shadow-2xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-sm text-[#0B1F3A]">{app.customerName}</div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {app.id} • {app.customerId} • {app.correctionStage}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                    Returned for Correction
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-amber-50/80 border border-amber-100 text-xs text-amber-950">
+                  <strong>Note ({app.correctionRequestedBy || 'Credit Manager'} · {app.correctionRequestedAt}):</strong>{' '}
+                  {app.correctionRemarks}
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => openResubmitModal(app)}
+                    className="px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#142B4E] text-[#F5D061] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Send size={13} /> Fix &amp; Resubmit
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 4 Core Field Target & Recovery Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -909,6 +1037,106 @@ export const AgentDashboard: React.FC = () => {
                   </button>
                 </div>
               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* CRO Edit & Resubmit Returned Application Modal */}
+      <AnimatePresence>
+        {editingReturnedApp && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs font-body">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden"
+            >
+              <div className="bg-[#0B1F3A] px-5 py-4 flex items-center justify-between text-white">
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider">Correct &amp; Resubmit Application</h3>
+                  <p className="text-[11px] text-slate-300">{editingReturnedApp.id} • {editingReturnedApp.correctionStage}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingReturnedApp(null)}
+                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <form onSubmit={handleResubmitReturnedApp} className="p-5 space-y-3.5 text-xs">
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950">
+                  <strong>Correction Required:</strong> {editingReturnedApp.correctionRemarks}
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0B1F3A] mb-1">Customer Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={resubmitForm.customerName}
+                    onChange={(e) => setResubmitForm((p) => ({ ...p, customerName: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 text-[#0B1F3A] font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0B1F3A] mb-1">Mobile Number</label>
+                  <input
+                    type="tel"
+                    maxLength={10}
+                    required
+                    value={resubmitForm.phone}
+                    onChange={(e) => setResubmitForm((p) => ({ ...p, phone: e.target.value.replace(/\D/g, '') }))}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 font-mono font-bold text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0B1F3A] mb-1">Address</label>
+                  <input
+                    type="text"
+                    required
+                    value={resubmitForm.address}
+                    onChange={(e) => setResubmitForm((p) => ({ ...p, address: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0B1F3A] mb-1">Requested Amount (₹)</label>
+                  <input
+                    type="number"
+                    required
+                    value={resubmitForm.loanAmount}
+                    onChange={(e) => setResubmitForm((p) => ({ ...p, loanAmount: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 font-mono font-bold text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0B1F3A] mb-1">Resubmission Notes *</label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={resubmitForm.resubmissionNotes}
+                    onChange={(e) => setResubmitForm((p) => ({ ...p, resubmissionNotes: e.target.value }))}
+                    placeholder="Describe what was corrected before resubmitting to Credit Manager..."
+                    className="w-full p-2.5 rounded-xl border border-slate-200 text-[#0B1F3A]"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setEditingReturnedApp(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isResubmitting}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Send size={13} /> Resubmit to Credit Manager
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </div>
         )}

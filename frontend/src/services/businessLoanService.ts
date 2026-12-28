@@ -211,10 +211,25 @@ class BusinessLoanService {
         loanPurpose: `${loan.businessName || 'Shop'} - ${loan.premisesType}`,
         customerVerificationStatus:
           loan.status === 'RETURNED_TO_CRO'
-            ? 'Rejected'
+            ? 'Pending'
             : loan.cmReviewedBy
             ? 'Verified'
             : 'Pending',
+        workflowStageStatus:
+          loan.status === 'RETURNED_TO_CRO'
+            ? 'RETURNED_FOR_CORRECTION'
+            : loan.status === 'ACTIVE_COLLECTING' || loan.status === 'CLOSED_NOC_ISSUED'
+            ? 'DISBURSED'
+            : loan.status === 'ADMIN_APPROVED_READY_FOR_DISBURSEMENT'
+            ? 'READY_FOR_DISBURSEMENT'
+            : loan.status === 'BRANCH_VERIFIED'
+            ? 'PENDING_ADMIN_APPROVAL'
+            : loan.cmReviewedBy
+            ? 'PENDING_BM_VERIFICATION'
+            : 'PENDING_CM_VERIFICATION',
+        returnedToRole: loan.status === 'RETURNED_TO_CRO' ? 'field_officer' : undefined,
+        correctionRequested: loan.status === 'RETURNED_TO_CRO' ? true : undefined,
+        correctionRemarks: loan.returnReason || undefined,
         customerVerificationRemarks: loan.returnReason || loan.cmRemarks,
         aadhaarNumber: loan.aadhaarNumber || 'XXXX-XXXX-0000',
         panNumber: loan.panNumber,
@@ -565,6 +580,43 @@ class BusinessLoanService {
     return updated;
   }
 
+  // Admin Action: Approve Business Loan without disbursing yet (Ready for BM Disbursement)
+  public adminApproveForDisbursement(id: string, adminName: string, remarks?: string): BusinessLoanRecord {
+    const existing = this.getLoanById(id);
+    if (!existing) throw new Error('Business Loan not found');
+    if (existing.status === 'ADMIN_APPROVED_READY_FOR_DISBURSEMENT' || existing.status === 'ACTIVE_COLLECTING') {
+      throw new Error('This Business Loan has already been approved by Admin.');
+    }
+    if (existing.status !== 'BRANCH_VERIFIED') {
+      throw new Error('Branch Manager verification is required before Admin approval.');
+    }
+    const updated = this.updateApplication(id, {
+      status: 'ADMIN_APPROVED_READY_FOR_DISBURSEMENT',
+      disbursedByAdminName: adminName,
+      bmRemarks: remarks ? `${existing.bmRemarks || ''} | Admin: ${remarks}` : existing.bmRemarks,
+    });
+    this.syncToCreditManager(updated);
+    return updated;
+  }
+
+  // Branch Manager Action: Disburse Business Loan AFTER Admin approval (one-time only)
+  public disburseByBranchManager(
+    id: string,
+    utr: string,
+    mode: 'NEFT' | 'IMPS' | 'RTGS' | 'CHEQUE',
+    bmName: string
+  ): BusinessLoanRecord {
+    const existing = this.getLoanById(id);
+    if (!existing) throw new Error('Business Loan not found');
+    if (existing.status === 'ACTIVE_COLLECTING' || existing.adminDisbursementUtr) {
+      throw new Error('This Business Loan has already been disbursed.');
+    }
+    if (existing.status !== 'ADMIN_APPROVED_READY_FOR_DISBURSEMENT') {
+      throw new Error('Disbursement is blocked until Admin approves the Business Loan.');
+    }
+    return this.disburseByAdmin(id, utr, mode, existing.disbursedByAdminName || bmName);
+  }
+
   // Admin Action: Disburse with Bank Transfer UTR
   public disburseByAdmin(
     id: string,
@@ -573,6 +625,9 @@ class BusinessLoanService {
     adminName: string
   ): BusinessLoanRecord {
     const existing = this.getLoanById(id);
+    if (existing && (existing.status === 'ACTIVE_COLLECTING' || existing.adminDisbursementUtr)) {
+      throw new Error('This Business Loan has already been disbursed.');
+    }
     const disbursedAtIso = new Date().toISOString();
     const updated = this.updateApplication(id, {
       status: 'ACTIVE_COLLECTING',

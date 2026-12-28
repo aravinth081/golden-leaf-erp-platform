@@ -394,22 +394,8 @@ const navItems: NavItem[] = [
 let savedSidebarScrollTop = 0;
 
 export const Sidebar: React.FC = () => {
-  const [expandedMenus, setExpandedMenus] = React.useState<Record<string, boolean>>({
-    '/fixed-deposits': true,
-    '/customers-menu': true,
-    '/loans': true,
-    '/collections-menu': true,
-    '/collections-bm': true,
-    '/collections-hr': true,
-    '/branches': true,
-    '/employee-management': true,
-    '/employees': true,
-    '/admin/monitoring': true,
-    '/reports': true,
-    '/system-menu': true,
-    '/client': true,
-    '/collections': true,
-  });
+  // Keep all expandable main headings collapsed (minimized) by default until clicked
+  const [expandedMenus, setExpandedMenus] = React.useState<Record<string, boolean>>({});
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);

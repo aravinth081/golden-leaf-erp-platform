@@ -38,6 +38,8 @@ import {
   createPdfCompliantDocuments,
   computeCustomerWorkflowSummary,
   getCreditManagerRejectionDetails,
+  getWorkflowStageDisplayLabel,
+  resolveApplicantWorkflowStage,
 } from '../../../services/creditManagerService';
 import { Avatar } from '../../../components/ui/Avatar';
 import { parseEditableNumber, toNumericValue } from '../../../utils/numericInput';
@@ -47,6 +49,7 @@ export interface UnifiedCustomerWorkflowCardProps {
   branchLabel: string;
   isExpanded: boolean;
   canAct: boolean;
+  isProcessingAction?: boolean;
   defaultOpenStage?: WorkflowStageKey;
   onToggleExpand: () => void;
   onEditCustomer: (app: CreditApplicant) => void;
@@ -139,6 +142,7 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
   branchLabel,
   isExpanded,
   canAct,
+  isProcessingAction = false,
   defaultOpenStage,
   onToggleExpand,
   onEditCustomer,
@@ -155,6 +159,21 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
   onRequestCorrection,
 }) => {
   const summary = computeCustomerWorkflowSummary(app);
+  const workflowStage = resolveApplicantWorkflowStage(app);
+  const workflowDisplayLabel = getWorkflowStageDisplayLabel(workflowStage);
+  const isCmQueueActive = canAct && workflowStage === 'PENDING_CM_VERIFICATION' && !summary.isRejected;
+
+  const isStageApproved: Record<WorkflowStageKey, boolean> = {
+    customer: app.customerVerificationStatus === 'Verified',
+    kyc: app.kycStatus === 'Verified',
+    docs: app.documentStatus === 'Verified',
+    recommend: app.recommendationStatus === 'Approved',
+    approval: app.finalApprovalStatus === 'Approved',
+  };
+
+  const canEditStage = (key: WorkflowStageKey): boolean =>
+    isCmQueueActive && !isStageApproved[key] && (key !== 'approval' || summary.isAllPrecedingVerified);
+
   const rejectionDetails = summary.isRejected ? getCreditManagerRejectionDetails(app) : null;
 
   const [openStages, setOpenStages] = useState<Record<WorkflowStageKey, boolean>>({
@@ -166,14 +185,14 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
   });
   const [showAuditTimeline, setShowAuditTimeline] = useState(false);
 
-  // Stage-specific inline inputs
-  const [stageRemarks, setStageRemarks] = useState<Record<WorkflowStageKey, string>>({
+  // Stage-specific inline inputs (strictly isolated per stage and synced per applicant ID)
+  const [stageRemarks, setStageRemarks] = useState<Record<WorkflowStageKey, string>>(() => ({
     customer: app.customerVerificationRemarks || '',
     kyc: app.kycRemarks || '',
-    docs: '',
+    docs: app.documentVerificationRemarks || '',
     recommend: app.recommendationNotes || '',
     approval: app.finalApprovalRemarks || '',
-  });
+  }));
   const [recAmountInput, setRecAmountInput] = useState<number | ''>(app.recommendedAmount || app.loanAmount || '');
   const [recTenorInput, setRecTenorInput] = useState<number | ''>(app.recommendedTenor || app.tenorWeeks || '');
   const [recEmiInput, setRecEmiInput] = useState<number | ''>(app.proposedEmi || '');
@@ -181,6 +200,24 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
   const [finalAmountInput, setFinalAmountInput] = useState<number | ''>(
     app.finalApprovedAmount || app.recommendedAmount || app.loanAmount || ''
   );
+
+  // Sync remarks when applicant ID or persisted per-stage remarks change (never leak Stage 5 into Stage 1)
+  useEffect(() => {
+    setStageRemarks({
+      customer: app.customerVerificationRemarks || '',
+      kyc: app.kycRemarks || '',
+      docs: app.documentVerificationRemarks || '',
+      recommend: app.recommendationNotes || '',
+      approval: app.finalApprovalRemarks || '',
+    });
+  }, [
+    app.id,
+    app.customerVerificationRemarks,
+    app.kycRemarks,
+    app.documentVerificationRemarks,
+    app.recommendationNotes,
+    app.finalApprovalRemarks,
+  ]);
 
   // Sync remarks/inputs when applicant updates from storage/cloud
   useEffect(() => {
@@ -249,10 +286,18 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
   // Top-level application status badge
   const appStatusDisplay: { label: string; tone: StageIndicatorTone } = summary.isRejected
     ? { label: `Rejected (${rejectionDetails?.rejectedStage || 'Verification'})`, tone: 'red' }
-    : summary.isCompleted
-    ? { label: 'Approved · Sent to BM', tone: 'green' }
-    : app.correctionRequested
-    ? { label: `Correction Requested (${app.correctionStage || 'Stage'})`, tone: 'amber' }
+    : workflowStage === 'DISBURSED'
+    ? { label: workflowDisplayLabel, tone: 'green' }
+    : workflowStage === 'READY_FOR_DISBURSEMENT'
+    ? { label: workflowDisplayLabel, tone: 'green' }
+    : workflowStage === 'PENDING_ADMIN_APPROVAL'
+    ? { label: workflowDisplayLabel, tone: 'blue' }
+    : workflowStage === 'PENDING_BM_VERIFICATION'
+    ? { label: workflowDisplayLabel, tone: 'green' }
+    : workflowStage === 'RETURNED_FOR_CORRECTION'
+    ? { label: 'Returned for Correction', tone: 'amber' }
+    : app.returnedFromRole && app.correctionRemarks
+    ? { label: `Returned by ${app.returnedFromRole.replace('_', ' ')}`, tone: 'amber' }
     : summary.verifiedCount > 0
     ? { label: 'In Progress', tone: 'blue' }
     : { label: 'Pending Review', tone: 'amber' };
@@ -479,17 +524,17 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
           </div>
         )}
 
-        {/* Correction Requested Notice Banner */}
-        {!summary.isRejected && app.correctionRequested && (
+        {/* Correction / Return Notice Banner */}
+        {!summary.isRejected && (app.correctionRequested || (app.returnedFromRole && app.correctionRemarks)) && (
           <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-amber-50/90 border border-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <strong className="text-amber-900 font-bold block">
-                Correction Requested ({app.correctionStage})
+                Returned for Correction ({app.correctionStage || 'Review'})
               </strong>
               <p className="text-amber-950 font-medium mt-0.5">{app.correctionRemarks}</p>
             </div>
             <span className="text-[11px] text-amber-700 font-manrope tabular-nums shrink-0">
-              {app.correctionRequestedAt} · by {app.correctionRequestedBy || 'Credit Manager'}
+              {app.correctionRequestedAt} · by {app.correctionRequestedBy || 'Reviewer'}
             </span>
           </div>
         )}
@@ -558,13 +603,16 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                             Customer Profile, Address, Employment, Income &amp; Field Verification
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => onEditCustomer(app)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit2 size={11} /> Edit Details
-                          </button>
+                          {isCmQueueActive && app.finalApprovalStatus !== 'Approved' && (
+                            <button
+                              type="button"
+                              disabled={isProcessingAction}
+                              onClick={() => onEditCustomer(app)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <Edit2 size={11} /> Edit Details
+                            </button>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -611,39 +659,59 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                           )}
                         </div>
 
-                        {canAct && (
-                          <div className="space-y-2.5 pt-1">
-                            <textarea
-                              rows={2}
-                              value={getRemarksValue('customer')}
-                              onChange={(e) => setRemarksValue('customer', e.target.value)}
-                              placeholder="Enter Customer Verification remarks / rejection or correction reason..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
-                            />
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onStageCustomerAction(app, 'Verified', getRemarksValue('customer'))}
-                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Check size={13} /> Approve Customer
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onStageCustomerAction(app, 'Rejected', getRemarksValue('customer'))}
-                                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <X size={13} /> Reject
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onRequestCorrection(app, 'customer', getRemarksValue('customer'))}
-                                className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <RotateCcw size={13} /> Request Correction
-                              </button>
+                        {isStageApproved.customer ? (
+                          <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-bold text-emerald-800 inline-flex items-center gap-1">
+                                <CheckCircle2 size={13} /> Stage 1 Approved (Read-Only)
+                              </span>
+                              <span className="text-emerald-700 font-manrope tabular-nums">
+                                Approved by {app.customerVerifiedBy || 'Credit Manager'} • {app.customerVerifiedAt || 'Verified'}
+                              </span>
                             </div>
+                            <p className="text-emerald-950">
+                              <strong>Remarks:</strong> {app.customerVerificationRemarks || 'Customer profile verified.'}
+                            </p>
                           </div>
+                        ) : (
+                          canEditStage('customer') && (
+                            <div className="space-y-2.5 pt-1">
+                              <textarea
+                                rows={2}
+                                value={getRemarksValue('customer')}
+                                disabled={isProcessingAction}
+                                onChange={(e) => setRemarksValue('customer', e.target.value)}
+                                placeholder="Enter Customer Verification remarks / rejection or correction reason..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onStageCustomerAction(app, 'Verified', getRemarksValue('customer'))}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <Check size={13} /> Approve Customer
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onStageCustomerAction(app, 'Rejected', getRemarksValue('customer'))}
+                                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <X size={13} /> Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onRequestCorrection(app, 'customer', getRemarksValue('customer'))}
+                                  className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <RotateCcw size={13} /> Return for Correction
+                                </button>
+                              </div>
+                            </div>
+                          )
                         )}
                       </>
                     )}
@@ -731,39 +799,59 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                           </div>
                         </div>
 
-                        {canAct && (
-                          <div className="space-y-2.5 pt-1">
-                            <textarea
-                              rows={2}
-                              value={getRemarksValue('kyc')}
-                              onChange={(e) => setRemarksValue('kyc', e.target.value)}
-                              placeholder="Enter KYC Verification remarks / discrepancy or correction details..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
-                            />
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onStageKycAction(app, 'Verified', getRemarksValue('kyc'))}
-                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Check size={13} /> Approve KYC
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onStageKycAction(app, 'Rejected', getRemarksValue('kyc'))}
-                                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <X size={13} /> Reject KYC
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onRequestCorrection(app, 'kyc', getRemarksValue('kyc'))}
-                                className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <RotateCcw size={13} /> Request Correction
-                              </button>
+                        {isStageApproved.kyc ? (
+                          <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-bold text-emerald-800 inline-flex items-center gap-1">
+                                <CheckCircle2 size={13} /> Stage 2 Approved (Read-Only)
+                              </span>
+                              <span className="text-emerald-700 font-manrope tabular-nums">
+                                Approved by {app.kycVerifiedBy || 'Credit Manager'} • {app.kycVerifiedAt || 'Verified'}
+                              </span>
                             </div>
+                            <p className="text-emerald-950">
+                              <strong>Remarks:</strong> {app.kycRemarks || 'KYC documents validated.'}
+                            </p>
                           </div>
+                        ) : (
+                          canEditStage('kyc') && (
+                            <div className="space-y-2.5 pt-1">
+                              <textarea
+                                rows={2}
+                                value={getRemarksValue('kyc')}
+                                disabled={isProcessingAction}
+                                onChange={(e) => setRemarksValue('kyc', e.target.value)}
+                                placeholder="Enter KYC Verification remarks / discrepancy or correction details..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onStageKycAction(app, 'Verified', getRemarksValue('kyc'))}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <Check size={13} /> Approve KYC
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onStageKycAction(app, 'Rejected', getRemarksValue('kyc'))}
+                                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <X size={13} /> Reject KYC
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onRequestCorrection(app, 'kyc', getRemarksValue('kyc'))}
+                                  className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <RotateCcw size={13} /> Return for Correction
+                                </button>
+                              </div>
+                            </div>
+                          )
                         )}
                       </>
                     )}
@@ -830,21 +918,23 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                                       </button>
                                     </>
                                   )}
-                                  {canAct && (
+                                  {canEditStage('docs') && (
                                     <>
                                       {!isVerified && (
                                         <button
                                           type="button"
+                                          disabled={isProcessingAction}
                                           onClick={() => onToggleSingleDoc(app.id, doc.id, 'verified')}
-                                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                                         >
                                           <Check size={11} /> Verify
                                         </button>
                                       )}
                                       <button
                                         type="button"
+                                        disabled={isProcessingAction}
                                         onClick={() => onOpenDocRejectModal(app, doc)}
-                                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                                       >
                                         <X size={11} /> {isDocRejected ? 'Edit Reason' : 'Reject'}
                                       </button>
@@ -856,39 +946,59 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                           })}
                         </div>
 
-                        {canAct && (
-                          <div className="space-y-2.5 pt-1">
-                            <textarea
-                              rows={2}
-                              value={getRemarksValue('docs')}
-                              onChange={(e) => setRemarksValue('docs', e.target.value)}
-                              placeholder="Enter overall Document Verification remarks / correction note..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
-                            />
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onStageDocsAction(app, 'Verified', getRemarksValue('docs'))}
-                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Check size={13} /> Approve All Documents
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onStageDocsAction(app, 'Rejected', getRemarksValue('docs'))}
-                                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <X size={13} /> Reject Stage
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onRequestCorrection(app, 'docs', getRemarksValue('docs'))}
-                                className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <RotateCcw size={13} /> Request Correction
-                              </button>
+                        {isStageApproved.docs ? (
+                          <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-bold text-emerald-800 inline-flex items-center gap-1">
+                                <CheckCircle2 size={13} /> Stage 3 Approved (Read-Only)
+                              </span>
+                              <span className="text-emerald-700 font-manrope tabular-nums">
+                                Approved by {app.documentVerifiedBy || 'Credit Manager'} • {app.documentVerifiedAt || 'Verified'}
+                              </span>
                             </div>
+                            <p className="text-emerald-950">
+                              <strong>Remarks:</strong> {app.documentVerificationRemarks || 'All required documents verified.'}
+                            </p>
                           </div>
+                        ) : (
+                          canEditStage('docs') && (
+                            <div className="space-y-2.5 pt-1">
+                              <textarea
+                                rows={2}
+                                value={getRemarksValue('docs')}
+                                disabled={isProcessingAction}
+                                onChange={(e) => setRemarksValue('docs', e.target.value)}
+                                placeholder="Enter overall Document Verification remarks / correction note..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onStageDocsAction(app, 'Verified', getRemarksValue('docs'))}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <Check size={13} /> Approve All Documents
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onStageDocsAction(app, 'Rejected', getRemarksValue('docs'))}
+                                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <X size={13} /> Reject Stage
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onRequestCorrection(app, 'docs', getRemarksValue('docs'))}
+                                  className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <RotateCcw size={13} /> Return for Correction
+                                </button>
+                              </div>
+                            </div>
+                          )
                         )}
                       </>
                     )}
@@ -931,9 +1041,9 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                             <input
                               type="number"
                               value={recAmountInput}
-                              disabled={!canAct}
+                              disabled={!canEditStage('recommend')}
                               onChange={(e) => setRecAmountInput(parseEditableNumber(e.target.value))}
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono font-bold text-[#0B1F3A] outline-none"
+                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono font-bold text-[#0B1F3A] outline-none disabled:opacity-60"
                             />
                           </div>
                           <div>
@@ -943,9 +1053,9 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                             <input
                               type="number"
                               value={recTenorInput}
-                              disabled={!canAct}
+                              disabled={!canEditStage('recommend')}
                               onChange={(e) => setRecTenorInput(parseEditableNumber(e.target.value))}
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono font-bold text-[#0B1F3A] outline-none"
+                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono font-bold text-[#0B1F3A] outline-none disabled:opacity-60"
                             />
                           </div>
                           <div>
@@ -953,7 +1063,7 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                               <label className="text-[11px] font-bold text-slate-600">
                                 Installment EMI (₹ / {app.repaymentFrequency || 'Week'})
                               </label>
-                              {isRecEmiManual && canAct && (
+                              {isRecEmiManual && canEditStage('recommend') && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -970,72 +1080,92 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                               type="number"
                               min={0}
                               value={recEmiInput}
-                              disabled={!canAct}
+                              disabled={!canEditStage('recommend')}
                               onChange={(e) => {
                                 setRecEmiInput(parseEditableNumber(e.target.value));
                                 setIsRecEmiManual(true);
                               }}
                               placeholder={String(app.proposedEmi || '')}
-                              className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 focus:bg-white font-mono font-bold text-emerald-800 outline-none focus:border-[#D4AF37]"
+                              className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 focus:bg-white font-mono font-bold text-emerald-800 outline-none focus:border-[#D4AF37] disabled:opacity-60"
                             />
                           </div>
                         </div>
 
-                        {canAct && (
-                          <div className="space-y-2.5">
-                            <textarea
-                              rows={2}
-                              value={getRemarksValue('recommend')}
-                              onChange={(e) => setRemarksValue('recommend', e.target.value)}
-                              placeholder="Enter Credit Manager appraisal & loan recommendation remarks..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
-                            />
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onStageRecommendAction(
-                                    app,
-                                    'Approved',
-                                    getRemarksValue('recommend'),
-                                    toNumericValue(recAmountInput) || app.loanAmount,
-                                    toNumericValue(recTenorInput) || app.tenorWeeks,
-                                    isRecEmiManual && toNumericValue(recEmiInput) > 0
-                                      ? toNumericValue(recEmiInput)
-                                      : undefined
-                                  )
-                                }
-                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Check size={13} /> Approve Recommendation
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onStageRecommendAction(
-                                    app,
-                                    'Rejected',
-                                    getRemarksValue('recommend'),
-                                    toNumericValue(recAmountInput) || app.loanAmount,
-                                    toNumericValue(recTenorInput) || app.tenorWeeks,
-                                    isRecEmiManual && toNumericValue(recEmiInput) > 0
-                                      ? toNumericValue(recEmiInput)
-                                      : undefined
-                                  )
-                                }
-                                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <X size={13} /> Reject Appraisal
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onRequestCorrection(app, 'recommend', getRemarksValue('recommend'))}
-                                className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <RotateCcw size={13} /> Request Correction
-                              </button>
+                        {isStageApproved.recommend ? (
+                          <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-bold text-emerald-800 inline-flex items-center gap-1">
+                                <CheckCircle2 size={13} /> Stage 4 Recommended (Read-Only)
+                              </span>
+                              <span className="text-emerald-700 font-manrope tabular-nums">
+                                Approved by {app.recommendedBy || 'Credit Manager'} • {app.recommendedAt || 'Approved'}
+                              </span>
                             </div>
+                            <p className="text-emerald-950">
+                              <strong>Remarks:</strong> {app.recommendationNotes || 'Appraisal approved.'}
+                            </p>
                           </div>
+                        ) : (
+                          canEditStage('recommend') && (
+                            <div className="space-y-2.5">
+                              <textarea
+                                rows={2}
+                                value={getRemarksValue('recommend')}
+                                disabled={isProcessingAction}
+                                onChange={(e) => setRemarksValue('recommend', e.target.value)}
+                                placeholder="Enter Credit Manager appraisal & loan recommendation remarks..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() =>
+                                    onStageRecommendAction(
+                                      app,
+                                      'Approved',
+                                      getRemarksValue('recommend'),
+                                      toNumericValue(recAmountInput) || app.loanAmount,
+                                      toNumericValue(recTenorInput) || app.tenorWeeks,
+                                      isRecEmiManual && toNumericValue(recEmiInput) > 0
+                                        ? toNumericValue(recEmiInput)
+                                        : undefined
+                                    )
+                                  }
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <Check size={13} /> Approve Recommendation
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() =>
+                                    onStageRecommendAction(
+                                      app,
+                                      'Rejected',
+                                      getRemarksValue('recommend'),
+                                      toNumericValue(recAmountInput) || app.loanAmount,
+                                      toNumericValue(recTenorInput) || app.tenorWeeks,
+                                      isRecEmiManual && toNumericValue(recEmiInput) > 0
+                                        ? toNumericValue(recEmiInput)
+                                        : undefined
+                                    )
+                                  }
+                                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <X size={13} /> Reject Appraisal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onRequestCorrection(app, 'recommend', getRemarksValue('recommend'))}
+                                  className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <RotateCcw size={13} /> Return for Correction
+                                </button>
+                              </div>
+                            </div>
+                          )
                         )}
                       </>
                     )}
@@ -1085,7 +1215,7 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                             <input
                               type="number"
                               value={finalAmountInput}
-                              disabled={!canAct || !summary.isAllPrecedingVerified}
+                              disabled={!canEditStage('approval')}
                               onChange={(e) => setFinalAmountInput(parseEditableNumber(e.target.value))}
                               className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono font-bold text-[#0B1F3A] outline-none disabled:opacity-60"
                             />
@@ -1100,54 +1230,88 @@ export const UnifiedCustomerWorkflowCard: React.FC<UnifiedCustomerWorkflowCardPr
                           </div>
                         </div>
 
-                        {canAct && (
-                          <div className="space-y-2.5">
-                            <textarea
-                              rows={2}
-                              value={getRemarksValue('approval')}
-                              onChange={(e) => setRemarksValue('approval', e.target.value)}
-                              placeholder="Enter Credit Manager final approval, rejection, or return-for-correction remarks..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
-                            />
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={!summary.isAllPrecedingVerified || summary.isRejected}
-                                onClick={() =>
-                                  onStageFinalApprovalAction(
-                                    app,
-                                    'Approved',
-                                    getRemarksValue('approval'),
-                                    toNumericValue(finalAmountInput) || app.recommendedAmount || app.loanAmount
-                                  )
-                                }
-                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-                              >
-                                <CheckCircle2 size={14} /> Final Approval
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onStageFinalApprovalAction(
-                                    app,
-                                    'Rejected',
-                                    getRemarksValue('approval'),
-                                    toNumericValue(finalAmountInput) || app.recommendedAmount || app.loanAmount
-                                  )
-                                }
-                                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <X size={13} /> Reject Application
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onRequestCorrection(app, 'approval', getRemarksValue('approval'))}
-                                className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <RotateCcw size={13} /> Return for Correction
-                              </button>
+                        {isStageApproved.approval ? (
+                          <div className="p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200 space-y-1.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-bold text-emerald-800 inline-flex items-center gap-1">
+                                <CheckCircle2 size={13} /> Final Approval Completed ({workflowDisplayLabel}) — Read-Only
+                              </span>
+                              <span className="text-emerald-700 font-manrope tabular-nums">
+                                Approved by {app.approvedBy || 'Credit Manager'} • {app.approvedAt || 'Approved'}
+                              </span>
                             </div>
+                            <p className="text-emerald-950">
+                              <strong>Final Remarks:</strong> {app.finalApprovalRemarks || 'Approved and forwarded to Branch Manager.'}
+                            </p>
+                            {app.branchManagerApprovedAt && (
+                              <p className="text-slate-700">
+                                <strong>Branch Manager:</strong> {app.branchManagerApprovedBy} ({app.branchManagerApprovedAt}) — {app.branchManagerRemarks}
+                              </p>
+                            )}
+                            {app.adminApprovedAt && (
+                              <p className="text-slate-700">
+                                <strong>Admin:</strong> {app.adminApprovedBy} ({app.adminApprovedAt}) — {app.adminRemarks}
+                              </p>
+                            )}
+                            {app.disbursedAt && (
+                              <p className="text-emerald-900 font-semibold">
+                                <strong>Disbursed:</strong> TXN {app.disbursementTransactionId} (UTR {app.disbursementUtr}) by {app.disbursedByBm || 'Branch Manager'} • {app.disbursedAt}
+                              </p>
+                            )}
                           </div>
+                        ) : (
+                          isCmQueueActive && (
+                            <div className="space-y-2.5">
+                              <textarea
+                                rows={2}
+                                value={getRemarksValue('approval')}
+                                disabled={isProcessingAction}
+                                onChange={(e) => setRemarksValue('approval', e.target.value)}
+                                placeholder="Enter Credit Manager final approval, rejection, or return-for-correction remarks..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 focus:bg-white outline-none focus:border-[#0B1F3A]"
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction || !summary.isAllPrecedingVerified || summary.isRejected}
+                                  onClick={() =>
+                                    onStageFinalApprovalAction(
+                                      app,
+                                      'Approved',
+                                      getRemarksValue('approval'),
+                                      toNumericValue(finalAmountInput) || app.recommendedAmount || app.loanAmount
+                                    )
+                                  }
+                                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <CheckCircle2 size={14} /> Final Approval
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() =>
+                                    onStageFinalApprovalAction(
+                                      app,
+                                      'Rejected',
+                                      getRemarksValue('approval'),
+                                      toNumericValue(finalAmountInput) || app.recommendedAmount || app.loanAmount
+                                    )
+                                  }
+                                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <X size={13} /> Reject Application
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingAction}
+                                  onClick={() => onRequestCorrection(app, 'approval', getRemarksValue('approval'))}
+                                  className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <RotateCcw size={13} /> Return for Correction
+                                </button>
+                              </div>
+                            </div>
+                          )
                         )}
                       </>
                     )}

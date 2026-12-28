@@ -70,7 +70,7 @@ async function main() {
       loanProduct: 'Business Loan (Daily)',
       tenorWeeks: 14,
       appliedDate: '11-12-2026',
-      aadhaarNumber: '123456789012',
+      aadhaarNumber: `12345678901${id.slice(-1)}`,
     } as any);
 
   const a1 = createTempApp('APP-TEST-REJ-1', 'Customer Stage Rejected');

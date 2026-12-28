@@ -9,6 +9,7 @@ import type { FixedDeposit, FDCustomer } from '../types/fd.types';
 import { computeFDBondTotalAmount, numberToWords } from './fdCalculations';
 import { formatFDTenure, formatInvestorTenure } from './tenureFormat';
 import { computeEffectiveLtvPercent, computeGoldLoanTotals, resolveGoldLoanCustodianNames } from './goldLoanCalculations';
+import { buildInvestorBondRows, shouldShowInvestorMonthlyPayout } from './bondPrintTemplate';
 
 export interface PDFReportSection {
   title: string;
@@ -3433,7 +3434,7 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
 
 export function buildInvestorBondPDFDoc(
   investor: Investor,
-  options?: { includeSeal?: boolean }
+  options?: { includeSeal?: boolean; showMonthlyPeriodicPayout?: boolean }
 ): jsPDF {
   const includeSeal = options?.includeSeal !== false;
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
@@ -3445,6 +3446,9 @@ export function buildInvestorBondPDFDoc(
   const totalInterest =
     investor.totalInterestPayable ?? Math.round(principal * (interestRate / 100) * (tenureMonths / 12));
   const maturityValue = investor.maturityAmount ?? principal + totalInterest;
+  const showMonthlyPeriodicPayout =
+    options?.showMonthlyPeriodicPayout ??
+    shouldShowInvestorMonthlyPayout(payoutFreq, monthlyPayout, 'interest-pay');
 
   const issueDateStr =
     investor.investmentDate || new Date(investor.createdAt || Date.now()).toISOString().slice(0, 10);
@@ -3457,25 +3461,13 @@ export function buildInvestorBondPDFDoc(
     return d.toLocaleDateString('en-IN');
   })();
 
-  const bondNumber =
-    investor.bondNumber ||
-    `GLF/INV-BOND/${new Date().getFullYear()}/${(investor.investorId || '').replace('GLF-INV-', '')}`;
   const fullAddress = formatBondAddress(investor.address, 'Registered Capital Contributor Address on File');
-  const last4 = investor.bankAccount?.accountNumber?.slice(-4) || 'XXXX';
-  const tdsLabel =
-    investor.taxDeclaration === 'Standard TDS'
-      ? 'Standard 10% TDS'
-      : `${investor.taxDeclaration} Uploaded (0% TDS)`;
 
   return buildGoldBondCertificatePDFDoc({
     documentTitle: 'Official Capital Contributor Bond Certificate',
     officeLabel: 'Corporate Entity',
     branchName: 'Golden Leaf Finance (Total Company)',
     watermarkText: 'GOLDEN LEAF FINANCE',
-    metaLeftLabel: 'Investor Bond No:',
-    metaLeftValue: bondNumber,
-    metaCenterLabel: 'Investor ID:',
-    metaCenterValue: investor.investorId,
     metaRightLabel: 'Issue Date:',
     metaRightValue: issueDateFormatted,
     preambleText: `THIS IS TO CERTIFY THAT Goldenleaf Finance has registered and received from ${(investor.fullName || '').toUpperCase()} (PAN: ${investor.pan}, Aadhaar: ${investor.aadhaar || 'Verified on File'}, Mobile: ${investor.primaryMobile}, Residing at: ${fullAddress}) a Capital Investment sum of Rs. ${principal.toLocaleString('en-IN')}/- (Rupees ${numberToWords(principal)} Only) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:`,
@@ -3485,69 +3477,31 @@ export function buildInvestorBondPDFDoc(
       'FINANCIAL RETURN SUMMARY',
       'VERIFIED FIGURES',
     ],
-    rows: [
-      {
-        leftLabel: 'Investment Scheme & Payout',
-        leftValue: `Capital Contributor (${payoutFreq} Payout)`,
-        rightLabel: 'Principal Investment Amount',
-        rightValue: `Rs. ${principal.toLocaleString('en-IN')}`,
-        rightBold: true,
-      },
-      {
-        leftLabel: 'Investor Category',
-        leftValue: investor.category,
-        rightLabel: 'Agreed Annual Interest Rate',
-        rightValue: `${interestRate.toFixed(2)}% per annum`,
-        rightColor: [5, 150, 105],
-        rightBold: true,
-      },
-      {
-        leftLabel: 'Value Date (Commencement)',
-        leftValue: issueDateFormatted,
-        leftValueMono: true,
-        rightLabel: 'Monthly Periodic Payout',
-        rightValue: payoutFreq === 'Cumulative' ? 'N.A. (At Maturity)' : `Rs. ${monthlyPayout.toLocaleString('en-IN')}`,
-        rightColor: [30, 64, 175],
-        rightBold: true,
-      },
-      {
-        leftLabel: 'Investment Tenure',
-        leftValue: tenureDisplay,
-        leftValueMono: true,
-        rightLabel: 'Total Interest Yield',
-        rightValue: `Rs. ${totalInterest.toLocaleString('en-IN')}`,
-        rightBold: true,
-      },
-      {
-        leftLabel: 'Exact Maturity Date',
-        leftValue: maturityDateStr,
-        leftValueMono: true,
-        rightLabel: 'TDS Declaration Status',
-        rightValue: tdsLabel,
-        rightFontSize: 7.8,
-      },
-      {
-        leftLabel: 'Payout Bank & Mode',
-        leftValue: `${investor.bankAccount?.bankName || 'Bank on File'} (${investor.bankAccount?.payoutMode || 'NEFT'})`,
-        leftValueMono: true,
-        rightLabel: 'Net Maturity / Total Return',
-        rightValue: `Rs. ${maturityValue.toLocaleString('en-IN')}`,
-        rightColor: [140, 104, 8],
-        rightBold: true,
-        rightBg: [250, 246, 237],
-        rightFontSize: 9.2,
-      },
-      {
-        leftLabel: 'Bank Account & IFSC',
-        leftValue: `A/C: XXXX${last4} | IFSC: ${investor.bankAccount?.ifsc || 'N/A'}`,
-        leftValueMono: true,
-        rightLabel: 'KYC & Governance Status',
-        rightValue: `VERIFIED (${(investor.kycStatus || 'VERIFIED').toUpperCase()})`,
-        rightColor: [5, 150, 105],
-        rightBold: true,
-        rightFontSize: 7.8,
-      },
-    ],
+    rows: buildInvestorBondRows({
+      payoutFreq,
+      principal,
+      category: investor.category,
+      interestRate,
+      issueDateFormatted,
+      monthlyPayout,
+      tenureDisplay,
+      totalInterest,
+      maturityDateStr,
+      maturityValue,
+      showMonthlyPeriodicPayout,
+    }).map((r) => ({
+      leftLabel: r.leftLabel,
+      leftValue: r.leftValue,
+      leftValueMono: r.leftMono,
+      leftBold: r.leftBold,
+      fullSpanValue: r.fullSpanValue,
+      rightLabel: r.rightLabel,
+      rightValue: r.rightValue,
+      rightColor: r.rightColorRgb,
+      rightBg: r.rightBgRgb,
+      rightBold: r.rightBold,
+      rightFontSize: r.rightFontSize,
+    })),
     sigLeftTitle: 'Customer',
     sigLeftSub: investor.fullName,
     sigCenterTitle: 'Verified By (Corporate Governance)',
@@ -3566,10 +3520,13 @@ export function buildInvestorBondPDFDoc(
 export async function generateInvestorBondPDF(
   investor: Investor,
   fileName?: string,
-  options?: { includeSeal?: boolean }
+  options?: { includeSeal?: boolean; showMonthlyPeriodicPayout?: boolean }
 ): Promise<void> {
   const includeSeal = options?.includeSeal !== false;
-  const doc = buildInvestorBondPDFDoc(investor, { includeSeal });
+  const doc = buildInvestorBondPDFDoc(investor, {
+    includeSeal,
+    showMonthlyPeriodicPayout: options?.showMonthlyPeriodicPayout,
+  });
   const safeId = (investor.investorId || 'INVESTOR').replace(/[^A-Za-z0-9_-]/g, '_');
   doc.save(fileName || `Investor_Capital_Bond_${safeId}${includeSeal ? '' : '_NonSeal'}.pdf`);
 }

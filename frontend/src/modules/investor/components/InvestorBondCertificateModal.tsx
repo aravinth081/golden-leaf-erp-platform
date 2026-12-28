@@ -11,7 +11,13 @@ import type { Investor } from '../../../types/investor.types';
 import { numberToWords } from '../../../utils/fdCalculations';
 import { formatInvestorTenure } from '../../../utils/tenureFormat';
 import { generateInvestorBondPDF } from '../../../utils/pdfLazy';
-import { openBondCertificatePrintWindow, escapeBondHtml } from '../../../utils/bondPrintTemplate';
+import {
+  openBondCertificatePrintWindow,
+  escapeBondHtml,
+  buildInvestorBondRows,
+  shouldShowInvestorMonthlyPayout,
+  type BondMonthlyInterestMode,
+} from '../../../utils/bondPrintTemplate';
 import { OFFICIAL_SEAL_URL } from '../../../utils/officialSealDataUrl';
 
 const goldenLeafLogo = '/logo-icon.png';
@@ -28,6 +34,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
   onClose,
 }) => {
   const [sealMode, setSealMode] = useState<BondSealMode | null>(null);
+  const [monthlyInterestMode, setMonthlyInterestMode] = useState<BondMonthlyInterestMode>('interest-pay');
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const onCloseRef = useRef(onClose);
@@ -35,6 +42,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
 
   useEffect(() => {
     setSealMode(null);
+    setMonthlyInterestMode('interest-pay');
   }, [investor.id]);
 
   useEffect(() => {
@@ -97,15 +105,31 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
     return pin ? `${joined}${joined ? ' - ' : ''}${pin}` : joined;
   })();
 
-  const tdsDisplay =
-    investor.taxDeclaration === 'Standard TDS'
-      ? 'Standard 10% TDS'
-      : `${investor.taxDeclaration} Uploaded (0% TDS)`;
+  const hasMonthlyInterestPaid = payoutFreq !== 'Cumulative' && monthlyPayout > 0;
+  const showMonthlyPeriodicPayout = shouldShowInvestorMonthlyPayout(
+    payoutFreq,
+    monthlyPayout,
+    monthlyInterestMode
+  );
+
+  const bondRows = buildInvestorBondRows({
+    payoutFreq,
+    principal,
+    category: investor.category,
+    interestRate,
+    issueDateFormatted,
+    monthlyPayout,
+    tenureDisplay,
+    totalInterest,
+    maturityDateStr,
+    maturityValue,
+    showMonthlyPeriodicPayout,
+  });
 
   const handleDownloadPDF = async () => {
     setIsDownloadingPdf(true);
     try {
-      await generateInvestorBondPDF(investor, undefined, { includeSeal });
+      await generateInvestorBondPDF(investor, undefined, { includeSeal, showMonthlyPeriodicPayout });
     } finally {
       setIsDownloadingPdf(false);
     }
@@ -118,10 +142,6 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
       branchName: 'Golden Leaf Finance (Total Company)',
       documentTitle: 'Official Capital Contributor Bond Certificate',
       watermarkText: 'GOLDEN LEAF FINANCE',
-      metaLeftLabel: 'Investor Bond No:',
-      metaLeftValue: bondNumber,
-      metaCenterLabel: 'Investor ID:',
-      metaCenterValue: investor.investorId,
       metaRightLabel: 'Issue Date:',
       metaRightValue: issueDateFormatted,
       preambleHtml: `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has registered and received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(investor.fullName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(investor.pan)}</strong>, Aadhaar: <strong style="font-family:monospace;">${escapeBondHtml(investor.aadhaar || 'Verified on File')}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(investor.primaryMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a Capital Investment sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(principal))} Only</em>) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:</p>`,
@@ -131,67 +151,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
         'FINANCIAL RETURN SUMMARY',
         'VERIFIED FIGURES',
       ],
-      rows: [
-        {
-          leftLabel: 'Investment Scheme & Payout',
-          leftValue: `Capital Contributor (${payoutFreq} Payout)`,
-          rightLabel: 'Principal Investment Amount',
-          rightValue: `Rs. ${principal.toLocaleString('en-IN')}`,
-          rightBold: true,
-        },
-        {
-          leftLabel: 'Investor Category',
-          leftValue: investor.category,
-          rightLabel: 'Agreed Annual Interest Rate',
-          rightValue: `${interestRate.toFixed(2)}% per annum`,
-          rightColor: '#059669',
-          rightBold: true,
-        },
-        {
-          leftLabel: 'Value Date (Commencement)',
-          leftValue: issueDateFormatted,
-          leftMono: true,
-          rightLabel: 'Monthly Periodic Payout',
-          rightValue: payoutFreq === 'Cumulative' ? 'N.A. (At Maturity)' : `Rs. ${monthlyPayout.toLocaleString('en-IN')}`,
-          rightColor: '#1E40AF',
-          rightBold: true,
-        },
-        {
-          leftLabel: 'Investment Tenure',
-          leftValue: tenureDisplay,
-          leftMono: true,
-          rightLabel: 'Total Interest Yield',
-          rightValue: `Rs. ${totalInterest.toLocaleString('en-IN')}`,
-          rightBold: true,
-        },
-        {
-          leftLabel: 'Exact Maturity Date',
-          leftValue: maturityDateStr,
-          leftMono: true,
-          rightLabel: 'TDS Declaration Status',
-          rightValue: tdsDisplay,
-        },
-        {
-          leftLabel: 'Payout Bank & Mode',
-          leftValue: `${investor.bankAccount?.bankName || 'Bank on File'} (${investor.bankAccount?.payoutMode || 'NEFT'})`,
-          leftMono: true,
-          rightLabel: 'Net Maturity / Total Return',
-          rightValue: `Rs. ${maturityValue.toLocaleString('en-IN')}`,
-          rightColor: '#8C6808',
-          rightBold: true,
-          rightBg: '#FAF6ED',
-          rightLarge: true,
-        },
-        {
-          leftLabel: 'Bank Account & IFSC',
-          leftValue: `A/C: ••••${investor.bankAccount?.accountNumber?.slice(-4) || 'XXXX'} | IFSC: ${investor.bankAccount?.ifsc || 'N/A'}`,
-          leftMono: true,
-          rightLabel: 'KYC & Governance Status',
-          rightValue: `✓ ${investor.kycStatus || 'VERIFIED'}`,
-          rightColor: '#059669',
-          rightBold: true,
-        },
-      ],
+      rows: bondRows,
       sigLeftTitle: 'Customer',
       sigLeftSub: investor.fullName,
       sigCenterTitle: 'Verified By (Corporate Governance)',
@@ -243,6 +203,72 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
           </div>
 
           <div className="p-5 sm:p-6 bg-[#F8FAFC] space-y-4">
+            <div className="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A]">
+                  Monthly Interest Display Option
+                </span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    hasMonthlyInterestPaid
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  {hasMonthlyInterestPaid ? 'Monthly Interest Paid' : 'Cumulative / No Monthly Pay'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setMonthlyInterestMode('interest-pay')}
+                  className={`text-left p-3 rounded-xl border-2 transition-all cursor-pointer ${
+                    monthlyInterestMode === 'interest-pay'
+                      ? 'bg-[#FFFDF7] border-[#D4AF37] shadow-2xs'
+                      : 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-display font-bold text-xs text-[#0B1F3A]">
+                      Interest Pay
+                    </span>
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        monthlyInterestMode === 'interest-pay' ? 'bg-[#D4AF37]' : 'bg-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <p className="text-[10.5px] text-slate-600 mt-1 leading-snug">
+                    Show Monthly Periodic Payout only if monthly interest is paid.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMonthlyInterestMode('no-pay-interest')}
+                  className={`text-left p-3 rounded-xl border-2 transition-all cursor-pointer ${
+                    monthlyInterestMode === 'no-pay-interest'
+                      ? 'bg-[#FFFDF7] border-[#0B1F3A] shadow-2xs'
+                      : 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-display font-bold text-xs text-[#0B1F3A]">
+                      No Pay Interest
+                    </span>
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        monthlyInterestMode === 'no-pay-interest' ? 'bg-[#0B1F3A]' : 'bg-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <p className="text-[10.5px] text-slate-600 mt-1 leading-snug">
+                    Show Monthly Periodic Payout column even if no monthly interest is paid.
+                  </p>
+                </button>
+              </div>
+            </div>
+
             <p className="text-xs text-[#475569] leading-relaxed">
               Choose whether to issue this Official Investor Capital Bond with the printed{' '}
               <strong className="text-[#0B1F3A]">Official Golden Leaf Finance Seal</strong> or leave the Authorized Signatory seal space blank for physical stamping.
@@ -353,6 +379,38 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
         </button>
       </div>
 
+      {/* Segmented Interest Pay / No Pay Interest Toggle */}
+      <div
+        role="group"
+        aria-label="Monthly interest payout display"
+        className="inline-flex items-center rounded-lg bg-slate-950/45 border border-white/15 p-0.5 h-9 shrink-0 gap-0.5"
+      >
+        <button
+          type="button"
+          onClick={() => setMonthlyInterestMode('interest-pay')}
+          title="Show Monthly Periodic Payout only when monthly interest is paid"
+          className={`h-full px-2.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+            monthlyInterestMode === 'interest-pay'
+              ? 'bg-[#D4AF37]/20 text-[#F5D061] border border-[#D4AF37]/50 shadow-2xs'
+              : 'text-slate-300 hover:text-white border border-transparent'
+          }`}
+        >
+          <span>Interest Pay</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMonthlyInterestMode('no-pay-interest')}
+          title="Show Monthly Periodic Payout even if no monthly interest is paid"
+          className={`h-full px-2.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+            monthlyInterestMode === 'no-pay-interest'
+              ? 'bg-white/15 text-white border border-white/25 shadow-2xs'
+              : 'text-slate-300 hover:text-white border border-transparent'
+          }`}
+        >
+          <span>No Pay Interest</span>
+        </button>
+      </div>
+
       <button
         type="button"
         onClick={handleDownloadPDF}
@@ -449,17 +507,9 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
               </p>
             </div>
 
-            {/* Meta Row (3 Columns) */}
-            <div className="cert-meta grid grid-cols-3 items-center text-xs font-sans mb-3 pb-2 border-b border-[#E2E8F0]">
-              <div className="cert-meta-left text-left">
-                <strong className="text-[#475569]">Investor Bond No:</strong>{' '}
-                <span className="font-mono font-bold text-[#8C6808]">{bondNumber}</span>
-              </div>
-              <div className="cert-meta-center text-center">
-                <strong className="text-[#475569]">Investor ID:</strong>{' '}
-                <span className="font-mono font-bold text-[#0B1F3A]">{investor.investorId}</span>
-              </div>
-              <div className="cert-meta-right text-right">
+            {/* Meta Row */}
+            <div className="cert-meta flex items-center justify-center text-xs font-sans mb-3 pb-2 border-b border-[#E2E8F0]">
+              <div className="cert-meta-right text-center">
                 <strong className="text-[#475569]">Issue Date:</strong>{' '}
                 <span className="font-mono font-semibold text-[#0B1F3A]">{issueDateFormatted}</span>
               </div>
@@ -491,70 +541,47 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Investment Scheme & Payout</td>
-                    <td className="border border-[#C4A247] p-2 capitalize">
-                      Capital Contributor ({payoutFreq} Payout)
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Principal Investment Amount</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono">
-                      Rs. {principal.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Investor Category</td>
-                    <td className="border border-[#C4A247] p-2">{investor.category}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Agreed Annual Interest Rate</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono text-[#059669]">
-                      {interestRate.toFixed(2)}% per annum
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Value Date (Commencement)</td>
-                    <td className="border border-[#C4A247] p-2 font-mono">{issueDateFormatted}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Monthly Periodic Payout</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono text-[#1E40AF]">
-                      {payoutFreq === 'Cumulative' ? 'N.A. (At Maturity)' : `Rs. ${monthlyPayout.toLocaleString('en-IN')}`}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Investment Tenure</td>
-                    <td className="border border-[#C4A247] p-2 font-mono">
-                      {tenureDisplay}
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Total Interest Yield</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono">
-                      Rs. {totalInterest.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Exact Maturity Date</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold font-mono">{maturityDateStr}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">TDS Declaration Status</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-mono text-[11px]">
-                      {investor.taxDeclaration === 'Standard TDS' ? 'Standard 10% TDS' : `${investor.taxDeclaration} Uploaded (0% TDS)`}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Payout Bank & Mode</td>
-                    <td className="border border-[#C4A247] p-2 font-mono text-[11px]">
-                      {investor.bankAccount?.bankName || 'Bank on File'} ({investor.bankAccount?.payoutMode || 'NEFT'})
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Net Maturity / Total Return</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono text-[#8C6808] text-sm bg-[#FAF6ED]">
-                      Rs. {maturityValue.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Bank Account & IFSC</td>
-                    <td className="border border-[#C4A247] p-2 font-mono text-[11px]">
-                      A/C: ••••{investor.bankAccount?.accountNumber?.slice(-4) || 'XXXX'} | IFSC: {investor.bankAccount?.ifsc || 'N/A'}
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">KYC & Governance Status</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold text-[11px] text-[#059669]">
-                      ✓ {investor.kycStatus || 'VERIFIED'}
-                    </td>
-                  </tr>
+                  {bondRows.map((row) => {
+                    if (row.fullSpanValue) {
+                      return (
+                        <tr key={row.leftLabel}>
+                          <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">
+                            {row.leftLabel}
+                          </td>
+                          <td
+                            colSpan={3}
+                            className={`border border-[#C4A247] p-2 ${row.leftMono ? 'font-mono text-[11px]' : ''} ${row.leftBold ? 'font-bold' : ''}`}
+                          >
+                            {row.leftValue}
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return (
+                      <tr key={row.leftLabel}>
+                        <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">
+                          {row.leftLabel}
+                        </td>
+                        <td
+                          className={`border border-[#C4A247] p-2 ${row.leftMono ? 'font-mono text-[11px]' : ''} ${row.leftBold ? 'font-bold' : ''}`}
+                        >
+                          {row.leftValue}
+                        </td>
+                        <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">
+                          {row.rightLabel}
+                        </td>
+                        <td
+                          className={`border border-[#C4A247] p-2 text-right font-mono ${row.rightBold ? 'font-bold' : ''} ${row.rightLarge ? 'text-sm' : ''}`}
+                          style={{
+                            ...(row.rightColor ? { color: row.rightColor } : {}),
+                            ...(row.rightBg ? { backgroundColor: row.rightBg } : {}),
+                          }}
+                        >
+                          {row.rightValue}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -601,8 +628,8 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
         </div>
 
         {/* Institutional Footer Bar */}
-        <div className="px-5 sm:px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+        <div className="px-5 sm:px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
             {includeSeal ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px]">
                 <ShieldCheck size={12} /> Official Seal Included
@@ -612,6 +639,13 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                 <FileText size={12} /> Non-Seal · Blank Stamp Zone
               </span>
             )}
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#FAF6ED] text-[#8C6808] border border-[#E2D4B7] font-semibold text-[11px]">
+              {monthlyInterestMode === 'interest-pay'
+                ? hasMonthlyInterestPaid
+                  ? 'Interest Pay · Monthly Column Shown'
+                  : 'Interest Pay · Monthly Column Hidden'
+                : 'No Pay Interest · Column Always Shown'}
+            </span>
           </div>
           <button
             type="button"

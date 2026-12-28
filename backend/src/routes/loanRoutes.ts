@@ -21,6 +21,13 @@ import {
   listGroupLoansByScopeHandler,
 } from '../controllers/loanBranchController';
 import {
+  adminApproveActionHandler,
+  bmDisburseActionHandler,
+  bmVerifyActionHandler,
+  cmStageActionHandler,
+  returnForCorrectionHandler,
+} from '../controllers/loanApprovalWorkflowController';
+import {
   createRateSlabHandler,
   listRateAuditLogsHandler,
   listRateHistoryHandler,
@@ -70,5 +77,12 @@ router.post(
   forbidHRFinancialOrMutationRole('Business Loan Origination'),
   createBusinessLoanGuardHandler
 );
+
+// Authoritative 4-Step Sequential Loan Verification & Approval Workflow Routes
+router.post('/workflow/:applicationId/cm-stage', cmStageActionHandler);
+router.post('/workflow/:applicationId/bm-verify', bmVerifyActionHandler);
+router.post('/workflow/:applicationId/admin-approve', requireAdminRole, adminApproveActionHandler);
+router.post('/workflow/:applicationId/bm-disburse', bmDisburseActionHandler);
+router.post('/workflow/:applicationId/return', returnForCorrectionHandler);
 
 export default router;
