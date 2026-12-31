@@ -320,7 +320,7 @@ async function main() {
   {
     const requiredChecks: Array<[string, string[]]> = [
       ['../src/components/layout/BranchSwitchPill.tsx', ['computeBranchPendingCounts', 'showAllOption']],
-      ['../src/modules/loans/gold/GoldLoanPage.tsx', ['pendingSource="gold"', 'isAllBranchSelectPromptOpen']],
+      ['../src/modules/loans/gold/GoldLoanPage.tsx', ['pendingSource="gold"', 'isAllBranchSelectPromptOpen', 'adminShowAllGoldLoans', 'goldViewScope']],
       ['../src/modules/loans/gold/components/GoldLoanAppraisalModal.tsx', ['initialBranchId', 'Operating Branch Required']],
       ['../src/modules/loans/business/BusinessLoanPage.tsx', ['pendingSource="business"', 'resolveEffectiveBranchId']],
       ['../src/modules/loans/business/components/BusinessLoanApplicationModal.tsx', ['operatingBranchId', 'Operating Branch Required']],

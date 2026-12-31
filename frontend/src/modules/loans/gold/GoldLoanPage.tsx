@@ -3,7 +3,7 @@
 // Full Appraisal, Dual-Custody Vault Register, Overdue Notices & Redemption
 // ──────────────────────────────────────────────────
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
@@ -71,6 +71,36 @@ const GoldLoanPageInner: React.FC = () => {
     }
     return resolveEffectiveBranchId(selectedBranchId, currentUser);
   }, [userRole, assignedBmBranchId, selectedBranchId, currentUser]);
+
+  // Admin: default Gold Loans view to company-wide ('all') so BM gold loan customers
+  // across every branch (e.g. Gobi, Karur) are immediately visible on Admin login/navigation.
+  // Switching branch via BranchSwitchPill while on this page narrows to that branch until toggled back.
+  const [adminShowAllGoldLoans, setAdminShowAllGoldLoans] = useState<boolean>(
+    () => userRole === 'admin'
+  );
+  const prevSelectedBranchRef = useRef<string | null | undefined>(selectedBranchId);
+  useEffect(() => {
+    if (userRole !== 'admin') {
+      setAdminShowAllGoldLoans(false);
+      return;
+    }
+    if (prevSelectedBranchRef.current !== selectedBranchId) {
+      prevSelectedBranchRef.current = selectedBranchId;
+      setAdminShowAllGoldLoans(
+        !selectedBranchId || isAllBranchesValue(selectedBranchId)
+      );
+    }
+  }, [selectedBranchId, userRole]);
+
+  const goldViewScope = useMemo(() => {
+    if (userRole === 'branch_manager') {
+      return activeBranchId;
+    }
+    if (userRole === 'admin' && adminShowAllGoldLoans) {
+      return 'all';
+    }
+    return activeBranchId;
+  }, [userRole, adminShowAllGoldLoans, activeBranchId]);
 
   const showWaitingForApprovalTab = userRole === 'admin';
   const showCroReferralsTab = userRole === 'branch_manager' || userRole === 'credit_manager';
@@ -191,23 +221,27 @@ const GoldLoanPageInner: React.FC = () => {
   const allLoans = useMemo(() => {
     const loans = goldLoanService.getLoans();
     if (userRole === 'branch_manager') {
-      if (!activeBranchId || activeBranchId === 'all') return [];
-      return loans.filter((l) => matchBranchId(activeBranchId, l.branchId));
+      if (!goldViewScope || goldViewScope === 'all') return [];
+      return loans.filter(
+        (l) => matchBranchId(goldViewScope, l.branchId) || matchBranchId(goldViewScope, l.branchName)
+      );
     }
-    if (!activeBranchId || activeBranchId === 'all') return loans;
-    return loans.filter((l) => matchBranchId(activeBranchId, l.branchId));
+    if (!goldViewScope || goldViewScope === 'all') return loans;
+    return loans.filter(
+      (l) => matchBranchId(goldViewScope, l.branchId) || matchBranchId(goldViewScope, l.branchName)
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBranchId, refreshKey, userRole]);
+  }, [goldViewScope, refreshKey, userRole]);
   const allReferrals = useMemo(() => {
     const refs = goldLoanService.getCroReferrals();
     if (userRole === 'branch_manager') {
-      if (!activeBranchId || activeBranchId === 'all') return [];
-      return refs.filter((r) => matchBranchId(activeBranchId, r.branchId));
+      if (!goldViewScope || goldViewScope === 'all') return [];
+      return refs.filter((r) => matchBranchId(goldViewScope, r.branchId));
     }
-    if (!activeBranchId || activeBranchId === 'all') return refs;
-    return refs.filter((r) => matchBranchId(activeBranchId, r.branchId));
+    if (!goldViewScope || goldViewScope === 'all') return refs;
+    return refs.filter((r) => matchBranchId(goldViewScope, r.branchId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBranchId, refreshKey, userRole]);
+  }, [goldViewScope, refreshKey, userRole]);
   const vaultStats = useMemo(() => {
     const active = allLoans.filter(
       (l) => l.status === 'ACTIVE_IN_VAULT' || l.status.startsWith('OVERDUE')
@@ -264,17 +298,20 @@ const GoldLoanPageInner: React.FC = () => {
     }
   };
 
-  // Filtered Loans based on branch & search query
+  // Filtered Loans based on branch & search query (Admin always searches across ALL branches)
   const filteredLoans = useMemo(() => {
+    const hasSearchQuery = searchQuery.trim().length > 0;
     const scopeBranch =
       userRole === 'branch_manager'
-        ? !activeBranchId || activeBranchId === 'all'
+        ? !goldViewScope || goldViewScope === 'all'
           ? '__locked_none__'
-          : activeBranchId
-        : activeBranchId;
+          : goldViewScope
+        : userRole === 'admin' && hasSearchQuery
+          ? 'all'
+          : goldViewScope;
     if (scopeBranch === '__locked_none__') return [];
     return goldLoanService.searchLoans(searchQuery, scopeBranch);
-  }, [searchQuery, refreshKey, activeBranchId, userRole]);
+  }, [searchQuery, refreshKey, goldViewScope, userRole]);
 
   // Admin: always surface ALL Pending Admin Approval requests company-wide (across branches)
   // so no BM approval request is hidden if Admin's topbar currently selects a different branch.
@@ -572,6 +609,20 @@ const GoldLoanPageInner: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap sm:flex-nowrap">
+            {userRole === 'admin' && (
+              <button
+                type="button"
+                onClick={() => setAdminShowAllGoldLoans((prev) => !prev)}
+                className={`h-9 px-3 rounded-xl border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  adminShowAllGoldLoans
+                    ? 'bg-[#0B1F3A] text-[#F5D061] border-[#0B1F3A]'
+                    : 'bg-white text-[#0B1F3A] border-slate-200 hover:border-[#D4AF37]'
+                }`}
+                title="Toggle between All Branches company-wide view and selected branch"
+              >
+                {adminShowAllGoldLoans ? 'Showing: All Branches' : 'Show All Branches'}
+              </button>
+            )}
             <BranchSwitchPill allowAllForAdmin pendingSource="gold" />
             {userRole === 'admin' ? (
               <button
@@ -596,7 +647,7 @@ const GoldLoanPageInner: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                if (isAllBranchesValue(activeBranchId)) {
+                if (isAllBranchesValue(goldViewScope)) {
                   setPendingAppraisalReferral(null);
                   setPendingAppraisalBranchId('');
                   setIsAllBranchSelectPromptOpen(true);
@@ -652,9 +703,9 @@ const GoldLoanPageInner: React.FC = () => {
 
             <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-300">
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-500/20 text-sky-200 border border-sky-400/35 whitespace-nowrap">
-                {isAllBranchesValue(activeBranchId)
+                {isAllBranchesValue(goldViewScope)
                   ? `Company-Wide Reference · ${rateMaster.marketLocation || 'Gobichettipalayam, TN'}`
-                  : `${formatBranchLabel(activeBranchId).display} · ${rateMaster.marketLocation || 'Gobichettipalayam, TN'}`}
+                  : `${formatBranchLabel(goldViewScope).display} · ${rateMaster.marketLocation || 'Gobichettipalayam, TN'}`}
               </span>
               <span className="text-slate-400">•</span>
               <span className="font-medium text-slate-300">
