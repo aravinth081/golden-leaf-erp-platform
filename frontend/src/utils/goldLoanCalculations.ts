@@ -544,3 +544,68 @@ export function resolveGoldLoanCustodianNames(
     branchManagerName: finalBmName,
   };
 }
+
+/**
+ * Resolves the role-only release authority label ("Admin" or "Branch Manager")
+ * for Part B Gold Ornament Redemption & Safe Vault Release slips without exposing
+ * personal staff names or mislabeling Admin releases as Branch Manager.
+ */
+export function resolveGoldRedemptionReleaserLabel(
+  redemption?: { releasedByRole?: string; releasedByBranchManager?: string } | null
+): 'Admin' | 'Branch Manager' {
+  const roleNorm = String(redemption?.releasedByRole || '').trim().toLowerCase();
+  if (
+    roleNorm === 'admin' ||
+    roleNorm === 'super_admin' ||
+    roleNorm === 'administrator' ||
+    roleNorm === 'area_manager'
+  ) {
+    return 'Admin';
+  }
+  if (roleNorm === 'branch_manager' || roleNorm === 'bm') {
+    return 'Branch Manager';
+  }
+
+  const signerNorm = String(redemption?.releasedByBranchManager || '').trim().toLowerCase();
+  if (!signerNorm) return 'Branch Manager';
+  if (
+    signerNorm === 'admin' ||
+    signerNorm === 'administrator' ||
+    signerNorm === 'karthikkannan d' ||
+    signerNorm === 'karthikkannan' ||
+    signerNorm === 'aravinth' ||
+    signerNorm.includes('admin')
+  ) {
+    return 'Admin';
+  }
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const rawStaff = localStorage.getItem('glf_staff_profiles_master_v3');
+      if (rawStaff) {
+        const staffList = JSON.parse(rawStaff);
+        if (Array.isArray(staffList)) {
+          const matched = staffList.find((p: any) => {
+            if (!p) return false;
+            return [p.fullName, p.username, p.employeeId]
+              .map((v) => String(v || '').trim().toLowerCase())
+              .some((v) => v && v === signerNorm);
+          });
+          const staffRole = String(matched?.internalRole || matched?.role || '').trim().toLowerCase();
+          if (
+            staffRole === 'admin' ||
+            staffRole === 'super_admin' ||
+            staffRole === 'administrator' ||
+            staffRole === 'area_manager'
+          ) {
+            return 'Admin';
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  return 'Branch Manager';
+}

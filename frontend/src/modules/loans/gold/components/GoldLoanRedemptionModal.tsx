@@ -10,6 +10,7 @@ import { X, Printer, CheckCircle2, ShieldCheck, Lock } from 'lucide-react';
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import { goldLoanService } from '../../../../services/goldLoanService';
 import {
+  isAuthorizedRateAdminRole,
   LOAN_RATE_CONFIG_UPDATED_EVENT,
   resolveGoldLoanPrecloseCharge,
 } from '../../../../services/loanRateConfigService';
@@ -17,6 +18,7 @@ import { useAuthStore, useUIStore } from '../../../../store';
 import {
   computeDefaultAccruedInterest,
   computeGoldLoanTotals,
+  resolveGoldRedemptionReleaserLabel,
 } from '../../../../utils/goldLoanCalculations';
 import { OFFICIAL_SEAL_URL, OFFICIAL_SEAL_DATA_URL } from '../../../../utils/officialSealDataUrl';
 
@@ -112,6 +114,9 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const preclosureChargeAmount = closureType === 'PRECLOSE' ? resolvedPreclose.chargeAmount : 0;
   const totalSettlement = principalAmount + accruedInterestAmount + preclosureChargeAmount;
   const isAlreadyRedeemed = loan.status === 'REDEEMED_PACKET_RELEASED';
+  const actorRoleRaw = String(currentUser?.customClaims?.role || (currentUser as any)?.role || '');
+  const isCurrentActorAdmin = isAuthorizedRateAdminRole(actorRoleRaw);
+  const releaseAuthorityLabel = resolveGoldRedemptionReleaserLabel(loan.redemption);
 
   const handleInterestChange = (raw: string) => {
     const cleaned = raw.replace(/[^0-9.]/g, '');
@@ -161,8 +166,8 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
       preclosureChargePercent,
       preclosureChargeAmount,
       preclosureWaiverReason: closureType === 'PRECLOSE' ? resolvedPreclose.waiverReason : undefined,
-      actorRole: String(currentUser?.customClaims?.role || (currentUser as any)?.role || ''),
-      branchManagerName: currentUser?.displayName || 'Branch Manager',
+      actorRole: actorRoleRaw,
+      branchManagerName: currentUser?.displayName || (isCurrentActorAdmin ? 'Admin' : 'Branch Manager'),
       borrowerSignatureName: borrowerAcknowledgedName.trim() || loan.customerName,
     });
 
@@ -229,8 +234,8 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
             </div>
             <div class="sig-card">
               <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
-                <span class="meta-label" style="display: block; color: #0B1F3A;">Branch Manager</span>
-                <strong style="font-size: 10px; color: #64748B; font-weight: 600;">${loan.redemption?.releasedByBranchManager || 'Branch Manager'}</strong>
+                <span class="meta-label" style="display: block; color: #0B1F3A;">${releaseAuthorityLabel}</span>
+                <strong style="font-size: 10px; color: transparent; visibility: hidden;">&nbsp;</strong>
               </div>
             </div>
             <div class="sig-card" style="border: 2px solid #0B1F3A; background: #FFFDF7;">
@@ -599,7 +604,8 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                       className="mt-0.5 w-4 h-4 rounded accent-emerald-700 cursor-pointer shrink-0"
                     />
                     <span className="leading-relaxed">
-                      <strong className="text-[#0B1F3A]">2. Ornament Matching:</strong> Branch Manager and borrower inspected the sealed pouch barcode ({loan.tamperProofPacketSerialNo}) and matched all{' '}
+                      <strong className="text-[#0B1F3A]">2. Ornament Matching:</strong>{' '}
+                      {isCurrentActorAdmin ? 'Admin' : 'Branch Manager'} and borrower inspected the sealed pouch barcode ({loan.tamperProofPacketSerialNo}) and matched all{' '}
                       <strong>{totals.totalQuantity} pieces</strong> ({totals.totalGrossWeightGrams.toFixed(3)}g gross) with the live appraisal tray photo.
                     </span>
                   </label>
@@ -685,16 +691,23 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
 
                   <div className="border border-slate-300 rounded-xl p-3 min-h-[142px] flex flex-col justify-end bg-slate-50/50">
                     <div className="border-t border-slate-500 pt-1.5">
-                      <span className="text-[11px] font-bold text-[#0B1F3A] block">Branch Manager</span>
-                      <strong className="text-[10px] text-slate-500 truncate block font-medium">
-                        {loan.redemption?.releasedByBranchManager || 'Branch Manager'}
-                      </strong>
+                      <span className="text-[11px] font-bold text-[#0B1F3A] block">
+                        {releaseAuthorityLabel}
+                      </span>
+                      <span className="text-[10px] invisible block select-none" aria-hidden="true">
+                        &nbsp;
+                      </span>
                     </div>
                   </div>
 
                   <div className="border-2 border-[#0B1F3A] rounded-xl p-3 min-h-[142px] flex flex-col justify-between bg-[#FFFDF7]">
                     <img
                       src={OFFICIAL_SEAL_URL}
+                      onError={(e) => {
+                        if (e.currentTarget.src !== OFFICIAL_SEAL_DATA_URL) {
+                          e.currentTarget.src = OFFICIAL_SEAL_DATA_URL;
+                        }
+                      }}
                       alt="Golden Leaf Finance Official Seal"
                       className="w-18 h-18 object-contain mx-auto my-auto pointer-events-none select-none"
                     />

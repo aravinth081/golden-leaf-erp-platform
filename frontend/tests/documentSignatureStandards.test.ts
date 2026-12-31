@@ -13,6 +13,7 @@ import {
   buildInvestorBondPDFDoc,
 } from '../src/utils/pdfGenerator';
 import { buildBusinessLoanPrintHtml } from '../src/utils/businessLoanPrintTemplate';
+import { resolveGoldRedemptionReleaserLabel } from '../src/utils/goldLoanCalculations';
 import type { FixedDeposit } from '../src/types/fd.types';
 import type { Investor } from '../src/types/investor.types';
 import type { GoldLoanRecord } from '../src/types/goldLoan.types';
@@ -347,7 +348,7 @@ function runTests(): void {
     },
     {
       file: '../src/modules/loans/gold/components/GoldLoanRedemptionModal.tsx',
-      mustInclude: ['Customer', 'Branch Manager', 'Authorised By', 'Golden Leaf Finance', 'OFFICIAL_SEAL_URL'],
+      mustInclude: ['Customer', 'Branch Manager', 'Admin', 'Authorised By', 'Golden Leaf Finance', 'OFFICIAL_SEAL_URL', 'resolveGoldRedemptionReleaserLabel'],
       mustExclude: ['Sign Above'],
     },
     {
@@ -392,6 +393,29 @@ function runTests(): void {
     }
     passed++;
   }
+
+  // 7. Gold Loan Redemption Release Role Resolution (Admin -> "Admin", BM -> "Branch Manager", no person name shown)
+  assert.equal(
+    resolveGoldRedemptionReleaserLabel({ releasedByRole: 'admin', releasedByBranchManager: 'Karthikkannan D' }),
+    'Admin',
+    'Admin gold release resolves strictly to Admin label'
+  );
+  assert.equal(
+    resolveGoldRedemptionReleaserLabel({ releasedByRole: 'branch_manager', releasedByBranchManager: 'Loki BM' }),
+    'Branch Manager',
+    'Branch Manager gold release resolves strictly to Branch Manager label'
+  );
+  assert.equal(
+    resolveGoldRedemptionReleaserLabel({ releasedByBranchManager: 'Karthikkannan D' }),
+    'Admin',
+    'Legacy gold release by Admin account name Karthikkannan D resolves cleanly to Admin'
+  );
+  assert.equal(
+    resolveGoldRedemptionReleaserLabel({ releasedByBranchManager: 'Suriya' }),
+    'Branch Manager',
+    'Legacy gold release by branch manager defaults cleanly to Branch Manager'
+  );
+  passed++;
 
   console.log(`\nALL DOCUMENT SIGNATURE STANDARD CHECKS PASSED (${passed} test groups)!`);
 }

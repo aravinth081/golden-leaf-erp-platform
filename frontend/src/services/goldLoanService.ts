@@ -1140,6 +1140,7 @@ export class GoldLoanService {
           : resolvedPreclose.waiverReason
         : undefined;
 
+    const isAdminReleaser = isAuthorizedRateAdminRole(data.actorRole);
     const total = data.principalPaid + data.accruedInterestPaid + preclosureChargeAmount;
     const redemption: GoldRedemptionRecord = {
       redemptionDate: new Date().toLocaleString('en-IN'),
@@ -1155,7 +1156,9 @@ export class GoldLoanService {
       isOriginalPawnTicketSurrendered: true,
       isOrnamentTrayMatched: true,
       tamperProofPacketSerialVerified: loan.tamperProofPacketSerialNo,
-      releasedByBranchManager: data.branchManagerName,
+      releasedByBranchManager:
+        data.branchManagerName || (isAdminReleaser ? 'Admin' : 'Branch Manager'),
+      releasedByRole: isAdminReleaser ? 'admin' : 'branch_manager',
       borrowerAcknowledgedSignature: data.borrowerSignatureName,
       nocCertificateNo: `GLF-NOC-GL-${Date.now().toString().slice(-6)}`,
     };

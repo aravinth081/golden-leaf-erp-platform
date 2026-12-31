@@ -147,6 +147,7 @@ export interface GoldRedemptionRecord {
   isOrnamentTrayMatched: boolean;
   tamperProofPacketSerialVerified: string;
   releasedByBranchManager: string;
+  releasedByRole?: 'admin' | 'branch_manager' | string;
   borrowerAcknowledgedSignature: string;
   nocCertificateNo: string;
 }
