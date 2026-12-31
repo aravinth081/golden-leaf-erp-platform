@@ -14,6 +14,7 @@ import {
   type GoldRepaymentScheme,
   type GoldInterestPaymentRecord,
   type GoldOverdueNoticeRecord,
+  type GoldPendingRedemptionRequest,
   type GoldRedemptionRecord,
 } from '../types/goldLoan.types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
@@ -57,6 +58,7 @@ const GOLD_STATUS_RANK: Record<GoldLoanStatus, number> = {
   OVERDUE_NOTICE_2: 7,
   AUCTION_INTIMATION: 8,
   RENEWED_REPLEDGED: 9,
+  REDEMPTION_PENDING_ADMIN: 9,
   REDEEMED_PACKET_RELEASED: 10,
 };
 
@@ -1085,9 +1087,9 @@ export class GoldLoanService {
     });
   }
 
-  // Redemption & Safe Vault Release
-  public redeemAndReleasePacket(
-    loanId: string,
+  // Shared settlement & pre-closure computation for BM closure requests and Admin final release
+  private computeRedemptionBreakdown(
+    loan: GoldLoanRecord,
     data: {
       principalPaid: number;
       accruedInterestPaid: number;
@@ -1097,13 +1099,8 @@ export class GoldLoanService {
       preclosureChargeAmount?: number;
       preclosureWaiverReason?: string;
       actorRole?: string;
-      branchManagerName: string;
-      borrowerSignatureName: string;
     }
-  ): GoldLoanRecord {
-    const loan = this.getLoanById(loanId);
-    if (!loan) throw new Error('Loan not found');
-
+  ) {
     const closureType = data.closureType || 'MATURITY_CLOSE';
     const resolvedPreclose = resolveGoldLoanPrecloseCharge({
       loan,
@@ -1140,25 +1137,174 @@ export class GoldLoanService {
           : resolvedPreclose.waiverReason
         : undefined;
 
-    const isAdminReleaser = isAuthorizedRateAdminRole(data.actorRole);
-    const total = data.principalPaid + data.accruedInterestPaid + preclosureChargeAmount;
-    const redemption: GoldRedemptionRecord = {
-      redemptionDate: new Date().toLocaleString('en-IN'),
+    const totalSettledAmount =
+      data.principalPaid + data.accruedInterestPaid + preclosureChargeAmount;
+
+    return {
       closureType,
       preclosureChargeMode,
       preclosureChargePercent,
       preclosureChargeAmount,
       preclosureWaiverReason,
+      totalSettledAmount,
+    };
+  }
+
+  // Step 1 (Branch Manager): Submit gold loan closure request to Admin for approval (cannot close directly)
+  public requestRedemptionClosureApproval(
+    loanId: string,
+    data: {
+      principalPaid: number;
+      accruedInterestPaid: number;
+      closureType?: 'MATURITY_CLOSE' | 'PRECLOSE';
+      preclosureChargeMode?: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
+      preclosureChargePercent?: number;
+      preclosureChargeAmount?: number;
+      preclosureWaiverReason?: string;
+      actorRole?: string;
+      branchManagerName: string;
+      borrowerSignatureName: string;
+    }
+  ): GoldLoanRecord {
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+    if (loan.status === 'REDEEMED_PACKET_RELEASED') {
+      throw new Error('This Gold Loan is already closed and released.');
+    }
+
+    const breakdown = this.computeRedemptionBreakdown(loan, data);
+    const pendingRedemption: GoldPendingRedemptionRequest = {
+      requestedAt: new Date().toLocaleString('en-IN'),
+      requestedByName: data.branchManagerName || 'Branch Manager',
+      requestedByRole: data.actorRole || 'branch_manager',
+      branchId: loan.branchId,
+      principalPaid: data.principalPaid,
+      accruedInterestPaid: data.accruedInterestPaid,
+      closureType: breakdown.closureType,
+      preclosureChargeMode: breakdown.preclosureChargeMode,
+      preclosureChargePercent: breakdown.preclosureChargePercent,
+      preclosureChargeAmount: breakdown.preclosureChargeAmount,
+      preclosureWaiverReason: breakdown.preclosureWaiverReason,
+      totalSettledAmount: breakdown.totalSettledAmount,
+      borrowerSignatureName: data.borrowerSignatureName,
+      isOriginalPawnTicketSurrendered: true,
+      isOrnamentTrayMatched: true,
+    };
+
+    const updated = this.updateLoan(loanId, {
+      status: 'REDEMPTION_PENDING_ADMIN',
+      pendingRedemption,
+    });
+    this.emitCollectionsUpdated();
+    return updated;
+  }
+
+  // Step 2 (Admin Only): Approve BM closure request and finalize Gold Loan close + ornament release
+  public approveAndCloseRedemption(
+    loanId: string,
+    adminName: string,
+    actorRole?: string
+  ): GoldLoanRecord {
+    if (!isAuthorizedRateAdminRole(actorRole)) {
+      throw new Error('Only Admin can approve and finalize Gold Loan closure.');
+    }
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+    if (loan.status !== 'REDEMPTION_PENDING_ADMIN' || !loan.pendingRedemption) {
+      throw new Error('Gold Loan is not awaiting Admin closure approval.');
+    }
+
+    const req = loan.pendingRedemption;
+    const redemption: GoldRedemptionRecord = {
+      redemptionDate: new Date().toLocaleString('en-IN'),
+      closureType: req.closureType,
+      preclosureChargeMode: req.preclosureChargeMode,
+      preclosureChargePercent: req.preclosureChargePercent,
+      preclosureChargeAmount: req.preclosureChargeAmount,
+      preclosureWaiverReason: req.preclosureWaiverReason,
+      totalPrincipalPaid: req.principalPaid,
+      exactDayAccruedInterestPaid: req.accruedInterestPaid,
+      totalSettledAmount: req.totalSettledAmount,
+      receiptNo: `GLF-REDM-${Date.now().toString().slice(-6)}`,
+      isOriginalPawnTicketSurrendered: req.isOriginalPawnTicketSurrendered,
+      isOrnamentTrayMatched: req.isOrnamentTrayMatched,
+      tamperProofPacketSerialVerified: loan.tamperProofPacketSerialNo,
+      releasedByBranchManager: adminName || 'Admin',
+      releasedByRole: 'admin',
+      borrowerAcknowledgedSignature: req.borrowerSignatureName,
+      nocCertificateNo: `GLF-NOC-GL-${Date.now().toString().slice(-6)}`,
+    };
+
+    const updated = this.updateLoan(loanId, {
+      status: 'REDEEMED_PACKET_RELEASED',
+      redemption,
+      pendingRedemption: undefined,
+    });
+    this.emitCollectionsUpdated();
+    return updated;
+  }
+
+  // Optional (Admin Only): Return a closure request back to Active Vault
+  public rejectRedemptionClosureRequest(
+    loanId: string,
+    actorRole?: string
+  ): GoldLoanRecord {
+    if (!isAuthorizedRateAdminRole(actorRole)) {
+      throw new Error('Only Admin can return a Gold Loan closure request.');
+    }
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+    if (loan.status !== 'REDEMPTION_PENDING_ADMIN') {
+      return loan;
+    }
+    const updated = this.updateLoan(loanId, {
+      status: 'ACTIVE_IN_VAULT',
+      pendingRedemption: undefined,
+    });
+    this.emitCollectionsUpdated();
+    return updated;
+  }
+
+  // Redemption & Safe Vault Release (Strictly requires Admin; non-Admin submits for Admin approval)
+  public redeemAndReleasePacket(
+    loanId: string,
+    data: {
+      principalPaid: number;
+      accruedInterestPaid: number;
+      closureType?: 'MATURITY_CLOSE' | 'PRECLOSE';
+      preclosureChargeMode?: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
+      preclosureChargePercent?: number;
+      preclosureChargeAmount?: number;
+      preclosureWaiverReason?: string;
+      actorRole?: string;
+      branchManagerName: string;
+      borrowerSignatureName: string;
+    }
+  ): GoldLoanRecord {
+    if (!isAuthorizedRateAdminRole(data.actorRole)) {
+      return this.requestRedemptionClosureApproval(loanId, data);
+    }
+
+    const loan = this.getLoanById(loanId);
+    if (!loan) throw new Error('Loan not found');
+
+    const breakdown = this.computeRedemptionBreakdown(loan, data);
+    const redemption: GoldRedemptionRecord = {
+      redemptionDate: new Date().toLocaleString('en-IN'),
+      closureType: breakdown.closureType,
+      preclosureChargeMode: breakdown.preclosureChargeMode,
+      preclosureChargePercent: breakdown.preclosureChargePercent,
+      preclosureChargeAmount: breakdown.preclosureChargeAmount,
+      preclosureWaiverReason: breakdown.preclosureWaiverReason,
       totalPrincipalPaid: data.principalPaid,
       exactDayAccruedInterestPaid: data.accruedInterestPaid,
-      totalSettledAmount: total,
+      totalSettledAmount: breakdown.totalSettledAmount,
       receiptNo: `GLF-REDM-${Date.now().toString().slice(-6)}`,
       isOriginalPawnTicketSurrendered: true,
       isOrnamentTrayMatched: true,
       tamperProofPacketSerialVerified: loan.tamperProofPacketSerialNo,
-      releasedByBranchManager:
-        data.branchManagerName || (isAdminReleaser ? 'Admin' : 'Branch Manager'),
-      releasedByRole: isAdminReleaser ? 'admin' : 'branch_manager',
+      releasedByBranchManager: data.branchManagerName || 'Admin',
+      releasedByRole: 'admin',
       borrowerAcknowledgedSignature: data.borrowerSignatureName,
       nocCertificateNo: `GLF-NOC-GL-${Date.now().toString().slice(-6)}`,
     };
@@ -1166,6 +1312,7 @@ export class GoldLoanService {
     const updated = this.updateLoan(loanId, {
       status: 'REDEEMED_PACKET_RELEASED',
       redemption,
+      pendingRedemption: undefined,
     });
     this.emitCollectionsUpdated();
     return updated;

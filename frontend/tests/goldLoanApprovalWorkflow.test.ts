@@ -124,30 +124,57 @@ async function runTests(): Promise<void> {
   assert.equal(disposed.status, 'ACTIVE_IN_VAULT', 'Distribution moves loan to ACTIVE_IN_VAULT');
   assert.equal(disposed.adminUtrReference, 'UTR99887766');
 
-  // Redemption Closure Modes: Maturity Close (0% charge) vs Preclose (1% charge added to total)
-  const precloseLoan = svc.redeemAndReleasePacket(disposed.id, {
+  // Redemption Closure Gate: Branch Manager CANNOT close directly — must go to Admin for approval
+  const bmRequestedClose = svc.redeemAndReleasePacket(disposed.id, {
     principalPaid: 45000,
     accruedInterestPaid: 450,
     closureType: 'PRECLOSE',
+    actorRole: 'branch_manager',
     branchManagerName: 'BM Kumar',
     borrowerSignatureName: 'Lakshmi Devi',
   });
+  assert.equal(bmRequestedClose.status, 'REDEMPTION_PENDING_ADMIN', 'BM closure must wait for Admin approval');
+  assert.equal(bmRequestedClose.pendingRedemption?.closureType, 'PRECLOSE');
+  assert.equal(bmRequestedClose.pendingRedemption?.preclosureChargePercent, 1);
+  assert.equal(bmRequestedClose.pendingRedemption?.preclosureChargeAmount, 450, '1% of 45,000 = 450 preclosure charge');
+  assert.equal(bmRequestedClose.pendingRedemption?.totalSettledAmount, 45900, '45000 + 450 + 450 = 45900');
+  assert.equal(bmRequestedClose.redemption, undefined, 'Loan must not close before Admin accepts');
+
+  // Non-Admin cannot approve & close the gold loan
+  assert.throws(
+    () => svc.approveAndCloseRedemption(disposed.id, 'BM Kumar', 'branch_manager'),
+    /Only Admin can approve/
+  );
+
+  // Admin accepts closure request -> Gold Loan closes & generates Part B release record
+  const precloseLoan = svc.approveAndCloseRedemption(disposed.id, 'Karthikkannan D', 'admin');
   assert.equal(precloseLoan.status, 'REDEEMED_PACKET_RELEASED');
   assert.equal(precloseLoan.redemption?.closureType, 'PRECLOSE');
-  assert.equal(precloseLoan.redemption?.preclosureChargePercent, 1);
-  assert.equal(precloseLoan.redemption?.preclosureChargeAmount, 450, '1% of 45,000 = 450 preclosure charge');
-  assert.equal(precloseLoan.redemption?.totalSettledAmount, 45900, '45000 + 450 + 450 = 45900');
+  assert.equal(precloseLoan.redemption?.preclosureChargeAmount, 450);
+  assert.equal(precloseLoan.redemption?.totalSettledAmount, 45900);
+  assert.equal(precloseLoan.redemption?.releasedByRole, 'admin');
 
   const maturityLoan = svc.redeemAndReleasePacket(disposed.id, {
     principalPaid: 45000,
     accruedInterestPaid: 450,
     closureType: 'MATURITY_CLOSE',
-    branchManagerName: 'BM Kumar',
+    actorRole: 'admin',
+    branchManagerName: 'Karthikkannan D',
     borrowerSignatureName: 'Lakshmi Devi',
   });
+  assert.equal(maturityLoan.status, 'REDEEMED_PACKET_RELEASED');
   assert.equal(maturityLoan.redemption?.closureType, 'MATURITY_CLOSE');
   assert.equal(maturityLoan.redemption?.preclosureChargeAmount, 0, 'Maturity close adds 0 charges');
   assert.equal(maturityLoan.redemption?.totalSettledAmount, 45450);
+
+  const redemptionModalSrc = readSrc('modules/loans/gold/components/GoldLoanRedemptionModal.tsx');
+  assert.equal(
+    redemptionModalSrc.includes('Submit to Admin for Close Approval') &&
+      redemptionModalSrc.includes('Approve &amp; Close Gold Loan') &&
+      redemptionModalSrc.includes('REDEMPTION_PENDING_ADMIN'),
+    true,
+    'Redemption modal gates BM behind Admin closure approval'
+  );
 
   // UI Role, Fresh Form, & Submission Popup Guards
   const appraisalModalSrc = readSrc('modules/loans/gold/components/GoldLoanAppraisalModal.tsx');

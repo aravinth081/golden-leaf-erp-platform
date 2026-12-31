@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Printer, CheckCircle2, ShieldCheck, Lock } from 'lucide-react';
+import { X, Printer, CheckCircle2, ShieldCheck, Lock, Clock, RotateCcw } from 'lucide-react';
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
 import { goldLoanService } from '../../../../services/goldLoanService';
 import {
@@ -114,6 +114,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const preclosureChargeAmount = closureType === 'PRECLOSE' ? resolvedPreclose.chargeAmount : 0;
   const totalSettlement = principalAmount + accruedInterestAmount + preclosureChargeAmount;
   const isAlreadyRedeemed = loan.status === 'REDEEMED_PACKET_RELEASED';
+  const isPendingAdminApproval = loan.status === 'REDEMPTION_PENDING_ADMIN';
   const actorRoleRaw = String(currentUser?.customClaims?.role || (currentUser as any)?.role || '');
   const isCurrentActorAdmin = isAuthorizedRateAdminRole(actorRoleRaw);
   const releaseAuthorityLabel = resolveGoldRedemptionReleaserLabel(loan.redemption);
@@ -158,6 +159,30 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
       return;
     }
 
+    if (!isCurrentActorAdmin) {
+      const updated = goldLoanService.requestRedemptionClosureApproval(loan.id, {
+        principalPaid: principalAmount,
+        accruedInterestPaid: accruedInterestAmount,
+        closureType,
+        preclosureChargeMode: closureType === 'PRECLOSE' ? resolvedPreclose.mode : undefined,
+        preclosureChargePercent,
+        preclosureChargeAmount,
+        preclosureWaiverReason: closureType === 'PRECLOSE' ? resolvedPreclose.waiverReason : undefined,
+        actorRole: actorRoleRaw,
+        branchManagerName: currentUser?.displayName || 'Branch Manager',
+        borrowerSignatureName: borrowerAcknowledgedName.trim() || loan.customerName,
+      });
+
+      addToast({
+        type: 'info',
+        title: 'Closure Request Sent to Admin',
+        message: `Submitted ${loan.id} to Admin for approval. Gold Loan will close only after Admin approves.`,
+      });
+
+      onRedemptionSuccess(updated);
+      return;
+    }
+
     const updated = goldLoanService.redeemAndReleasePacket(loan.id, {
       principalPaid: principalAmount,
       accruedInterestPaid: accruedInterestAmount,
@@ -167,7 +192,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
       preclosureChargeAmount,
       preclosureWaiverReason: closureType === 'PRECLOSE' ? resolvedPreclose.waiverReason : undefined,
       actorRole: actorRoleRaw,
-      branchManagerName: currentUser?.displayName || (isCurrentActorAdmin ? 'Admin' : 'Branch Manager'),
+      branchManagerName: currentUser?.displayName || 'Admin',
       borrowerSignatureName: borrowerAcknowledgedName.trim() || loan.customerName,
     });
 
@@ -178,6 +203,46 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
     });
 
     onRedemptionSuccess(updated);
+  };
+
+  const handleApprovePendingClose = () => {
+    try {
+      const updated = goldLoanService.approveAndCloseRedemption(
+        loan.id,
+        currentUser?.displayName || 'Admin',
+        actorRoleRaw
+      );
+      addToast({
+        type: 'success',
+        title: 'Admin Approved & Gold Loan Closed',
+        message: `${loan.id} closed cleanly. Official Part B Release Slip generated.`,
+      });
+      onRedemptionSuccess(updated);
+    } catch (err: any) {
+      addToast({
+        type: 'error',
+        title: 'Approval Failed',
+        message: err?.message || 'Unable to approve gold loan closure.',
+      });
+    }
+  };
+
+  const handleRejectPendingClose = () => {
+    try {
+      const updated = goldLoanService.rejectRedemptionClosureRequest(loan.id, actorRoleRaw);
+      addToast({
+        type: 'info',
+        title: 'Returned to Vault',
+        message: `${loan.id} closure request returned to active vault status.`,
+      });
+      onRedemptionSuccess(updated);
+    } catch (err: any) {
+      addToast({
+        type: 'error',
+        title: 'Action Failed',
+        message: err?.message || 'Unable to return closure request.',
+      });
+    }
   };
 
   const handlePrint = () => {
@@ -360,16 +425,79 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                   className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide border whitespace-nowrap ${
                     isAlreadyRedeemed
                       ? 'bg-slate-100 text-slate-700 border-slate-300'
+                      : isPendingAdminApproval
+                      ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                       : 'bg-emerald-50 text-emerald-800 border-emerald-200'
                   }`}
                 >
-                  {isAlreadyRedeemed ? 'RELEASED & DELIVERED' : 'IN SAFE VAULT'}
+                  {isAlreadyRedeemed
+                    ? 'RELEASED & DELIVERED'
+                    : isPendingAdminApproval
+                    ? 'CLOSURE PENDING ADMIN APPROVAL'
+                    : 'IN SAFE VAULT'}
                 </span>
               </div>
             </div>
 
-            {!isAlreadyRedeemed ? (
+            {isPendingAdminApproval && loan.pendingRedemption ? (
+              <div className="border border-indigo-200 rounded-2xl p-5 bg-indigo-50/40 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200/70 pb-3">
+                  <div className="flex items-center gap-2 text-indigo-950 font-extrabold text-xs uppercase tracking-wider">
+                    <Clock size={15} className="text-indigo-600" />
+                    <span>Gold Loan Closure Request — Awaiting Admin Approval</span>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-white border border-indigo-200 text-[10px] font-bold text-indigo-800">
+                    Submitted by {loan.pendingRedemption.requestedByName} ({loan.pendingRedemption.requestedAt})
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-white rounded-xl border border-slate-200 p-3">
+                    <span className="block text-[9.5px] font-bold uppercase text-slate-500">Closure Type</span>
+                    <strong className="text-[#0B1F3A]">
+                      {loan.pendingRedemption.closureType === 'PRECLOSE' ? 'Preclose' : 'Maturity Close'}
+                    </strong>
+                  </div>
+                  <div className="bg-white rounded-xl border border-slate-200 p-3">
+                    <span className="block text-[9.5px] font-bold uppercase text-slate-500">Principal Paid</span>
+                    <strong className="text-[#0B1F3A] font-mono tabular-nums">
+                      ₹{Number(loan.pendingRedemption.principalPaid || 0).toLocaleString('en-IN')}.00
+                    </strong>
+                  </div>
+                  <div className="bg-white rounded-xl border border-slate-200 p-3">
+                    <span className="block text-[9.5px] font-bold uppercase text-slate-500">Interest + Preclose</span>
+                    <strong className="text-[#0B1F3A] font-mono tabular-nums">
+                      ₹{Number((loan.pendingRedemption.accruedInterestPaid || 0) + (loan.pendingRedemption.preclosureChargeAmount || 0)).toLocaleString('en-IN')}.00
+                    </strong>
+                  </div>
+                  <div className="bg-[#0B1F3A] text-white rounded-xl border border-[#D4AF37]/40 p-3">
+                    <span className="block text-[9.5px] font-bold uppercase text-[#F5D061]">Total Settlement</span>
+                    <strong className="text-white font-mono text-sm tabular-nums">
+                      ₹{Number(loan.pendingRedemption.totalSettledAmount || 0).toLocaleString('en-IN')}.00
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-white border border-indigo-200/80 text-xs text-slate-700">
+                  <strong className="text-[#0B1F3A]">Recipient Name:</strong>{' '}
+                  {loan.pendingRedemption.borrowerSignatureName || loan.customerName}
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {isCurrentActorAdmin
+                      ? 'Approve & Close Gold Loan to finalize closure, generate the official Part B Release Slip, and release ornaments.'
+                      : 'Branch Manager cannot close Gold Loans directly. This request has been sent to Admin and will close once Admin accepts.'}
+                  </p>
+                </div>
+              </div>
+            ) : !isAlreadyRedeemed ? (
               <form id="gold-redemption-form" onSubmit={handleExecuteRedemption} className="space-y-4">
+                {!isCurrentActorAdmin && (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] font-semibold flex items-start gap-2">
+                    <Clock size={15} className="text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Admin Approval Required Before Closing:</strong> Submitting this settlement form sends a Gold Loan Close Request to Admin. The gold loan will only close after Admin approves it.
+                    </span>
+                  </div>
+                )}
                 {/* Full Settlement Calculation */}
                 <div className="p-4 sm:p-5 bg-emerald-50/55 border border-emerald-200 rounded-2xl space-y-3.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -724,7 +852,42 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
           </div>
 
           {/* Institutional Footer Actions */}
-          {!isAlreadyRedeemed && (
+          {isPendingAdminApproval ? (
+            <div className="print:hidden px-5 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer transition-colors"
+              >
+                Close
+              </button>
+              {isCurrentActorAdmin ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRejectPendingClose}
+                    className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <RotateCcw size={14} />
+                    <span>Return to Vault</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApprovePendingClose}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs uppercase tracking-wider shadow-sm flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <CheckCircle2 size={15} />
+                    <span>Approve &amp; Close Gold Loan</span>
+                  </button>
+                </>
+              ) : (
+                <span className="px-4 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-xs inline-flex items-center gap-1.5">
+                  <Clock size={14} />
+                  <span>Awaiting Admin Close Approval</span>
+                </span>
+              )}
+            </div>
+          ) : !isAlreadyRedeemed && (
             <div className="print:hidden px-5 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
               <button
                 type="button"
@@ -736,10 +899,18 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
               <button
                 type="submit"
                 form="gold-redemption-form"
-                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs uppercase tracking-wider shadow-sm flex items-center gap-1.5 cursor-pointer transition-colors"
+                className={`px-5 py-2.5 rounded-xl text-white font-extrabold text-xs uppercase tracking-wider shadow-sm flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  isCurrentActorAdmin
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                    : 'bg-[#0B1F3A] hover:bg-[#163359] text-[#F5D061]'
+                }`}
               >
-                <CheckCircle2 size={15} />
-                <span>Confirm Settlement & Release Gold</span>
+                {isCurrentActorAdmin ? <CheckCircle2 size={15} /> : <Clock size={15} />}
+                <span>
+                  {isCurrentActorAdmin
+                    ? 'Confirm Settlement & Release Gold'
+                    : 'Submit to Admin for Close Approval'}
+                </span>
               </button>
             </div>
           )}

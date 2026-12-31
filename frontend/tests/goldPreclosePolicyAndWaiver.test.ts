@@ -118,7 +118,7 @@ function run() {
     rateSlabVersion: slab.version,
     rateSlabName: slab.slabName,
   });
-  const redeemed = goldLoanService.redeemAndReleasePacket(sampleLoan.id, {
+  const bmSubmitted = goldLoanService.redeemAndReleasePacket(sampleLoan.id, {
     principalPaid: 100000,
     accruedInterestPaid: 1000,
     closureType: 'PRECLOSE',
@@ -129,11 +129,24 @@ function run() {
     branchManagerName: 'BM Test',
     borrowerSignatureName: sampleLoan.customerName,
   });
-  assert(redeemed.redemption, 'Redemption record should exist');
+  assert.equal(bmSubmitted.status, 'REDEMPTION_PENDING_ADMIN', 'BM submission waits for Admin approval');
+  assert(bmSubmitted.pendingRedemption, 'Pending redemption request should be recorded');
+  assert.equal(
+    bmSubmitted.pendingRedemption.preclosureChargeAmount,
+    resolveGoldLoanPrecloseCharge({ loan: sampleLoan, principal: 100000 }).chargeAmount,
+    'Branch Manager cannot override Admin preclose charge'
+  );
+  const redeemed = goldLoanService.approveAndCloseRedemption(
+    sampleLoan.id,
+    'Karthikkannan D',
+    'admin'
+  );
+  assert.equal(redeemed.status, 'REDEEMED_PACKET_RELEASED', 'Loan closes once Admin approves');
+  assert(redeemed.redemption, 'Redemption record should exist after Admin approval');
   assert.equal(
     redeemed.redemption.preclosureChargeAmount,
     resolveGoldLoanPrecloseCharge({ loan: sampleLoan, principal: 100000 }).chargeAmount,
-    'Branch Manager cannot override Admin preclose charge'
+    'Approved redemption preserves Admin preclose charge policy'
   );
 
   // 8. Verify audit logs recorded policy update and unauthorized attempt

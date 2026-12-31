@@ -244,7 +244,10 @@ const GoldLoanPageInner: React.FC = () => {
   }, [goldViewScope, refreshKey, userRole]);
   const vaultStats = useMemo(() => {
     const active = allLoans.filter(
-      (l) => l.status === 'ACTIVE_IN_VAULT' || l.status.startsWith('OVERDUE')
+      (l) =>
+        l.status === 'ACTIVE_IN_VAULT' ||
+        l.status === 'REDEMPTION_PENDING_ADMIN' ||
+        l.status.startsWith('OVERDUE')
     );
     let totalGrossWeight = 0;
     let totalNetWeight = 0;
@@ -314,13 +317,15 @@ const GoldLoanPageInner: React.FC = () => {
   }, [searchQuery, refreshKey, goldViewScope, userRole]);
 
   // Admin: always surface ALL Pending Admin Approval requests company-wide (across branches)
-  // so no BM approval request is hidden if Admin's topbar currently selects a different branch.
+  // including both BM appraisal approvals and BM gold-loan closure/redemption requests.
   const waitingForApprovalLoans = useMemo(() => {
     void refreshKey;
+    const isAdminPending = (l: GoldLoanRecord) =>
+      l.status === 'BM_APPROVED_PENDING_ADMIN' || l.status === 'REDEMPTION_PENDING_ADMIN';
     const basePool =
       userRole === 'admin'
-        ? goldLoanService.getLoans().filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN')
-        : filteredLoans.filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN');
+        ? goldLoanService.getLoans().filter(isAdminPending)
+        : filteredLoans.filter(isAdminPending);
     const q = searchQuery.toLowerCase().trim();
     const matched = !q
       ? basePool
@@ -347,15 +352,19 @@ const GoldLoanPageInner: React.FC = () => {
 
   const waitingForApprovalBadgeCount = useMemo(() => {
     void refreshKey;
+    const isAdminPending = (l: GoldLoanRecord) =>
+      l.status === 'BM_APPROVED_PENDING_ADMIN' || l.status === 'REDEMPTION_PENDING_ADMIN';
     if (userRole === 'admin') {
-      return goldLoanService.getLoans().filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN').length;
+      return goldLoanService.getLoans().filter(isAdminPending).length;
     }
-    return allLoans.filter((l) => l.status === 'BM_APPROVED_PENDING_ADMIN').length;
+    return allLoans.filter(isAdminPending).length;
   }, [allLoans, userRole, refreshKey]);
 
   const activeVaultLoans = useMemo(() => {
     if (userRole === 'admin') {
-      return filteredLoans.filter((l) => l.status !== 'BM_APPROVED_PENDING_ADMIN');
+      return filteredLoans.filter(
+        (l) => l.status !== 'BM_APPROVED_PENDING_ADMIN' && l.status !== 'REDEMPTION_PENDING_ADMIN'
+      );
     }
     return filteredLoans;
   }, [filteredLoans, userRole]);
@@ -382,7 +391,10 @@ const GoldLoanPageInner: React.FC = () => {
   // Tab 4: Redemption & Released
   const redemptionLoans = useMemo(() => {
     return filteredLoans.filter(
-      (l) => l.status === 'REDEEMED_PACKET_RELEASED' || l.status === 'ACTIVE_IN_VAULT'
+      (l) =>
+        l.status === 'REDEEMED_PACKET_RELEASED' ||
+        l.status === 'REDEMPTION_PENDING_ADMIN' ||
+        l.status === 'ACTIVE_IN_VAULT'
     );
   }, [filteredLoans]);
 
@@ -433,6 +445,21 @@ const GoldLoanPageInner: React.FC = () => {
       handleRefresh();
     } catch (e: any) {
       addToast({ type: 'error', title: 'Final Approval Failed', message: e.message });
+    }
+  };
+
+  const handleAdminApproveRedemptionClose = (loanId: string) => {
+    try {
+      const adminName = currentUser?.displayName || 'Admin';
+      const updated = goldLoanService.approveAndCloseRedemption(loanId, adminName, userRole);
+      addToast({
+        type: 'success',
+        title: 'Gold Loan Closed by Admin',
+        message: `${updated.id} approved and closed cleanly. Release Slip & NOC ready.`,
+      });
+      handleRefresh();
+    } catch (e: any) {
+      addToast({ type: 'error', title: 'Closure Approval Failed', message: e.message });
     }
   };
 
@@ -550,6 +577,13 @@ const GoldLoanPageInner: React.FC = () => {
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-50 text-red-700 border border-red-200 whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
             Auction Due
+          </span>
+        );
+      case 'REDEMPTION_PENDING_ADMIN':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse" />
+            Closure Pending Admin
           </span>
         );
       case 'REDEEMED_PACKET_RELEASED':
@@ -1345,8 +1379,41 @@ const GoldLoanPageInner: React.FC = () => {
                                   className="px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap shadow-2xs"
                                 >
                                   <Award size={12} />
-                                  <span>Release</span>
+                                  <span>{userRole === 'admin' ? 'Release' : 'Request Close'}</span>
                                 </button>
+                              )}
+
+                              {loan.status === 'REDEMPTION_PENDING_ADMIN' && (
+                                userRole === 'admin' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedLoanForRedemption(loan)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Eye size={12} />
+                                      <span>Review Close</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAdminApproveRedemptionClose(loan.id)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                      <CheckCircle2 size={12} />
+                                      <span>Approve &amp; Close</span>
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedLoanForRedemption(loan)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                    title="Waiting for Admin approval to close this gold loan"
+                                  >
+                                    <Clock size={12} />
+                                    <span>Awaiting Admin</span>
+                                  </button>
+                                )
                               )}
                             </div>
                           </td>
@@ -1544,6 +1611,36 @@ const GoldLoanPageInner: React.FC = () => {
                                 <Printer size={13} />
                                 <span>Print Release Slip</span>
                               </button>
+                            ) : loan.status === 'REDEMPTION_PENDING_ADMIN' ? (
+                              userRole === 'admin' ? (
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedLoanForRedemption(loan)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Eye size={12} />
+                                    <span>Review</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAdminApproveRedemptionClose(loan.id)}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                                  >
+                                    <CheckCircle2 size={13} />
+                                    <span>Approve &amp; Close</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedLoanForRedemption(loan)}
+                                  className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-semibold flex items-center gap-1 ml-auto cursor-pointer"
+                                >
+                                  <Clock size={13} />
+                                  <span>Awaiting Admin Approval</span>
+                                </button>
+                              )
                             ) : (
                               <button
                                 type="button"
@@ -1551,7 +1648,7 @@ const GoldLoanPageInner: React.FC = () => {
                                 className="px-3 py-1.5 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] text-[11px] font-bold flex items-center gap-1 transition-all ml-auto cursor-pointer shadow-2xs"
                               >
                                 <Award size={13} />
-                                <span>Execute Release</span>
+                                <span>{userRole === 'admin' ? 'Execute Release' : 'Request Close'}</span>
                               </button>
                             )}
                           </td>

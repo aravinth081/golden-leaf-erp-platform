@@ -37,6 +37,7 @@ export type GoldLoanStatus =
   | 'OVERDUE_NOTICE_2'              // 2nd Reminder Notice sent
   | 'AUCTION_INTIMATION'            // Final Auction Intimation Notice generated
   | 'RENEWED_REPLEDGED'             // Settled previous interest, re-pledged under fresh account
+  | 'REDEMPTION_PENDING_ADMIN'      // Closure requested by Branch Manager, awaiting Admin approval before release
   | 'REDEEMED_PACKET_RELEASED';     // Full principal + interest paid, packet handed back to borrower
 
 export type GoldRateSourceMode = 'AUTO_LIVE' | 'MANUAL';
@@ -152,6 +153,24 @@ export interface GoldRedemptionRecord {
   nocCertificateNo: string;
 }
 
+export interface GoldPendingRedemptionRequest {
+  requestedAt: string;
+  requestedByName: string;
+  requestedByRole: string;
+  branchId: string;
+  principalPaid: number;
+  accruedInterestPaid: number;
+  closureType: 'MATURITY_CLOSE' | 'PRECLOSE';
+  preclosureChargeMode?: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
+  preclosureChargePercent?: number;
+  preclosureChargeAmount?: number;
+  preclosureWaiverReason?: string;
+  totalSettledAmount: number;
+  borrowerSignatureName: string;
+  isOriginalPawnTicketSurrendered: boolean;
+  isOrnamentTrayMatched: boolean;
+}
+
 export interface GoldLoanRecord {
   id: string; // e.g. GLF-GL-2026-0001
   branchId: string;
@@ -234,5 +253,6 @@ export interface GoldLoanRecord {
   overdueNotices: GoldOverdueNoticeRecord[];
 
   // Redemption & Release Slip
+  pendingRedemption?: GoldPendingRedemptionRequest;
   redemption?: GoldRedemptionRecord;
 }
