@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 if (typeof (globalThis as any).localStorage === 'undefined') {
   const store = new Map<string, string>();
@@ -153,6 +155,98 @@ function run() {
   const logs = getRateConfigAuditLogs('GOLD');
   assert(logs.some((l) => l.action === 'UPDATE_PRECLOSE_POLICY'), 'Should audit UPDATE_PRECLOSE_POLICY');
   assert(logs.some((l) => l.action === 'REJECTED_UNAUTHORIZED_ACCESS'), 'Should audit REJECTED_UNAUTHORIZED_ACCESS');
+
+  // 9. Admin approves pending BM closure request with inbuilt Less / Reduced pre-close charge
+  const reducedLoan = goldLoanService.createGoldLoan({
+    branchId: 'BR-01',
+    branchName: 'Main Branch - Anna Nagar',
+    customerName: 'Admin Less Test Borrower',
+    customerMobile: '9876543211',
+    sanctionedLoanAmount: 100000,
+    tenureMonths: 12,
+    interestRateAnnual: 12,
+    rateSlabId: slab.id,
+    rateSlabVersion: slab.version,
+    rateSlabName: slab.slabName,
+  });
+  const pendingForReduce = goldLoanService.requestRedemptionClosureApproval(reducedLoan.id, {
+    principalPaid: 100000,
+    accruedInterestPaid: 1000,
+    closureType: 'PRECLOSE',
+    actorRole: 'branch_manager',
+    branchManagerName: 'BM Karur',
+    borrowerSignatureName: reducedLoan.customerName,
+  });
+  assert.equal(pendingForReduce.pendingRedemption?.preclosureChargeAmount, 500);
+  const approvedReduced = goldLoanService.approveAndCloseRedemption(
+    reducedLoan.id,
+    'Karthikkannan D',
+    'super_admin',
+    {
+      preclosureChargeMode: 'FLAT',
+      preclosureChargePercent: 0,
+      preclosureChargeAmount: 200,
+      preclosureWaiverReason: 'Admin Less: ₹200 concession',
+    }
+  );
+  assert.equal(approvedReduced.status, 'REDEEMED_PACKET_RELEASED');
+  assert.equal(approvedReduced.redemption?.preclosureChargeMode, 'FLAT');
+  assert.equal(approvedReduced.redemption?.preclosureChargeAmount, 200);
+  assert.equal(approvedReduced.redemption?.totalSettledAmount, 101200);
+  assert.equal(approvedReduced.redemption?.preclosureWaiverReason, 'Admin Less: ₹200 concession');
+
+  // 10. Admin approves pending BM closure request with full Pre-Close Waiver (₹0)
+  const waivedLoan = goldLoanService.createGoldLoan({
+    branchId: 'BR-01',
+    branchName: 'Main Branch - Anna Nagar',
+    customerName: 'Admin Waiver Test Borrower',
+    customerMobile: '9876543212',
+    sanctionedLoanAmount: 100000,
+    tenureMonths: 12,
+    interestRateAnnual: 12,
+    rateSlabId: slab.id,
+    rateSlabVersion: slab.version,
+    rateSlabName: slab.slabName,
+  });
+  goldLoanService.requestRedemptionClosureApproval(waivedLoan.id, {
+    principalPaid: 100000,
+    accruedInterestPaid: 1000,
+    closureType: 'PRECLOSE',
+    actorRole: 'branch_manager',
+    branchManagerName: 'BM Karur',
+    borrowerSignatureName: waivedLoan.customerName,
+  });
+  const approvedWaived = goldLoanService.approveAndCloseRedemption(
+    waivedLoan.id,
+    'Karthikkannan D',
+    'admin',
+    {
+      preclosureChargeMode: 'WAIVED',
+      preclosureChargePercent: 0,
+      preclosureChargeAmount: 0,
+      preclosureWaiverReason: 'Waived by Admin — loyal customer',
+    }
+  );
+  assert.equal(approvedWaived.status, 'REDEEMED_PACKET_RELEASED');
+  assert.equal(approvedWaived.redemption?.preclosureChargeMode, 'WAIVED');
+  assert.equal(approvedWaived.redemption?.preclosureChargeAmount, 0);
+  assert.equal(approvedWaived.redemption?.totalSettledAmount, 101000);
+  assert.equal(approvedWaived.redemption?.preclosureWaiverReason, 'Waived by Admin — loyal customer');
+
+  // 11. Verify GoldLoanRedemptionModal gates inbuilt Pre-Close Less/Waiver controls strictly to Admin
+  const modalPath = path.resolve(
+    process.cwd(),
+    'src/modules/loans/gold/components/GoldLoanRedemptionModal.tsx'
+  );
+  const modalSrc = fs.readFileSync(modalPath, 'utf8');
+  assert(
+    modalSrc.includes('isCurrentActorAdmin &&') && modalSrc.includes('<AdminPrecloseAdjustmentControls'),
+    'Inbuilt Pre-Close Less/Waiver controls must be strictly gated behind isCurrentActorAdmin'
+  );
+  assert(
+    modalSrc.includes('Pre-Close Less Charges / Waiver'),
+    'UI should clearly label Pre-Close Less Charges / Waiver control'
+  );
 
   console.log('PASSED: Gold Loan Pre-Close Policy & Waiver test');
   process.exit(0);

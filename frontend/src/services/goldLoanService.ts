@@ -1121,13 +1121,17 @@ export class GoldLoanService {
     const preclosureChargePercent =
       closureType === 'PRECLOSE'
         ? canOverride
-          ? data.preclosureChargePercent ?? resolvedPreclose.chargePercent
+          ? data.preclosureChargeMode === 'WAIVED'
+            ? 0
+            : data.preclosureChargePercent ?? resolvedPreclose.chargePercent
           : resolvedPreclose.chargePercent
         : 0;
     const preclosureChargeAmount =
       closureType === 'PRECLOSE'
         ? canOverride
-          ? Math.round(data.preclosureChargeAmount ?? resolvedPreclose.chargeAmount)
+          ? data.preclosureChargeMode === 'WAIVED'
+            ? 0
+            : Math.max(0, Math.round(data.preclosureChargeAmount ?? resolvedPreclose.chargeAmount))
           : resolvedPreclose.chargeAmount
         : 0;
     const preclosureWaiverReason =
@@ -1200,10 +1204,19 @@ export class GoldLoanService {
   }
 
   // Step 2 (Admin Only): Approve BM closure request and finalize Gold Loan close + ornament release
+  // Supports optional Admin pre-close charge reduction ("less") or full waiver overrides.
   public approveAndCloseRedemption(
     loanId: string,
     adminName: string,
-    actorRole?: string
+    actorRole?: string,
+    adminOverrides?: {
+      closureType?: 'MATURITY_CLOSE' | 'PRECLOSE';
+      preclosureChargeMode?: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
+      preclosureChargePercent?: number;
+      preclosureChargeAmount?: number;
+      preclosureWaiverReason?: string;
+      accruedInterestPaid?: number;
+    }
   ): GoldLoanRecord {
     if (!isAuthorizedRateAdminRole(actorRole)) {
       throw new Error('Only Admin can approve and finalize Gold Loan closure.');
@@ -1215,16 +1228,50 @@ export class GoldLoanService {
     }
 
     const req = loan.pendingRedemption;
+    const hasAdminOverride = Boolean(
+      adminOverrides &&
+        (adminOverrides.closureType !== undefined ||
+          adminOverrides.preclosureChargeMode !== undefined ||
+          adminOverrides.preclosureChargeAmount !== undefined ||
+          adminOverrides.preclosureChargePercent !== undefined ||
+          adminOverrides.preclosureWaiverReason !== undefined ||
+          adminOverrides.accruedInterestPaid !== undefined)
+    );
+    const effectiveInterestPaid =
+      adminOverrides?.accruedInterestPaid !== undefined
+        ? Math.max(0, Math.round(adminOverrides.accruedInterestPaid))
+        : req.accruedInterestPaid;
+
+    const finalBreakdown = hasAdminOverride
+      ? this.computeRedemptionBreakdown(loan, {
+          principalPaid: req.principalPaid,
+          accruedInterestPaid: effectiveInterestPaid,
+          closureType: adminOverrides?.closureType ?? req.closureType,
+          preclosureChargeMode: adminOverrides?.preclosureChargeMode ?? req.preclosureChargeMode,
+          preclosureChargePercent: adminOverrides?.preclosureChargePercent ?? req.preclosureChargePercent,
+          preclosureChargeAmount: adminOverrides?.preclosureChargeAmount ?? req.preclosureChargeAmount,
+          preclosureWaiverReason: adminOverrides?.preclosureWaiverReason ?? req.preclosureWaiverReason,
+          actorRole,
+        })
+      : {
+          closureType: req.closureType,
+          preclosureChargeMode: req.preclosureChargeMode,
+          preclosureChargePercent: req.preclosureChargePercent,
+          preclosureChargeAmount: req.preclosureChargeAmount,
+          preclosureWaiverReason: req.preclosureWaiverReason,
+          totalSettledAmount: req.totalSettledAmount,
+        };
+
     const redemption: GoldRedemptionRecord = {
       redemptionDate: new Date().toLocaleString('en-IN'),
-      closureType: req.closureType,
-      preclosureChargeMode: req.preclosureChargeMode,
-      preclosureChargePercent: req.preclosureChargePercent,
-      preclosureChargeAmount: req.preclosureChargeAmount,
-      preclosureWaiverReason: req.preclosureWaiverReason,
+      closureType: finalBreakdown.closureType,
+      preclosureChargeMode: finalBreakdown.preclosureChargeMode,
+      preclosureChargePercent: finalBreakdown.preclosureChargePercent,
+      preclosureChargeAmount: finalBreakdown.preclosureChargeAmount,
+      preclosureWaiverReason: finalBreakdown.preclosureWaiverReason,
       totalPrincipalPaid: req.principalPaid,
-      exactDayAccruedInterestPaid: req.accruedInterestPaid,
-      totalSettledAmount: req.totalSettledAmount,
+      exactDayAccruedInterestPaid: effectiveInterestPaid,
+      totalSettledAmount: finalBreakdown.totalSettledAmount,
       receiptNo: `GLF-REDM-${Date.now().toString().slice(-6)}`,
       isOriginalPawnTicketSurrendered: req.isOriginalPawnTicketSurrendered,
       isOrnamentTrayMatched: req.isOrnamentTrayMatched,

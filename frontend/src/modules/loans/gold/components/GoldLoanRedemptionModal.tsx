@@ -29,6 +29,215 @@ interface GoldLoanRedemptionModalProps {
   onRedemptionSuccess: (updated: GoldLoanRecord) => void;
 }
 
+type AdminPrecloseAction = 'POLICY' | 'REDUCE_FLAT' | 'REDUCE_PERCENT' | 'WAIVE';
+
+/**
+ * Computes effective pre-closure charges after applying Admin-only inbuilt
+ * reduction ("Less") or full waiver adjustments. Non-admin actors always get
+ * the unedited base policy values.
+ */
+const computeAdminAdjustedPreclose = (params: {
+  baseMode: 'PERCENTAGE' | 'FLAT' | 'WAIVED';
+  basePercent: number;
+  baseAmount: number;
+  baseWaiverReason?: string;
+  principal: number;
+  isCurrentActorAdmin: boolean;
+  action: AdminPrecloseAction;
+  customValue: string;
+  waiverReason: string;
+}) => {
+  const {
+    baseMode,
+    basePercent,
+    baseAmount,
+    baseWaiverReason,
+    principal,
+    isCurrentActorAdmin,
+    action,
+    customValue,
+    waiverReason,
+  } = params;
+
+  if (!isCurrentActorAdmin || action === 'POLICY') {
+    return {
+      mode: baseMode,
+      chargePercent: basePercent,
+      chargeAmount: baseAmount,
+      waiverReason: baseWaiverReason,
+      isWaived: baseMode === 'WAIVED' || baseAmount === 0,
+    };
+  }
+
+  const trimmedReason = waiverReason.trim();
+  if (action === 'WAIVE') {
+    return {
+      mode: 'WAIVED' as const,
+      chargePercent: 0,
+      chargeAmount: 0,
+      waiverReason: trimmedReason || 'Waived by Admin',
+      isWaived: true,
+    };
+  }
+
+  if (action === 'REDUCE_FLAT') {
+    const parsed = customValue.trim() === '' ? baseAmount : Number(customValue);
+    const amount = Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : baseAmount;
+    return {
+      mode: amount === 0 ? ('WAIVED' as const) : ('FLAT' as const),
+      chargePercent: 0,
+      chargeAmount: amount,
+      waiverReason:
+        trimmedReason ||
+        (amount === 0
+          ? 'Waived by Admin'
+          : `Admin Less Pre-Close Charge: ₹${amount.toLocaleString('en-IN')}`),
+      isWaived: amount === 0,
+    };
+  }
+
+  const parsedPct = customValue.trim() === '' ? basePercent : Number(customValue);
+  const pct = Number.isFinite(parsedPct) ? Math.max(0, Math.min(100, parsedPct)) : basePercent;
+  const amount = Math.round((principal * pct) / 100);
+  return {
+    mode: amount === 0 || pct === 0 ? ('WAIVED' as const) : ('PERCENTAGE' as const),
+    chargePercent: pct,
+    chargeAmount: amount,
+    waiverReason:
+      trimmedReason ||
+      (amount === 0 ? 'Waived by Admin' : `Admin Less Pre-Close Rate: ${pct}%`),
+    isWaived: amount === 0 || pct === 0,
+  };
+};
+
+interface AdminPrecloseAdjustmentControlsProps {
+  baseAmount: number;
+  basePercent: number;
+  effectiveAmount: number;
+  isWaived: boolean;
+  action: AdminPrecloseAction;
+  customValue: string;
+  waiverReason: string;
+  onSelectAction: (next: AdminPrecloseAction) => void;
+  onCustomValueChange: (val: string) => void;
+  onWaiverReasonChange: (val: string) => void;
+}
+
+/**
+ * Inbuilt Admin-only controls to reduce ("Less") or waive pre-close charges
+ * directly during release approval or vault packet closure.
+ */
+const AdminPrecloseAdjustmentControls: React.FC<AdminPrecloseAdjustmentControlsProps> = ({
+  baseAmount,
+  basePercent,
+  effectiveAmount,
+  isWaived,
+  action,
+  customValue,
+  waiverReason,
+  onSelectAction,
+  onCustomValueChange,
+  onWaiverReasonChange,
+}) => {
+  const savedAmount = Math.max(0, baseAmount - effectiveAmount);
+  const buttons: { id: AdminPrecloseAction; label: string }[] = [
+    { id: 'POLICY', label: 'Standard Policy' },
+    { id: 'REDUCE_FLAT', label: 'Less Amount (₹)' },
+    { id: 'REDUCE_PERCENT', label: 'Less Rate (%)' },
+    { id: 'WAIVE', label: 'Waive Off (₹0)' },
+  ];
+
+  return (
+    <div className="p-3.5 rounded-xl bg-white border border-amber-300/90 shadow-2xs space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="px-2 py-0.5 rounded-full bg-[#0B1F3A] text-[#F5D061] text-[9.5px] font-black uppercase tracking-wider">
+            Admin Inbuilt Control
+          </span>
+          <span className="text-[11px] font-extrabold text-[#0B1F3A] uppercase tracking-wider">
+            Pre-Close Less Charges / Waiver
+          </span>
+        </div>
+        <span className="text-[11px] font-mono font-bold text-slate-600">
+          Policy: ₹{baseAmount.toLocaleString('en-IN')} ({basePercent}%) →{' '}
+          <strong className={isWaived ? 'text-emerald-700' : 'text-amber-900'}>
+            {isWaived ? '₹0 (Waived)' : `₹${effectiveAmount.toLocaleString('en-IN')}`}
+          </strong>
+          {savedAmount > 0 && (
+            <span className="ml-1.5 text-emerald-700 font-sans font-bold">
+              (Saved ₹{savedAmount.toLocaleString('en-IN')})
+            </span>
+          )}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {buttons.map((btn) => {
+          const active = action === btn.id;
+          return (
+            <button
+              key={btn.id}
+              type="button"
+              onClick={() => onSelectAction(btn.id)}
+              className={`px-2.5 py-2 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                active
+                  ? btn.id === 'WAIVE'
+                    ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                    : 'bg-[#0B1F3A] text-[#F5D061] border-[#0B1F3A] shadow-xs'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              {btn.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {action !== 'POLICY' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+          {(action === 'REDUCE_FLAT' || action === 'REDUCE_PERCENT') && (
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                {action === 'REDUCE_FLAT'
+                  ? 'Adjusted Pre-Close Amount (₹)'
+                  : 'Adjusted Pre-Close Rate (%)'}
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={action === 'REDUCE_PERCENT' ? 100 : undefined}
+                step={action === 'REDUCE_PERCENT' ? '0.05' : '1'}
+                value={customValue}
+                onChange={(e) => onCustomValueChange(e.target.value)}
+                placeholder={
+                  action === 'REDUCE_FLAT' ? String(baseAmount) : String(basePercent)
+                }
+                className="w-full px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50/40 font-mono font-bold text-xs text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+            </div>
+          )}
+          <div className={action === 'WAIVE' ? 'sm:col-span-2' : ''}>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+              {action === 'WAIVE' ? 'Waiver Reason (Optional)' : 'Less / Adjustment Remarks (Optional)'}
+            </label>
+            <input
+              type="text"
+              value={waiverReason}
+              onChange={(e) => onWaiverReasonChange(e.target.value)}
+              placeholder={
+                action === 'WAIVE'
+                  ? 'e.g. Waived by Admin — loyal customer approval'
+                  : 'e.g. Approved reduced pre-close charge'
+              }
+              className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#0B1F3A]/20"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = ({
   isOpen,
   onClose,
@@ -45,6 +254,9 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const [isTrayPhotoMatched, setIsTrayPhotoMatched] = useState(true);
   const [borrowerAcknowledgedName, setBorrowerAcknowledgedName] = useState('');
   const [rateConfigVersion, setRateConfigVersion] = useState(0);
+  const [adminPrecloseAction, setAdminPrecloseAction] = useState<AdminPrecloseAction>('POLICY');
+  const [adminPrecloseCustomValue, setAdminPrecloseCustomValue] = useState<string>('');
+  const [adminWaiverReason, setAdminWaiverReason] = useState<string>('');
 
   useEffect(() => {
     const handleRateUpdate = () => setRateConfigVersion((v) => v + 1);
@@ -61,6 +273,9 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
     setBorrowerAcknowledgedName(loan.customerName || '');
     setIsPawnTicketSurrendered(true);
     setIsTrayPhotoMatched(true);
+    setAdminPrecloseAction('POLICY');
+    setAdminPrecloseCustomValue('');
+    setAdminWaiverReason('');
   }, [
     isOpen,
     loan?.id,
@@ -105,18 +320,75 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const accruedInterestAmount =
     Number.isFinite(parsedInterest) && parsedInterest > 0 ? Math.round(parsedInterest) : 0;
   void rateConfigVersion;
+  const actorRoleRaw = String(currentUser?.customClaims?.role || (currentUser as any)?.role || '');
+  const isCurrentActorAdmin = isAuthorizedRateAdminRole(actorRoleRaw);
   const resolvedPreclose = resolveGoldLoanPrecloseCharge({
     loan,
     principal: principalAmount,
   });
-  const isPrecloseWaived = resolvedPreclose.mode === 'WAIVED' || resolvedPreclose.chargeAmount === 0;
-  const preclosureChargePercent = closureType === 'PRECLOSE' ? resolvedPreclose.chargePercent : 0;
-  const preclosureChargeAmount = closureType === 'PRECLOSE' ? resolvedPreclose.chargeAmount : 0;
+  const effectivePreclose = computeAdminAdjustedPreclose({
+    baseMode: resolvedPreclose.mode,
+    basePercent: resolvedPreclose.chargePercent,
+    baseAmount: resolvedPreclose.chargeAmount,
+    baseWaiverReason: resolvedPreclose.waiverReason,
+    principal: principalAmount,
+    isCurrentActorAdmin,
+    action: adminPrecloseAction,
+    customValue: adminPrecloseCustomValue,
+    waiverReason: adminWaiverReason,
+  });
+  const isPrecloseWaived = effectivePreclose.isWaived;
+  const preclosureChargePercent = closureType === 'PRECLOSE' ? effectivePreclose.chargePercent : 0;
+  const preclosureChargeAmount = closureType === 'PRECLOSE' ? effectivePreclose.chargeAmount : 0;
   const totalSettlement = principalAmount + accruedInterestAmount + preclosureChargeAmount;
   const isAlreadyRedeemed = loan.status === 'REDEEMED_PACKET_RELEASED';
   const isPendingAdminApproval = loan.status === 'REDEMPTION_PENDING_ADMIN';
-  const actorRoleRaw = String(currentUser?.customClaims?.role || (currentUser as any)?.role || '');
-  const isCurrentActorAdmin = isAuthorizedRateAdminRole(actorRoleRaw);
+  const pendingReq = loan.pendingRedemption;
+  const pendingBasePreclose = pendingReq
+    ? {
+        mode: pendingReq.preclosureChargeMode || resolvedPreclose.mode,
+        chargePercent: pendingReq.preclosureChargePercent ?? resolvedPreclose.chargePercent,
+        chargeAmount: pendingReq.preclosureChargeAmount ?? resolvedPreclose.chargeAmount,
+        waiverReason: pendingReq.preclosureWaiverReason || resolvedPreclose.waiverReason,
+      }
+    : null;
+  const pendingAdjustedPreclose =
+    pendingReq && pendingReq.closureType === 'PRECLOSE' && pendingBasePreclose
+      ? computeAdminAdjustedPreclose({
+          baseMode: pendingBasePreclose.mode,
+          basePercent: pendingBasePreclose.chargePercent,
+          baseAmount: pendingBasePreclose.chargeAmount,
+          baseWaiverReason: pendingBasePreclose.waiverReason,
+          principal: Number(pendingReq.principalPaid || 0),
+          isCurrentActorAdmin,
+          action: adminPrecloseAction,
+          customValue: adminPrecloseCustomValue,
+          waiverReason: adminWaiverReason,
+        })
+      : null;
+  const effectivePendingPrecloseAmount =
+    pendingReq?.closureType === 'PRECLOSE' && pendingAdjustedPreclose
+      ? pendingAdjustedPreclose.chargeAmount
+      : Number(pendingReq?.preclosureChargeAmount || 0);
+  const effectivePendingTotalSettlement = pendingReq
+    ? Number(pendingReq.principalPaid || 0) +
+      Number(pendingReq.accruedInterestPaid || 0) +
+      effectivePendingPrecloseAmount
+    : 0;
+  const handleSelectAdminPrecloseAction = (
+    next: AdminPrecloseAction,
+    baseAmount: number,
+    basePercent: number
+  ) => {
+    setAdminPrecloseAction(next);
+    if (next === 'REDUCE_FLAT') {
+      setAdminPrecloseCustomValue(String(baseAmount));
+    } else if (next === 'REDUCE_PERCENT') {
+      setAdminPrecloseCustomValue(String(basePercent));
+    } else {
+      setAdminPrecloseCustomValue('');
+    }
+  };
   const releaseAuthorityLabel = resolveGoldRedemptionReleaserLabel(loan.redemption);
 
   const handleInterestChange = (raw: string) => {
@@ -187,10 +459,10 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
       principalPaid: principalAmount,
       accruedInterestPaid: accruedInterestAmount,
       closureType,
-      preclosureChargeMode: closureType === 'PRECLOSE' ? resolvedPreclose.mode : undefined,
+      preclosureChargeMode: closureType === 'PRECLOSE' ? effectivePreclose.mode : undefined,
       preclosureChargePercent,
       preclosureChargeAmount,
-      preclosureWaiverReason: closureType === 'PRECLOSE' ? resolvedPreclose.waiverReason : undefined,
+      preclosureWaiverReason: closureType === 'PRECLOSE' ? effectivePreclose.waiverReason : undefined,
       actorRole: actorRoleRaw,
       branchManagerName: currentUser?.displayName || 'Admin',
       borrowerSignatureName: borrowerAcknowledgedName.trim() || loan.customerName,
@@ -207,10 +479,23 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
 
   const handleApprovePendingClose = () => {
     try {
+      const adminOverrides =
+        isCurrentActorAdmin &&
+        pendingReq?.closureType === 'PRECLOSE' &&
+        pendingAdjustedPreclose &&
+        adminPrecloseAction !== 'POLICY'
+          ? {
+              preclosureChargeMode: pendingAdjustedPreclose.mode,
+              preclosureChargePercent: pendingAdjustedPreclose.chargePercent,
+              preclosureChargeAmount: pendingAdjustedPreclose.chargeAmount,
+              preclosureWaiverReason: pendingAdjustedPreclose.waiverReason,
+            }
+          : undefined;
       const updated = goldLoanService.approveAndCloseRedemption(
         loan.id,
         currentUser?.displayName || 'Admin',
-        actorRoleRaw
+        actorRoleRaw,
+        adminOverrides
       );
       addToast({
         type: 'success',
@@ -467,16 +752,40 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                   <div className="bg-white rounded-xl border border-slate-200 p-3">
                     <span className="block text-[9.5px] font-bold uppercase text-slate-500">Interest + Preclose</span>
                     <strong className="text-[#0B1F3A] font-mono tabular-nums">
-                      ₹{Number((loan.pendingRedemption.accruedInterestPaid || 0) + (loan.pendingRedemption.preclosureChargeAmount || 0)).toLocaleString('en-IN')}.00
+                      ₹{Number((loan.pendingRedemption.accruedInterestPaid || 0) + effectivePendingPrecloseAmount).toLocaleString('en-IN')}.00
                     </strong>
                   </div>
                   <div className="bg-[#0B1F3A] text-white rounded-xl border border-[#D4AF37]/40 p-3">
                     <span className="block text-[9.5px] font-bold uppercase text-[#F5D061]">Total Settlement</span>
                     <strong className="text-white font-mono text-sm tabular-nums">
-                      ₹{Number(loan.pendingRedemption.totalSettledAmount || 0).toLocaleString('en-IN')}.00
+                      ₹{effectivePendingTotalSettlement.toLocaleString('en-IN')}.00
                     </strong>
                   </div>
                 </div>
+
+                {isCurrentActorAdmin &&
+                  loan.pendingRedemption.closureType === 'PRECLOSE' &&
+                  pendingBasePreclose &&
+                  pendingAdjustedPreclose && (
+                    <AdminPrecloseAdjustmentControls
+                      baseAmount={pendingBasePreclose.chargeAmount}
+                      basePercent={pendingBasePreclose.chargePercent}
+                      effectiveAmount={pendingAdjustedPreclose.chargeAmount}
+                      isWaived={pendingAdjustedPreclose.isWaived}
+                      action={adminPrecloseAction}
+                      customValue={adminPrecloseCustomValue}
+                      waiverReason={adminWaiverReason}
+                      onSelectAction={(next) =>
+                        handleSelectAdminPrecloseAction(
+                          next,
+                          pendingBasePreclose.chargeAmount,
+                          pendingBasePreclose.chargePercent
+                        )
+                      }
+                      onCustomValueChange={setAdminPrecloseCustomValue}
+                      onWaiverReasonChange={setAdminWaiverReason}
+                    />
+                  )}
 
                 <div className="p-3.5 rounded-xl bg-white border border-indigo-200/80 text-xs text-slate-700">
                   <strong className="text-[#0B1F3A]">Recipient Name:</strong>{' '}
@@ -583,30 +892,53 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                   </div>
 
                   {closureType === 'PRECLOSE' && (
-                    <div
-                      className={`px-3.5 py-2 rounded-xl border text-[11px] font-semibold flex items-center justify-between gap-2 flex-wrap ${
-                        isPrecloseWaived
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                          : 'bg-amber-50 border-amber-300 text-amber-900'
-                      }`}
-                    >
-                      <span>
-                        {isPrecloseWaived
-                          ? `Pre-Closure Charges Waived by Admin${resolvedPreclose.waiverReason ? ` (${resolvedPreclose.waiverReason})` : ''}`
-                          : resolvedPreclose.mode === 'FLAT'
-                            ? 'Flat Pre-Closure Charges Applicable (Admin Rate Policy)'
-                            : `${resolvedPreclose.chargePercent}% Pre-Closure Charges Applicable (${resolvedPreclose.chargePercent}% on Sanctioned Principal)`}
-                      </span>
-                      <span
-                        className={`font-mono font-black ${
-                          isPrecloseWaived ? 'text-emerald-950' : 'text-amber-950'
+                    <>
+                      {isCurrentActorAdmin && (
+                        <AdminPrecloseAdjustmentControls
+                          baseAmount={resolvedPreclose.chargeAmount}
+                          basePercent={resolvedPreclose.chargePercent}
+                          effectiveAmount={effectivePreclose.chargeAmount}
+                          isWaived={isPrecloseWaived}
+                          action={adminPrecloseAction}
+                          customValue={adminPrecloseCustomValue}
+                          waiverReason={adminWaiverReason}
+                          onSelectAction={(next) =>
+                            handleSelectAdminPrecloseAction(
+                              next,
+                              resolvedPreclose.chargeAmount,
+                              resolvedPreclose.chargePercent
+                            )
+                          }
+                          onCustomValueChange={setAdminPrecloseCustomValue}
+                          onWaiverReasonChange={setAdminWaiverReason}
+                        />
+                      )}
+
+                      <div
+                        className={`px-3.5 py-2 rounded-xl border text-[11px] font-semibold flex items-center justify-between gap-2 flex-wrap ${
+                          isPrecloseWaived
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
                         }`}
                       >
-                        {isPrecloseWaived
-                          ? '₹0.00 (Waived)'
-                          : `+ ₹${preclosureChargeAmount.toLocaleString('en-IN')}.00 added to Total`}
-                      </span>
-                    </div>
+                        <span>
+                          {isPrecloseWaived
+                            ? `Pre-Closure Charges Waived by Admin${effectivePreclose.waiverReason ? ` (${effectivePreclose.waiverReason})` : ''}`
+                            : effectivePreclose.mode === 'FLAT'
+                              ? `Flat Pre-Closure Charges Applicable${effectivePreclose.waiverReason ? ` (${effectivePreclose.waiverReason})` : ' (Admin Rate Policy)'}`
+                              : `${preclosureChargePercent}% Pre-Closure Charges Applicable (${preclosureChargePercent}% on Sanctioned Principal)`}
+                        </span>
+                        <span
+                          className={`font-mono font-black ${
+                            isPrecloseWaived ? 'text-emerald-950' : 'text-amber-950'
+                          }`}
+                        >
+                          {isPrecloseWaived
+                            ? '₹0.00 (Waived)'
+                            : `+ ₹${preclosureChargeAmount.toLocaleString('en-IN')}.00 added to Total`}
+                        </span>
+                      </div>
+                    </>
                   )}
 
                   <div className={`grid grid-cols-1 gap-3.5 ${closureType === 'PRECLOSE' ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
@@ -662,7 +994,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                             isPrecloseWaived ? 'text-emerald-900' : 'text-amber-900'
                           }`}
                         >
-                          Preclose Charges ({isPrecloseWaived ? 'Waived' : resolvedPreclose.mode === 'FLAT' ? 'Flat' : `${preclosureChargePercent}%`})
+                          Preclose Charges ({isPrecloseWaived ? 'Waived' : effectivePreclose.mode === 'FLAT' ? 'Flat' : `${preclosureChargePercent}%`})
                         </span>
                         <div
                           className={`text-base font-black font-mono tabular-nums ${
@@ -677,8 +1009,8 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                           }`}
                         >
                           {isPrecloseWaived
-                            ? resolvedPreclose.waiverReason || 'Waived by Admin'
-                            : resolvedPreclose.mode === 'FLAT'
+                            ? effectivePreclose.waiverReason || 'Waived by Admin'
+                            : effectivePreclose.mode === 'FLAT'
                               ? 'Flat pre-closure charge'
                               : `${preclosureChargePercent}% pre-closure applicable`}
                         </span>
@@ -697,7 +1029,7 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                         {closureType === 'PRECLOSE'
                           ? isPrecloseWaived
                             ? 'Principal + Interest (Preclose Waived)'
-                            : resolvedPreclose.mode === 'FLAT'
+                            : effectivePreclose.mode === 'FLAT'
                               ? `Principal + Interest + ₹${preclosureChargeAmount.toLocaleString('en-IN')} Preclose`
                               : `Principal + Interest + ${preclosureChargePercent}% Preclose`
                           : 'Principal + Interest (No Charges)'}
