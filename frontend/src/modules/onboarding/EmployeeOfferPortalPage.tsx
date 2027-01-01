@@ -23,6 +23,13 @@ import {
   getOfferLetters,
   respondToOfferAsCandidate,
 } from '../../services/onboardingOfferService';
+import type { AppDocLanguage } from '../../utils/documentLanguage';
+import { DocumentLanguageToggle } from '../../components/common/DocumentLanguageToggle';
+import {
+  buildOfferLetterPrintHtml,
+  downloadBilingualOfferLetterPdf,
+  printBilingualOfferLetter,
+} from '../../utils/offerLetterPrintTemplate';
 
 export const EmployeeOfferPortalPage: React.FC = () => {
   const { token } = useParams<{ token?: string }>();
@@ -32,6 +39,8 @@ export const EmployeeOfferPortalPage: React.FC = () => {
   const [lookupInput, setLookupInput] = useState(token || '');
   const [remarks, setRemarks] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
+  const [language, setLanguage] = useState<AppDocLanguage>('en');
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const company = useMemo(() => getCompanySignatoryConfig(), []);
   const allOffers = useMemo(() => {
@@ -149,23 +158,52 @@ export const EmployeeOfferPortalPage: React.FC = () => {
                 >
                   {offer.status}
                 </span>
-                {offer.pdfDataUrl && (
+                <DocumentLanguageToggle language={language} onChange={setLanguage} variant="light" />
+                {offer && (
                   <>
-                    <a
-                      href={offer.pdfDataUrl}
-                      download={offer.pdfFileName}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B1F3A] text-[#F5D061] font-bold"
-                    >
-                      <Download size={13} />
-                      <span>Download PDF</span>
-                    </a>
                     <button
                       type="button"
-                      onClick={() => window.open(offer.pdfDataUrl, '_blank')?.print?.()}
+                      disabled={isDownloadingPdf}
+                      onClick={async () => {
+                        setIsDownloadingPdf(true);
+                        try {
+                          await downloadBilingualOfferLetterPdf(
+                            offer,
+                            company,
+                            language,
+                            typeof window !== 'undefined' ? window.location.origin : undefined
+                          );
+                        } finally {
+                          setIsDownloadingPdf(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B1F3A] text-[#F5D061] font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      <Download size={13} />
+                      <span>
+                        {isDownloadingPdf
+                          ? language === 'ta'
+                            ? 'PDF உருவாகிறது...'
+                            : 'Generating...'
+                          : language === 'ta'
+                            ? 'PDF பதிவிறக்கம்'
+                            : 'Download PDF'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void printBilingualOfferLetter(
+                          offer,
+                          company,
+                          language,
+                          typeof window !== 'undefined' ? window.location.origin : undefined
+                        )
+                      }
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 font-bold text-[#0B1F3A] cursor-pointer"
                     >
                       <Printer size={13} />
-                      <span>Print</span>
+                      <span>{language === 'ta' ? 'அச்சிடு' : 'Print'}</span>
                     </button>
                   </>
                 )}
@@ -173,6 +211,14 @@ export const EmployeeOfferPortalPage: React.FC = () => {
             </div>
 
             <div className="p-6 space-y-5">
+              {/* Official Bilingual Offer Letter Full View */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
+                <iframe
+                  title={`Official Offer Letter ${offer.offerReference}`}
+                  srcDoc={buildOfferLetterPrintHtml(offer, company, language)}
+                  className="w-full h-[480px] bg-white border-0"
+                />
+              </div>
               {/* Role & Joining Summary */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-[#FAF8F3] border border-[#E6D5A7] rounded-xl p-4">
                 <div><span className="text-slate-500 block">Designation</span><strong className="text-[#0B1F3A]">{offer.designation}</strong></div>

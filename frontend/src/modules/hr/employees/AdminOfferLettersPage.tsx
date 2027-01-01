@@ -42,6 +42,13 @@ import {
 } from '../../../services/onboardingOfferService';
 import type { OfferLetterRecord } from '../../../types/offerLetter.types';
 import { HREmployeeHeaderBar, useHREmployeeSync } from './HREmployeeShared';
+import type { AppDocLanguage } from '../../../utils/documentLanguage';
+import { DocumentLanguageToggle } from '../../../components/common/DocumentLanguageToggle';
+import {
+  buildOfferLetterPrintHtml,
+  downloadBilingualOfferLetterPdf,
+  printBilingualOfferLetter,
+} from '../../../utils/offerLetterPrintTemplate';
 
 export const AdminOfferLettersPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
@@ -56,6 +63,8 @@ export const AdminOfferLettersPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedOffer, setSelectedOffer] = useState<OfferLetterRecord | null>(null);
+  const [offerLanguage, setOfferLanguage] = useState<AppDocLanguage>('en');
+  const [isGeneratingOfferPdf, setIsGeneratingOfferPdf] = useState(false);
   const [reviseTarget, setReviseTarget] = useState<OfferLetterRecord | null>(null);
   const [reviseBase, setReviseBase] = useState('');
   const [reviseDesignation, setReviseDesignation] = useState('');
@@ -126,9 +135,26 @@ export const AdminOfferLettersPage: React.FC = () => {
   ];
 
   const handlePrintPdf = (offer: OfferLetterRecord) => {
-    if (!offer.pdfDataUrl || typeof window === 'undefined') return;
-    const win = window.open(offer.pdfDataUrl, '_blank', 'noopener,noreferrer');
-    win?.print?.();
+    void printBilingualOfferLetter(
+      offer,
+      config,
+      offerLanguage,
+      typeof window !== 'undefined' ? window.location.origin : undefined
+    );
+  };
+
+  const handleDownloadOfferPdf = async (offer: OfferLetterRecord) => {
+    setIsGeneratingOfferPdf(true);
+    try {
+      await downloadBilingualOfferLetterPdf(
+        offer,
+        config,
+        offerLanguage,
+        typeof window !== 'undefined' ? window.location.origin : undefined
+      );
+    } finally {
+      setIsGeneratingOfferPdf(false);
+    }
   };
 
   return (
@@ -142,8 +168,9 @@ export const AdminOfferLettersPage: React.FC = () => {
         }
         isSyncing={isSyncing}
         onSync={triggerSync}
-        actions={
+            actions={
           <div className="flex flex-wrap items-center gap-2">
+            <DocumentLanguageToggle language={offerLanguage} onChange={setOfferLanguage} variant="dark" />
             <button
               type="button"
               onClick={() => setShowAuditModal(true)}
@@ -337,14 +364,15 @@ export const AdminOfferLettersPage: React.FC = () => {
                         </button>
                         {o.pdfDataUrl && (
                           <>
-                            <a
-                              href={o.pdfDataUrl}
-                              download={o.pdfFileName}
-                              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-[#0B1F3A]"
-                              title="Download Official PDF"
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadOfferPdf(o)}
+                              disabled={isGeneratingOfferPdf}
+                              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-[#0B1F3A] cursor-pointer disabled:opacity-60"
+                              title={offerLanguage === 'ta' ? 'PDF பதிவிறக்கம் (தமிழ்)' : 'Download Official PDF'}
                             >
                               <Download size={13} />
-                            </a>
+                            </button>
                             <button
                               type="button"
                               onClick={() => handlePrintPdf(o)}
@@ -420,8 +448,8 @@ export const AdminOfferLettersPage: React.FC = () => {
         typeof document !== 'undefined' &&
         createPortal(
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 text-xs">
-              <div className="flex items-center justify-between border-b pb-3">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-4xl max-h-[92vh] overflow-y-auto p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
                 <div>
                   <h3 className="text-base font-extrabold text-[#0B1F3A]">
                     {selectedOffer.offerReference} — {selectedOffer.employeeName}
@@ -430,9 +458,20 @@ export const AdminOfferLettersPage: React.FC = () => {
                     Version v{selectedOffer.versionNo} • Status: {selectedOffer.status} • QR Code: {selectedOffer.verificationCode}
                   </p>
                 </div>
-                <button type="button" onClick={() => setSelectedOffer(null)} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
-                  <X size={16} />
-                </button>
+                <div className="flex items-center gap-2">
+                  <DocumentLanguageToggle
+                    language={offerLanguage}
+                    onChange={setOfferLanguage}
+                    variant="light"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOffer(null)}
+                    className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
@@ -444,17 +483,41 @@ export const AdminOfferLettersPage: React.FC = () => {
                 <div><span className="text-slate-500 block">Admin Authorized By</span><strong className="text-[#0B1F3A]">{selectedOffer.adminAuthorizedBy}</strong></div>
               </div>
 
+              {/* Bilingual Offer Letter Preview Frame */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
+                <iframe
+                  title={`Offer Letter Preview ${selectedOffer.offerReference}`}
+                  srcDoc={buildOfferLetterPrintHtml(selectedOffer, config, offerLanguage)}
+                  className="w-full h-[460px] bg-white border-0"
+                />
+              </div>
+
               <div className="flex flex-wrap gap-2">
-                {selectedOffer.pdfDataUrl && (
-                  <a
-                    href={selectedOffer.pdfDataUrl}
-                    download={selectedOffer.pdfFileName}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B1F3A] text-[#F5D061] font-bold"
-                  >
-                    <Download size={13} />
-                    <span>Download {selectedOffer.pdfFileName}</span>
-                  </a>
-                )}
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadOfferPdf(selectedOffer)}
+                  disabled={isGeneratingOfferPdf}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B1F3A] text-[#F5D061] font-bold cursor-pointer disabled:opacity-60"
+                >
+                  <Download size={13} />
+                  <span>
+                    {isGeneratingOfferPdf
+                      ? offerLanguage === 'ta'
+                        ? 'PDF உருவாகிறது...'
+                        : 'Generating PDF...'
+                      : offerLanguage === 'ta'
+                        ? 'PDF பதிவிறக்கம் (தமிழ்)'
+                        : `Download ${selectedOffer.pdfFileName}`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePrintPdf(selectedOffer)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 font-bold text-[#0B1F3A] cursor-pointer"
+                >
+                  <Printer size={13} />
+                  <span>{offerLanguage === 'ta' ? 'அச்சிடு (தமிழ்)' : 'Print Offer Letter'}</span>
+                </button>
                 <Link
                   to={`/offer-portal/${selectedOffer.verificationToken}`}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 font-bold text-[#0B1F3A]"

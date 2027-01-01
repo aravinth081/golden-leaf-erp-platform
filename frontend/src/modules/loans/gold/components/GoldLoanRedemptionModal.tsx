@@ -6,8 +6,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Printer, CheckCircle2, ShieldCheck, Lock, Clock, RotateCcw } from 'lucide-react';
+import { X, Printer, Download, Loader2, CheckCircle2, ShieldCheck, Lock, Clock, RotateCcw } from 'lucide-react';
 import { type GoldLoanRecord } from '../../../../types/goldLoan.types';
+import type { AppDocLanguage } from '../../../../utils/documentLanguage';
+import { DocumentLanguageToggle } from '../../../../components/common/DocumentLanguageToggle';
+import { downloadHtmlStringAsA4Pdf, openHtmlPrintWindow } from '../../../../utils/documentHtmlPdf';
 import { goldLoanService } from '../../../../services/goldLoanService';
 import {
   isAuthorizedRateAdminRole,
@@ -257,6 +260,9 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
   const [adminPrecloseAction, setAdminPrecloseAction] = useState<AdminPrecloseAction>('POLICY');
   const [adminPrecloseCustomValue, setAdminPrecloseCustomValue] = useState<string>('');
   const [adminWaiverReason, setAdminWaiverReason] = useState<string>('');
+  const [language, setLanguage] = useState<AppDocLanguage>('en');
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const isTa = language === 'ta';
 
   useEffect(() => {
     const handleRateUpdate = () => setRateConfigVersion((v) => v + 1);
@@ -530,85 +536,128 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
     }
   };
 
-  const handlePrint = () => {
-    const printWindow = window.open('', '_blank', 'width=800,height=900');
-    if (!printWindow) {
-      window.print();
-      return;
-    }
-    printWindow.document.write(`
+  const buildReleaseSlipHtml = (lang: AppDocLanguage = language): string => {
+    const ta = lang === 'ta';
+    const closureLabel =
+      loan.redemption?.closureType === 'PRECLOSE'
+        ? Number(loan.redemption?.preclosureChargeAmount ?? preclosureChargeAmount) === 0
+          ? ta
+            ? 'முன்கூட்டியே முடிப்பு (தள்ளுபடி — ₹0)'
+            : 'Preclose (Waived — ₹0)'
+          : loan.redemption?.preclosureChargeMode === 'FLAT'
+            ? ta
+              ? `முன்கூட்டியே முடிப்பு (நிலையான கட்டணம் ₹${Number(loan.redemption?.preclosureChargeAmount || preclosureChargeAmount).toLocaleString('en-IN')})`
+              : `Preclose (Flat ₹${Number(loan.redemption?.preclosureChargeAmount || preclosureChargeAmount).toLocaleString('en-IN')})`
+            : ta
+              ? `முன்கூட்டியே முடிப்பு (${loan.redemption?.preclosureChargePercent ?? preclosureChargePercent}% கட்டணம்)`
+              : `Preclose (${loan.redemption?.preclosureChargePercent ?? preclosureChargePercent}% Charge)`
+        : ta
+          ? 'முதிர்வு முடிப்பு (0% கட்டணம்)'
+          : 'Maturity Close (0% Charge)';
+
+    const taAuthorityLabel =
+      releaseAuthorityLabel === 'Admin' ? 'நிர்வாகி (Admin)' : 'கிளை மேலாளர் (Branch Manager)';
+
+    return `
       <!DOCTYPE html>
-      <html>
+      <html lang="${ta ? 'ta' : 'en'}">
         <head>
           <title>Ornament Release Slip - ${loan.id}</title>
           <style>
             @page { size: A4 portrait; margin: 12mm; }
             * { box-sizing: border-box; margin: 0; padding: 0; }
-            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0B1F3A; background: #fff; padding: 24px; font-size: 11px; line-height: 1.5; }
+            body { font-family: ${ta ? "'Noto Sans Tamil', 'Nirmala UI', 'Latha', sans-serif" : "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"}; color: #0B1F3A; background: #fff; padding: 24px; font-size: ${ta ? '10.5px' : '11px'}; line-height: 1.5; }
             .header-bar { border-bottom: 2.5px solid #0B1F3A; padding-bottom: 12px; margin-bottom: 16px; text-align: center; }
             .brand-name { font-size: 18px; font-weight: 900; color: #0B1F3A; letter-spacing: 0.4px; }
             .brand-sub { font-size: 10px; font-weight: 700; color: #9A7209; margin-top: 3px; }
             .badge { display: inline-block; background: #0B1F3A; color: #F5D061; font-size: 8.5px; font-weight: 800; padding: 4px 12px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 12px; }
-            .meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 12px; margin-bottom: 16px; }
+            .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 12px; margin-bottom: 16px; }
             .meta-label { font-size: 8.5px; font-weight: 800; color: #64748B; text-transform: uppercase; margin-bottom: 2px; display: block; }
-            .meta-val { font-size: 12px; font-weight: 800; color: #0B1F3A; }
-            .statement { padding: 16px; background: #FFFBEB; border: 1.5px solid #D97706; border-radius: 10px; color: #78350F; font-style: italic; margin-bottom: 24px; font-size: 11.5px; }
-            .sig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; border-top: 2px solid #0B1F3A; padding-top: 16px; text-align: center; }
-            .sig-card { border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px; height: 122px; display: flex; flex-direction: column; justify-content: space-between; }
+            .meta-val { font-size: 11px; font-weight: 800; color: #0B1F3A; }
+            .statement { padding: 16px; background: #FFFBEB; border: 1.5px solid #D97706; border-radius: 10px; color: #78350F; font-style: italic; margin-bottom: 24px; font-size: 11px; }
+            .sig-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; border-top: 2px solid #0B1F3A; padding-top: 16px; text-align: center; }
+            .sig-card { border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px; height: 128px; display: flex; flex-direction: column; justify-content: space-between; }
             .footer { margin-top: 24px; text-align: center; font-size: 8.5px; color: #94A3B8; border-top: 1px dashed #CBD5E1; padding-top: 8px; }
           </style>
         </head>
         <body>
           <div class="header-bar">
-            <div class="brand-name">GOLDENLEAF FINANCE LIMITED</div>
-            <div class="brand-sub">Branch Office: ${loan.branchName || 'Main Branch'} | Safe Custody Vault Register</div>
+            <div class="brand-name">${ta ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்' : 'GOLDENLEAF FINANCE LIMITED'}</div>
+            <div class="brand-sub">${
+              ta
+                ? `கிளை அலுவலகம்: ${loan.branchName || 'தலைமை கிளை'} | பாதுகாப்புப் பெட்டகப் பதிவேடு`
+                : `Branch Office: ${loan.branchName || 'Main Branch'} | Safe Custody Vault Register`
+            }</div>
           </div>
           <div style="text-align: center;">
-            <span class="badge">PART B: GOLD ORNAMENT REDEMPTION & SAFE VAULT RELEASE ACKNOWLEDGMENT</span>
+            <span class="badge">${
+              ta
+                ? 'பகுதி B: தங்க நகை மீட்பு மற்றும் பாதுகாப்புப் பெட்டக விடுவிப்பு ஒப்புதல்'
+                : 'PART B: GOLD ORNAMENT REDEMPTION & SAFE VAULT RELEASE ACKNOWLEDGMENT'
+            }</span>
           </div>
-          <div class="meta-grid" style="grid-template-columns: repeat(4, 1fr);">
-            <div><span class="meta-label">Redemption Date</span><div class="meta-val">${loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}</div></div>
-            <div><span class="meta-label">Closure Type</span><div class="meta-val">${loan.redemption?.closureType === 'PRECLOSE' ? (Number(loan.redemption?.preclosureChargeAmount ?? preclosureChargeAmount) === 0 ? 'Preclose (Waived — ₹0)' : loan.redemption?.preclosureChargeMode === 'FLAT' ? `Preclose (Flat ₹${Number(loan.redemption?.preclosureChargeAmount || preclosureChargeAmount).toLocaleString('en-IN')})` : `Preclose (${loan.redemption?.preclosureChargePercent ?? preclosureChargePercent}% Charge)`) : 'Maturity Close (0% Charge)'}</div></div>
-            <div><span class="meta-label">Total Amount Paid</span><div class="meta-val" style="color: #065F46;">₹${Number(loan.redemption?.totalSettledAmount || totalSettlement).toLocaleString('en-IN')}.00</div></div>
-            <div><span class="meta-label">Receipt Number</span><div class="meta-val" style="font-family: monospace;">${loan.redemption?.receiptNo || 'REC-SETTLED'}</div></div>
+          <div class="meta-grid">
+            <div><span class="meta-label">${ta ? 'மீட்பு தேதி' : 'Redemption Date'}</span><div class="meta-val">${loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}</div></div>
+            <div><span class="meta-label">${ta ? 'முடிப்பு வகை' : 'Closure Type'}</span><div class="meta-val">${closureLabel}</div></div>
+            <div><span class="meta-label">${ta ? 'செலுத்திய மொத்தத் தொகை' : 'Total Amount Paid'}</span><div class="meta-val" style="color: #065F46;">₹${Number(loan.redemption?.totalSettledAmount || totalSettlement).toLocaleString('en-IN')}.00</div></div>
+            <div><span class="meta-label">${ta ? 'ரசீது எண்' : 'Receipt Number'}</span><div class="meta-val" style="font-family: monospace;">${loan.redemption?.receiptNo || 'REC-SETTLED'}</div></div>
           </div>
           <div class="statement">
-            "I, <strong>${loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No. <strong>${loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all <strong>${totals.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight: <strong>${totals.totalGrossWeightGrams.toFixed(3)}g</strong> / Net Gold: <strong>${totals.totalNetWeightGrams.toFixed(3)}g</strong>) from Sealed Packet No. <strong>${loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
+            ${
+              ta
+                ? `"நான், <strong>${loan.customerName}</strong>, எனது தங்க நகை கடன் கணக்கு எண் <strong>${loan.id}</strong>-க்கான முழுத் தொகையையும் செலுத்தி, அசல் அடமான ரசீதை ஒப்படைத்து, சீல் செய்யப்பட்ட பை எண் <strong>${loan.tamperProofPacketSerialNo}</strong>-ல் இருந்த எனது அடமான நகைகள் அனைத்தையும் (<strong>${totals.totalQuantity} உருப்படிகள்</strong>, மொத்த எடை: <strong>${totals.totalGrossWeightGrams.toFixed(3)}g</strong> / நிகர தங்கம்: <strong>${totals.totalNetWeightGrams.toFixed(3)}g</strong>) நல்ல நிலையில் முழுமையாகப் பெற்றுக்கொண்டேன் என உறுதிப்படுத்துகிறேன்."`
+                : `"I, <strong>${loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No. <strong>${loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all <strong>${totals.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight: <strong>${totals.totalGrossWeightGrams.toFixed(3)}g</strong> / Net Gold: <strong>${totals.totalNetWeightGrams.toFixed(3)}g</strong>) from Sealed Packet No. <strong>${loan.tamperProofPacketSerialNo}</strong> in good and intact condition."`
+            }
           </div>
-          <div class="sig-grid" style="grid-template-columns: repeat(3, 1fr);">
+          <div class="sig-grid">
             <div class="sig-card">
               <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
-                <span class="meta-label" style="display: block; color: #0B1F3A;">Customer</span>
+                <span class="meta-label" style="display: block; color: #0B1F3A;">${ta ? 'வாடிக்கையாளர்' : 'Customer'}</span>
                 <strong style="font-size: 10px; color: #64748B; font-weight: 600;">${loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}</strong>
               </div>
             </div>
             <div class="sig-card">
               <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
-                <span class="meta-label" style="display: block; color: #0B1F3A;">${releaseAuthorityLabel}</span>
+                <span class="meta-label" style="display: block; color: #0B1F3A;">${ta ? taAuthorityLabel : releaseAuthorityLabel}</span>
                 <strong style="font-size: 10px; color: transparent; visibility: hidden;">&nbsp;</strong>
               </div>
             </div>
             <div class="sig-card" style="border: 2px solid #0B1F3A; background: #FFFDF7;">
               <img src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" style="width: 64px; height: 64px; object-fit: contain; margin: 2px auto; display: block;" />
               <div style="margin-top: auto; border-top: 1px solid #475569; padding-top: 6px;">
-                <span class="meta-label" style="display: block; color: #0B1F3A;">Authorised By</span>
-                <strong style="font-size: 10px; color: #64748B; font-weight: 600;">Golden Leaf Finance</strong>
+                <span class="meta-label" style="display: block; color: #0B1F3A;">${ta ? 'அங்கீகரித்தவர்' : 'Authorised By'}</span>
+                <strong style="font-size: 10px; color: #64748B; font-weight: 600;">${ta ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'Golden Leaf Finance'}</strong>
               </div>
             </div>
           </div>
           <div class="footer">
-            Golden Leaf Finance Pvt. Ltd. • Official Redemption & Release Record • Digitally Generated on ${new Date().toLocaleString('en-IN')}
+            ${
+              ta
+                ? 'கோல்டன் லீஃப் பைனான்ஸ் பிரைவேட் லிமிடெட் • அதிகாரப்பூர்வ நகை மீட்பு & விடுவிப்பு ஆவணம்'
+                : 'Golden Leaf Finance Pvt. Ltd. • Official Redemption & Release Record'
+            } • ${new Date().toLocaleString('en-IN')}
           </div>
-          <script>
-            window.onload = function() {
-              window.print();
-              window.onafterprint = function() { window.close(); };
-            };
-          </script>
         </body>
       </html>
-    `);
-    printWindow.document.close();
+    `;
+  };
+
+  const handlePrint = () => {
+    openHtmlPrintWindow(buildReleaseSlipHtml(language));
+  };
+
+  const handleDownloadPdf = async () => {
+    setIsDownloadingPdf(true);
+    try {
+      const safeId = (loan.id || 'GOLD').replace(/[^A-Za-z0-9_-]/g, '_');
+      await downloadHtmlStringAsA4Pdf(
+        buildReleaseSlipHtml(language),
+        `Gold_Release_Slip_${safeId}${isTa ? '_TA' : ''}.pdf`,
+        { singlePage: true }
+      );
+    } finally {
+      setIsDownloadingPdf(false);
+    }
   };
 
   const modalContent = (
@@ -655,16 +704,28 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
               {isAlreadyRedeemed && (
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
-                >
-                  <Printer size={14} />
-                  <span>Print Release Slip</span>
-                </button>
+                <>
+                  <DocumentLanguageToggle language={language} onChange={setLanguage} variant="dark" />
+                  <button
+                    type="button"
+                    disabled={isDownloadingPdf}
+                    onClick={handleDownloadPdf}
+                    className="px-3 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E0BC46] text-[#0B1F3A] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap disabled:opacity-60"
+                  >
+                    {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                    <span>{isDownloadingPdf ? (isTa ? 'உருவாகிறது...' : 'Generating...') : isTa ? 'PDF பதிவிறக்கம்' : 'Download PDF'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
+                  >
+                    <Printer size={14} />
+                    <span>{isTa ? 'ரசீது அச்சிடு' : 'Print Release Slip'}</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -1095,54 +1156,83 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
               <div className="border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 bg-white shadow-2xs">
                 <div className="text-center border-b border-slate-200 pb-3">
                   <span className="text-[10px] font-bold uppercase tracking-wider bg-[#0B1F3A] text-[#F5D061] px-3.5 py-1 rounded-full">
-                    PART B: GOLD ORNAMENT REDEMPTION & SAFE VAULT RELEASE ACKNOWLEDGMENT
+                    {isTa
+                      ? 'பகுதி B: தங்க நகை மீட்பு மற்றும் பாதுகாப்புப் பெட்டக விடுவிப்பு ஒப்புதல்'
+                      : 'PART B: GOLD ORNAMENT REDEMPTION & SAFE VAULT RELEASE ACKNOWLEDGMENT'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-[11px] bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                   <div>
-                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Redemption Date</span>
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">
+                      {isTa ? 'மீட்பு தேதி' : 'Redemption Date'}
+                    </span>
                     <strong className="text-[#0B1F3A]">
                       {loan.redemption?.redemptionDate || new Date().toLocaleString('en-IN')}
                     </strong>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Closure Type</span>
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">
+                      {isTa ? 'முடிப்பு வகை' : 'Closure Type'}
+                    </span>
                     <strong className="text-[#0B1F3A]">
                       {loan.redemption?.closureType === 'PRECLOSE'
                         ? Number(loan.redemption?.preclosureChargeAmount || 0) === 0
-                          ? 'Preclose (Waived — ₹0)'
+                          ? isTa
+                            ? 'முன்கூட்டியே முடிப்பு (தள்ளுபடி — ₹0)'
+                            : 'Preclose (Waived — ₹0)'
                           : loan.redemption?.preclosureChargeMode === 'FLAT'
-                            ? `Preclose (Flat: ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
-                            : `Preclose (${loan.redemption?.preclosureChargePercent ?? 1}%: ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
-                        : 'Maturity Close (0% Charge)'}
+                            ? `${isTa ? 'முன்கூட்டியே முடிப்பு (நிலையான கட்டணம்:' : 'Preclose (Flat:'} ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
+                            : `${isTa ? 'முன்கூட்டியே முடிப்பு' : 'Preclose'} (${loan.redemption?.preclosureChargePercent ?? 1}%: ₹${Number(loan.redemption?.preclosureChargeAmount || 0).toLocaleString('en-IN')})`
+                        : isTa
+                          ? 'முதிர்வு முடிப்பு (0% கட்டணம்)'
+                          : 'Maturity Close (0% Charge)'}
                     </strong>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Total Settled</span>
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">
+                      {isTa ? 'செலுத்திய மொத்தத் தொகை' : 'Total Settled'}
+                    </span>
                     <strong className="text-emerald-800 font-mono text-sm tabular-nums">
                       ₹{Number(loan.redemption?.totalSettledAmount || totalSettlement).toLocaleString('en-IN')}.00
                     </strong>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-[9px] uppercase font-bold">Receipt Number</span>
+                    <span className="text-slate-500 block text-[9px] uppercase font-bold">
+                      {isTa ? 'ரசீது எண்' : 'Receipt Number'}
+                    </span>
                     <strong className="font-mono text-[#0B1F3A]">{loan.redemption?.receiptNo}</strong>
                   </div>
                 </div>
 
                 <div className="p-4 bg-amber-50/70 border border-amber-300 rounded-xl leading-relaxed text-slate-800 italic text-[11px]">
-                  "I, <strong>{loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No.{' '}
-                  <strong className="font-mono">{loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all{' '}
-                  <strong>{totals.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight:{' '}
-                  <strong>{totals.totalGrossWeightGrams.toFixed(3)}g</strong> / Net Gold:{' '}
-                  <strong>{totals.totalNetWeightGrams.toFixed(3)}g</strong>) from Sealed Packet No.{' '}
-                  <strong className="font-mono">{loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
+                  {isTa ? (
+                    <>
+                      "நான், <strong>{loan.customerName}</strong>, எனது தங்க நகை கடன் கணக்கு எண்{' '}
+                      <strong className="font-mono">{loan.id}</strong>-க்கான முழுத் தொகையையும் செலுத்தி, அசல் அடமான ரசீதை ஒப்படைத்து, சீல் செய்யப்பட்ட பை எண்{' '}
+                      <strong className="font-mono">{loan.tamperProofPacketSerialNo}</strong>-ல் இருந்த எனது அடமான நகைகள் அனைத்தையும் (
+                      <strong>{totals.totalQuantity} உருப்படிகள்</strong>, மொத்த எடை:{' '}
+                      <strong>{totals.totalGrossWeightGrams.toFixed(3)}g</strong> / நிகர தங்கம்:{' '}
+                      <strong>{totals.totalNetWeightGrams.toFixed(3)}g</strong>) நல்ல நிலையில் பெற்றுக்கொண்டேன் என உறுதிப்படுத்துகிறேன்."
+                    </>
+                  ) : (
+                    <>
+                      "I, <strong>{loan.customerName}</strong>, confirm that I have repaid my Gold Loan Account No.{' '}
+                      <strong className="font-mono">{loan.id}</strong> in full, surrendered my original Pawn Ticket, and received back all{' '}
+                      <strong>{totals.totalQuantity} pieces</strong> of my pledged gold ornaments (Gross Weight:{' '}
+                      <strong>{totals.totalGrossWeightGrams.toFixed(3)}g</strong> / Net Gold:{' '}
+                      <strong>{totals.totalNetWeightGrams.toFixed(3)}g</strong>) from Sealed Packet No.{' '}
+                      <strong className="font-mono">{loan.tamperProofPacketSerialNo}</strong> in good and intact condition."
+                    </>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t-2 border-[#0B1F3A] text-center">
                   <div className="border border-slate-300 rounded-xl p-3 min-h-[142px] flex flex-col justify-end bg-slate-50/50">
                     <div className="border-t border-slate-500 pt-1.5">
-                      <span className="text-[11px] font-bold text-[#0B1F3A] block">Customer</span>
+                      <span className="text-[11px] font-bold text-[#0B1F3A] block">
+                        {isTa ? 'வாடிக்கையாளர்' : 'Customer'}
+                      </span>
                       <strong className="text-[10px] text-slate-500 truncate block font-medium">
                         {loan.redemption?.borrowerAcknowledgedSignature || loan.customerName}
                       </strong>
@@ -1152,7 +1242,11 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                   <div className="border border-slate-300 rounded-xl p-3 min-h-[142px] flex flex-col justify-end bg-slate-50/50">
                     <div className="border-t border-slate-500 pt-1.5">
                       <span className="text-[11px] font-bold text-[#0B1F3A] block">
-                        {releaseAuthorityLabel}
+                        {isTa
+                          ? releaseAuthorityLabel === 'Admin'
+                            ? 'நிர்வாகி (Admin)'
+                            : 'கிளை மேலாளர் (Branch Manager)'
+                          : releaseAuthorityLabel}
                       </span>
                       <span className="text-[10px] invisible block select-none" aria-hidden="true">
                         &nbsp;
@@ -1172,9 +1266,11 @@ export const GoldLoanRedemptionModal: React.FC<GoldLoanRedemptionModalProps> = (
                       className="w-18 h-18 object-contain mx-auto my-auto pointer-events-none select-none"
                     />
                     <div className="border-t border-slate-500 pt-1.5">
-                      <span className="text-[11px] font-bold text-[#0B1F3A] block">Authorised By</span>
+                      <span className="text-[11px] font-bold text-[#0B1F3A] block">
+                        {isTa ? 'அங்கீகரித்தவர்' : 'Authorised By'}
+                      </span>
                       <strong className="text-[10px] text-slate-500 truncate block font-medium">
-                        Golden Leaf Finance
+                        {isTa ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'Golden Leaf Finance'}
                       </strong>
                     </div>
                   </div>

@@ -9,6 +9,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
   Printer,
+  Download,
+  Loader2,
   FileText,
   CalendarDays,
   Scale,
@@ -27,7 +29,11 @@ import {
   type BusinessLoanDocLanguage,
   type BusinessLoanDocumentSection,
 } from '../../../../utils/businessLoanSchedule';
-import { printBusinessLoanDocument } from '../../../../utils/businessLoanPrintTemplate';
+import {
+  buildBusinessLoanPrintHtml,
+  printBusinessLoanDocument,
+} from '../../../../utils/businessLoanPrintTemplate';
+import { downloadHtmlStringAsA4Pdf } from '../../../../utils/documentHtmlPdf';
 import { OFFICIAL_SEAL_URL } from '../../../../utils/officialSealDataUrl';
 import { GOLDEN_LEAF_LOGO_DATA_URL } from '../../../../utils/logoDataUrl';
 import { getStoredBranches } from '../../../../services/branchService';
@@ -89,6 +95,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
   const [activeSection, setActiveSection] = useState<BusinessLoanDocumentSection>(initialSection);
   const [language, setLanguage] = useState<BusinessLoanDocLanguage>('en');
   const [showAllScheduleRows, setShowAllScheduleRows] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -130,11 +137,26 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
   const declarations =
     language === 'ta' ? ELECTRONIC_RECORD_DECLARATIONS.ta : ELECTRONIC_RECORD_DECLARATIONS.en;
   const formatINR = (v: number) => `₹${Math.round(v || 0).toLocaleString('en-IN')}.00`;
+  const isTa = language === 'ta';
   const explainedLang =
     language === 'ta' ? 'Tamil (தமிழ்)' : language === 'bilingual' ? 'English & Tamil' : 'English';
 
   const handlePrint = () => {
     printBusinessLoanDocument(loan, { section: activeSection, language });
+  };
+
+  const handleDownloadPDF = async () => {
+    setIsDownloadingPdf(true);
+    try {
+      const safeId = (loan.id || 'BIZ_LOAN').replace(/[^A-Za-z0-9_-]/g, '_');
+      const suffix = language === 'ta' ? '_TA' : language === 'bilingual' ? '_BILINGUAL' : '';
+      await downloadHtmlStringAsA4Pdf(
+        buildBusinessLoanPrintHtml(loan, { section: activeSection, language }),
+        `Business_Loan_Pack_${safeId}_${activeSection}${suffix}.pdf`
+      );
+    } finally {
+      setIsDownloadingPdf(false);
+    }
   };
 
   const modalContent = (
@@ -164,14 +186,35 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 self-start sm:self-auto">
+              <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleDownloadPDF}
+                  disabled={isDownloadingPdf}
+                  className="px-3.5 py-2 rounded-xl bg-[#FAF8F3] hover:bg-[#F3EBD3] text-[#0B1F3A] border border-[#D4AF37]/60 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs transition-all min-h-[38px] disabled:opacity-60"
+                >
+                  {isDownloadingPdf ? (
+                    <Loader2 size={14} className="animate-spin text-[#8C6808]" />
+                  ) : (
+                    <Download size={14} className="text-[#8C6808]" />
+                  )}
+                  <span>
+                    {isDownloadingPdf
+                      ? isTa
+                        ? 'PDF உருவாகிறது...'
+                        : 'Generating...'
+                      : isTa
+                        ? 'PDF பதிவிறக்கம்'
+                        : 'Download PDF'}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={handlePrint}
                   className="px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#132c4e] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm transition-all min-h-[38px]"
                 >
                   <Printer size={14} />
-                  <span>{PRINT_BUTTON_LABELS[activeSection]}</span>
+                  <span>{isTa ? 'ஆவணம் அச்சிடு' : PRINT_BUTTON_LABELS[activeSection]}</span>
                 </button>
                 <button
                   type="button"
@@ -188,15 +231,19 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
-                  { id: 'all' as const, label: 'Complete Pack' },
-                  { id: 'sanction' as const, label: '1. Sanction & KFS' },
+                  { id: 'all' as const, label: isTa ? 'முழுத் தொகுப்பு' : 'Complete Pack' },
+                  { id: 'sanction' as const, label: isTa ? '1. அனுமதி & KFS' : '1. Sanction & KFS' },
                   {
                     id: 'schedule' as const,
-                    label: `2. Repayment Schedule (${schedule.rows.length})`,
+                    label: isTa
+                      ? `2. தவணை அட்டவணை (${schedule.rows.length})`
+                      : `2. Repayment Schedule (${schedule.rows.length})`,
                   },
                   {
                     id: 'terms' as const,
-                    label: `3. Terms & Conditions (${dynamicClauses.length})`,
+                    label: isTa
+                      ? `3. விதிகள் & நிபந்தனைகள் (${dynamicClauses.length})`
+                      : `3. Terms & Conditions (${dynamicClauses.length})`,
                   },
                 ].map((tab) => {
                   const isActive = activeSection === tab.id;
@@ -217,28 +264,26 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 })}
               </div>
 
-              {showTerms && (
-                <div className="inline-flex items-center rounded-xl bg-white border border-gray-200 p-0.5 text-[11px] font-bold">
-                  {[
-                    { id: 'en' as const, label: 'EN' },
-                    { id: 'ta' as const, label: 'தமிழ்' },
-                    { id: 'bilingual' as const, label: 'EN + தமிழ்' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setLanguage(opt.id)}
-                      className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                        language === opt.id
-                          ? 'bg-[#D4AF37] text-[#0B1F3A]'
-                          : 'text-gray-600 hover:text-[#0B1F3A]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="inline-flex items-center rounded-xl bg-white border border-gray-300 p-0.5 text-[11px] font-bold shadow-2xs">
+                {[
+                  { id: 'en' as const, label: 'English' },
+                  { id: 'ta' as const, label: 'தமிழ்' },
+                  { id: 'bilingual' as const, label: 'EN + தமிழ்' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLanguage(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      language === opt.id
+                        ? 'bg-[#0B1F3A] text-[#F5D061]'
+                        : 'text-gray-600 hover:text-[#0B1F3A]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -258,7 +303,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                     </div>
                     <div className="p-3 sm:px-4 text-center sm:text-left">
                       <h1 className="text-lg font-extrabold tracking-tight text-[#0B1F3A] uppercase leading-tight">
-                        GOLDEN LEAF FINANCE LIMITED
+                        {isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்' : 'GOLDEN LEAF FINANCE LIMITED'}
                       </h1>
                       <p className="text-xs font-semibold text-slate-700 mt-0.5">
                         Email: <strong className="text-[#0B1F3A]">{SANCTION_TEMPLATE_METADATA.contactEmail}</strong>
@@ -269,34 +314,44 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                     </div>
                     <div className="p-3 bg-[#0B1F3A] text-white h-full flex flex-col justify-center">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#F5D061]">
-                        LOAN SANCTION REFERENCE
+                        {isTa ? 'கடன் அனுமதி குறிப்பு' : 'LOAN SANCTION REFERENCE'}
                       </div>
                       <div className="text-xs font-mono font-bold mt-1">
-                        A/C: {mappedSanction.loanAccountNo}
+                        {isTa ? 'கணக்கு' : 'A/C'}: {mappedSanction.loanAccountNo}
                       </div>
                       <div className="text-[11px] font-mono text-slate-200 mt-0.5">
-                        Date: <strong className="text-white">{mappedSanction.sanctionDate}</strong>
+                        {isTa ? 'தேதி' : 'Date'}: <strong className="text-white">{mappedSanction.sanctionDate}</strong>
                       </div>
                     </div>
                   </div>
 
                   <div className="mt-3 pt-2 pb-2.5 border-b-2 border-[#0B1F3A] text-center">
                     <h2 className="text-sm font-extrabold uppercase tracking-wide text-[#0B1F3A]">
-                      SCHEDULE OF CHARGES CUM SANCTION LETTER / MOST IMPORTANT DOCUMENT (MID)
+                      {isTa
+                        ? 'கட்டண அட்டவணை மற்றும் கடன் அனுமதி கடிதம் / மிக முக்கியமான ஆவணம் (MID)'
+                        : 'SCHEDULE OF CHARGES CUM SANCTION LETTER / MOST IMPORTANT DOCUMENT (MID)'}
                     </h2>
                     <p className="text-xs text-slate-600 font-semibold mt-0.5">
-                      Terms applicable to {mappedSanction.applicantName} (Application No: {mappedSanction.applicationFormNo})
+                      {isTa
+                        ? `${mappedSanction.applicantName} அவர்களுக்குப் பொருந்தும் விதிகள் (விண்ணப்ப எண்: ${mappedSanction.applicationFormNo})`
+                        : `Terms applicable to ${mappedSanction.applicantName} (Application No: ${mappedSanction.applicationFormNo})`}
                     </p>
                   </div>
                 </header>
 
                 <div className="px-3.5 py-2.5 rounded-xl bg-[#FAF8F3] border border-[#E6D5A7] text-[11.5px] leading-relaxed text-slate-700">
-                  <strong className="text-[#0B1F3A]">Regulatory Notice and Voluntary Insurance:</strong>{' '}
-                  Insurance is not mandatory and is offered only to borrowers who voluntarily opt for it. If the loan is cancelled, the linked policy will be cancelled as per the insurer’s terms. Golden Leaf Finance may receive facilitation fees as permitted under applicable RBI/IRDAI guidelines.
+                  <strong className="text-[#0B1F3A]">
+                    {isTa ? 'ஒழுங்குமுறை அறிவிப்பு மற்றும் விருப்ப காப்பீடு:' : 'Regulatory Notice and Voluntary Insurance:'}
+                  </strong>{' '}
+                  {isTa
+                    ? 'காப்பீடு கட்டாயமில்லை; வாடிக்கையாளர்கள் தானாக முன்வந்து தேர்வு செய்தால் மட்டுமே வழங்கப்படும். கடன் ரத்து செய்யப்பட்டால், இணைக்கப்பட்ட காப்பீடும் காப்பீட்டு நிறுவனத்தின் விதிப்படி ரத்து செய்யப்படும். RBI/IRDAI விதிகளின்படி அனுமதிக்கப்பட்ட சேவைக் கட்டணத்தை கோல்டன் லீஃப் பைனான்ஸ் பெறலாம்.'
+                    : 'Insurance is not mandatory and is offered only to borrowers who voluntarily opt for it. If the loan is cancelled, the linked policy will be cancelled as per the insurer’s terms. Golden Leaf Finance may receive facilitation fees as permitted under applicable RBI/IRDAI guidelines.'}
                 </div>
 
                 <div className="text-xs font-extrabold uppercase tracking-wider text-[#0B1F3A] border-b border-slate-300 pb-1.5">
-                  SECTION 1: LOAN PARTICULARS AND SCHEDULE OF CHARGES
+                  {isTa
+                    ? 'பிரிவு 1: கடன் விவரங்கள் மற்றும் கட்டண அட்டவணை'
+                    : 'SECTION 1: LOAN PARTICULARS AND SCHEDULE OF CHARGES'}
                 </div>
 
                 <div className="border border-slate-300 rounded-xl overflow-hidden bg-white shadow-2xs">
@@ -304,10 +359,10 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                     <thead>
                       <tr className="bg-[#0B1F3A] text-white uppercase text-[10px] tracking-wider">
                         <th className="py-2.5 px-4 text-left w-[60%]">
-                          Loan Details &amp; Charge Particulars
+                          {isTa ? 'கடன் விவரங்கள் & கட்டணப் பட்டியல்' : 'Loan Details & Charge Particulars'}
                         </th>
                         <th className="py-2.5 px-4 text-right text-[#F5D061] w-[40%]">
-                          Particulars / Amount (INR)
+                          {isTa ? 'விவரங்கள் / தொகை (₹)' : 'Particulars / Amount (INR)'}
                         </th>
                       </tr>
                     </thead>
@@ -317,51 +372,51 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                           colSpan={2}
                           className="py-2 px-4 text-[10px] font-bold uppercase tracking-wider text-[#0B1F3A] border-l-4 border-l-[#D4AF37]"
                         >
-                          Loan Details
+                          {isTa ? 'கடன் விவரங்கள்' : 'Loan Details'}
                         </td>
                       </tr>
                       {[
                         {
-                          label: 'Name of Applicant',
+                          label: isTa ? 'விண்ணப்பதாரர் பெயர்' : 'Name of Applicant',
                           val: mappedSanction.applicantName,
                           valClass: 'font-bold text-[#0B1F3A]',
                         },
                         {
-                          label: 'Co-applicant 1',
-                          val: mappedSanction.coApplicant1Name || 'None',
+                          label: isTa ? 'இணை விண்ணப்பதாரர் 1' : 'Co-applicant 1',
+                          val: mappedSanction.coApplicant1Name || (isTa ? 'இல்லை' : 'None'),
                         },
                         {
-                          label: 'Co-applicant 2',
-                          val: mappedSanction.coApplicant2Name || 'None',
+                          label: isTa ? 'இணை விண்ணப்பதாரர் 2' : 'Co-applicant 2',
+                          val: mappedSanction.coApplicant2Name || (isTa ? 'இல்லை' : 'None'),
                         },
                         {
-                          label: 'Loan Account Number',
+                          label: isTa ? 'கடன் கணக்கு எண்' : 'Loan Account Number',
                           val: mappedSanction.loanAccountNo,
                           valClass: 'font-bold text-[#0B1F3A]',
                         },
                         {
-                          label: 'Loan Product / Scheme',
+                          label: isTa ? 'கடன் திட்டம்' : 'Loan Product / Scheme',
                           val: mappedSanction.loanProduct,
                         },
                         {
-                          label: 'Tenure',
+                          label: isTa ? 'கடன் காலம்' : 'Tenure',
                           val: mappedSanction.tenureDisplay || `${mappedSanction.tenureMonths} months`,
                         },
                         {
-                          label: 'Repayment Frequency',
+                          label: isTa ? 'திரும்பச் செலுத்தும் முறை' : 'Repayment Frequency',
                           val: mappedSanction.repaymentFrequency,
                         },
                         {
-                          label: 'No. of Instalments',
+                          label: isTa ? 'தவணைகளின் எண்ணிக்கை' : 'No. of Instalments',
                           val: String(mappedSanction.numberOfEmis),
                         },
                         {
-                          label: 'Instalment Amount (EMI)',
+                          label: isTa ? 'தவணைத் தொகை (EMI)' : 'Instalment Amount (EMI)',
                           val: formatINR(mappedSanction.tentativeEmiAmount),
                           valClass: 'font-bold text-[#0B1F3A]',
                         },
                         {
-                          label: 'Loan Purpose',
+                          label: isTa ? 'கடனின் நோக்கம்' : 'Loan Purpose',
                           val: mappedSanction.loanPurpose,
                         },
                       ].map((row, idx) => (
@@ -381,55 +436,59 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                           colSpan={2}
                           className="py-2 px-4 text-[10px] font-bold uppercase tracking-wider text-[#0B1F3A] border-l-4 border-l-[#0B1F3A]"
                         >
-                          Rate and Charges
+                          {isTa ? 'வட்டி விகிதம் மற்றும் கட்டணங்கள்' : 'Rate and Charges'}
                         </td>
                       </tr>
                       {[
                         {
-                          label: `Rate of Interest (${mappedSanction.roiBasis || 'Fixed'}, reducing balance)`,
-                          val: `${mappedSanction.fixedRoi}% p.a.`,
+                          label: isTa
+                            ? `வட்டி விகிதம் (${mappedSanction.roiBasis || 'Fixed'}, குறைந்தபட்ச இருப்பு)`
+                            : `Rate of Interest (${mappedSanction.roiBasis || 'Fixed'}, reducing balance)`,
+                          val: isTa ? `${mappedSanction.fixedRoi}% ஆண்டுக்கு` : `${mappedSanction.fixedRoi}% p.a.`,
                           valClass: 'font-bold text-emerald-700',
                         },
                         {
-                          label: 'Annual Percentage Rate (APR)',
-                          val: `${mappedSanction.aprPercent ?? mappedSanction.fixedRoi}% p.a.`,
+                          label: isTa ? 'ஆண்டு சதவீத விகிதம் (APR)' : 'Annual Percentage Rate (APR)',
+                          val: isTa
+                            ? `${mappedSanction.aprPercent ?? mappedSanction.fixedRoi}% ஆண்டுக்கு`
+                            : `${mappedSanction.aprPercent ?? mappedSanction.fixedRoi}% p.a.`,
                           valClass: 'font-bold text-[#0B1F3A]',
                         },
                         {
-                          label: 'Loan Amount Sanctioned (A)',
+                          label: isTa ? 'அனுமதிக்கப்பட்ட கடன் தொகை (A)' : 'Loan Amount Sanctioned (A)',
                           val: formatINR(mappedSanction.loanAmount),
                           labelClass: 'font-bold text-[#0B1F3A]',
                           valClass: 'font-extrabold text-emerald-800',
                         },
                         {
-                          label: 'Processing & Documentation Fee',
+                          label: isTa ? 'செயலாக்க & ஆவணக் கட்டணம்' : 'Processing & Documentation Fee',
                           val: formatINR(mappedSanction.documentationCharges),
                         },
                         {
-                          label: `Applicable Taxes on Fees`,
+                          label: isTa ? 'கட்டணங்கள் மீதான வரி (GST)' : 'Applicable Taxes on Fees',
                           val: formatINR(mappedSanction.gstOnCharges),
                         },
                         {
-                          label: 'Insurance Charge (Separate / Applicable)',
+                          label: isTa ? 'காப்பீட்டுக் கட்டணம் (பொருந்தினால்)' : 'Insurance Charge (Separate / Applicable)',
                           val: formatINR(mappedSanction.lifeInsurancePremium),
                         },
                         {
-                          label: 'General Insurance Premium (optional)',
+                          label: isTa ? 'பொதுக் காப்பீட்டுத் தொகை (விருப்பம்)' : 'General Insurance Premium (optional)',
                           val: formatINR(mappedSanction.generalInsurancePremium),
                         },
                         {
-                          label: 'Stamp Duty',
+                          label: isTa ? 'முத்திரைத்தாள் கட்டணம்' : 'Stamp Duty',
                           val: formatINR(mappedSanction.stampDutyCharges),
                         },
                         {
-                          label: 'Total Charges Deducted (B)',
+                          label: isTa ? 'மொத்த பிடித்தம் செய்யப்பட்ட கட்டணங்கள் (B)' : 'Total Charges Deducted (B)',
                           val: formatINR(mappedSanction.totalChargesDeducted),
                           rowBg: 'bg-rose-50/70',
                           labelClass: 'font-bold text-rose-900',
                           valClass: 'font-bold text-rose-700',
                         },
                         {
-                          label: 'Foreclosure of Existing Loan (C)',
+                          label: isTa ? 'பழைய கடன் முன்-முடிப்புத் தொகை (C)' : 'Foreclosure of Existing Loan (C)',
                           val: formatINR(mappedSanction.existingLoanForeclosureAmount),
                         },
                       ].map((row, idx) => (
@@ -453,7 +512,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                     <tfoot>
                       <tr className="bg-emerald-50/95 border-t-2 border-emerald-600">
                         <td className="py-2.5 px-4 font-extrabold text-emerald-950 uppercase text-[11px] align-middle">
-                          Net Disbursement Payable (A − B − C)
+                          {isTa ? 'வழங்கப்படும் நிகர கடன் தொகை (A − B − C)' : 'Net Disbursement Payable (A − B − C)'}
                         </td>
                         <td className="py-2.5 px-4 text-right font-extrabold text-emerald-900 font-mono align-middle whitespace-nowrap">
                           {formatINR(mappedSanction.netDisbursementAmount)}
@@ -466,7 +525,7 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 {mappedSanction.loanSpecificDetails && mappedSanction.loanSpecificDetails.length > 0 && (
                   <div className="border border-[#E6D5A7] rounded-xl overflow-hidden bg-[#FAF8F3]/50">
                     <div className="px-3.5 py-2 bg-[#FAF8F3] border-b border-[#E6D5A7] text-[10px] font-bold uppercase tracking-wider text-[#7A5A0B]">
-                      Business Enterprise &amp; Bank Audit Particulars
+                      {isTa ? 'வணிகம் மற்றும் வங்கி தணிக்கை விவரங்கள்' : 'Business Enterprise & Bank Audit Particulars'}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#E6D5A7]/60 text-xs">
                       {mappedSanction.loanSpecificDetails.map((item) => (
@@ -483,23 +542,25 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                   <table className="w-full text-xs border-collapse">
                     <thead>
                       <tr className="bg-[#FAF8F3] border-b border-slate-300 text-[#0B1F3A] uppercase text-[10px] tracking-wider">
-                        <th className="py-2 px-3 text-left font-extrabold w-2/5">OTHER CHARGES AND LOAN TERMS — Term</th>
-                        <th className="py-2 px-3 text-left font-extrabold">Details</th>
+                        <th className="py-2 px-3 text-left font-extrabold w-2/5">
+                          {isTa ? 'பிற கட்டணங்கள் மற்றும் கடன் விதிகள்' : 'OTHER CHARGES AND LOAN TERMS — Term'}
+                        </th>
+                        <th className="py-2 px-3 text-left font-extrabold">{isTa ? 'விவரங்கள்' : 'Details'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {[
-                        ['Repayment Mode', mappedSanction.repaymentMode],
-                        ['Due Date', mappedSanction.dueDateText || 'As per repayment schedule'],
-                        ['Penal Charges for Delay', `${mappedSanction.penalChargesText}, on the overdue amount only`],
-                        ['Cheque / Mandate Bounce', mappedSanction.chequeBounceChargesText],
-                        ['Cheque / ECS Swap', mappedSanction.swapChargesText],
-                        ['Lock-in Period', `${mappedSanction.foreclosureLockInDays} Days`],
-                        ['Foreclosure and Part-payment', mappedSanction.foreclosureChargesText],
-                        ['Overdue notice delivered, no publication', mappedSanction.bounceNoticeFeeText || '₹750 + GST'],
-                        ['Overdue notice undelivered, publication needed', mappedSanction.undeliveredNoticeFeeText || '₹1,700 + GST'],
-                        ['Auction notice (secured loans only)', mappedSanction.auctionNoticeFeeText || 'Not applicable'],
-                        ['Loan recall notice', mappedSanction.recallNoticeFeeText || '₹200 + GST'],
+                        [isTa ? 'திரும்பச் செலுத்தும் முறை' : 'Repayment Mode', mappedSanction.repaymentMode],
+                        [isTa ? 'தவணைத் தேதி' : 'Due Date', mappedSanction.dueDateText || (isTa ? 'அட்டவணைப்படி' : 'As per repayment schedule')],
+                        [isTa ? 'தாமதத்திற்கான அபராதக் கட்டணம்' : 'Penal Charges for Delay', `${mappedSanction.penalChargesText}${isTa ? ' (நிலுவைத் தொகைக்கு மட்டும்)' : ', on the overdue amount only'}`],
+                        [isTa ? 'காசோலை மறுப்பு கட்டணம்' : 'Cheque / Mandate Bounce', mappedSanction.chequeBounceChargesText],
+                        [isTa ? 'காசோலை / ECS மாற்றக் கட்டணம்' : 'Cheque / ECS Swap', mappedSanction.swapChargesText],
+                        [isTa ? 'லாக்-இன் காலம்' : 'Lock-in Period', `${mappedSanction.foreclosureLockInDays} ${isTa ? 'நாட்கள்' : 'Days'}`],
+                        [isTa ? 'முன்கூட்டியே கடன் முடிப்பு & பகுதி செலுத்துதல்' : 'Foreclosure and Part-payment', mappedSanction.foreclosureChargesText],
+                        [isTa ? 'நிலுவை அறிவிப்பு (நேரடி)' : 'Overdue notice delivered, no publication', mappedSanction.bounceNoticeFeeText || '₹750 + GST'],
+                        [isTa ? 'நிலுவை அறிவிப்பு (பத்திரிகை)' : 'Overdue notice undelivered, publication needed', mappedSanction.undeliveredNoticeFeeText || '₹1,700 + GST'],
+                        [isTa ? 'ஏல அறிவிப்பு (அடமான கடன்கள்)' : 'Auction notice (secured loans only)', mappedSanction.auctionNoticeFeeText || (isTa ? 'பொருந்தாது' : 'Not applicable')],
+                        [isTa ? 'கடன் திரும்பப் பெறும் அறிவிப்பு' : 'Loan recall notice', mappedSanction.recallNoticeFeeText || '₹200 + GST'],
                       ].map(([t, d], i) => (
                         <tr key={String(t)} className={i % 2 === 0 ? 'bg-white' : 'bg-[#FAF8F3]/40'}>
                           <td className="py-1.5 px-3 text-slate-600 font-semibold">{t}</td>
@@ -511,17 +572,31 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 </div>
 
                 <div className="px-3.5 py-2.5 rounded-xl bg-amber-50/70 border border-[#E6D5A7] text-[11.5px] text-slate-700">
-                  <strong className="text-[#0B1F3A]">Statutory Note:</strong> Do not issue blank cheques. All cheques must be Account Payee only, in favour of <strong>Golden Leaf Finance Limited</strong>, quoting Loan Account No. <strong className="font-mono">{mappedSanction.loanAccountNo}</strong>.
+                  <strong className="text-[#0B1F3A]">{isTa ? 'சட்டப்பூர்வ குறிப்பு:' : 'Statutory Note:'}</strong>{' '}
+                  {isTa ? (
+                    <>
+                      வெற்று காசோலைகளை வழங்க வேண்டாம். அனைத்து காசோலைகளும் <strong>கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்</strong> பெயரில் "Account Payee Only" எனக் குறிப்பிட்டு கடன் கணக்கு எண் <strong className="font-mono">{mappedSanction.loanAccountNo}</strong> எழுதி வழங்கப்பட வேண்டும்.
+                    </>
+                  ) : (
+                    <>
+                      Do not issue blank cheques. All cheques must be Account Payee only, in favour of <strong>Golden Leaf Finance Limited</strong>, quoting Loan Account No. <strong className="font-mono">{mappedSanction.loanAccountNo}</strong>.
+                    </>
+                  )}
                 </div>
 
                 <div className="border border-slate-300 rounded-xl p-3.5 flex flex-col sm:flex-row items-center justify-between gap-4 bg-[#FAF8F3]/45">
                   <div className="space-y-1 text-center sm:text-left">
                     <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
-                      SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED
+                      {isTa
+                        ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் மூலம் அனுமதிக்கப்பட்டு அங்கீகரிக்கப்பட்டது'
+                        : 'SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED'}
                     </div>
                     <div className="text-xs text-slate-700">
-                      Authorised Signatory: <strong className="text-[#0B1F3A]">{mappedSanction.authorisedOfficerName}</strong>{' '}
-                      | Emp ID: <strong className="font-mono">{mappedSanction.authorisedOfficerEmpId}</strong> | Signature: ______________
+                      {isTa ? 'அங்கீகரிக்கப்பட்ட அதிகாரி:' : 'Authorised Signatory:'}{' '}
+                      <strong className="text-[#0B1F3A]">{mappedSanction.authorisedOfficerName}</strong>{' '}
+                      | {isTa ? 'பணியாளர் எண்:' : 'Emp ID:'}{' '}
+                      <strong className="font-mono">{mappedSanction.authorisedOfficerEmpId}</strong> |{' '}
+                      {isTa ? 'கையொப்பம்:' : 'Signature:'} ______________
                     </div>
                   </div>
                   <img
@@ -724,9 +799,19 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 </div>
 
                 <div className="text-xs text-gray-800 space-y-1">
-                  <p className="font-bold text-[#0B1F3A]">Dear {mappedSanction.applicantName},</p>
+                  <p className="font-bold text-[#0B1F3A]">
+                    {isTa ? `அன்புள்ள ${mappedSanction.applicantName},` : `Dear ${mappedSanction.applicantName},`}
+                  </p>
                   <p>
-                    With reference to your loan application <strong>{mappedSanction.applicationFormNo}</strong>, Golden Leaf Finance Limited is pleased to sanction your loan on the following terms.
+                    {isTa ? (
+                      <>
+                        உங்கள் கடன் விண்ணப்பம் <strong>{mappedSanction.applicationFormNo}</strong> அடிப்படையில், கீழ்க்கண்ட நிபந்தனைகளுக்கு உட்பட்டு கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் உங்கள் கடனை அனுமதிக்கிறது.
+                      </>
+                    ) : (
+                      <>
+                        With reference to your loan application <strong>{mappedSanction.applicationFormNo}</strong>, Golden Leaf Finance Limited is pleased to sanction your loan on the following terms.
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -758,7 +843,11 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
                 <div className="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-2">
                   <div className="text-xs font-extrabold uppercase text-[#0B1F3A] flex items-center gap-1.5">
                     <ShieldCheck size={14} className="text-[#D4AF37]" />
-                    <span>SECTION 3: ELECTRONIC DECLARATIONS (IT ACT, 2000)</span>
+                    <span>
+                      {isTa
+                        ? 'பிரிவு 3: மின்னணு உறுதிமொழிகள் (IT ACT, 2000)'
+                        : 'SECTION 3: ELECTRONIC DECLARATIONS (IT ACT, 2000)'}
+                    </span>
                   </div>
                   {declarations.map((dec) => (
                     <div key={dec.clauseNo} className="flex items-start gap-2 text-[11.5px] leading-relaxed text-gray-700">
@@ -774,41 +863,53 @@ export const BusinessLoanSanctionLetterModal: React.FC<BusinessLoanSanctionLette
             <div className="pt-4 border-t-2 border-[#0B1F3A] space-y-3">
               <div>
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#0B1F3A]">
-                  ACKNOWLEDGEMENT
+                  {isTa ? 'ஒப்புதல் (ACKNOWLEDGEMENT)' : 'ACKNOWLEDGEMENT'}
                 </h4>
                 <p className="text-[11.5px] text-gray-700 mt-0.5">
-                  Please read carefully before signing. I/We confirm receiving a copy of this Sanction Letter and the KFS, explained to me/us in {explainedLang}.
+                  {isTa
+                    ? `கையொப்பமிடுவதற்கு முன் கவனமாகப் படிக்கவும். இந்த அனுமதி கடிதம் மற்றும் KFS நகலைப் பெற்று, ${explainedLang} மொழியில் விளக்கப்பட்டு புரிந்துகொண்டதை உறுதிப்படுத்துகிறேன்/றோம்.`
+                    : `Please read carefully before signing. I/We confirm receiving a copy of this Sanction Letter and the KFS, explained to me/us in ${explainedLang}.`}
                 </p>
               </div>
               <div className="border border-gray-300 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-gray-300 text-xs">
                 <div className="p-3.5 flex flex-col justify-between min-h-[138px] bg-white text-center">
                   <div className="space-y-0.5 text-gray-700 text-left">
-                    <div>Name: <strong className="text-[#0B1F3A]">{mappedSanction.applicantName}</strong></div>
-                    <div>Date: <strong>{mappedSanction.sanctionDate}</strong></div>
+                    <div>{isTa ? 'பெயர்' : 'Name'}: <strong className="text-[#0B1F3A]">{mappedSanction.applicantName}</strong></div>
+                    <div>{isTa ? 'தேதி' : 'Date'}: <strong>{mappedSanction.sanctionDate}</strong></div>
                   </div>
                   <div className="mt-10 border-t border-gray-500 pt-1.5">
-                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">Customer</strong>
+                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">
+                      {isTa ? 'வாடிக்கையாளர்' : 'Customer'}
+                    </strong>
                   </div>
                 </div>
                 <div className="p-3.5 flex flex-col justify-between min-h-[138px] bg-white text-center">
                   <div className="space-y-0.5 text-gray-700 text-left">
-                    <div>Name: <strong className="text-[#0B1F3A]">{mappedSanction.coApplicant1Name || 'None'}</strong></div>
-                    <div>Date: <strong>{mappedSanction.sanctionDate}</strong></div>
+                    <div>{isTa ? 'பெயர்' : 'Name'}: <strong className="text-[#0B1F3A]">{mappedSanction.coApplicant1Name || (isTa ? 'இல்லை' : 'None')}</strong></div>
+                    <div>{isTa ? 'தேதி' : 'Date'}: <strong>{mappedSanction.sanctionDate}</strong></div>
                   </div>
                   <div className="mt-10 border-t border-gray-500 pt-1.5">
-                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">Co-applicant</strong>
+                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">
+                      {isTa ? 'இணை விண்ணப்பதாரர்' : 'Co-applicant'}
+                    </strong>
                   </div>
                 </div>
                 <div className="p-3.5 flex flex-col justify-between items-center text-center min-h-[138px] bg-[#FFFDF7]">
-                  <strong className="text-[10px] uppercase text-[#0B1F3A]">For Golden Leaf Finance Limited</strong>
+                  <strong className="text-[10px] uppercase text-[#0B1F3A]">
+                    {isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் சார்பாக' : 'For Golden Leaf Finance Limited'}
+                  </strong>
                   <img
                     src={OFFICIAL_SEAL_URL}
                     alt="Golden Leaf Finance Official Seal"
                     className="w-16 h-16 object-contain my-1 pointer-events-none select-none"
                   />
                   <div className="w-full border-t border-gray-500 pt-1.5">
-                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">Authorised By</strong>
-                    <span className="text-[10px] text-gray-500">Golden Leaf Finance</span>
+                    <strong className="text-[11px] uppercase text-[#0B1F3A] block">
+                      {isTa ? 'அங்கீகரித்தவர்' : 'Authorised By'}
+                    </strong>
+                    <span className="text-[10px] text-gray-500">
+                      {isTa ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'Golden Leaf Finance'}
+                    </span>
                   </div>
                 </div>
               </div>

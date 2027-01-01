@@ -12,8 +12,18 @@ import { computeFDBondTotalAmount, numberToWords } from '../../../utils/fdCalcul
 import { formatFDTenure } from '../../../utils/tenureFormat';
 import { getCertificateTitleSetting } from '../../../services/fdService';
 import { generateFDBondPDF } from '../../../utils/pdfLazy';
-import { openBondCertificatePrintWindow, escapeBondHtml } from '../../../utils/bondPrintTemplate';
+import {
+  buildBondCertificatePrintHtml,
+  buildFDBondRows,
+  openBondCertificatePrintWindow,
+  escapeBondHtml,
+  type BondMonthlyInterestMode,
+  type PrintBondData,
+} from '../../../utils/bondPrintTemplate';
 import { OFFICIAL_SEAL_URL } from '../../../utils/officialSealDataUrl';
+import { numberToWordsTa, type AppDocLanguage } from '../../../utils/documentLanguage';
+import { downloadHtmlStringAsA4Pdf } from '../../../utils/documentHtmlPdf';
+import { DocumentLanguageToggle } from '../../../components/common/DocumentLanguageToggle';
 const goldenLeafLogo = '/logo-icon.png';
 
 export type FDBondSealMode = 'seal' | 'non-seal';
@@ -30,6 +40,10 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
   onClose,
 }) => {
   const [sealMode, setSealMode] = useState<FDBondSealMode | null>(null);
+  const [monthlyInterestMode, setMonthlyInterestMode] = useState<BondMonthlyInterestMode>(
+    fd.scheme === 'cumulative' ? 'no-pay-interest' : 'interest-pay'
+  );
+  const [language, setLanguage] = useState<AppDocLanguage>('en');
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const certTitle = getCertificateTitleSetting();
 
@@ -38,7 +52,8 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
 
   useEffect(() => {
     setSealMode(null);
-  }, [fd.id]);
+    setMonthlyInterestMode(fd.scheme === 'cumulative' ? 'no-pay-interest' : 'interest-pay');
+  }, [fd.id, fd.scheme]);
 
   useEffect(() => {
     const originalOverflow = document.body.style.overflow;
@@ -57,13 +72,20 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
     };
   }, []);
 
+  const isTa = language === 'ta';
   const includeSeal = sealMode !== 'non-seal';
   const sigRightSubText = includeSeal
-    ? 'Golden Leaf Finance (Official Seal)'
-    : 'Golden Leaf Finance';
+    ? isTa
+      ? 'கோல்டன் லீஃப் பைனான்ஸ் (அதிகாரப்பூர்வ முத்திரை)'
+      : 'Golden Leaf Finance (Official Seal)'
+    : isTa
+      ? 'கோல்டன் லீஃப் பைனான்ஸ்'
+      : 'Golden Leaf Finance';
 
   const fullAddress = (() => {
-    if (!investor?.address) return 'Registered Depositor Address on File';
+    if (!investor?.address) {
+      return isTa ? 'பதிவுசெய்யப்பட்ட வைப்பாளர் முகவரி' : 'Registered Depositor Address on File';
+    }
     const parts = [
       investor.address.doorNo,
       investor.address.street,
@@ -75,96 +97,114 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
       .filter(Boolean);
     const joined = parts.join(', ');
     const pin = (investor.address.pinCode || '').trim();
-    if (!joined && !pin) return 'Registered Depositor Address on File';
+    if (!joined && !pin) {
+      return isTa ? 'பதிவுசெய்யப்பட்ட வைப்பாளர் முகவரி' : 'Registered Depositor Address on File';
+    }
     return pin ? `${joined}${joined ? ' - ' : ''}${pin}` : joined;
   })();
 
   const issueDate = new Date(fd.bondIssuedAt || fd.createdAt).toLocaleDateString('en-IN');
   const tenureLabel = formatFDTenure(fd);
   const bondTotalAmount = computeFDBondTotalAmount(fd);
+  const tenureMonths =
+    Number(fd.tenureYears || 0) * 12 + Number(fd.tenureMonths || 0) ||
+    Math.max(1, Math.round(Number(fd.totalDays || 365) / 30));
+  const totalInterest = Math.max(0, bondTotalAmount - Number(fd.principal || 0));
+  const periodicPayout =
+    Number(fd.periodicPayoutAmount || fd.monthlyPayout || 0) ||
+    Math.round((Number(fd.principal || 0) * (Number(fd.effectiveRate || 0) / 100)) / 12);
+
+  const fdRows = buildFDBondRows({
+    language,
+    scheme: fd.scheme,
+    payoutFrequency: fd.payoutFrequency,
+    holdingPattern: fd.holdingPattern,
+    principal: Number(fd.principal || 0),
+    effectiveRate: Number(fd.effectiveRate || 0),
+    valueDateFormatted: new Date(fd.valueDate).toLocaleDateString('en-IN'),
+    tenureLabel,
+    tenureMonths,
+    maturityDateFormatted: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
+    maturityInstruction: fd.maturityInstruction,
+    nomineeName: fd.nominee.fullName,
+    nomineeRelationship: fd.nominee.relationship,
+    periodicPayoutAmount: periodicPayout,
+    totalInterest,
+    bondTotalAmount,
+    monthlyInterestMode,
+  });
+
+  const buildPrintData = (): PrintBondData => ({
+    windowTitle: certTitle,
+    language,
+    brandTitle: isTa ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'GOLDENLEAF FINANCE',
+    branchName: fd.branchName || 'Main Branch',
+    documentTitle: isTa ? 'அதிகாரப்பூர்வ நிரந்தர வைப்புப் பத்திரம் (FD)' : `Official ${certTitle}`,
+    hideSubtitle: !isTa,
+    watermarkText: '',
+    metaRightLabel: isTa ? 'வழங்கிய தேதி:' : 'Issue Date:',
+    metaRightValue: issueDate,
+    preambleHtml: isTa
+      ? `<p style="margin:0;"><strong>இதன் மூலம் சான்றளிப்பதாவது:</strong> கோல்டன் லீஃப் பைனான்ஸ் நிறுவனம் <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(fd.investorName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorPan)}</strong>, கைபேசி: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorMobile)}</strong>, முகவரி: <span>${escapeBondHtml(fullAddress)}</span>) அவர்களிடமிருந்து நிரந்தர வைப்புத் தொகையாக (FD) <strong style="color:#8C6808;font-family:monospace;">ரூ. ${escapeBondHtml(fd.principal.toLocaleString('en-IN'))}/-</strong> (<em>ரூபாய் ${escapeBondHtml(numberToWordsTa(fd.principal))} மட்டும்</em>) கீழ்க்கண்ட விதிமுறைகள், காலம் மற்றும் வட்டி விகிதத்தின் கீழ் பெற்றுள்ளதை உறுதிசெய்கிறது:</p>`
+      : `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(fd.investorName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorPan)}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(fd.principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(fd.principal))} Only</em>) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:</p>`,
+    tableHeaders: isTa
+      ? [
+          'வைப்புத் தொகை விவரங்கள்',
+          'பத்திர நிபந்தனைகள்',
+          'நிதி சுருக்கம்',
+          'உறுதிசெய்யப்பட்ட தொகைகள்',
+        ]
+      : [
+          'DEPOSIT PARTICULARS',
+          'VERIFIED BOND TERMS',
+          'FINANCIAL SUMMARY',
+          'VERIFIED FIGURES',
+        ],
+    rows: fdRows,
+    sigLeftTitle: isTa ? 'வாடிக்கையாளர்' : 'Customer',
+    sigLeftSub: fd.investorName,
+    sigCenterTitle: isTa ? 'கிளை மேலாளர்' : 'Branch Manager',
+    sigCenterSub: fd.branchName || 'Main Branch',
+    sigRightTitle: isTa ? 'அங்கீகரித்தவர்' : 'Authorised By',
+    sigRightSub: sigRightSubText,
+    includeSeal,
+    termsHeading: isTa
+      ? 'வைப்புப் பத்திர பாதுகாப்பு மற்றும் நிபந்தனைகள்:'
+      : 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
+    termsParagraphsHtml: isTa
+      ? [
+          '<strong>மாற்ற முடியாத பத்திரம்:</strong> இந்த நிரந்தர வைப்புப் பத்திரம் பிறருக்கு மாற்ற முடியாதது; கோல்டன் லீஃப் பைனான்ஸ் நிறுவனத்தின் எழுத்துப்பூர்வ அனுமதியின்றி அடமானம் வைக்க இயலாது.',
+          '<strong>முன்கூட்டியே முடித்தல்:</strong> முதிர்வுக்கு முன் தொகையைப் பெற அசல் பத்திரத்துடன் கையொப்பமிட்ட கோரிக்கை வழங்கப்பட வேண்டும்; முன்கூட்டியே முடித்தல் விதிகள் மற்றும் ஏற்கனவே செலுத்திய வட்டித் தொகை சரிசெய்யப்படும்.',
+        ]
+      : [
+          '<strong>Non-Transferable Instrument:</strong> This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.',
+          '<strong>Premature Closure &amp; Bank Payouts:</strong> Premature withdrawal requires surrendering the original Bond with a signed request; penalty interest rates and adjustment of periodic interest already paid apply.',
+        ],
+  });
 
   const handleDownloadPDF = async () => {
     setIsDownloadingPdf(true);
     try {
-      await generateFDBondPDF(fd, investor, certTitle, undefined, { includeSeal });
+      if (isTa) {
+        const safeNum = (fd.fdNumber || fd.id || 'FD').replace(/[^A-Za-z0-9_-]/g, '_');
+        await downloadHtmlStringAsA4Pdf(
+          buildBondCertificatePrintHtml(buildPrintData()),
+          `FD_Bond_${safeNum}_TA${includeSeal ? '' : '_NonSeal'}.pdf`,
+          { singlePage: true }
+        );
+      } else {
+        await generateFDBondPDF(fd, investor, certTitle, undefined, {
+          includeSeal,
+          monthlyInterestMode,
+        });
+      }
     } finally {
       setIsDownloadingPdf(false);
     }
   };
 
   const handlePrint = () => {
-    openBondCertificatePrintWindow({
-      windowTitle: certTitle,
-      branchName: fd.branchName || 'Main Branch',
-      documentTitle: `Official ${certTitle}`,
-      hideSubtitle: true,
-      watermarkText: '',
-      metaRightLabel: 'Issue Date:',
-      metaRightValue: issueDate,
-      preambleHtml: `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(fd.investorName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorPan)}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(fd.investorMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(fd.principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(fd.principal))} Only</em>) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:</p>`,
-      tableHeaders: [
-        'DEPOSIT PARTICULARS',
-        'VERIFIED BOND TERMS',
-        'FINANCIAL SUMMARY',
-        'VERIFIED FIGURES',
-      ],
-      rows: [
-        {
-          leftLabel: 'Deposit Scheme & Payout',
-          leftValue:
-            fd.scheme === 'cumulative'
-              ? 'Cumulative (Re-Investment)'
-              : `Non-Cumulative (${fd.payoutFrequency})`,
-          rightLabel: 'Principal Deposit Amount',
-          rightValue: `Rs. ${fd.principal.toLocaleString('en-IN')}`,
-          rightBold: true,
-        },
-        {
-          leftLabel: 'Holding Pattern',
-          leftValue: fd.holdingPattern,
-          rightLabel: 'Effective Interest Rate',
-          rightValue: `${fd.effectiveRate.toFixed(2)}% per annum`,
-          rightColor: '#059669',
-          rightBold: true,
-        },
-        {
-          leftLabel: 'Value Date (Start Date)',
-          leftValue: new Date(fd.valueDate).toLocaleDateString('en-IN'),
-          leftMono: true,
-          rightLabel: 'Deposit Tenure',
-          rightValue: tenureLabel,
-        },
-        {
-          leftLabel: 'Exact Maturity Date',
-          leftValue: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
-          leftMono: true,
-          leftBold: true,
-          rightLabel: 'Maturity Instruction (SI)',
-          rightValue: fd.maturityInstruction,
-        },
-        {
-          leftLabel: 'Registered Nominee',
-          leftValue: `${fd.nominee.fullName} (${fd.nominee.relationship})`,
-          rightLabel: 'Total Amount',
-          rightValue: `Rs. ${bondTotalAmount.toLocaleString('en-IN')}`,
-          rightColor: '#8C6808',
-          rightBold: true,
-          rightBg: '#FAF6ED',
-        },
-      ],
-      sigLeftTitle: 'Customer',
-      sigLeftSub: fd.investorName,
-      sigCenterTitle: 'Branch Manager',
-      sigCenterSub: fd.branchName || 'Main Branch',
-      sigRightTitle: 'Authorised By',
-      sigRightSub: sigRightSubText,
-      includeSeal,
-      termsHeading: 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:',
-      termsParagraphsHtml: [
-        '<strong>Non-Transferable Instrument:</strong> This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.',
-        '<strong>Premature Closure &amp; Bank Payouts:</strong> Premature withdrawal requires surrendering the original Bond with a signed request; penalty interest rates and adjustment of periodic interest already paid apply.',
-      ],
-    });
+    openBondCertificatePrintWindow(buildPrintData());
   };
 
   if (sealMode === null) {
@@ -281,6 +321,8 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
 
   const renderToolbarControls = () => (
     <>
+      <DocumentLanguageToggle language={language} onChange={setLanguage} variant="dark" />
+
       {/* Segmented Seal / Non-Seal Toggle */}
       <div
         role="group"
@@ -313,6 +355,37 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
         </button>
       </div>
 
+      {fd.scheme === 'non-cumulative' && (
+        <div
+          role="group"
+          aria-label="FD interest payout display"
+          className="inline-flex items-center rounded-lg bg-slate-950/45 border border-white/15 p-0.5 h-9 shrink-0 gap-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => setMonthlyInterestMode('interest-pay')}
+            className={`h-full px-2.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              monthlyInterestMode === 'interest-pay'
+                ? 'bg-[#D4AF37]/20 text-[#F5D061] border border-[#D4AF37]/50 shadow-2xs'
+                : 'text-slate-300 hover:text-white border border-transparent'
+            }`}
+          >
+            Interest Pay
+          </button>
+          <button
+            type="button"
+            onClick={() => setMonthlyInterestMode('no-pay-interest')}
+            className={`h-full px-2.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              monthlyInterestMode === 'no-pay-interest'
+                ? 'bg-white/15 text-white border border-white/25 shadow-2xs'
+                : 'text-slate-300 hover:text-white border border-transparent'
+            }`}
+          >
+            No Pay Interest
+          </button>
+        </div>
+      )}
+
       <button
         type="button"
         onClick={handleDownloadPDF}
@@ -320,7 +393,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
         className="h-9 px-3.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-60 text-slate-100 border border-white/15 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] whitespace-nowrap"
       >
         {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-        <span>{isDownloadingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
+        <span>{isDownloadingPdf ? (isTa ? 'PDF உருவாகிறது...' : 'Generating PDF...') : isTa ? 'PDF பதிவிறக்கம்' : 'Download PDF'}</span>
       </button>
 
       <button
@@ -329,7 +402,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
         className="h-9 px-4 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-[0.98] whitespace-nowrap"
       >
         <Printer size={14} />
-        <span>Print Certificate</span>
+        <span>{isTa ? 'பத்திரம் அச்சிடு' : 'Print Certificate'}</span>
       </button>
     </>
   );
@@ -394,30 +467,47 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
               <div className="flex items-center justify-center gap-3">
                 <img src={goldenLeafLogo} alt="Logo" className="w-10 h-10 object-contain" />
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-[#8C6808] tracking-widest uppercase font-serif">
-                  GOLDENLEAF FINANCE
+                  {isTa ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'GOLDENLEAF FINANCE'}
                 </h1>
               </div>
+              {isTa && (
+                <p className="text-[11px] font-sans text-[#475569] font-medium tracking-wide mt-1">
+                  அதிகாரப்பூர்வ நிரந்தர வைப்புப் பத்திரம் (FD Bond) • {fd.branchName || 'தலைமை கிளை'}
+                </p>
+              )}
             </div>
 
             {/* Issue Date Metadata Row (centered cleanly below header) */}
             <div className="cert-meta flex items-center justify-center text-xs font-sans mb-3 pb-2 border-b border-[#E2E8F0]">
               <div className="text-center">
-                <strong className="text-[#475569]">Issue Date:</strong>{' '}
+                <strong className="text-[#475569]">{isTa ? 'வழங்கிய தேதி:' : 'Issue Date:'}</strong>{' '}
                 <span className="font-mono font-semibold text-[#0B1F3A]">{issueDate}</span>
               </div>
             </div>
 
             {/* Legal Certificate Preamble */}
             <div className="text-xs leading-relaxed text-justify mb-4 p-3 bg-[#FAF6ED] border border-[#E2D4B7] rounded-lg">
-              <p>
-                <strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has received from{' '}
-                <strong className="text-[#0B1F3A] uppercase">{fd.investorName}</strong> (PAN:{' '}
-                <strong className="font-mono">{fd.investorPan}</strong>, Mobile:{' '}
-                <strong className="font-mono">{fd.investorMobile}</strong>, Residing at:{' '}
-                <span>{fullAddress}</span>) a sum of{' '}
-                <strong className="text-[#8C6808] font-mono">Rs. {fd.principal.toLocaleString('en-IN')}/-</strong>{' '}
-                (<em>Rupees {numberToWords(fd.principal)} Only</em>) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:
-              </p>
+              {isTa ? (
+                <p>
+                  <strong>இதன் மூலம் சான்றளிப்பதாவது:</strong> கோல்டன் லீஃப் பைனான்ஸ் நிறுவனம்{' '}
+                  <strong className="text-[#0B1F3A] uppercase">{fd.investorName}</strong> (PAN:{' '}
+                  <strong className="font-mono">{fd.investorPan}</strong>, கைபேசி:{' '}
+                  <strong className="font-mono">{fd.investorMobile}</strong>, முகவரி:{' '}
+                  <span>{fullAddress}</span>) அவர்களிடமிருந்து நிரந்தர வைப்புத் தொகையாக (FD){' '}
+                  <strong className="text-[#8C6808] font-mono">ரூ. {fd.principal.toLocaleString('en-IN')}/-</strong>{' '}
+                  (<em>ரூபாய் {numberToWordsTa(fd.principal)} மட்டும்</em>) கீழ்க்கண்ட விதிமுறைகள், காலம் மற்றும் வட்டி விகிதத்தின் கீழ் பெற்றுள்ளதை உறுதிசெய்கிறது:
+                </p>
+              ) : (
+                <p>
+                  <strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has received from{' '}
+                  <strong className="text-[#0B1F3A] uppercase">{fd.investorName}</strong> (PAN:{' '}
+                  <strong className="font-mono">{fd.investorPan}</strong>, Mobile:{' '}
+                  <strong className="font-mono">{fd.investorMobile}</strong>, Residing at:{' '}
+                  <span>{fullAddress}</span>) a sum of{' '}
+                  <strong className="text-[#8C6808] font-mono">Rs. {fd.principal.toLocaleString('en-IN')}/-</strong>{' '}
+                  (<em>Rupees {numberToWords(fd.principal)} Only</em>) as a Fixed Deposit under the terms, tenure, and interest rate specified below, payable upon maturity or as per the registered standing instructions:
+                </p>
+              )}
             </div>
 
             {/* 2-Column Table */}
@@ -425,55 +515,45 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
               <table className="cert-table w-full border-collapse border border-[#C4A247] text-xs min-w-[620px]">
                 <thead>
                   <tr className="bg-[#F8F3E6] text-[#5C4305]">
-                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">DEPOSIT PARTICULARS</th>
-                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[24%]">VERIFIED BOND TERMS</th>
-                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">FINANCIAL SUMMARY</th>
-                    <th className="border border-[#C4A247] p-2 text-right font-bold w-[24%]">VERIFIED FIGURES</th>
+                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">
+                      {isTa ? 'வைப்புத் தொகை விவரங்கள்' : 'DEPOSIT PARTICULARS'}
+                    </th>
+                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[24%]">
+                      {isTa ? 'பத்திர நிபந்தனைகள்' : 'VERIFIED BOND TERMS'}
+                    </th>
+                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">
+                      {isTa ? 'நிதி சுருக்கம்' : 'FINANCIAL SUMMARY'}
+                    </th>
+                    <th className="border border-[#C4A247] p-2 text-right font-bold w-[24%]">
+                      {isTa ? 'உறுதிசெய்யப்பட்ட தொகைகள்' : 'VERIFIED FIGURES'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Deposit Scheme & Payout</td>
-                    <td className="border border-[#C4A247] p-2 capitalize">
-                      {fd.scheme === 'cumulative' ? 'Cumulative (Re-Investment)' : `Non-Cumulative (${fd.payoutFrequency})`}
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Principal Deposit Amount</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono">
-                      Rs. {fd.principal.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Holding Pattern</td>
-                    <td className="border border-[#C4A247] p-2">{fd.holdingPattern}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Effective Interest Rate</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono text-[#059669]">
-                      {fd.effectiveRate.toFixed(2)}% per annum
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Value Date (Start Date)</td>
-                    <td className="border border-[#C4A247] p-2 font-mono">{new Date(fd.valueDate).toLocaleDateString('en-IN')}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Deposit Tenure</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-mono">
-                      {tenureLabel}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Exact Maturity Date</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold font-mono">{new Date(fd.maturityDate).toLocaleDateString('en-IN')}</td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Maturity Instruction (SI)</td>
-                    <td className="border border-[#C4A247] p-2 text-right text-[11px]">{fd.maturityInstruction}</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Registered Nominee</td>
-                    <td className="border border-[#C4A247] p-2">
-                      {fd.nominee.fullName} ({fd.nominee.relationship})
-                    </td>
-                    <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">Total Amount</td>
-                    <td className="border border-[#C4A247] p-2 text-right font-bold font-mono text-[#8C6808] bg-[#FAF6ED]">
-                      Rs. {bondTotalAmount.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
+                  {fdRows.map((row) => (
+                    <tr key={row.leftLabel}>
+                      <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">
+                        {row.leftLabel}
+                      </td>
+                      <td
+                        className={`border border-[#C4A247] p-2 ${row.leftMono ? 'font-mono text-[11px]' : ''} ${row.leftBold ? 'font-bold' : ''}`}
+                      >
+                        {row.leftValue}
+                      </td>
+                      <td className="border border-[#C4A247] p-2 font-semibold bg-[#FFFDF7]">
+                        {row.rightLabel}
+                      </td>
+                      <td
+                        className={`border border-[#C4A247] p-2 text-right font-mono ${row.rightBold ? 'font-bold' : ''}`}
+                        style={{
+                          ...(row.rightColor ? { color: row.rightColor } : {}),
+                          ...(row.rightBg ? { backgroundColor: row.rightBg } : {}),
+                        }}
+                      >
+                        {row.rightValue}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -481,12 +561,12 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
             {/* Three Signatures */}
             <div className="sig-row flex items-end justify-between mt-16 pt-7 text-center text-xs font-sans">
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Customer</p>
+                <p className="font-semibold text-[#0B1F3A]">{isTa ? 'வாடிக்கையாளர்' : 'Customer'}</p>
                 <p className="text-[10px] text-[#64748B]">{fd.investorName}</p>
               </div>
 
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Branch Manager</p>
+                <p className="font-semibold text-[#0B1F3A]">{isTa ? 'கிளை மேலாளர்' : 'Branch Manager'}</p>
                 <p className="text-[10px] text-[#64748B]">{fd.branchName}</p>
               </div>
 
@@ -499,7 +579,7 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
                     className="absolute -top-[78px] left-1/2 -translate-x-1/2 w-[74px] h-[74px] object-contain pointer-events-none select-none drop-shadow-xs"
                   />
                 )}
-                <p className="font-semibold text-[#0B1F3A]">Authorised By</p>
+                <p className="font-semibold text-[#0B1F3A]">{isTa ? 'அங்கீகரித்தவர்' : 'Authorised By'}</p>
                 <p className="text-[10px] text-[#64748B]">{sigRightSubText}</p>
               </div>
             </div>
@@ -507,14 +587,29 @@ export const FDBondCertificateModal: React.FC<FDBondCertificateModalProps> = ({
             {/* Reverse Terms & Security Notice */}
             <div className="terms-box mt-6 p-2.5 border border-dashed border-[#C4A247] bg-[#FAF6ED] rounded text-[10px] leading-relaxed text-[#475569] text-justify font-sans">
               <p className="font-bold text-[#5C4305] mb-0.5">
-                Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:
+                {isTa
+                  ? 'வைப்புப் பத்திர பாதுகாப்பு மற்றும் நிபந்தனைகள்:'
+                  : 'Certificate Security, Lien & Surrender Terms Printed on Reverse of Bond:'}
               </p>
-              <p>
-                <strong>Non-Transferable Instrument:</strong> This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.
-              </p>
-              <p className="mt-0.5">
-                <strong>Premature Closure & Bank Payouts:</strong> Premature withdrawal requires surrendering the original Bond with a signed request; penalty interest rates and adjustment of periodic interest already paid apply.
-              </p>
+              {isTa ? (
+                <>
+                  <p>
+                    <strong>மாற்ற முடியாத பத்திரம்:</strong> இந்த நிரந்தர வைப்புப் பத்திரம் பிறருக்கு மாற்ற முடியாதது; கோல்டன் லீஃப் பைனான்ஸ் நிறுவனத்தின் எழுத்துப்பூர்வ அனுமதியின்றி அடமானம் வைக்க இயலாது.
+                  </p>
+                  <p className="mt-0.5">
+                    <strong>முன்கூட்டியே முடித்தல்:</strong> முதிர்வுக்கு முன் தொகையைப் பெற அசல் பத்திரத்துடன் கையொப்பமிட்ட கோரிக்கை வழங்கப்பட வேண்டும்; முன்கூட்டியே முடித்தல் விதிகள் மற்றும் ஏற்கனவே செலுத்திய வட்டித் தொகை சரிசெய்யப்படும்.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    <strong>Non-Transferable Instrument:</strong> This Fixed Deposit Bond is non-negotiable and cannot be transferred or pledged without written lien authorization from Goldenleaf Finance.
+                  </p>
+                  <p className="mt-0.5">
+                    <strong>Premature Closure & Bank Payouts:</strong> Premature withdrawal requires surrendering the original Bond with a signed request; penalty interest rates and adjustment of periodic interest already paid apply.
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </div>

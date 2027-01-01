@@ -49,41 +49,47 @@ function formatInstallmentStatus(status: BusinessInstallmentStatus): { label: st
   }
 }
 
-function renderSignatureBlock(loan: BusinessLoanRecord, headingNote?: string, mapped?: SanctionLetterRecord): string {
+function renderSignatureBlock(
+  loan: BusinessLoanRecord,
+  headingNote?: string,
+  mapped?: SanctionLetterRecord,
+  language: BusinessLoanDocLanguage = 'en'
+): string {
+  const isTa = language === 'ta';
   const sanctionDate =
     mapped?.sanctionDate ||
     (loan.bmSanctionedAt ? loan.bmSanctionedAt.slice(0, 10) : String(loan.createdAt || '').slice(0, 10));
-  const coApplicantName = mapped?.coApplicant1Name || loan.coApplicant?.fullName || 'None';
+  const coApplicantName = mapped?.coApplicant1Name || loan.coApplicant?.fullName || (isTa ? 'இல்லை' : 'None');
 
   return `
     ${headingNote ? `<p class="sig-note">${escapeHtml(headingNote)}</p>` : ''}
     <div class="sig-grid">
       <div class="sig-card" style="text-align:center;">
         <div style="text-align:left;">
-          <div class="sig-name">Name: ${escapeHtml(loan.customerName)}</div>
-          <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
+          <div class="sig-name">${isTa ? 'பெயர்' : 'Name'}: ${escapeHtml(loan.customerName)}</div>
+          <div class="sig-meta">${isTa ? 'தேதி' : 'Date'}: ${escapeHtml(sanctionDate)}</div>
         </div>
         <div style="margin-top:34px;border-top:1px solid #475569;padding-top:5px;">
-          <div class="sig-role" style="margin-bottom:0;">Customer</div>
+          <div class="sig-role" style="margin-bottom:0;">${isTa ? 'வாடிக்கையாளர்' : 'Customer'}</div>
         </div>
       </div>
       <div class="sig-card" style="text-align:center;">
         <div style="text-align:left;">
-          <div class="sig-name">Name: ${escapeHtml(coApplicantName)}</div>
-          <div class="sig-meta">Date: ${escapeHtml(sanctionDate)}</div>
+          <div class="sig-name">${isTa ? 'பெயர்' : 'Name'}: ${escapeHtml(coApplicantName)}</div>
+          <div class="sig-meta">${isTa ? 'தேதி' : 'Date'}: ${escapeHtml(sanctionDate)}</div>
         </div>
         <div style="margin-top:34px;border-top:1px solid #475569;padding-top:5px;">
-          <div class="sig-role" style="margin-bottom:0;">Co-applicant</div>
+          <div class="sig-role" style="margin-bottom:0;">${isTa ? 'இணை விண்ணப்பதாரர்' : 'Co-applicant'}</div>
         </div>
       </div>
       <div class="sig-card sig-card-auth">
-        <div class="sig-role sig-role-auth">For Golden Leaf Finance Limited</div>
+        <div class="sig-role sig-role-auth">${isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் சார்பாக' : 'For Golden Leaf Finance Limited'}</div>
         <div class="sig-seal-wrap">
           <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
         </div>
         <div style="width:100%;border-top:1px solid #475569;padding-top:5px;">
-          <div class="sig-role" style="margin-bottom:0;">Authorised By</div>
-          <div class="sig-meta">Golden Leaf Finance</div>
+          <div class="sig-role" style="margin-bottom:0;">${isTa ? 'அங்கீகரித்தவர்' : 'Authorised By'}</div>
+          <div class="sig-meta">${isTa ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'Golden Leaf Finance'}</div>
         </div>
       </div>
     </div>
@@ -92,9 +98,11 @@ function renderSignatureBlock(loan: BusinessLoanRecord, headingNote?: string, ma
 
 function renderDocumentHeader(
   loan: BusinessLoanRecord,
-  _badgeText: string,
-  subtitle: string
+  badgeText: string,
+  subtitle: string,
+  language: BusinessLoanDocLanguage = 'en'
 ): string {
+  const isTa = language === 'ta';
   const sanctionDate = loan.bmSanctionedAt
     ? loan.bmSanctionedAt.slice(0, 10)
     : loan.createdAt
@@ -108,16 +116,16 @@ function renderDocumentHeader(
           <img src="${GOLDEN_LEAF_LOGO_DATA_URL}" alt="Golden Leaf Finance Logo" />
         </div>
         <div class="master-company">
-          <h1 class="brand-title">GOLDEN LEAF FINANCE LIMITED</h1>
+          <h1 class="brand-title">${isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்' : 'GOLDEN LEAF FINANCE LIMITED'}</h1>
           <p class="reg-line">Email: <strong>${escapeHtml(SANCTION_TEMPLATE_METADATA.contactEmail)}</strong></p>
           <p class="branch-line">
             ${escapeHtml(loan.branchName)} | ${escapeHtml(SANCTION_TEMPLATE_METADATA.companyRegEn)}
           </p>
         </div>
         <div class="master-ref">
-          <div class="doc-meta-badge">LOAN SANCTION REFERENCE</div>
-          <div class="doc-meta-id">A/C: ${escapeHtml(loan.id)}</div>
-          <div class="doc-meta-date">Date: ${escapeHtml(sanctionDate)}</div>
+          <div class="doc-meta-badge">${escapeHtml(badgeText)}</div>
+          <div class="doc-meta-id">${isTa ? 'கணக்கு எண்' : 'A/C'}: ${escapeHtml(loan.id)}</div>
+          <div class="doc-meta-date">${isTa ? 'தேதி' : 'Date'}: ${escapeHtml(sanctionDate)}</div>
         </div>
       </div>
       <div class="doc-subtitle-bar">
@@ -148,6 +156,7 @@ export function buildBusinessLoanPrintHtml(
   const mapped = mapBusinessLoanToSanctionRecord(loan, branches) as SanctionLetterRecord;
   const dynamicClauses = buildDynamicSanctionTermsClauses(mapped);
 
+  const isTa = language === 'ta';
   const includeSanction = section === 'all' || section === 'sanction';
   const includeSchedule = section === 'all' || section === 'schedule';
   const includeTerms = section === 'all' || section === 'terms';
@@ -157,120 +166,127 @@ export function buildBusinessLoanPrintHtml(
       <section class="print-section">
         ${renderDocumentHeader(
           loan,
-          'LOAN SANCTION REFERENCE',
-          'SCHEDULE OF CHARGES CUM SANCTION LETTER / MOST IMPORTANT DOCUMENT (MID)'
+          isTa ? 'கடன் அனுமதி குறிப்பு' : 'LOAN SANCTION REFERENCE',
+          isTa
+            ? 'கட்டண அட்டவணை மற்றும் கடன் அனுமதி கடிதம் / மிக முக்கியமான ஆவணம் (MID)'
+            : 'SCHEDULE OF CHARGES CUM SANCTION LETTER / MOST IMPORTANT DOCUMENT (MID)',
+          language
         )}
 
         <div class="borrower-box">
           <p>
-            <strong>Terms applicable to ${escapeHtml(mapped.applicantName)}</strong>
-            (Application No: <strong>${escapeHtml(mapped.applicationFormNo)}</strong>)
+            <strong>${isTa ? `${escapeHtml(mapped.applicantName)} அவர்களுக்குப் பொருந்தும் விதிகள்` : `Terms applicable to ${escapeHtml(mapped.applicantName)}`}</strong>
+            (${isTa ? 'விண்ணப்ப எண்' : 'Application No'}: <strong>${escapeHtml(mapped.applicationFormNo)}</strong>)
           </p>
           <p class="borrower-sub">
-            <strong>Regulatory Notice and Voluntary Insurance:</strong> Insurance is not mandatory and is offered only to borrowers who voluntarily opt for it. If the loan is cancelled, the linked policy will be cancelled as per the insurer's terms. Golden Leaf Finance may receive facilitation fees as permitted under applicable RBI/IRDAI guidelines.
+            <strong>${isTa ? 'ஒழுங்குமுறை அறிவிப்பு மற்றும் விருப்ப காப்பீடு:' : 'Regulatory Notice and Voluntary Insurance:'}</strong> ${
+              isTa
+                ? 'காப்பீடு கட்டாயமில்லை; வாடிக்கையாளர்கள் தானாக முன்வந்து தேர்வு செய்தால் மட்டுமே வழங்கப்படும். கடன் ரத்து செய்யப்பட்டால், இணைக்கப்பட்ட காப்பீடும் காப்பீட்டு நிறுவனத்தின் விதிப்படி ரத்து செய்யப்படும். RBI/IRDAI விதிகளின்படி அனுமதிக்கப்பட்ட சேவைக் கட்டணத்தை கோல்டன் லீஃப் பைனான்ஸ் பெறலாம்.'
+                : "Insurance is not mandatory and is offered only to borrowers who voluntarily opt for it. If the loan is cancelled, the linked policy will be cancelled as per the insurer's terms. Golden Leaf Finance may receive facilitation fees as permitted under applicable RBI/IRDAI guidelines."
+            }
           </p>
         </div>
 
-        <div class="section-label">SECTION 1: LOAN PARTICULARS AND SCHEDULE OF CHARGES</div>
+        <div class="section-label">${isTa ? 'பிரிவு 1: கடன் விவரங்கள் மற்றும் கட்டண அட்டவணை' : 'SECTION 1: LOAN PARTICULARS AND SCHEDULE OF CHARGES'}</div>
 
         <table class="matrix-table">
           <thead>
             <tr>
-              <th style="width:60%;">Loan Details &amp; Charge Particulars</th>
-              <th class="right" style="width:40%;color:#F5D061;">Particulars / Amount (INR)</th>
+              <th style="width:60%;">${isTa ? 'கடன் விவரங்கள் & கட்டணப் பட்டியல்' : 'Loan Details &amp; Charge Particulars'}</th>
+              <th class="right" style="width:40%;color:#F5D061;">${isTa ? 'விவரங்கள் / தொகை (₹)' : 'Particulars / Amount (INR)'}</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td colspan="2" style="background:#FAF8F3;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#0B1F3A;border-left:4px solid #D4AF37;">Loan Details</td>
+              <td colspan="2" style="background:#FAF8F3;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#0B1F3A;border-left:4px solid #D4AF37;">${isTa ? 'கடன் விவரங்கள்' : 'Loan Details'}</td>
             </tr>
             <tr>
-              <td>Name of Applicant</td>
+              <td>${isTa ? 'விண்ணப்பதாரர் பெயர்' : 'Name of Applicant'}</td>
               <td class="right strong">${escapeHtml(mapped.applicantName)}</td>
             </tr>
             <tr>
-              <td>Co-applicant 1</td>
-              <td class="right strong">${escapeHtml(mapped.coApplicant1Name || 'None')}</td>
+              <td>${isTa ? 'இணை விண்ணப்பதாரர் 1' : 'Co-applicant 1'}</td>
+              <td class="right strong">${escapeHtml(mapped.coApplicant1Name || (isTa ? 'இல்லை' : 'None'))}</td>
             </tr>
             <tr>
-              <td>Co-applicant 2</td>
-              <td class="right strong">${escapeHtml(mapped.coApplicant2Name || 'None')}</td>
+              <td>${isTa ? 'இணை விண்ணப்பதாரர் 2' : 'Co-applicant 2'}</td>
+              <td class="right strong">${escapeHtml(mapped.coApplicant2Name || (isTa ? 'இல்லை' : 'None'))}</td>
             </tr>
             <tr>
-              <td>Loan Account Number</td>
+              <td>${isTa ? 'கடன் கணக்கு எண்' : 'Loan Account Number'}</td>
               <td class="right mono strong">${escapeHtml(mapped.loanAccountNo)}</td>
             </tr>
             <tr>
-              <td>Loan Product / Scheme</td>
+              <td>${isTa ? 'கடன் திட்டம்' : 'Loan Product / Scheme'}</td>
               <td class="right strong">${escapeHtml(mapped.loanProduct)}</td>
             </tr>
             <tr>
-              <td>Tenure</td>
+              <td>${isTa ? 'கடன் காலம்' : 'Tenure'}</td>
               <td class="right strong">${escapeHtml(mapped.tenureDisplay || `${mapped.tenureMonths} months`)}</td>
             </tr>
             <tr>
-              <td>Repayment Frequency</td>
+              <td>${isTa ? 'திரும்பச் செலுத்தும் முறை' : 'Repayment Frequency'}</td>
               <td class="right strong">${escapeHtml(mapped.repaymentFrequency)}</td>
             </tr>
             <tr>
-              <td>No. of Instalments</td>
+              <td>${isTa ? 'தவணைகளின் எண்ணிக்கை' : 'No. of Instalments'}</td>
               <td class="right mono strong">${escapeHtml(mapped.numberOfEmis)}</td>
             </tr>
             <tr>
-              <td>Instalment Amount (EMI)</td>
+              <td>${isTa ? 'தவணைத் தொகை (EMI)' : 'Instalment Amount (EMI)'}</td>
               <td class="right strong navy">${escapeHtml(formatINR(mapped.tentativeEmiAmount))}.00</td>
             </tr>
             <tr>
-              <td>Loan Purpose</td>
+              <td>${isTa ? 'கடனின் நோக்கம்' : 'Loan Purpose'}</td>
               <td class="right strong">${escapeHtml(mapped.loanPurpose)}</td>
             </tr>
             <tr>
-              <td colspan="2" style="background:#FAF8F3;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#0B1F3A;border-left:4px solid #0B1F3A;">Rate and Charges</td>
+              <td colspan="2" style="background:#FAF8F3;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#0B1F3A;border-left:4px solid #0B1F3A;">${isTa ? 'வட்டி விகிதம் மற்றும் கட்டணங்கள்' : 'Rate and Charges'}</td>
             </tr>
             <tr>
-              <td>Rate of Interest (${escapeHtml(mapped.roiBasis || 'Fixed')}, reducing balance)</td>
-              <td class="right strong green">${escapeHtml(mapped.fixedRoi)}% p.a.</td>
+              <td>${isTa ? `வட்டி விகிதம் (${escapeHtml(mapped.roiBasis || 'Fixed')}, குறைந்தபட்ச இருப்பு)` : `Rate of Interest (${escapeHtml(mapped.roiBasis || 'Fixed')}, reducing balance)`}</td>
+              <td class="right strong green">${escapeHtml(mapped.fixedRoi)}% ${isTa ? 'ஆண்டுக்கு' : 'p.a.'}</td>
             </tr>
             <tr>
-              <td>Annual Percentage Rate (APR)</td>
-              <td class="right strong navy">${escapeHtml(mapped.aprPercent ?? mapped.fixedRoi)}% p.a.</td>
+              <td>${isTa ? 'ஆண்டு சதவீத விகிதம் (APR)' : 'Annual Percentage Rate (APR)'}</td>
+              <td class="right strong navy">${escapeHtml(mapped.aprPercent ?? mapped.fixedRoi)}% ${isTa ? 'ஆண்டுக்கு' : 'p.a.'}</td>
             </tr>
             <tr>
-              <td class="strong navy">Loan Amount Sanctioned (A)</td>
+              <td class="strong navy">${isTa ? 'அனுமதிக்கப்பட்ட கடன் தொகை (A)' : 'Loan Amount Sanctioned (A)'}</td>
               <td class="right strong green">${escapeHtml(formatINR(mapped.loanAmount))}.00</td>
             </tr>
             <tr>
-              <td>Documentation and Enrolment Charges</td>
+              <td>${isTa ? 'ஆவண மற்றும் பதிவு கட்டணங்கள்' : 'Documentation and Enrolment Charges'}</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.documentationCharges))}.00</td>
             </tr>
             <tr>
-              <td>GST on Documentation (${escapeHtml(mapped.gstRatePercent ?? 0)}%)</td>
+              <td>${isTa ? `ஆவண கட்டணத்தின் மீதான GST (${escapeHtml(mapped.gstRatePercent ?? 0)}%)` : `GST on Documentation (${escapeHtml(mapped.gstRatePercent ?? 0)}%)`}</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.gstOnCharges))}.00</td>
             </tr>
             <tr>
-              <td>Life Insurance Premium (optional)</td>
+              <td>${isTa ? 'ஆயுள் காப்பீட்டுத் தொகை (விருப்பம்)' : 'Life Insurance Premium (optional)'}</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.lifeInsurancePremium))}.00</td>
             </tr>
             <tr>
-              <td>General Insurance Premium (optional)</td>
+              <td>${isTa ? 'பொதுக் காப்பீட்டுத் தொகை (விருப்பம்)' : 'General Insurance Premium (optional)'}</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.generalInsurancePremium))}.00</td>
             </tr>
             <tr>
-              <td>Stamp Duty</td>
+              <td>${isTa ? 'முத்திரைத்தாள் கட்டணம்' : 'Stamp Duty'}</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.stampDutyCharges))}.00</td>
             </tr>
             <tr>
-              <td class="kfs-rose-row strong red">Total Charges Deducted (B)</td>
+              <td class="kfs-rose-row strong red">${isTa ? 'மொத்த பிடித்தம் செய்யப்பட்ட கட்டணங்கள் (B)' : 'Total Charges Deducted (B)'}</td>
               <td class="kfs-rose-row right strong red mono">${escapeHtml(formatINR(mapped.totalChargesDeducted))}.00</td>
             </tr>
             <tr>
-              <td>Foreclosure of Existing Loan (C)</td>
+              <td>${isTa ? 'பழைய கடன் முன்-முடிப்புத் தொகை (C)' : 'Foreclosure of Existing Loan (C)'}</td>
               <td class="right mono">${escapeHtml(formatINR(mapped.existingLoanForeclosureAmount))}.00</td>
             </tr>
           </tbody>
           <tfoot>
             <tr>
-              <td class="emerald-bg strong" style="border-top:2px solid #059669;color:#064E3B;text-transform:uppercase;">Net Disbursement Payable (A &minus; B &minus; C)</td>
+              <td class="emerald-bg strong" style="border-top:2px solid #059669;color:#064E3B;text-transform:uppercase;">${isTa ? 'வழங்கப்படும் நிகர கடன் தொகை (A − B − C)' : 'Net Disbursement Payable (A &minus; B &minus; C)'}</td>
               <td class="right emerald-bg strong green-lg mono" style="border-top:2px solid #059669;white-space:nowrap;">${escapeHtml(formatINR(mapped.netDisbursementAmount))}.00</td>
             </tr>
           </tfoot>
@@ -279,33 +295,37 @@ export function buildBusinessLoanPrintHtml(
         <table class="matrix-table">
           <thead>
             <tr>
-              <th style="width: 40%;">OTHER CHARGES AND LOAN TERMS — Term</th>
-              <th>Details</th>
+              <th style="width: 40%;">${isTa ? 'பிற கட்டணங்கள் மற்றும் கடன் விதிகள்' : 'OTHER CHARGES AND LOAN TERMS — Term'}</th>
+              <th>${isTa ? 'விவரங்கள்' : 'Details'}</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td class="strong">Repayment Mode</td><td>${escapeHtml(mapped.repaymentMode)}</td></tr>
-            <tr><td class="strong">Due Date</td><td>${escapeHtml(mapped.dueDateText || 'As per schedule')}</td></tr>
-            <tr><td class="strong">Penal Charges for Delay</td><td>${escapeHtml(mapped.penalChargesText)}, on the overdue amount only</td></tr>
-            <tr><td class="strong">Cheque / Mandate Bounce</td><td>${escapeHtml(mapped.chequeBounceChargesText)}</td></tr>
-            <tr><td class="strong">Cheque / ECS Swap</td><td>${escapeHtml(mapped.swapChargesText)}</td></tr>
-            <tr><td class="strong">Lock-in Period</td><td>${escapeHtml(mapped.foreclosureLockInDays)} Days</td></tr>
-            <tr><td class="strong">Foreclosure and Part-payment</td><td>${escapeHtml(mapped.foreclosureChargesText)}</td></tr>
-            <tr><td class="strong">Overdue notice delivered, no publication</td><td>${escapeHtml(mapped.bounceNoticeFeeText || '₹750 + GST')}</td></tr>
-            <tr><td class="strong">Overdue notice undelivered, publication needed</td><td>${escapeHtml(mapped.undeliveredNoticeFeeText || '₹1,700 + GST')}</td></tr>
-            <tr><td class="strong">Auction notice (secured loans only)</td><td>${escapeHtml(mapped.auctionNoticeFeeText || 'Not applicable')}</td></tr>
-            <tr><td class="strong">Loan recall notice</td><td>${escapeHtml(mapped.recallNoticeFeeText || '₹200 + GST')}</td></tr>
+            <tr><td class="strong">${isTa ? 'திரும்பச் செலுத்தும் முறை' : 'Repayment Mode'}</td><td>${escapeHtml(mapped.repaymentMode)}</td></tr>
+            <tr><td class="strong">${isTa ? 'தவணைத் தேதி' : 'Due Date'}</td><td>${escapeHtml(mapped.dueDateText || (isTa ? 'அட்டவணைப்படி' : 'As per schedule'))}</td></tr>
+            <tr><td class="strong">${isTa ? 'தாமதத்திற்கான அபராதக் கட்டணம்' : 'Penal Charges for Delay'}</td><td>${escapeHtml(mapped.penalChargesText)}${isTa ? ' (நிலுவைத் தொகைக்கு மட்டும்)' : ', on the overdue amount only'}</td></tr>
+            <tr><td class="strong">${isTa ? 'காசோலை மறுப்பு கட்டணம்' : 'Cheque / Mandate Bounce'}</td><td>${escapeHtml(mapped.chequeBounceChargesText)}</td></tr>
+            <tr><td class="strong">${isTa ? 'காசோலை / ECS மாற்றக் கட்டணம்' : 'Cheque / ECS Swap'}</td><td>${escapeHtml(mapped.swapChargesText)}</td></tr>
+            <tr><td class="strong">${isTa ? 'லாக்-இன் காலம்' : 'Lock-in Period'}</td><td>${escapeHtml(mapped.foreclosureLockInDays)} ${isTa ? 'நாட்கள்' : 'Days'}</td></tr>
+            <tr><td class="strong">${isTa ? 'முன்கூட்டியே கடன் முடிப்பு & பகுதி செலுத்துதல்' : 'Foreclosure and Part-payment'}</td><td>${escapeHtml(mapped.foreclosureChargesText)}</td></tr>
+            <tr><td class="strong">${isTa ? 'நிலுவை அறிவிப்பு (நேரடி)' : 'Overdue notice delivered, no publication'}</td><td>${escapeHtml(mapped.bounceNoticeFeeText || '₹750 + GST')}</td></tr>
+            <tr><td class="strong">${isTa ? 'நிலுவை அறிவிப்பு (பத்திரிகை)' : 'Overdue notice undelivered, publication needed'}</td><td>${escapeHtml(mapped.undeliveredNoticeFeeText || '₹1,700 + GST')}</td></tr>
+            <tr><td class="strong">${isTa ? 'ஏல அறிவிப்பு (அடமான கடன்கள்)' : 'Auction notice (secured loans only)'}</td><td>${escapeHtml(mapped.auctionNoticeFeeText || (isTa ? 'பொருந்தாது' : 'Not applicable'))}</td></tr>
+            <tr><td class="strong">${isTa ? 'கடன் திரும்பப் பெறும் அறிவிப்பு' : 'Loan recall notice'}</td><td>${escapeHtml(mapped.recallNoticeFeeText || '₹200 + GST')}</td></tr>
           </tbody>
         </table>
 
         <div class="regulatory-box">
-          <strong>Statutory Note:</strong> Do not issue blank cheques. All cheques must be Account Payee only, in favour of <strong>Golden Leaf Finance Limited</strong>, quoting Loan Account No. <strong class="mono">${escapeHtml(mapped.loanAccountNo)}</strong>.
+          <strong>${isTa ? 'சட்டப்பூர்வ குறிப்பு:' : 'Statutory Note:'}</strong> ${
+            isTa
+              ? `வெற்று காசோலைகளை வழங்க வேண்டாம். அனைத்து காசோலைகளும் <strong>கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்</strong> பெயரில் "Account Payee Only" எனக் குறிப்பிட்டு கடன் கணக்கு எண் <strong class="mono">${escapeHtml(mapped.loanAccountNo)}</strong> எழுதி வழங்கப்பட வேண்டும்.`
+              : `Do not issue blank cheques. All cheques must be Account Payee only, in favour of <strong>Golden Leaf Finance Limited</strong>, quoting Loan Account No. <strong class="mono">${escapeHtml(mapped.loanAccountNo)}</strong>.`
+          }
         </div>
 
         <div class="auth-seal-strip">
           <div>
-            <div class="strong navy">SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED</div>
-            <div style="margin-top:4px;">Authorised Signatory: <strong>${escapeHtml(mapped.authorisedOfficerName)}</strong> &nbsp;|&nbsp; Emp ID: <strong class="mono">${escapeHtml(mapped.authorisedOfficerEmpId)}</strong> &nbsp;|&nbsp; Signature: _________________</div>
+            <div class="strong navy">${isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் மூலம் அனுமதிக்கப்பட்டு அங்கீகரிக்கப்பட்டது' : 'SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED'}</div>
+            <div style="margin-top:4px;">${isTa ? 'அங்கீகரிக்கப்பட்ட அதிகாரி' : 'Authorised Signatory'}: <strong>${escapeHtml(mapped.authorisedOfficerName)}</strong> &nbsp;|&nbsp; ${isTa ? 'பணியாளர் எண்' : 'Emp ID'}: <strong class="mono">${escapeHtml(mapped.authorisedOfficerEmpId)}</strong> &nbsp;|&nbsp; ${isTa ? 'கையொப்பம்' : 'Signature'}: _________________</div>
           </div>
           <img class="sig-seal-img" src="${OFFICIAL_SEAL_DATA_URL}" alt="Golden Leaf Finance Official Seal" />
         </div>
@@ -337,34 +357,37 @@ export function buildBusinessLoanPrintHtml(
       <section class="print-section">
         ${renderDocumentHeader(
           loan,
-          'REPAYMENT SCHEDULE',
-          `Amortized Installment Repayment Schedule (${loan.collectionFrequency} • ${schedule.rows.length} Installments)`
+          isTa ? 'திரும்பச் செலுத்தும் அட்டவணை' : 'REPAYMENT SCHEDULE',
+          isTa
+            ? `தவணை திரும்பச் செலுத்தும் அட்டவணை (${loan.collectionFrequency} • ${schedule.rows.length} தவணைகள்)`
+            : `Amortized Installment Repayment Schedule (${loan.collectionFrequency} • ${schedule.rows.length} Installments)`,
+          language
         )}
 
         <div class="kpi-strip">
           <div class="kpi-cell">
-            <span>Loan Principal</span>
+            <span>${isTa ? 'கடன் அசல்' : 'Loan Principal'}</span>
             <strong>${escapeHtml(formatINR(schedule.totalPrincipal))}</strong>
           </div>
           <div class="kpi-cell">
-            <span>Total Interest</span>
+            <span>${isTa ? 'மொத்த வட்டி' : 'Total Interest'}</span>
             <strong>${escapeHtml(formatINR(schedule.totalInterest))}</strong>
           </div>
           <div class="kpi-cell">
-            <span>Total Repayable</span>
+            <span>${isTa ? 'மொத்த திருப்பிச் செலுத்தல்' : 'Total Repayable'}</span>
             <strong>${escapeHtml(formatINR(schedule.totalPayable))}</strong>
           </div>
           <div class="kpi-cell">
-            <span>Paid Installments</span>
+            <span>${isTa ? 'செலுத்திய தவணைகள்' : 'Paid Installments'}</span>
             <strong class="green">${schedule.paidCount} / ${schedule.rows.length}</strong>
           </div>
           <div class="kpi-cell">
-            <span>Remaining Balance</span>
+            <span>${isTa ? 'மீதமுள்ள தொகை' : 'Remaining Balance'}</span>
             <strong class="red">${escapeHtml(formatINR(schedule.remainingAmount))}</strong>
           </div>
           <div class="kpi-cell">
-            <span>Next Due Date</span>
-            <strong>${escapeHtml(schedule.nextDueDate || 'Settled')}</strong>
+            <span>${isTa ? 'அடுத்த தவணைத் தேதி' : 'Next Due Date'}</span>
+            <strong>${escapeHtml(schedule.nextDueDate || (isTa ? 'முடிந்தது' : 'Settled'))}</strong>
           </div>
         </div>
 
@@ -372,13 +395,13 @@ export function buildBusinessLoanPrintHtml(
           <thead>
             <tr>
               <th class="center">#</th>
-              <th class="center">Due Date</th>
-              <th class="right">Opening Principal</th>
-              <th class="right">Principal</th>
-              <th class="right">Interest</th>
-              <th class="right">Installment (EMI)</th>
-              <th class="right">Closing Balance</th>
-              <th class="center">Status</th>
+              <th class="center">${isTa ? 'தவணைத் தேதி' : 'Due Date'}</th>
+              <th class="right">${isTa ? 'ஆரம்ப அசல்' : 'Opening Principal'}</th>
+              <th class="right">${isTa ? 'அசல்' : 'Principal'}</th>
+              <th class="right">${isTa ? 'வட்டி' : 'Interest'}</th>
+              <th class="right">${isTa ? 'தவணை (EMI)' : 'Installment (EMI)'}</th>
+              <th class="right">${isTa ? 'மீதி அசல்' : 'Closing Balance'}</th>
+              <th class="center">${isTa ? 'நிலை' : 'Status'}</th>
             </tr>
           </thead>
           <tbody>
@@ -386,19 +409,23 @@ export function buildBusinessLoanPrintHtml(
           </tbody>
           <tfoot>
             <tr>
-              <td colspan="3" class="strong navy">GRAND TOTAL (${schedule.rows.length} INSTALLMENTS)</td>
+              <td colspan="3" class="strong navy">${isTa ? `மொத்தம் (${schedule.rows.length} தவணைகள்)` : `GRAND TOTAL (${schedule.rows.length} INSTALLMENTS)`}</td>
               <td class="right mono strong">${escapeHtml(formatINR(schedule.totalPrincipal))}</td>
               <td class="right mono strong">${escapeHtml(formatINR(schedule.totalInterest))}</td>
               <td class="right mono strong navy">${escapeHtml(formatINR(schedule.totalPayable))}</td>
               <td class="right mono strong">₹0</td>
-              <td class="center strong">${schedule.paidCount} Paid</td>
+              <td class="center strong">${schedule.paidCount} ${isTa ? 'செலுத்தப்பட்டது' : 'Paid'}</td>
             </tr>
           </tfoot>
         </table>
 
         ${renderSignatureBlock(
           loan,
-          'Note: Installment due dates reflect the sanctioned repayment calendar. Borrowers must obtain an official printed receipt for each payment.'
+          isTa
+            ? 'குறிப்பு: தவணைத் தேதிகள் அனுமதிக்கப்பட்ட கால அட்டவணையைப் பின்பற்றுகின்றன. ஒவ்வொரு கட்டணத்திற்கும் அதிகாரப்பூர்வ ரசீது பெறவும்.'
+            : 'Note: Installment due dates reflect the sanctioned repayment calendar. Borrowers must obtain an official printed receipt for each payment.',
+          mapped,
+          language
         )}
       </section>
     `
@@ -461,24 +488,31 @@ export function buildBusinessLoanPrintHtml(
     ? `
       ${section === 'all' ? '<div class="page-break"></div>' : ''}
       <section class="print-section">
-        <div class="section-label">SECTION 2: SANCTION TERMS AND CONDITIONS</div>
-        <p style="margin:4px 0 8px 0; color:#475569; font-size:9.5px;">Governed by the Indian Contract Act, 1872 and applicable RBI directions.</p>
-        <p style="margin:0 0 8px 0;"><strong>Dear ${escapeHtml(mapped.applicantName)},</strong><br/>With reference to your loan application <strong>${escapeHtml(mapped.applicationFormNo)}</strong>, Golden Leaf Finance Limited is pleased to sanction your loan on the following terms.</p>
+        <div class="section-label">${isTa ? 'பிரிவு 2: கடன் அனுமதி விதிகள் மற்றும் நிபந்தனைகள்' : 'SECTION 2: SANCTION TERMS AND CONDITIONS'}</div>
+        <p style="margin:4px 0 8px 0; color:#475569; font-size:9.5px;">${isTa ? 'இந்திய ஒப்பந்தச் சட்டம், 1872 மற்றும் பொருந்தக்கூடிய ரிசர்வ் வங்கி வழிகாட்டுதல்களுக்கு உட்பட்டது.' : 'Governed by the Indian Contract Act, 1872 and applicable RBI directions.'}</p>
+        <p style="margin:0 0 8px 0;"><strong>${isTa ? `அன்புள்ள ${escapeHtml(mapped.applicantName)},` : `Dear ${escapeHtml(mapped.applicantName)},`}</strong><br/>${
+          isTa
+            ? `உங்கள் கடன் விண்ணப்பம் <strong>${escapeHtml(mapped.applicationFormNo)}</strong> அடிப்படையில், கீழ்க்கண்ட நிபந்தனைகளுக்கு உட்பட்டு கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் உங்கள் கடனை அனுமதிக்கிறது.`
+            : `With reference to your loan application <strong>${escapeHtml(mapped.applicationFormNo)}</strong>, Golden Leaf Finance Limited is pleased to sanction your loan on the following terms.`
+        }</p>
 
         <div class="clauses-wrap">
           ${clausesHtml}
         </div>
 
-        <div class="section-label" style="margin-top:10px;">SECTION 3: ELECTRONIC DECLARATIONS (IT ACT, 2000)</div>
+        <div class="section-label" style="margin-top:10px;">${isTa ? 'பிரிவு 3: மின்னணு உறுதிமொழிகள் (IT ACT, 2000)' : 'SECTION 3: ELECTRONIC DECLARATIONS (IT ACT, 2000)'}</div>
         <div class="decl-box">
           ${declarationsHtml}
         </div>
 
-        <div class="section-label" style="margin-top:10px;">ACKNOWLEDGEMENT</div>
+        <div class="section-label" style="margin-top:10px;">${isTa ? 'ஒப்புதல் (ACKNOWLEDGEMENT)' : 'ACKNOWLEDGEMENT'}</div>
         ${renderSignatureBlock(
           loan,
-          `Please read carefully before signing. I/We confirm receiving a copy of this Sanction Letter and the KFS, explained to me/us in ${explainedLang}.`,
-          mapped
+          isTa
+            ? `கையொப்பமிடுவதற்கு முன் கவனமாகப் படிக்கவும். இந்த அனுமதி கடிதம் மற்றும் KFS நகலைப் பெற்று, ${explainedLang} மொழியில் விளக்கப்பட்டு புரிந்துகொண்டதை உறுதிப்படுத்துகிறேன்/றோம்.`
+            : `Please read carefully before signing. I/We confirm receiving a copy of this Sanction Letter and the KFS, explained to me/us in ${explainedLang}.`,
+          mapped,
+          language
         )}
       </section>
     `

@@ -9,7 +9,12 @@ import type { FixedDeposit, FDCustomer } from '../types/fd.types';
 import { computeFDBondTotalAmount, numberToWords } from './fdCalculations';
 import { formatFDTenure, formatInvestorTenure } from './tenureFormat';
 import { computeEffectiveLtvPercent, computeGoldLoanTotals, resolveGoldLoanCustodianNames } from './goldLoanCalculations';
-import { buildInvestorBondRows, shouldShowInvestorMonthlyPayout } from './bondPrintTemplate';
+import {
+  buildFDBondRows,
+  buildInvestorBondRows,
+  shouldShowInvestorMonthlyPayout,
+  type BondMonthlyInterestMode,
+} from './bondPrintTemplate';
 
 export interface PDFReportSection {
   title: string;
@@ -3434,21 +3439,26 @@ function buildGoldBondCertificatePDFDoc(data: BondCertificatePDFData): jsPDF {
 
 export function buildInvestorBondPDFDoc(
   investor: Investor,
-  options?: { includeSeal?: boolean; showMonthlyPeriodicPayout?: boolean }
+  options?: {
+    includeSeal?: boolean;
+    showMonthlyPeriodicPayout?: boolean;
+    monthlyInterestMode?: BondMonthlyInterestMode;
+  }
 ): jsPDF {
   const includeSeal = options?.includeSeal !== false;
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
   const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
-  const tenureMonths = Number(investor.tenureMonths || 12);
+  const tenureMonths = Number(investor.tenureMonths || (investor.tenureYears ? investor.tenureYears * 12 : 12));
   const tenureDisplay = formatInvestorTenure(investor.tenureMonths, investor.tenureYears);
   const payoutFreq = investor.payoutFrequency || 'Monthly';
   const monthlyPayout = investor.monthlyInterest || Math.round((principal * (interestRate / 100)) / 12);
   const totalInterest =
     investor.totalInterestPayable ?? Math.round(principal * (interestRate / 100) * (tenureMonths / 12));
   const maturityValue = investor.maturityAmount ?? principal + totalInterest;
+  const monthlyInterestMode: BondMonthlyInterestMode = options?.monthlyInterestMode || 'interest-pay';
   const showMonthlyPeriodicPayout =
     options?.showMonthlyPeriodicPayout ??
-    shouldShowInvestorMonthlyPayout(payoutFreq, monthlyPayout, 'interest-pay');
+    shouldShowInvestorMonthlyPayout(payoutFreq, monthlyPayout, monthlyInterestMode);
 
   const issueDateStr =
     investor.investmentDate || new Date(investor.createdAt || Date.now()).toISOString().slice(0, 10);
@@ -3484,11 +3494,13 @@ export function buildInvestorBondPDFDoc(
       interestRate,
       issueDateFormatted,
       monthlyPayout,
+      tenureMonths,
       tenureDisplay,
       totalInterest,
       maturityDateStr,
       maturityValue,
       showMonthlyPeriodicPayout,
+      monthlyInterestMode,
     }).map((r) => ({
       leftLabel: r.leftLabel,
       leftValue: r.leftValue,
@@ -3520,12 +3532,17 @@ export function buildInvestorBondPDFDoc(
 export async function generateInvestorBondPDF(
   investor: Investor,
   fileName?: string,
-  options?: { includeSeal?: boolean; showMonthlyPeriodicPayout?: boolean }
+  options?: {
+    includeSeal?: boolean;
+    showMonthlyPeriodicPayout?: boolean;
+    monthlyInterestMode?: BondMonthlyInterestMode;
+  }
 ): Promise<void> {
   const includeSeal = options?.includeSeal !== false;
   const doc = buildInvestorBondPDFDoc(investor, {
     includeSeal,
     showMonthlyPeriodicPayout: options?.showMonthlyPeriodicPayout,
+    monthlyInterestMode: options?.monthlyInterestMode,
   });
   const safeId = (investor.investorId || 'INVESTOR').replace(/[^A-Za-z0-9_-]/g, '_');
   doc.save(fileName || `Investor_Capital_Bond_${safeId}${includeSeal ? '' : '_NonSeal'}.pdf`);
@@ -3535,13 +3552,22 @@ export function buildFDBondPDFDoc(
   fd: FixedDeposit,
   investor?: Investor | FDCustomer | null,
   certTitle = 'Fixed Deposit (FD) Bond',
-  options?: { includeSeal?: boolean }
+  options?: { includeSeal?: boolean; monthlyInterestMode?: BondMonthlyInterestMode }
 ): jsPDF {
   const includeSeal = options?.includeSeal !== false;
   const issueDate = new Date(fd.bondIssuedAt || fd.createdAt || Date.now()).toLocaleDateString('en-IN');
   const fullAddress = formatBondAddress(investor?.address, 'Registered Depositor Address on File');
   const tenureLabel = formatFDTenure(fd);
   const bondTotalAmount = computeFDBondTotalAmount(fd);
+  const tenureMonths =
+    Number(fd.tenureYears || 0) * 12 + Number(fd.tenureMonths || 0) ||
+    Math.max(1, Math.round(Number(fd.totalDays || 365) / 30));
+  const totalInterest = Math.max(0, bondTotalAmount - Number(fd.principal || 0));
+  const monthlyPayout =
+    Number(fd.periodicPayoutAmount || fd.monthlyPayout || 0) ||
+    Math.round((Number(fd.principal || 0) * (Number(fd.effectiveRate || 0) / 100)) / 12);
+  const effectiveMode: BondMonthlyInterestMode =
+    options?.monthlyInterestMode ?? (fd.scheme === 'cumulative' ? 'no-pay-interest' : 'interest-pay');
 
   return buildGoldBondCertificatePDFDoc({
     documentTitle: `Official ${certTitle}`,
@@ -3557,53 +3583,36 @@ export function buildFDBondPDFDoc(
       'FINANCIAL SUMMARY',
       'VERIFIED FIGURES',
     ],
-    rows: [
-      {
-        leftLabel: 'Deposit Scheme & Payout',
-        leftValue:
-          fd.scheme === 'cumulative'
-            ? 'Cumulative (Re-Investment)'
-            : `Non-Cumulative (${fd.payoutFrequency})`,
-        rightLabel: 'Principal Deposit Amount',
-        rightValue: `Rs. ${Number(fd.principal || 0).toLocaleString('en-IN')}`,
-        rightBold: true,
-      },
-      {
-        leftLabel: 'Holding Pattern',
-        leftValue: fd.holdingPattern,
-        rightLabel: 'Effective Interest Rate',
-        rightValue: `${Number(fd.effectiveRate || 0).toFixed(2)}% per annum`,
-        rightColor: [5, 150, 105],
-        rightBold: true,
-      },
-      {
-        leftLabel: 'Value Date (Start Date)',
-        leftValue: new Date(fd.valueDate).toLocaleDateString('en-IN'),
-        leftValueMono: true,
-        rightLabel: 'Deposit Tenure',
-        rightValue: tenureLabel,
-        rightBold: false,
-      },
-      {
-        leftLabel: 'Exact Maturity Date',
-        leftValue: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
-        leftValueMono: true,
-        leftBold: true,
-        rightLabel: 'Maturity Instruction (SI)',
-        rightValue: fd.maturityInstruction,
-        rightFont: 'times',
-        rightFontSize: 8.2,
-      },
-      {
-        leftLabel: 'Registered Nominee',
-        leftValue: `${fd.nominee?.fullName || 'On File'} (${fd.nominee?.relationship || 'Nominee'})`,
-        rightLabel: 'Total Amount',
-        rightValue: `Rs. ${bondTotalAmount.toLocaleString('en-IN')}`,
-        rightColor: [140, 104, 8],
-        rightBold: true,
-        rightBg: [250, 246, 237],
-      },
-    ],
+    rows: buildFDBondRows({
+      scheme: fd.scheme,
+      payoutFrequency: fd.payoutFrequency,
+      holdingPattern: fd.holdingPattern,
+      principal: Number(fd.principal || 0),
+      effectiveRate: Number(fd.effectiveRate || 0),
+      valueDateFormatted: new Date(fd.valueDate).toLocaleDateString('en-IN'),
+      tenureLabel,
+      tenureMonths,
+      maturityDateFormatted: new Date(fd.maturityDate).toLocaleDateString('en-IN'),
+      maturityInstruction: fd.maturityInstruction,
+      nomineeName: fd.nominee?.fullName || 'On File',
+      nomineeRelationship: fd.nominee?.relationship || 'Nominee',
+      periodicPayoutAmount: monthlyPayout,
+      totalInterest,
+      bondTotalAmount,
+      monthlyInterestMode: effectiveMode,
+    }).map((r) => ({
+      leftLabel: r.leftLabel,
+      leftValue: r.leftValue,
+      leftValueMono: r.leftMono,
+      leftBold: r.leftBold,
+      fullSpanValue: r.fullSpanValue,
+      rightLabel: r.rightLabel,
+      rightValue: r.rightValue,
+      rightColor: r.rightColorRgb,
+      rightBg: r.rightBgRgb,
+      rightBold: r.rightBold,
+      rightFontSize: r.rightFontSize,
+    })),
     sigLeftTitle: 'Customer',
     sigLeftSub: fd.investorName,
     sigCenterTitle: 'Branch Manager',
@@ -3624,10 +3633,13 @@ export async function generateFDBondPDF(
   investor?: Investor | FDCustomer | null,
   certTitle?: string,
   fileName?: string,
-  options?: { includeSeal?: boolean }
+  options?: { includeSeal?: boolean; monthlyInterestMode?: BondMonthlyInterestMode }
 ): Promise<void> {
   const includeSeal = options?.includeSeal !== false;
-  const doc = buildFDBondPDFDoc(fd, investor, certTitle, { includeSeal });
+  const doc = buildFDBondPDFDoc(fd, investor, certTitle, {
+    includeSeal,
+    monthlyInterestMode: options?.monthlyInterestMode,
+  });
   const safeNum = (fd.fdNumber || fd.id || 'FD').replace(/[^A-Za-z0-9_-]/g, '_');
   doc.save(fileName || `FD_Bond_${safeNum}${includeSeal ? '' : '_NonSeal'}.pdf`);
 }

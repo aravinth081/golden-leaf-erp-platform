@@ -13,12 +13,18 @@ import { formatInvestorTenure } from '../../../utils/tenureFormat';
 import { generateInvestorBondPDF } from '../../../utils/pdfLazy';
 import {
   openBondCertificatePrintWindow,
+  buildBondCertificatePrintHtml,
   escapeBondHtml,
   buildInvestorBondRows,
+  computeBondReturnSummary,
   shouldShowInvestorMonthlyPayout,
   type BondMonthlyInterestMode,
+  type PrintBondData,
 } from '../../../utils/bondPrintTemplate';
 import { OFFICIAL_SEAL_URL } from '../../../utils/officialSealDataUrl';
+import { numberToWordsTa, type AppDocLanguage } from '../../../utils/documentLanguage';
+import { downloadHtmlStringAsA4Pdf } from '../../../utils/documentHtmlPdf';
+import { DocumentLanguageToggle } from '../../../components/common/DocumentLanguageToggle';
 
 const goldenLeafLogo = '/logo-icon.png';
 
@@ -35,6 +41,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
 }) => {
   const [sealMode, setSealMode] = useState<BondSealMode | null>(null);
   const [monthlyInterestMode, setMonthlyInterestMode] = useState<BondMonthlyInterestMode>('interest-pay');
+  const [language, setLanguage] = useState<AppDocLanguage>('en');
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const onCloseRef = useRef(onClose);
@@ -62,14 +69,19 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
     };
   }, []);
 
+  const isTa = language === 'ta';
   const includeSeal = sealMode !== 'non-seal';
   const sigRightSubText = includeSeal
-    ? 'Golden Leaf Finance (Official Seal)'
-    : 'Golden Leaf Finance';
+    ? isTa
+      ? 'கோல்டன் லீஃப் பைனான்ஸ் (அதிகாரப்பூர்வ முத்திரை)'
+      : 'Golden Leaf Finance (Official Seal)'
+    : isTa
+      ? 'கோல்டன் லீஃப் பைனான்ஸ்'
+      : 'Golden Leaf Finance';
 
   const principal = Number(investor.investmentAmount || investor.totalPrincipal || 0);
   const interestRate = Number(investor.interestRate || (investor.category === 'Senior Citizen' ? 10.0 : 12.0));
-  const tenureMonths = Number(investor.tenureMonths || 12);
+  const tenureMonths = Number(investor.tenureMonths || (investor.tenureYears ? investor.tenureYears * 12 : 12));
   const tenureDisplay = formatInvestorTenure(investor.tenureMonths, investor.tenureYears);
   const payoutFreq = investor.payoutFrequency || 'Monthly';
   const monthlyPayout = investor.monthlyInterest || Math.round((principal * (interestRate / 100)) / 12);
@@ -105,66 +117,112 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
     return pin ? `${joined}${joined ? ' - ' : ''}${pin}` : joined;
   })();
 
-  const hasMonthlyInterestPaid = payoutFreq !== 'Cumulative' && monthlyPayout > 0;
   const showMonthlyPeriodicPayout = shouldShowInvestorMonthlyPayout(
     payoutFreq,
     monthlyPayout,
     monthlyInterestMode
   );
+  const returnSummary = computeBondReturnSummary({
+    principal,
+    totalInterest,
+    maturityValue,
+    monthlyPayout,
+    tenureMonths,
+    payoutFreq,
+    monthlyInterestMode,
+  });
 
   const bondRows = buildInvestorBondRows({
+    language,
     payoutFreq,
     principal,
     category: investor.category,
     interestRate,
     issueDateFormatted,
     monthlyPayout,
+    tenureMonths,
     tenureDisplay,
     totalInterest,
     maturityDateStr,
     maturityValue,
     showMonthlyPeriodicPayout,
+    monthlyInterestMode,
+  });
+
+  const buildPrintData = (): PrintBondData => ({
+    windowTitle: `Investor Capital Bond - ${investor.investorId} - ${bondNumber}`,
+    language,
+    brandTitle: isTa ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'GOLDENLEAF FINANCE',
+    officeLabel: isTa ? 'தலைமை நிறுவனம்' : 'Corporate Entity',
+    branchName: isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் (தலைமை அலுவலகம்)' : 'Golden Leaf Finance (Total Company)',
+    documentTitle: isTa
+      ? 'அதிகாரப்பூர்வ முதலீட்டாளர் மூலதனப் பத்திரம்'
+      : 'Official Capital Contributor Bond Certificate',
+    watermarkText: 'GOLDEN LEAF FINANCE',
+    metaRightLabel: isTa ? 'வழங்கிய தேதி:' : 'Issue Date:',
+    metaRightValue: issueDateFormatted,
+    preambleHtml: isTa
+      ? `<p style="margin:0;"><strong>இதன் மூலம் சான்றளிப்பதாவது:</strong> கோல்டன் லீஃப் பைனான்ஸ் நிறுவனம் <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(investor.fullName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(investor.pan)}</strong>, ஆதார்: <strong style="font-family:monospace;">${escapeBondHtml(investor.aadhaar || 'பதிவில் உள்ளது')}</strong>, கைபேசி: <strong style="font-family:monospace;">${escapeBondHtml(investor.primaryMobile)}</strong>, முகவரி: <span>${escapeBondHtml(fullAddress)}</span>) அவர்களிடமிருந்து மூலதன முதலீடாக <strong style="color:#8C6808;font-family:monospace;">ரூ. ${escapeBondHtml(principal.toLocaleString('en-IN'))}/-</strong> (<em>ரூபாய் ${escapeBondHtml(numberToWordsTa(principal))} மட்டும்</em>) கீழ்க்கண்ட விதிமுறைகள், காலம் மற்றும் நிலையான ஆண்டு வட்டி விகிதத்தின் கீழ் பெற்றுள்ளதை உறுதிசெய்கிறது. வட்டித் தொகை பதிவு செய்யப்பட்ட வங்கிக் கணக்கிற்கு மாதந்தோறும் அல்லது முதிர்வின் போது வழங்கப்படும்:</p>`
+      : `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has registered and received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(investor.fullName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(investor.pan)}</strong>, Aadhaar: <strong style="font-family:monospace;">${escapeBondHtml(investor.aadhaar || 'Verified on File')}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(investor.primaryMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a Capital Investment sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(principal))} Only</em>) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:</p>`,
+    tableHeaders: isTa
+      ? [
+          'முதலீட்டு விவரங்கள்',
+          'பத்திர நிபந்தனைகள்',
+          'நிதி & வருவாய் சுருக்கம்',
+          'உறுதிசெய்யப்பட்ட தொகைகள்',
+        ]
+      : [
+          'CAPITAL INVESTMENT PARTICULARS',
+          'VERIFIED BOND TERMS',
+          'FINANCIAL RETURN SUMMARY',
+          'VERIFIED FIGURES',
+        ],
+    rows: bondRows,
+    sigLeftTitle: isTa ? 'வாடிக்கையாளர்' : 'Customer',
+    sigLeftSub: investor.fullName,
+    sigCenterTitle: isTa ? 'சரிபார்த்தவர் (தலைமை நிர்வாகம்)' : 'Verified By (Corporate Governance)',
+    sigCenterSub: isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் — தலைமை அலுவலகம்' : 'Golden Leaf Finance — Head Office',
+    sigRightTitle: isTa ? 'அங்கீகரித்தவர்' : 'Authorised By',
+    sigRightSub: sigRightSubText,
+    includeSeal,
+    termsHeading: isTa
+      ? 'முதலீட்டாளர் பத்திரம் மற்றும் பாதுகாப்பு நிபந்தனைகள்:'
+      : 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:',
+    termsParagraphsHtml: isTa
+      ? [
+          '<strong>முதலீட்டுப் பத்திரம்:</strong> இந்த முதலீட்டாளர் மூலதனப் பத்திரம் கோல்டன் லீஃப் பைனான்ஸ் நிறுவனத்தின் நிர்வாக விதிகளின் கீழ் பெறப்பட்ட மூலதனத் தொகையை உறுதிப்படுத்துகிறது. வட்டித் தொகை நிர்ணயிக்கப்பட்ட சுழற்சியில் வங்கிக் கணக்கிற்கு நேரடியாக அனுப்பப்படும்.',
+          '<strong>முதிர்வு &amp; முன்கூட்டியே முடித்தல்:</strong> முதிர்வின் போதோ அல்லது முன்கூட்டியே தொகையைப் பெறவோ இந்த அசல் பத்திரத்துடன் எழுத்துப்பூர்வ கோரிக்கை சமர்ப்பிக்கப்பட வேண்டும். முன்கூட்டியே முடித்தல் நிறுவன விதிமுறைகளுக்கு உட்பட்டது.',
+        ]
+      : [
+          '<strong>Capital Contributor Instrument:</strong> This Investor Capital Bond acknowledges the receipt and registration of capital funds deployed into Goldenleaf Finance under company governance protocols. Interest payouts are transferred directly to the designated bank account on the scheduled payout cycle.',
+          '<strong>Redemption &amp; Premature Liquidation:</strong> Redemption upon maturity or premature withdrawal requires submission of written instructions along with this original Bond instrument. Premature closure is subject to administrative processing and applicable statutory guidelines.',
+        ],
   });
 
   const handleDownloadPDF = async () => {
     setIsDownloadingPdf(true);
     try {
-      await generateInvestorBondPDF(investor, undefined, { includeSeal, showMonthlyPeriodicPayout });
+      if (isTa) {
+        const safeId = (investor.investorId || 'INVESTOR').replace(/[^A-Za-z0-9_-]/g, '_');
+        await downloadHtmlStringAsA4Pdf(
+          buildBondCertificatePrintHtml(buildPrintData()),
+          `Investor_Capital_Bond_${safeId}_TA${includeSeal ? '' : '_NonSeal'}.pdf`,
+          { singlePage: true }
+        );
+      } else {
+        await generateInvestorBondPDF(investor, undefined, {
+          includeSeal,
+          showMonthlyPeriodicPayout,
+          monthlyInterestMode,
+        });
+      }
     } finally {
       setIsDownloadingPdf(false);
     }
   };
 
   const handlePrint = () => {
-    openBondCertificatePrintWindow({
-      windowTitle: `Investor Capital Bond - ${investor.investorId} - ${bondNumber}`,
-      officeLabel: 'Corporate Entity',
-      branchName: 'Golden Leaf Finance (Total Company)',
-      documentTitle: 'Official Capital Contributor Bond Certificate',
-      watermarkText: 'GOLDEN LEAF FINANCE',
-      metaRightLabel: 'Issue Date:',
-      metaRightValue: issueDateFormatted,
-      preambleHtml: `<p style="margin:0;"><strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has registered and received from <strong style="color:#0B1F3A;text-transform:uppercase;">${escapeBondHtml(investor.fullName)}</strong> (PAN: <strong style="font-family:monospace;">${escapeBondHtml(investor.pan)}</strong>, Aadhaar: <strong style="font-family:monospace;">${escapeBondHtml(investor.aadhaar || 'Verified on File')}</strong>, Mobile: <strong style="font-family:monospace;">${escapeBondHtml(investor.primaryMobile)}</strong>, Residing at: <span>${escapeBondHtml(fullAddress)}</span>) a Capital Investment sum of <strong style="color:#8C6808;font-family:monospace;">Rs. ${escapeBondHtml(principal.toLocaleString('en-IN'))}/-</strong> (<em>Rupees ${escapeBondHtml(numberToWords(principal))} Only</em>) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:</p>`,
-      tableHeaders: [
-        'CAPITAL INVESTMENT PARTICULARS',
-        'VERIFIED BOND TERMS',
-        'FINANCIAL RETURN SUMMARY',
-        'VERIFIED FIGURES',
-      ],
-      rows: bondRows,
-      sigLeftTitle: 'Customer',
-      sigLeftSub: investor.fullName,
-      sigCenterTitle: 'Verified By (Corporate Governance)',
-      sigCenterSub: 'Golden Leaf Finance — Head Office',
-      sigRightTitle: 'Authorised By',
-      sigRightSub: sigRightSubText,
-      includeSeal,
-      termsHeading: 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:',
-      termsParagraphsHtml: [
-        '<strong>Capital Contributor Instrument:</strong> This Investor Capital Bond acknowledges the receipt and registration of capital funds deployed into Goldenleaf Finance under company governance protocols. Interest payouts are transferred directly to the designated bank account on the scheduled payout cycle.',
-        '<strong>Redemption &amp; Premature Liquidation:</strong> Redemption upon maturity or premature withdrawal requires submission of written instructions along with this original Bond instrument. Premature closure is subject to administrative processing and applicable statutory guidelines.',
-      ],
-    });
+    openBondCertificatePrintWindow(buildPrintData());
   };
 
   if (sealMode === null) {
@@ -206,17 +264,9 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
             <div className="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A]">
-                  Monthly Interest Display Option
+                  Monthly Interest &amp; Language Option
                 </span>
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                    hasMonthlyInterestPaid
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200'
-                  }`}
-                >
-                  {hasMonthlyInterestPaid ? 'Monthly Interest Paid' : 'Cumulative / No Monthly Pay'}
-                </span>
+                <DocumentLanguageToggle language={language} onChange={setLanguage} variant="light" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
@@ -239,7 +289,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                     />
                   </div>
                   <p className="text-[10.5px] text-slate-600 mt-1 leading-snug">
-                    Show Monthly Periodic Payout only if monthly interest is paid.
+                    Deducts monthly paid interest and lists Total Return &amp; Net Maturity (Principal + Final Month) separately.
                   </p>
                 </button>
 
@@ -263,7 +313,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                     />
                   </div>
                   <p className="text-[10.5px] text-slate-600 mt-1 leading-snug">
-                    Show Monthly Periodic Payout column even if no monthly interest is paid.
+                    Full Principal + Total Interest shown together at maturity without deducting monthly interest payouts.
                   </p>
                 </button>
               </div>
@@ -347,6 +397,8 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
 
   const renderToolbarControls = () => (
     <>
+      <DocumentLanguageToggle language={language} onChange={setLanguage} variant="dark" />
+
       {/* Segmented Seal / Non-Seal Toggle */}
       <div
         role="group"
@@ -418,7 +470,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
         className="h-9 px-3.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-60 text-slate-100 border border-white/15 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] whitespace-nowrap"
       >
         {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-        <span>{isDownloadingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
+        <span>{isDownloadingPdf ? (isTa ? 'PDF உருவாகிறது...' : 'Generating PDF...') : isTa ? 'PDF பதிவிறக்கம்' : 'Download PDF'}</span>
       </button>
 
       <button
@@ -427,7 +479,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
         className="h-9 px-4 rounded-lg bg-gradient-to-b from-[#E5C158] to-[#C9A227] hover:from-[#ECCB69] hover:to-[#D4AF37] text-[#0B1F3A] font-bold text-xs transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-[0.98] whitespace-nowrap"
       >
         <Printer size={14} />
-        <span>Print Certificate</span>
+        <span>{isTa ? 'பத்திரம் அச்சிடு' : 'Print Certificate'}</span>
       </button>
     </>
   );
@@ -499,34 +551,49 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
               <div className="flex items-center justify-center gap-3 mb-1">
                 <img src={goldenLeafLogo} alt="Logo" className="w-10 h-10 object-contain" />
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-[#8C6808] tracking-widest uppercase font-serif">
-                  GOLDENLEAF FINANCE
+                  {isTa ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'GOLDENLEAF FINANCE'}
                 </h1>
               </div>
               <p className="text-[11px] font-sans text-[#475569] font-medium tracking-wide">
-                Corporate Entity: Golden Leaf Finance (Total Company) | Official Capital Contributor Bond Certificate
+                {isTa
+                  ? 'தலைமை நிறுவனம்: கோல்டன் லீஃப் பைனான்ஸ் | அதிகாரப்பூர்வ முதலீட்டாளர் மூலதனப் பத்திரம்'
+                  : 'Corporate Entity: Golden Leaf Finance (Total Company) | Official Capital Contributor Bond Certificate'}
               </p>
             </div>
 
             {/* Meta Row */}
             <div className="cert-meta flex items-center justify-center text-xs font-sans mb-3 pb-2 border-b border-[#E2E8F0]">
               <div className="cert-meta-right text-center">
-                <strong className="text-[#475569]">Issue Date:</strong>{' '}
+                <strong className="text-[#475569]">{isTa ? 'வழங்கிய தேதி:' : 'Issue Date:'}</strong>{' '}
                 <span className="font-mono font-semibold text-[#0B1F3A]">{issueDateFormatted}</span>
               </div>
             </div>
 
             {/* Legal Certificate Preamble */}
             <div className="text-xs leading-relaxed text-justify mb-4 p-3 bg-[#FAF6ED] border border-[#E2D4B7] rounded-lg">
-              <p>
-                <strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has registered and received from{' '}
-                <strong className="text-[#0B1F3A] uppercase">{investor.fullName}</strong> (PAN:{' '}
-                <strong className="font-mono">{investor.pan}</strong>, Aadhaar:{' '}
-                <strong className="font-mono">{investor.aadhaar || 'Verified on File'}</strong>, Mobile:{' '}
-                <strong className="font-mono">{investor.primaryMobile}</strong>, Residing at:{' '}
-                <span>{fullAddress}</span>) a Capital Investment sum of{' '}
-                <strong className="text-[#8C6808] font-mono">Rs. {principal.toLocaleString('en-IN')}/-</strong>{' '}
-                (<em>Rupees {numberToWords(principal)} Only</em>) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:
-              </p>
+              {isTa ? (
+                <p>
+                  <strong>இதன் மூலம் சான்றளிப்பதாவது:</strong> கோல்டன் லீஃப் பைனான்ஸ் நிறுவனம்{' '}
+                  <strong className="text-[#0B1F3A] uppercase">{investor.fullName}</strong> (PAN:{' '}
+                  <strong className="font-mono">{investor.pan}</strong>, ஆதார்:{' '}
+                  <strong className="font-mono">{investor.aadhaar || 'பதிவில் உள்ளது'}</strong>, கைபேசி:{' '}
+                  <strong className="font-mono">{investor.primaryMobile}</strong>, முகவரி:{' '}
+                  <span>{fullAddress}</span>) அவர்களிடமிருந்து மூலதன முதலீடாக{' '}
+                  <strong className="text-[#8C6808] font-mono">ரூ. {principal.toLocaleString('en-IN')}/-</strong>{' '}
+                  (<em>ரூபாய் {numberToWordsTa(principal)} மட்டும்</em>) கீழ்க்கண்ட விதிமுறைகள், காலம் மற்றும் நிலையான ஆண்டு வட்டி விகிதத்தின் கீழ் பெற்றுள்ளதை உறுதிசெய்கிறது. வட்டித் தொகை பதிவு செய்யப்பட்ட வங்கிக் கணக்கிற்கு மாதந்தோறும் அல்லது முதிர்வின் போது வழங்கப்படும்:
+                </p>
+              ) : (
+                <p>
+                  <strong>THIS IS TO CERTIFY THAT</strong> Goldenleaf Finance has registered and received from{' '}
+                  <strong className="text-[#0B1F3A] uppercase">{investor.fullName}</strong> (PAN:{' '}
+                  <strong className="font-mono">{investor.pan}</strong>, Aadhaar:{' '}
+                  <strong className="font-mono">{investor.aadhaar || 'Verified on File'}</strong>, Mobile:{' '}
+                  <strong className="font-mono">{investor.primaryMobile}</strong>, Residing at:{' '}
+                  <span>{fullAddress}</span>) a Capital Investment sum of{' '}
+                  <strong className="text-[#8C6808] font-mono">Rs. {principal.toLocaleString('en-IN')}/-</strong>{' '}
+                  (<em>Rupees {numberToWords(principal)} Only</em>) under the agreed terms, tenure, and fixed annual interest rate specified below, payable periodically to the designated bank account or upon maturity as per the registered standing instructions:
+                </p>
+              )}
             </div>
 
             {/* 4-Column Table */}
@@ -534,10 +601,18 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
               <table className="cert-table w-full border-collapse border border-[#C4A247] text-xs min-w-[620px]">
                 <thead>
                   <tr className="bg-[#F8F3E6] text-[#5C4305]">
-                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">CAPITAL INVESTMENT PARTICULARS</th>
-                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[24%]">VERIFIED BOND TERMS</th>
-                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">FINANCIAL RETURN SUMMARY</th>
-                    <th className="border border-[#C4A247] p-2 text-right font-bold w-[24%]">VERIFIED FIGURES</th>
+                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">
+                      {isTa ? 'முதலீட்டு விவரங்கள்' : 'CAPITAL INVESTMENT PARTICULARS'}
+                    </th>
+                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[24%]">
+                      {isTa ? 'பத்திர நிபந்தனைகள்' : 'VERIFIED BOND TERMS'}
+                    </th>
+                    <th className="border border-[#C4A247] p-2 text-left font-bold w-[26%]">
+                      {isTa ? 'நிதி & வருவாய் சுருக்கம்' : 'FINANCIAL RETURN SUMMARY'}
+                    </th>
+                    <th className="border border-[#C4A247] p-2 text-right font-bold w-[24%]">
+                      {isTa ? 'உறுதிசெய்யப்பட்ட தொகைகள்' : 'VERIFIED FIGURES'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -589,13 +664,17 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
             {/* Signatures */}
             <div className="sig-row flex items-end justify-between mt-16 pt-7 text-center text-xs font-sans">
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Customer</p>
+                <p className="font-semibold text-[#0B1F3A]">{isTa ? 'வாடிக்கையாளர்' : 'Customer'}</p>
                 <p className="text-[10px] text-[#64748B]">{investor.fullName}</p>
               </div>
 
               <div className="sig-box w-[28%] border-t border-[#475569] pt-1.5">
-                <p className="font-semibold text-[#0B1F3A]">Verified By (Corporate Governance)</p>
-                <p className="text-[10px] text-[#64748B]">Golden Leaf Finance — Head Office</p>
+                <p className="font-semibold text-[#0B1F3A]">
+                  {isTa ? 'சரிபார்த்தவர் (தலைமை நிர்வாகம்)' : 'Verified By (Corporate Governance)'}
+                </p>
+                <p className="text-[10px] text-[#64748B]">
+                  {isTa ? 'கோல்டன் லீஃப் பைனான்ஸ் — தலைமை அலுவலகம்' : 'Golden Leaf Finance — Head Office'}
+                </p>
               </div>
 
               <div className="sig-box w-[34%] border-t border-[#475569] pt-1.5 relative">
@@ -607,7 +686,7 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
                     className="absolute -top-[78px] left-1/2 -translate-x-1/2 w-[74px] h-[74px] object-contain pointer-events-none select-none drop-shadow-xs"
                   />
                 )}
-                <p className="font-semibold text-[#0B1F3A]">Authorised By</p>
+                <p className="font-semibold text-[#0B1F3A]">{isTa ? 'அங்கீகரித்தவர்' : 'Authorised By'}</p>
                 <p className="text-[10px] text-[#64748B]">{sigRightSubText}</p>
               </div>
             </div>
@@ -615,14 +694,29 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
             {/* Reverse Terms & Promissory Notes */}
             <div className="terms-box mt-6 p-2.5 border border-dashed border-[#C4A247] bg-[#FAF6ED] rounded text-[10px] leading-relaxed text-[#475569] text-justify font-sans">
               <p className="font-bold text-[#5C4305] mb-0.5">
-                Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:
+                {isTa
+                  ? 'முதலீட்டாளர் பத்திரம் மற்றும் பாதுகாப்பு நிபந்தனைகள்:'
+                  : 'Capital Contributor Promissory & Security Conditions Printed on Reverse of Bond:'}
               </p>
-              <p>
-                <strong>Capital Contributor Instrument:</strong> This Investor Capital Bond acknowledges the receipt and registration of capital funds deployed into Goldenleaf Finance under company governance protocols. Interest payouts are transferred directly to the designated bank account on the scheduled payout cycle.
-              </p>
-              <p className="mt-0.5">
-                <strong>Redemption & Premature Liquidation:</strong> Redemption upon maturity or premature withdrawal requires submission of written instructions along with this original Bond instrument. Premature closure is subject to administrative processing and applicable statutory guidelines.
-              </p>
+              {isTa ? (
+                <>
+                  <p>
+                    <strong>முதலீட்டுப் பத்திரம்:</strong> இந்த முதலீட்டாளர் மூலதனப் பத்திரம் கோல்டன் லீஃப் பைனான்ஸ் நிறுவனத்தின் நிர்வாக விதிகளின் கீழ் பெறப்பட்ட மூலதனத் தொகையை உறுதிப்படுத்துகிறது. வட்டித் தொகை நிர்ணயிக்கப்பட்ட சுழற்சியில் வங்கிக் கணக்கிற்கு நேரடியாக அனுப்பப்படும்.
+                  </p>
+                  <p className="mt-0.5">
+                    <strong>முதிர்வு &amp; முன்கூட்டியே முடித்தல்:</strong> முதிர்வின் போதோ அல்லது முன்கூட்டியே தொகையைப் பெறவோ இந்த அசல் பத்திரத்துடன் எழுத்துப்பூர்வ கோரிக்கை சமர்ப்பிக்கப்பட வேண்டும். முன்கூட்டியே முடித்தல் நிறுவன விதிமுறைகளுக்கு உட்பட்டது.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    <strong>Capital Contributor Instrument:</strong> This Investor Capital Bond acknowledges the receipt and registration of capital funds deployed into Goldenleaf Finance under company governance protocols. Interest payouts are transferred directly to the designated bank account on the scheduled payout cycle.
+                  </p>
+                  <p className="mt-0.5">
+                    <strong>Redemption & Premature Liquidation:</strong> Redemption upon maturity or premature withdrawal requires submission of written instructions along with this original Bond instrument. Premature closure is subject to administrative processing and applicable statutory guidelines.
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -632,19 +726,21 @@ export const InvestorBondCertificateModal: React.FC<InvestorBondCertificateModal
           <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
             {includeSeal ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px]">
-                <ShieldCheck size={12} /> Official Seal Included
+                <ShieldCheck size={12} /> {isTa ? 'அதிகாரப்பூர்வ முத்திரை சேர்க்கப்பட்டது' : 'Official Seal Included'}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-semibold text-[11px]">
-                <FileText size={12} /> Non-Seal · Blank Stamp Zone
+                <FileText size={12} /> {isTa ? 'முத்திரை இல்லாத வடிவம்' : 'Non-Seal · Blank Stamp Zone'}
               </span>
             )}
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#FAF6ED] text-[#8C6808] border border-[#E2D4B7] font-semibold text-[11px]">
-              {monthlyInterestMode === 'interest-pay'
-                ? hasMonthlyInterestPaid
-                  ? 'Interest Pay · Monthly Column Shown'
-                  : 'Interest Pay · Monthly Column Hidden'
-                : 'No Pay Interest · Column Always Shown'}
+              {returnSummary.hasPeriodicInterestPaidOut
+                ? isTa
+                  ? `Interest Pay · ${returnSummary.paidPeriodicPeriods} மா. வட்டி கழித்து நிகர முதிர்வு: ரூ. ${returnSummary.netMaturityPayable.toLocaleString('en-IN')}`
+                  : `Interest Pay · Total Return Rs. ${returnSummary.totalReturn.toLocaleString('en-IN')} | Net Maturity Rs. ${returnSummary.netMaturityPayable.toLocaleString('en-IN')}`
+                : isTa
+                  ? `No Pay Interest · மொத்த முதிர்வு: ரூ. ${returnSummary.totalReturn.toLocaleString('en-IN')}`
+                  : `No Pay Interest · Net Maturity / Total Return Rs. ${returnSummary.totalReturn.toLocaleString('en-IN')}`}
             </span>
           </div>
           <button

@@ -14,6 +14,12 @@ import {
 } from '../src/utils/pdfGenerator';
 import { buildBusinessLoanPrintHtml } from '../src/utils/businessLoanPrintTemplate';
 import { resolveGoldRedemptionReleaserLabel } from '../src/utils/goldLoanCalculations';
+import {
+  buildBondCertificatePrintHtml,
+  buildInvestorBondRows,
+  computeBondReturnSummary,
+} from '../src/utils/bondPrintTemplate';
+import { numberToWordsTa } from '../src/utils/documentLanguage';
 import type { FixedDeposit } from '../src/types/fd.types';
 import type { Investor } from '../src/types/investor.types';
 import type { GoldLoanRecord } from '../src/types/goldLoan.types';
@@ -415,6 +421,115 @@ function runTests(): void {
     'Branch Manager',
     'Legacy gold release by branch manager defaults cleanly to Branch Manager'
   );
+  passed++;
+
+  // 8. Bond Return & Maturity Figures (Monthly Interest Paid vs No Pay Interest) + Tamil Support
+  const summaryPaid = computeBondReturnSummary({
+    principal: 1000000,
+    totalInterest: 112500,
+    maturityValue: 1112500,
+    monthlyPayout: 9375,
+    tenureMonths: 12,
+    payoutFreq: 'Monthly',
+    monthlyInterestMode: 'interest-pay',
+  });
+  assert.equal(summaryPaid.paidPeriodicPeriods, 11);
+  assert.equal(summaryPaid.paidPeriodicInterestTotal, 103125);
+  assert.equal(summaryPaid.finalPeriodInterest, 9375);
+  assert.equal(summaryPaid.totalReturn, 1112500);
+  assert.equal(summaryPaid.netMaturityPayable, 1009375);
+
+  const summaryNoPay = computeBondReturnSummary({
+    principal: 1000000,
+    totalInterest: 112500,
+    maturityValue: 1112500,
+    monthlyPayout: 9375,
+    tenureMonths: 12,
+    payoutFreq: 'Monthly',
+    monthlyInterestMode: 'no-pay-interest',
+  });
+  assert.equal(summaryNoPay.totalReturn, 1112500);
+  assert.equal(summaryNoPay.netMaturityPayable, 1112500);
+
+  const rowsPaidEn = buildInvestorBondRows({
+    language: 'en',
+    payoutFreq: 'Monthly',
+    principal: 1000000,
+    category: 'Company Director',
+    interestRate: 11.25,
+    issueDateFormatted: '18/11/2026',
+    monthlyPayout: 9375,
+    tenureMonths: 12,
+    tenureDisplay: '1 Year',
+    totalInterest: 112500,
+    maturityDateStr: '18/11/2027',
+    maturityValue: 1112500,
+    showMonthlyPeriodicPayout: true,
+    monthlyInterestMode: 'interest-pay',
+  });
+  assert.ok(rowsPaidEn.some((r) => r.rightLabel === 'Total Return (Principal + Interest)' && r.rightValue === 'Rs. 11,12,500'));
+  assert.ok(rowsPaidEn.some((r) => String(r.rightLabel).includes('Net Maturity') && r.rightValue === 'Rs. 10,09,375'));
+
+  assert.equal(numberToWordsTa(1000000), 'பத்து இலட்சம்');
+  const taBondHtml = buildBondCertificatePrintHtml({
+    windowTitle: 'Test TA Bond',
+    language: 'ta',
+    branchName: 'Golden Leaf Finance',
+    documentTitle: 'அதிகாரப்பூர்வ பத்திரம்',
+    metaRightLabel: 'வழங்கிய தேதி:',
+    metaRightValue: '18/11/2026',
+    preambleHtml: '<p>சான்று</p>',
+    tableHeaders: ['விவரம்', 'நிபந்தனை', 'சுருக்கம்', 'தொகை'],
+    rows: buildInvestorBondRows({
+      language: 'ta',
+      payoutFreq: 'Monthly',
+      principal: 1000000,
+      category: 'Company Director',
+      interestRate: 11.25,
+      issueDateFormatted: '18/11/2026',
+      monthlyPayout: 9375,
+      tenureMonths: 12,
+      tenureDisplay: '1 Year',
+      totalInterest: 112500,
+      maturityDateStr: '18/11/2027',
+      maturityValue: 1112500,
+      showMonthlyPeriodicPayout: true,
+      monthlyInterestMode: 'interest-pay',
+    }),
+    sigLeftTitle: 'வாடிக்கையாளர்',
+    sigLeftSub: 'KRISHNAN',
+    sigCenterTitle: 'கிளை மேலாளர்',
+    sigCenterSub: 'Head Office',
+    sigRightTitle: 'அங்கீகரித்தவர்',
+    sigRightSub: 'கோல்டன் லீஃப் பைனான்ஸ்',
+    termsHeading: 'நிபந்தனைகள்',
+    termsParagraphsHtml: ['விதி 1'],
+  });
+  assert.ok(taBondHtml.includes('கோல்டன் லீஃப் பைனான்ஸ்') && taBondHtml.includes('Rs. 10,09,375'));
+
+  const taBizHtml = buildBusinessLoanPrintHtml(bizLoan, { section: 'all', language: 'ta' });
+  assert.ok(taBizHtml.includes('கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்') && taBizHtml.includes('வாடிக்கையாளர்'));
+
+  const bilingualDocs = [
+    '../src/modules/investor/components/InvestorBondCertificateModal.tsx',
+    '../src/modules/fd/components/FDBondCertificateModal.tsx',
+    '../src/modules/loan/components/SanctionLetterViewer.tsx',
+    '../src/modules/loans/business/components/BusinessLoanSanctionLetterModal.tsx',
+    '../src/modules/hr/employees/AdminOfferLettersPage.tsx',
+    '../src/modules/onboarding/EmployeeOfferPortalPage.tsx',
+    '../src/modules/loans/gold/components/GoldLoanPawnTicketModal.tsx',
+    '../src/modules/loans/gold/components/GoldLoanRedemptionModal.tsx',
+    '../src/modules/loans/business/components/BusinessLoanNOCModal.tsx',
+    '../src/modules/loans/business/components/BusinessLoanReceiptModal.tsx',
+    '../src/modules/attendance/components/RelievingLetterModal.tsx',
+  ];
+  for (const docFile of bilingualDocs) {
+    const src = fs.readFileSync(path.resolve(__dirname, docFile), 'utf-8');
+    assert.ok(
+      src.includes('DocumentLanguageToggle') || (src.includes('தமிழ்') && src.includes('English')),
+      `${path.basename(docFile)} includes Tamil/English toggle`
+    );
+  }
   passed++;
 
   console.log(`\nALL DOCUMENT SIGNATURE STANDARD CHECKS PASSED (${passed} test groups)!`);

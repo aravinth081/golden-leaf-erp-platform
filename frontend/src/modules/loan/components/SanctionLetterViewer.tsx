@@ -7,6 +7,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Printer,
+  Download,
+  Loader2,
   ShieldCheck,
   FileText,
   Edit3,
@@ -15,6 +17,8 @@ import {
   Search,
   Scale,
 } from 'lucide-react';
+import { DocumentLanguageToggle } from '../../../components/common/DocumentLanguageToggle';
+import { downloadElementAsA4Pdf } from '../../../utils/documentHtmlPdf';
 import {
   ELECTRONIC_RECORD_DECLARATIONS,
   SANCTION_TEMPLATE_METADATA,
@@ -153,10 +157,11 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
   onClose,
   isModal = false,
 }) => {
-  const language = 'en' as DocumentLanguage;
+  const [language, setLanguage] = useState<DocumentLanguage>('en');
   const [activeSection, setActiveSection] = useState<DocumentViewSection>('all');
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
   const [clauseSearch, setClauseSearch] = useState('');
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [docData, setDocData] = useState<SanctionLetterRecord>(() =>
     buildInitialDocData(initialData)
   );
@@ -178,6 +183,20 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
     window.addEventListener('afterprint', restoreTitle);
     window.print();
     window.setTimeout(restoreTitle, 1000);
+  };
+
+  const handleDownloadPDF = async () => {
+    if (!printableRef.current) return;
+    setIsDownloadingPdf(true);
+    try {
+      const safeAcc = (docData.loanAccountNo || 'Sanction_Letter').replace(/[^A-Za-z0-9_-]/g, '_');
+      await downloadElementAsA4Pdf(
+        printableRef.current,
+        `Golden_Leaf_Sanction_Letter_${safeAcc}${language === 'ta' ? '_TA' : ''}.pdf`
+      );
+    } finally {
+      setIsDownloadingPdf(false);
+    }
   };
 
   const handleUpdateFinancials = (
@@ -241,7 +260,13 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <DocumentLanguageToggle
+              language={language === 'ta' ? 'ta' : 'en'}
+              onChange={(lang) => setLanguage(lang)}
+              variant="light"
+            />
+
             <button
               type="button"
               onClick={() => setIsCustomizeOpen(!isCustomizeOpen)}
@@ -256,7 +281,29 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                 size={14}
                 className={isCustomizeOpen ? 'text-[#D4AF37]' : 'text-slate-500'}
               />
-              <span>Customize</span>
+              <span>{language === 'ta' ? 'திருத்து' : 'Customize'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadPDF}
+              disabled={isDownloadingPdf}
+              className="h-9 px-3.5 rounded-xl bg-[#FAF8F3] hover:bg-[#F3EBD3] text-[#0B1F3A] border border-[#D4AF37]/60 text-xs font-bold shadow-2xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60"
+            >
+              {isDownloadingPdf ? (
+                <Loader2 size={14} className="animate-spin text-[#8C6808]" />
+              ) : (
+                <Download size={14} className="text-[#8C6808]" />
+              )}
+              <span>
+                {isDownloadingPdf
+                  ? language === 'ta'
+                    ? 'PDF உருவாகிறது...'
+                    : 'Generating PDF...'
+                  : language === 'ta'
+                    ? 'PDF பதிவிறக்கம்'
+                    : 'Download PDF'}
+              </span>
             </button>
 
             <button
@@ -265,7 +312,7 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               className="h-9 px-4 rounded-xl bg-[#0B1F3A] hover:bg-[#163864] text-white text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
               <Printer size={14} className="text-[#D4AF37]" />
-              <span>Print Official Doc</span>
+              <span>{language === 'ta' ? 'ஆவணம் அச்சிடு' : 'Print Official Doc'}</span>
             </button>
 
             {isModal && onClose && (
@@ -573,13 +620,15 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               {/* Col 3: Sanction Reference */}
               <div className="p-3 sm:px-4 bg-[#0B1F3A] text-white h-full flex flex-col justify-center">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#F5D061]">
-                  LOAN SANCTION REFERENCE
+                  {language === 'ta' ? 'கடன் அனுமதி குறிப்பு' : 'LOAN SANCTION REFERENCE'}
                 </div>
                 <div className="text-xs font-manrope tabular-nums font-bold mt-1">
-                  A/C: <span className="text-white">{docData.loanAccountNo}</span>
+                  {language === 'ta' ? 'கணக்கு எண்' : 'A/C'}:{' '}
+                  <span className="text-white">{docData.loanAccountNo}</span>
                 </div>
                 <div className="text-xs font-manrope tabular-nums text-slate-200 mt-0.5">
-                  Date: <strong className="text-white">{docData.sanctionDate}</strong>
+                  {language === 'ta' ? 'தேதி' : 'Date'}:{' '}
+                  <strong className="text-white">{docData.sanctionDate}</strong>
                 </div>
               </div>
             </div>
@@ -635,10 +684,12 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                 <thead>
                   <tr className="bg-[#0B1F3A] text-white uppercase text-[10.5px] tracking-wider">
                     <th className="py-2.5 px-4 text-left font-bold w-[60%]">
-                      Loan Details &amp; Charge Particulars
+                      {language === 'ta'
+                        ? 'கடன் விவரங்கள் & கட்டணப் பட்டியல்'
+                        : 'Loan Details & Charge Particulars'}
                     </th>
                     <th className="py-2.5 px-4 text-right font-bold text-[#F5D061] w-[40%]">
-                      Particulars / Amount (INR)
+                      {language === 'ta' ? 'விவரங்கள் / தொகை (₹)' : 'Particulars / Amount (INR)'}
                     </th>
                   </tr>
                 </thead>
@@ -648,51 +699,51 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                       colSpan={2}
                       className="py-2 px-4 text-[10.5px] font-bold uppercase tracking-wider text-[#0B1F3A] border-l-4 border-l-[#D4AF37]"
                     >
-                      Loan Details
+                      {language === 'ta' ? 'கடன் விவரங்கள்' : 'Loan Details'}
                     </td>
                   </tr>
                   {[
                     {
-                      label: 'Name of Applicant',
+                      label: language === 'ta' ? 'விண்ணப்பதாரர் பெயர்' : 'Name of Applicant',
                       val: docData.applicantName,
                       valClass: 'font-bold text-[#0B1F3A]',
                     },
                     {
-                      label: 'Co-applicant 1',
+                      label: language === 'ta' ? 'இணை விண்ணப்பதாரர் 1' : 'Co-applicant 1',
                       val: docData.coApplicant1Name || '—',
                     },
                     {
-                      label: 'Co-applicant 2',
-                      val: docData.coApplicant2Name || 'None',
+                      label: language === 'ta' ? 'இணை விண்ணப்பதாரர் 2' : 'Co-applicant 2',
+                      val: docData.coApplicant2Name || (language === 'ta' ? 'இல்லை' : 'None'),
                     },
                     {
-                      label: 'Loan Account Number',
+                      label: language === 'ta' ? 'கடன் கணக்கு எண்' : 'Loan Account Number',
                       val: docData.loanAccountNo,
                       valClass: 'font-bold text-[#0B1F3A]',
                     },
                     {
-                      label: 'Loan Product / Scheme',
+                      label: language === 'ta' ? 'கடன் திட்டம்' : 'Loan Product / Scheme',
                       val: docData.loanProduct,
                     },
                     {
-                      label: 'Tenure',
+                      label: language === 'ta' ? 'கடன் காலம்' : 'Tenure',
                       val: docData.tenureDisplay || `${docData.tenureMonths} months`,
                     },
                     {
-                      label: 'Repayment Frequency',
+                      label: language === 'ta' ? 'திரும்பச் செலுத்தும் முறை' : 'Repayment Frequency',
                       val: docData.repaymentFrequency,
                     },
                     {
-                      label: 'No. of Instalments',
+                      label: language === 'ta' ? 'தவணைகளின் எண்ணிக்கை' : 'No. of Instalments',
                       val: String(docData.numberOfEmis),
                     },
                     {
-                      label: 'Instalment Amount (EMI)',
+                      label: language === 'ta' ? 'தவணைத் தொகை (EMI)' : 'Instalment Amount (EMI)',
                       val: formatINR(docData.tentativeEmiAmount),
                       valClass: 'font-bold text-[#0B1F3A]',
                     },
                     {
-                      label: 'Loan Purpose',
+                      label: language === 'ta' ? 'கடனின் நோக்கம்' : 'Loan Purpose',
                       val: docData.loanPurpose,
                     },
                   ].map((row, idx) => (
@@ -712,55 +763,79 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                       colSpan={2}
                       className="py-2 px-4 text-[10.5px] font-bold uppercase tracking-wider text-[#0B1F3A] border-l-4 border-l-[#0B1F3A]"
                     >
-                      Rate and Charges
+                      {language === 'ta' ? 'வட்டி விகிதம் மற்றும் கட்டணங்கள்' : 'Rate and Charges'}
                     </td>
                   </tr>
                   {[
                     {
-                      label: `Rate of Interest (${docData.roiBasis || 'Fixed'}, reducing balance)`,
-                      val: `${docData.fixedRoi}% p.a.`,
+                      label:
+                        language === 'ta'
+                          ? `வட்டி விகிதம் (${docData.roiBasis || 'Fixed'}, குறைந்தபட்ச இருப்பு முறை)`
+                          : `Rate of Interest (${docData.roiBasis || 'Fixed'}, reducing balance)`,
+                      val: language === 'ta' ? `${docData.fixedRoi}% ஆண்டுக்கு` : `${docData.fixedRoi}% p.a.`,
                       valClass: 'font-bold text-emerald-700',
                     },
                     {
-                      label: 'Annual Percentage Rate (APR)',
-                      val: `${docData.aprPercent ?? docData.fixedRoi}% p.a.`,
+                      label:
+                        language === 'ta' ? 'ஆண்டு சதவீத விகிதம் (APR)' : 'Annual Percentage Rate (APR)',
+                      val:
+                        language === 'ta'
+                          ? `${docData.aprPercent ?? docData.fixedRoi}% ஆண்டுக்கு`
+                          : `${docData.aprPercent ?? docData.fixedRoi}% p.a.`,
                       valClass: 'font-bold text-[#0B1F3A]',
                     },
                     {
-                      label: 'Loan Amount Sanctioned (A)',
+                      label:
+                        language === 'ta' ? 'அனுமதிக்கப்பட்ட கடன் தொகை (A)' : 'Loan Amount Sanctioned (A)',
                       val: formatINR(docData.loanAmount),
                       labelClass: 'font-bold text-[#0B1F3A]',
                       valClass: 'font-extrabold text-emerald-800',
                     },
                     {
-                      label: 'Documentation and Enrolment Charges',
+                      label:
+                        language === 'ta'
+                          ? 'ஆவண மற்றும் பதிவு கட்டணங்கள்'
+                          : 'Documentation and Enrolment Charges',
                       val: formatINR(docData.documentationCharges),
                     },
                     {
-                      label: `GST on Documentation (${docData.gstRatePercent ?? 18}%)`,
+                      label:
+                        language === 'ta'
+                          ? `ஆவண கட்டணத்தின் மீதான GST (${docData.gstRatePercent ?? 18}%)`
+                          : `GST on Documentation (${docData.gstRatePercent ?? 18}%)`,
                       val: formatINR(docData.gstOnCharges),
                     },
                     {
-                      label: 'Life Insurance Premium (optional)',
+                      label:
+                        language === 'ta'
+                          ? 'ஆயுள் காப்பீட்டுத் தொகை (விருப்பம்)'
+                          : 'Life Insurance Premium (optional)',
                       val: formatINR(docData.lifeInsurancePremium),
                     },
                     {
-                      label: 'General Insurance Premium (optional)',
+                      label:
+                        language === 'ta'
+                          ? 'பொதுக் காப்பீட்டுத் தொகை (விருப்பம்)'
+                          : 'General Insurance Premium (optional)',
                       val: formatINR(docData.generalInsurancePremium),
                     },
                     {
-                      label: 'Stamp Duty',
+                      label: language === 'ta' ? 'முத்திரைத்தாள் கட்டணம் (Stamp Duty)' : 'Stamp Duty',
                       val: formatINR(docData.stampDutyCharges),
                     },
                     {
-                      label: 'Total Charges Deducted (B)',
+                      label:
+                        language === 'ta' ? 'மொத்த பிடித்தம் செய்யப்பட்ட கட்டணங்கள் (B)' : 'Total Charges Deducted (B)',
                       val: formatINR(docData.totalChargesDeducted),
                       rowBg: 'bg-rose-50/70',
                       labelClass: 'font-bold text-rose-900',
                       valClass: 'font-bold text-rose-700',
                     },
                     {
-                      label: 'Foreclosure of Existing Loan (C)',
+                      label:
+                        language === 'ta'
+                          ? 'பழைய கடன் முன்-முடிப்புத் தொகை (C)'
+                          : 'Foreclosure of Existing Loan (C)',
                       val: formatINR(docData.existingLoanForeclosureAmount),
                     },
                   ].map((row, idx) => (
@@ -784,7 +859,9 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                 <tfoot>
                   <tr className="bg-emerald-50/95 border-t-2 border-emerald-600">
                     <td className="py-2.5 px-4 text-emerald-950 font-extrabold uppercase text-[11px] tracking-wide align-middle">
-                      Net Disbursement Payable (A − B − C)
+                      {language === 'ta'
+                        ? 'வழங்கப்படும் நிகர கடன் தொகை (A − B − C)'
+                        : 'Net Disbursement Payable (A − B − C)'}
                     </td>
                     <td className="py-2.5 px-4 text-right font-manrope tabular-nums font-extrabold text-sm text-emerald-900 align-middle whitespace-nowrap">
                       {formatINR(docData.netDisbursementAmount)}
@@ -798,7 +875,9 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
             {docData.loanSpecificDetails && docData.loanSpecificDetails.length > 0 && (
               <div className="border border-[#E6D5A7] rounded-xl overflow-hidden bg-[#FAF8F3]/50">
                 <div className="px-3.5 py-2 bg-[#FAF8F3] border-b border-[#E6D5A7] text-[10.5px] font-bold uppercase tracking-wider text-[#7A5A0B]">
-                  Loan-Specific Collateral &amp; Disbursement Particulars
+                  {language === 'ta'
+                    ? 'கடன் சார்ந்த பிணை மற்றும் பட்டுவாடா விவரங்கள்'
+                    : 'Loan-Specific Collateral & Disbursement Particulars'}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#E6D5A7]/60 text-xs">
                   {docData.loanSpecificDetails.map((item) => (
@@ -819,52 +898,60 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                 <thead>
                   <tr className="bg-[#FAF8F3] border-b border-slate-300 text-[#0B1F3A] uppercase text-[10.5px] tracking-wider">
                     <th className="py-2.5 px-3.5 text-left font-extrabold w-2/5">
-                      OTHER CHARGES AND LOAN TERMS — Term
+                      {language === 'ta'
+                        ? 'பிற கட்டணங்கள் மற்றும் கடன் விதிகள் — தலைப்பு'
+                        : 'OTHER CHARGES AND LOAN TERMS — Term'}
                     </th>
-                    <th className="py-2.5 px-3.5 text-left font-extrabold">Details</th>
+                    <th className="py-2.5 px-3.5 text-left font-extrabold">
+                      {language === 'ta' ? 'விவரங்கள்' : 'Details'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {[
-                    ['Repayment Mode', docData.repaymentMode],
+                    [language === 'ta' ? 'திரும்பச் செலுத்தும் முறை' : 'Repayment Mode', docData.repaymentMode],
                     [
-                      'Due Date',
+                      language === 'ta' ? 'தவணை செலுத்த வேண்டிய தேதி' : 'Due Date',
                       docData.dueDateText ||
                         `Every Month ${formatOrdinal(docData.emiDueDate)}`,
                     ],
                     [
-                      'Penal Charges for Delay',
-                      `${docData.penalChargesText}, on the overdue amount only`,
+                      language === 'ta' ? 'தாமதத்திற்கான அபராதக் கட்டணம்' : 'Penal Charges for Delay',
+                      language === 'ta'
+                        ? `${docData.penalChargesText} (நிலுவைத் தொகைக்கு மட்டும்)`
+                        : `${docData.penalChargesText}, on the overdue amount only`,
                     ],
-                    ['Cheque / Mandate Bounce', docData.chequeBounceChargesText],
-                    ['Cheque / ECS Swap', docData.swapChargesText],
+                    [language === 'ta' ? 'காசோலை / ஆட்டோ-டெபிட் மறுப்பு' : 'Cheque / Mandate Bounce', docData.chequeBounceChargesText],
+                    [language === 'ta' ? 'காசோலை / ECS மாற்றக் கட்டணம்' : 'Cheque / ECS Swap', docData.swapChargesText],
                     [
-                      'Lock-in Period',
+                      language === 'ta' ? 'லாக்-இன் காலம் (Lock-in)' : 'Lock-in Period',
                       docData.foreclosureLockInDays > 0
-                        ? `${docData.foreclosureLockInDays} Days`
-                        : 'Nil (No Lock-in)',
+                        ? `${docData.foreclosureLockInDays} ${language === 'ta' ? 'நாட்கள்' : 'Days'}`
+                        : language === 'ta'
+                          ? 'இல்லை (No Lock-in)'
+                          : 'Nil (No Lock-in)',
                     ],
                     [
-                      'Foreclosure and Part-payment',
+                      language === 'ta' ? 'முன்கூட்டியே கடன் முடிப்பு & பகுதி செலுத்துதல்' : 'Foreclosure and Part-payment',
                       `${docData.foreclosureChargesText}${
                         docData.partPaymentChargesText
-                          ? ` • Part-payment: ${docData.partPaymentChargesText}`
+                          ? ` • ${language === 'ta' ? 'பகுதி செலுத்துதல்' : 'Part-payment'}: ${docData.partPaymentChargesText}`
                           : ''
                       }`,
                     ],
                     [
-                      'Overdue notice delivered, no publication',
+                      language === 'ta' ? 'நிலுவை அறிவிப்பு (நேரடி)' : 'Overdue notice delivered, no publication',
                       docData.bounceNoticeFeeText || '₹750 + GST',
                     ],
                     [
-                      'Overdue notice undelivered, publication needed',
+                      language === 'ta' ? 'நிலுவை அறிவிப்பு (பத்திரிகை வெளியீடு)' : 'Overdue notice undelivered, publication needed',
                       docData.undeliveredNoticeFeeText || '₹1,700 + GST',
                     ],
                     [
-                      'Auction notice (secured loans only)',
+                      language === 'ta' ? 'ஏல அறிவிப்பு (அடமான கடன்கள் மட்டும்)' : 'Auction notice (secured loans only)',
                       docData.auctionNoticeFeeText || '₹300 + GST',
                     ],
-                    ['Loan recall notice', docData.recallNoticeFeeText || '₹200 + GST'],
+                    [language === 'ta' ? 'கடன் திரும்பப் பெறும் அறிவிப்பு' : 'Loan recall notice', docData.recallNoticeFeeText || '₹200 + GST'],
                   ].map(([term, details], idx) => (
                     <tr
                       key={String(term)}
@@ -882,31 +969,46 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
 
             {/* Statutory Note */}
             <div className="px-4 py-2.5 rounded-xl bg-amber-50/70 border border-[#E6D5A7] text-xs text-slate-700 leading-relaxed">
-              <strong className="text-[#0B1F3A]">Statutory Note:</strong> Do not issue blank
-              cheques. All cheques must be Account Payee only, in favour of{' '}
-              <strong>Golden Leaf Finance Limited</strong>, quoting Loan Account No.{' '}
-              <strong className="font-manrope tabular-nums text-[#0B1F3A]">
-                {docData.loanAccountNo}
-              </strong>
-              .
+              {language === 'ta' ? (
+                <>
+                  <strong className="text-[#0B1F3A]">சட்டப்பூர்வ குறிப்பு:</strong> வெற்று காசோலைகளை வழங்க வேண்டாம். அனைத்து காசோலைகளும் <strong>கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட்</strong> பெயரில் "Account Payee Only" எனக் குறிப்பிட்டு கடன் கணக்கு எண்{' '}
+                  <strong className="font-manrope tabular-nums text-[#0B1F3A]">
+                    {docData.loanAccountNo}
+                  </strong>{' '}
+                  எழுதி வழங்கப்பட வேண்டும்.
+                </>
+              ) : (
+                <>
+                  <strong className="text-[#0B1F3A]">Statutory Note:</strong> Do not issue blank
+                  cheques. All cheques must be Account Payee only, in favour of{' '}
+                  <strong>Golden Leaf Finance Limited</strong>, quoting Loan Account No.{' '}
+                  <strong className="font-manrope tabular-nums text-[#0B1F3A]">
+                    {docData.loanAccountNo}
+                  </strong>
+                  .
+                </>
+              )}
             </div>
 
             {/* SANCTIONED AND AUTHORISED STRIP */}
             <div className="border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row print:flex-row items-center justify-between gap-4 bg-[#FAF8F3]/45 print:break-inside-avoid">
               <div className="space-y-1 text-center sm:text-left">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#0B1F3A]">
-                  SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED
+                  {language === 'ta'
+                    ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் மூலம் அனுமதிக்கப்பட்டு அங்கீகரிக்கப்பட்டது'
+                    : 'SANCTIONED AND AUTHORISED BY GOLDEN LEAF FINANCE LIMITED'}
                 </div>
                 <div className="text-xs text-slate-700 font-medium">
-                  Authorised Signatory:{' '}
+                  {language === 'ta' ? 'அங்கீகரிக்கப்பட்ட அதிகாரி:' : 'Authorised Signatory:'}{' '}
                   <strong className="text-[#0B1F3A]">{docData.authorisedOfficerName}</strong>{' '}
                   <span className="mx-1 text-slate-300">|</span>
-                  Emp ID:{' '}
+                  {language === 'ta' ? 'பணியாளர் எண்:' : 'Emp ID:'}{' '}
                   <strong className="font-manrope tabular-nums text-[#0B1F3A]">
                     {docData.authorisedOfficerEmpId}
                   </strong>{' '}
                   <span className="mx-1 text-slate-300">|</span>
-                  Signature: <span className="inline-block w-28 border-b border-slate-400 align-middle" />
+                  {language === 'ta' ? 'கையொப்பம்:' : 'Signature:'}{' '}
+                  <span className="inline-block w-28 border-b border-slate-400 align-middle" />
                 </div>
               </div>
               <div className="shrink-0 flex flex-col items-center">
@@ -1061,43 +1163,50 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
               <div className="p-4 flex flex-col justify-between min-h-[148px] bg-white text-center">
                 <div className="space-y-0.5 text-slate-700 text-left">
                   <div>
-                    Name: <strong className="text-[#0B1F3A]">{docData.applicantName}</strong>
+                    {language === 'ta' ? 'பெயர்' : 'Name'}:{' '}
+                    <strong className="text-[#0B1F3A]">{docData.applicantName}</strong>
                   </div>
                   <div>
-                    Date:{' '}
+                    {language === 'ta' ? 'தேதி' : 'Date'}:{' '}
                     <strong className="font-manrope tabular-nums text-[#0B1F3A]">
                       {docData.sanctionDate}
                     </strong>
                   </div>
                 </div>
                 <div className="mt-10 border-t border-slate-500 pt-1.5">
-                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Customer</div>
+                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">
+                    {language === 'ta' ? 'வாடிக்கையாளர்' : 'Customer'}
+                  </div>
                 </div>
               </div>
 
               <div className="p-4 flex flex-col justify-between min-h-[148px] bg-white text-center">
                 <div className="space-y-0.5 text-slate-700 text-left">
                   <div>
-                    Name:{' '}
+                    {language === 'ta' ? 'பெயர்' : 'Name'}:{' '}
                     <strong className="text-[#0B1F3A]">
-                      {docData.coApplicant1Name || 'None'}
+                      {docData.coApplicant1Name || (language === 'ta' ? 'இல்லை' : 'None')}
                     </strong>
                   </div>
                   <div>
-                    Date:{' '}
+                    {language === 'ta' ? 'தேதி' : 'Date'}:{' '}
                     <strong className="font-manrope tabular-nums text-[#0B1F3A]">
                       {docData.sanctionDate}
                     </strong>
                   </div>
                 </div>
                 <div className="mt-10 border-t border-slate-500 pt-1.5">
-                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Co-applicant</div>
+                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">
+                    {language === 'ta' ? 'இணை விண்ணப்பதாரர்' : 'Co-applicant'}
+                  </div>
                 </div>
               </div>
 
               <div className="p-4 flex flex-col justify-between items-center text-center min-h-[148px] bg-[#FAF8F3]/60">
                 <div className="font-bold text-[#0B1F3A] uppercase text-[10px]">
-                  For Golden Leaf Finance Limited
+                  {language === 'ta'
+                    ? 'கோல்டன் லீஃப் பைனான்ஸ் லிமிடெட் சார்பாக'
+                    : 'For Golden Leaf Finance Limited'}
                 </div>
                 <img
                   src={OFFICIAL_SEAL_URL}
@@ -1105,8 +1214,12 @@ export const SanctionLetterViewer: React.FC<SanctionLetterViewerProps> = ({
                   className="w-16 h-16 object-contain my-1 pointer-events-none select-none"
                 />
                 <div className="w-full border-t border-slate-500 pt-1.5 text-xs text-slate-700">
-                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">Authorised By</div>
-                  <div className="text-[10px] text-slate-500">Golden Leaf Finance</div>
+                  <div className="font-bold text-[#0B1F3A] uppercase text-[11px]">
+                    {language === 'ta' ? 'அங்கீகரித்தவர்' : 'Authorised By'}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {language === 'ta' ? 'கோல்டன் லீஃப் பைனான்ஸ்' : 'Golden Leaf Finance'}
+                  </div>
                 </div>
               </div>
             </div>
